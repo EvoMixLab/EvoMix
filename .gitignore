@@ -1,0 +1,26 @@
+# Scratch files
+/.tmp/
+
+# Build output
+target/
+.nsh/
+node_modules/
+
+# Secrets and signing keys
+.env
+.env.*
+!.env.example
+*.pem
+*.p8
+*.p12
+*.key
+*.secret
+
+# Local settings
+CLAUDE.local.md
+.claude/settings.local.json
+.claude/worktrees/
+
+# System files
+*.log
+.DS_Store

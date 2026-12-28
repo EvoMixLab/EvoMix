@@ -1,0 +1,95 @@
+name: Feature specification
+description: Describe a feature completely before anyone writes code.
+title: "[Feature] "
+labels:
+  - enhancement
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Fill in all 12 sections. Write "Not applicable" and the reason where a section does not fit.
+        Code starts after the owner approves this issue and the implementation plan is posted as a comment.
+  - type: textarea
+    id: value
+    attributes:
+      label: 1. User and value
+      description: Who needs this, and what can they do once it exists?
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: 2. Today
+      description: What people have to do without this feature, and why that is not good enough.
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: 3. Scope and non-goals
+      description: What this issue delivers, and what it deliberately leaves out.
+    validations:
+      required: true
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: 4. Dependencies
+      description: Issues that must be merged first.
+    validations:
+      required: true
+  - type: textarea
+    id: flow
+    attributes:
+      label: 5. Main flow
+      description: Number the steps, from what the user does to what they see. Name the part of the system that handles each step.
+    validations:
+      required: true
+  - type: textarea
+    id: states
+    attributes:
+      label: 6. Other states
+      description: What happens while loading, when empty, on failure, on retry, offline, when cancelled, without permission, and when versions do not match.
+    validations:
+      required: true
+  - type: textarea
+    id: data
+    attributes:
+      label: 7. Data and consistency
+      description: Where the truth is stored, what is only a cache, how events are ordered, and what a repeated request does.
+    validations:
+      required: true
+  - type: textarea
+    id: errors
+    attributes:
+      label: 8. Errors
+      description: Each expected failure, how it is detected, who retries, the error code and the message people see.
+    validations:
+      required: true
+  - type: textarea
+    id: interfaces
+    attributes:
+      label: 9. Interfaces
+      description: Changes to evomix-protocol, HTTP routes, database tables or functions that TSX can call. Say how older versions are handled.
+    validations:
+      required: true
+  - type: textarea
+    id: security
+    attributes:
+      label: 10. Security and privacy
+      description: Who may do this, what leaves the computer, how secrets are kept, and what must not be logged.
+    validations:
+      required: true
+  - type: textarea
+    id: interface-text
+    attributes:
+      label: 11. Interface and text
+      description: Screens, controls and the exact text. Say why an unavailable action is unavailable.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 12. Acceptance criteria
+      description: Checks someone can run, with the command or steps and the expected result.
+    validations:
+      required: true
