@@ -37,6 +37,17 @@ Work without product behavior, such as tooling, goes straight to Build. Commit m
 4. Post the result on the pull request, with the full commit it covers. A new commit needs a new review.
 5. After two more rounds, stop and ask the owner.
 
+## Commands
+
+Run these in the repository root. They need Rust 1.85 or later.
+
+```bash
+cargo fmt --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+cargo run -p evomix-server -- --version
+```
+
 ## Code
 
 | Unit | Review above | Hard limit |
