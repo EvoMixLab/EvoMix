@@ -97,6 +97,18 @@ fn a_message_that_a_hook_blocks_is_reported_with_the_reason() {
 }
 
 #[test]
+fn a_switch_to_another_model_is_reported() {
+    for (subtype, message) in [
+        ("model_refusal_fallback", "Flagged. Switched to Opus 4.8."),
+        ("model_fallback", "Switched to Sonnet 5.6."),
+    ] {
+        let notice = json!({"type": "system", "subtype": subtype, "content": message});
+
+        assert_eq!(read(&mut working(), notice), [failed(message)], "{subtype}");
+    }
+}
+
+#[test]
 fn a_turn_that_a_hook_ends_early_says_so() {
     let message =
         "A Claude Code hook ended this turn early, and Claude Code does not say which one or why";

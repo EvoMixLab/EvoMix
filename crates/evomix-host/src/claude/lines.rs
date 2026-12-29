@@ -56,6 +56,9 @@ pub enum System {
         #[serde(default)]
         prevent_continuation: bool,
     },
+    /// Claude Code goes on with another model than the one that was chosen.
+    #[serde(alias = "model_refusal_fallback")]
+    ModelFallback { content: String },
     #[serde(other)]
     Other,
 }

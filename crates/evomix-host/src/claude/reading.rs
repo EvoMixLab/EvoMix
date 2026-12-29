@@ -59,10 +59,13 @@ impl ClaudeCode {
             Line::Assistant(assistant) => self.whole(assistant),
             Line::User(user) => self.tool_results(user),
             Line::Result(result) => self.turn_ended(result),
-            Line::System(System::Informational {
-                content,
-                prevent_continuation: true,
-            }) => vec![Event::Failed(content)],
+            Line::System(
+                System::ModelFallback { content }
+                | System::Informational {
+                    content,
+                    prevent_continuation: true,
+                },
+            ) => vec![Event::Failed(content)],
             Line::System(_) | Line::StreamEvent { .. } | Line::Other => Vec::new(),
         };
         Step {
