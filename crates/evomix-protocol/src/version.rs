@@ -7,7 +7,7 @@ pub struct ProtocolVersion {
 }
 
 impl ProtocolVersion {
-    pub const CURRENT: Self = Self { major: 1, minor: 0 };
+    pub const CURRENT: Self = Self { major: 1, minor: 1 };
 
     pub fn check_peer(self, peer: Self) -> Result<(), IncompatibleVersion> {
         if self.major == peer.major {
