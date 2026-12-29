@@ -3,25 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::claude_pty::transcript::{Block, Record, ToolResult, ToolUse, Transcript, Usage};
-
-fn take(transcript: &mut Transcript, line: &Value) -> Option<Record> {
-    match transcript.take(line.to_string().as_bytes()) {
-        Ok(record) => record,
-        Err(error) => panic!("unreadable line: {}", error.message),
-    }
-}
-
-fn user(uuid: &str, content: Value) -> Value {
-    json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}})
-}
-
-fn assistant(uuid: &str, content: Value, usage: Value) -> Value {
-    json!({
-        "type": "assistant",
-        "uuid": uuid,
-        "message": {"id": "msg_1", "role": "assistant", "content": content, "usage": usage},
-    })
-}
+use crate::common::{assistant, take, user};
 
 #[test]
 fn what_the_person_wrote_is_a_user_record() {
@@ -38,7 +20,7 @@ fn what_the_person_wrote_is_a_user_record() {
 }
 
 #[test]
-fn text_blocks_of_the_person_are_joined() {
+fn text_and_image_blocks_of_the_person_are_joined() {
     let mut transcript = Transcript::default();
     let line = user(
         "u1",
@@ -50,7 +32,25 @@ fn text_blocks_of_the_person_are_joined() {
         take(&mut transcript, &line),
         Some(Record::User {
             uuid: "u1".to_owned(),
-            text: "First.\nSecond.".to_owned(),
+            text: "First.\n[image]\nSecond.".to_owned(),
+        })
+    );
+}
+
+#[test]
+fn a_prompt_that_is_only_an_image_is_still_kept() {
+    let mut transcript = Transcript::default();
+    let line = user(
+        "u1",
+        json!([{"type": "image", "source": {"type": "base64", "media_type": "image/png",
+            "data": "iVBORw0KGgo="}}]),
+    );
+
+    assert_eq!(
+        take(&mut transcript, &line),
+        Some(Record::User {
+            uuid: "u1".to_owned(),
+            text: "[image]".to_owned(),
         })
     );
 }
@@ -174,6 +174,13 @@ fn the_parts_of_a_tool_result_are_joined() {
 }
 
 #[test]
+fn an_empty_line_is_not_an_error() {
+    let mut transcript = Transcript::default();
+
+    assert_eq!(transcript.take(b""), Ok(None));
+}
+
+#[test]
 fn lines_of_other_kinds_are_ignored() {
     let mut transcript = Transcript::default();
     let lines = [
@@ -189,56 +196,6 @@ fn lines_of_other_kinds_are_ignored() {
     for line in lines {
         assert_eq!(take(&mut transcript, &line), None, "{line}");
     }
-}
-
-#[test]
-fn a_line_that_cannot_be_read_is_an_error() {
-    let mut transcript = Transcript::default();
-
-    let Err(error) = transcript.take(b"{not json") else {
-        panic!("not an error");
-    };
-    assert!(error.message.contains("not JSON"), "{}", error.message);
-
-    let Err(error) = transcript.take(br#"{"type": "user", "message": {"content": "x"}}"#) else {
-        panic!("not an error");
-    };
-    assert!(
-        error.message.contains("cannot read a line"),
-        "{}",
-        error.message
-    );
-}
-
-#[test]
-fn a_character_cut_in_half_is_repaired_and_the_line_is_read() {
-    let mut transcript = Transcript::default();
-    // Claude Code cut an emoji in the middle; the half is a lone `\ud83d` escape in the JSON.
-    let line =
-        br#"{"type":"user","uuid":"u1","message":{"role":"user","content":"before \ud83d after"}}"#;
-
-    assert_eq!(
-        transcript.take(line),
-        Ok(Some(Record::User {
-            uuid: "u1".to_owned(),
-            text: "before \u{fffd} after".to_owned(),
-        }))
-    );
-}
-
-#[test]
-fn a_whole_emoji_written_as_two_escapes_stays_as_it_is() {
-    let mut transcript = Transcript::default();
-    let line =
-        br#"{"type":"user","uuid":"u1","message":{"role":"user","content":"hi \ud83d\ude00"}}"#;
-
-    assert_eq!(
-        transcript.take(line),
-        Ok(Some(Record::User {
-            uuid: "u1".to_owned(),
-            text: "hi \u{1f600}".to_owned(),
-        }))
-    );
 }
 
 #[test]

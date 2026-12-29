@@ -1,28 +1,10 @@
 //! What the transcript remembers from one line to the next: the lines it has seen and the
 //! usage of each message.
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::claude_pty::transcript::{Block, Record, Transcript, Usage};
-
-fn take(transcript: &mut Transcript, line: &Value) -> Option<Record> {
-    match transcript.take(line.to_string().as_bytes()) {
-        Ok(record) => record,
-        Err(error) => panic!("unreadable line: {}", error.message),
-    }
-}
-
-fn user(uuid: &str, content: Value) -> Value {
-    json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}})
-}
-
-fn assistant(uuid: &str, content: Value, usage: Value) -> Value {
-    json!({
-        "type": "assistant",
-        "uuid": uuid,
-        "message": {"id": "msg_1", "role": "assistant", "content": content, "usage": usage},
-    })
-}
+use crate::common::{assistant, take, user};
 
 #[test]
 fn a_line_with_only_its_usage_keeps_the_count() {

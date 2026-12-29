@@ -2,14 +2,11 @@
 
 use super::jsonl::Raw;
 
-/// The most of a line that the message about it shows.
-const SHOWN: usize = 500;
-
 /// A line of the transcript that cannot be read, even after a character that Claude Code cut in
 /// half is repaired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Unreadable {
-    /// What is wrong with the line, in words for the person. A huge line is cut short.
+    /// What is wrong with the line, in words for the person.
     pub message: String,
 }
 
@@ -22,7 +19,7 @@ pub(super) fn parse(line: &[u8]) -> Result<Raw, Unreadable> {
     let text = String::from_utf8_lossy(line);
     let repaired = without_half_characters(&text);
     serde_json::from_str::<Raw>(&repaired).map_err(|error| Unreadable {
-        message: complaint(&repaired, &error),
+        message: complaint(&error),
     })
 }
 
@@ -55,16 +52,12 @@ fn code_unit(text: &str) -> Option<u16> {
     u16::from_str_radix(digits, 16).ok()
 }
 
-/// What to say about a line that cannot be read.
-fn complaint(line: &str, error: &serde_json::Error) -> String {
-    let mut message = if error.is_data() {
-        format!("EvoMix cannot read a line from Claude Code ({error}): {line}")
+/// What to say about a line that cannot be read. The line is not quoted: it can hold command
+/// output or other text that must stay out of error messages.
+fn complaint(error: &serde_json::Error) -> String {
+    if error.is_data() {
+        format!("EvoMix cannot read a line from Claude Code ({error})")
     } else {
-        format!("Claude Code wrote a line that is not JSON: {line}")
-    };
-    if let Some((end, _)) = message.char_indices().nth(SHOWN) {
-        message.truncate(end);
-        message.push('…');
+        "Claude Code wrote a line that is not JSON".to_owned()
     }
-    message
 }

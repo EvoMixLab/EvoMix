@@ -71,3 +71,24 @@ fn a_damaged_closing_tag_leaves_the_text_as_it_is() {
     let cut_short = "\n\n<pasted_content id=\"a1b2\">\ncafé";
     assert_eq!(unwrap_pasted(cut_short), cut_short);
 }
+
+#[test]
+fn a_paste_with_text_around_it_keeps_both_and_the_newlines() {
+    let text = "look at this\n\n<pasted_content id=\"a1b2\">\nline one\nline two\n</pasted_content id=\"a1b2\">\n\nplease explain";
+    assert_eq!(
+        unwrap_pasted(text),
+        "look at this\n\nline one\nline two\n\nplease explain"
+    );
+}
+
+#[test]
+fn two_pastes_in_one_text_are_both_taken_off() {
+    let text = format!("a{}b{}c", wrap("a1b2", "one"), wrap("c3d4", "two"));
+    assert_eq!(unwrap_pasted(&text), "a\n\none\nb\n\ntwo\nc");
+}
+
+#[test]
+fn a_wrapper_inside_the_pasted_text_is_left_alone() {
+    let original = "code\n\n<pasted_content id=\"c3d4\">\nx\n</pasted_content id=\"c3d4\">\n";
+    assert_eq!(unwrap_pasted(&wrap("a1b2", original)), original);
+}

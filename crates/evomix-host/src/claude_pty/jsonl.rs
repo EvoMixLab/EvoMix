@@ -95,10 +95,20 @@ pub(super) struct RawAssistant {
     pub(super) is_api_error_message: Option<bool>,
 }
 
+impl RawAssistant {
+    /// Whether Claude Code wrote the line itself rather than the model. The model can write the
+    /// same text, so only the model name tells them apart.
+    pub(super) fn is_synthetic(&self) -> bool {
+        self.message.model == "<synthetic>"
+    }
+}
+
 #[derive(Deserialize)]
 pub(super) struct RawAssistantMessage {
     #[serde(default)]
     pub(super) id: String,
+    #[serde(default)]
+    pub(super) model: String,
     #[serde(default)]
     pub(super) content: Vec<RawBlock>,
     pub(super) usage: Option<RawUsage>,
@@ -140,6 +150,7 @@ pub(super) enum RawBlock {
         #[serde(default)]
         is_error: Option<bool>,
     },
+    Image,
     #[serde(other)]
     Other,
 }

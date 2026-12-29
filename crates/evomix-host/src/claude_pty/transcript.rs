@@ -84,6 +84,9 @@ impl Transcript {
     /// main thread is shown. So are lines that Claude Code wrote itself, such as the
     /// `[Request interrupted by user]` mark of a cancelled turn, which the person did not write.
     pub fn take(&mut self, line: &[u8]) -> Result<Option<Record>, Unreadable> {
+        if line.is_empty() {
+            return Ok(None);
+        }
         match parse(line)? {
             Raw::User(user) => {
                 if user.is_sidechain == Some(true) {
@@ -97,6 +100,7 @@ impl Transcript {
             Raw::Assistant(assistant) => {
                 if assistant.is_sidechain == Some(true)
                     || assistant.is_api_error_message == Some(true)
+                    || assistant.is_synthetic()
                 {
                     return Ok(None);
                 }
@@ -128,26 +132,26 @@ impl Transcript {
     fn user_record(&mut self, user: RawUser) -> Option<Record> {
         let person = user.is_person();
         let RawUser { uuid, message, .. } = user;
-        let UserContent::Blocks(blocks) = message.content else {
-            let UserContent::Text(text) = message.content else {
-                return None;
-            };
-            if !person {
-                return None;
+        let blocks = match message.content {
+            UserContent::Text(text) if person => {
+                return Some(Record::User {
+                    uuid,
+                    text: unwrap_pasted(&text),
+                });
             }
-            return Some(Record::User {
-                uuid,
-                text: unwrap_pasted(&text).to_owned(),
-            });
+            UserContent::Text(_) => return None,
+            UserContent::Blocks(blocks) => blocks,
         };
         let mut texts = Vec::new();
         let mut results = Vec::new();
         for block in blocks {
             match block {
                 RawBlock::Text { text } if person => {
-                    texts.push(unwrap_pasted(&text).to_owned());
+                    texts.push(unwrap_pasted(&text));
                 }
                 RawBlock::Text { .. } => {}
+                RawBlock::Image if person => texts.push("[image]".to_owned()),
+                RawBlock::Image => {}
                 RawBlock::ToolResult {
                     tool_use_id,
                     content,

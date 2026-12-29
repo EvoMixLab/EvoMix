@@ -1,7 +1,7 @@
 //! The wrapper that Claude Code puts around a large pasted text.
 
-/// What Claude Code puts before the pasted text, up to the identifier.
-const OPEN: &str = "\n\n<pasted_content id=\"";
+/// What opens the wrapper, up to the identifier.
+const OPEN: &str = "<pasted_content id=\"";
 /// What closes the opening tag after the identifier.
 const TAG_END: &str = "\">\n";
 /// What goes before the identifier in the closing tag.
@@ -9,31 +9,55 @@ const CLOSE: &str = "\n</pasted_content id=\"";
 /// The length of the identifier: four hex digits.
 const ID_LEN: usize = 4;
 
-/// Takes off the wrapper that Claude Code puts around a large pasted text: the prompt starts with
-/// two newlines and a `<pasted_content id="…">` tag, and ends with the matching closing tag.
-/// Only the outermost wrapper is taken off; text that is not wrapped comes back as it is.
-pub fn unwrap_pasted(text: &str) -> &str {
-    let Some(rest) = text.strip_prefix(OPEN) else {
-        return text;
-    };
-    let Some((id, rest)) = rest.split_at_checked(ID_LEN) else {
-        return text;
-    };
-    if !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return text;
+/// Takes off the wrappers that Claude Code puts around large pasted texts: a
+/// `<pasted_content id="xxxx">` tag, the pasted text, and a closing tag with the same id. Text
+/// typed before or after a paste stays, and so do the newlines that separate it from the paste;
+/// a prompt that is only a paste comes back as the pasted text. A pasted text is not searched
+/// for wrappers of its own.
+pub fn unwrap_pasted(text: &str) -> String {
+    let mut result = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find(OPEN) {
+        let (before, tag) = rest.split_at(start);
+        let Some((id, after_open, tag_len)) = open_tag(tag) else {
+            result.push_str(before);
+            result.push_str(OPEN);
+            rest = &tag[OPEN.len()..];
+            continue;
+        };
+        let close = format!("{CLOSE}{id}\">");
+        // The last closing tag of the same id: a pasted text may hold a wrapper of its own.
+        let Some(end) = after_open.rfind(&close) else {
+            result.push_str(before);
+            result.push_str(&tag[..tag_len]);
+            rest = &tag[tag_len..];
+            continue;
+        };
+        result.push_str(without_wrapper_newlines(before));
+        result.push_str(&after_open[..end]);
+        rest = without_trailing_newline(&after_open[end + close.len()..]);
     }
-    let Some(inner) = rest.strip_prefix(TAG_END) else {
-        return text;
-    };
-    // Stripping from the end never cuts inside a character, unlike slicing by a byte length.
-    let Some(inner) = inner.strip_suffix(TAG_END) else {
-        return text;
-    };
-    let Some(inner) = inner.strip_suffix(id) else {
-        return text;
-    };
-    let Some(body) = inner.strip_suffix(CLOSE) else {
-        return text;
-    };
-    body
+    result.push_str(rest);
+    result
+}
+
+/// The identifier, what follows a complete opening tag at the start of `tag`, and the tag's length.
+fn open_tag(tag: &str) -> Option<(&str, &str, usize)> {
+    let rest = tag.strip_prefix(OPEN)?;
+    let (id, rest) = rest.split_at_checked(ID_LEN)?;
+    if !id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    let after = rest.strip_prefix(TAG_END)?;
+    Some((id, after, OPEN.len() + ID_LEN + TAG_END.len()))
+}
+
+/// What stands before a wrapper: the newlines that open it are dropped when nothing precedes it.
+fn without_wrapper_newlines(before: &str) -> &str {
+    if before == "\n\n" { "" } else { before }
+}
+
+/// What stands after a wrapper: its last newline is dropped when nothing follows it.
+fn without_trailing_newline(after: &str) -> &str {
+    if after == "\n" { "" } else { after }
 }

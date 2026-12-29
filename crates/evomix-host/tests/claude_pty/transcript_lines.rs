@@ -3,25 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::claude_pty::transcript::{Block, Record, Transcript, Usage};
-
-fn take(transcript: &mut Transcript, line: &Value) -> Option<Record> {
-    match transcript.take(line.to_string().as_bytes()) {
-        Ok(record) => record,
-        Err(error) => panic!("unreadable line: {}", error.message),
-    }
-}
-
-fn user(uuid: &str, content: Value) -> Value {
-    json!({"type": "user", "uuid": uuid, "message": {"role": "user", "content": content}})
-}
-
-fn assistant(uuid: &str, content: Value, usage: Value) -> Value {
-    json!({
-        "type": "assistant",
-        "uuid": uuid,
-        "message": {"id": "msg_1", "role": "assistant", "content": content, "usage": usage},
-    })
-}
+use crate::common::{assistant, take, user};
 
 #[test]
 fn a_line_of_a_side_agent_is_not_part_of_the_conversation() {
@@ -133,6 +115,30 @@ fn an_api_error_line_is_not_something_the_assistant_wrote() {
     line["isApiErrorMessage"] = json!(true);
 
     assert_eq!(take(&mut transcript, &line), None);
+}
+
+#[test]
+fn a_synthetic_line_is_not_something_the_assistant_wrote() {
+    let mut transcript = Transcript::default();
+    let mut placeholder = assistant(
+        "a1",
+        json!([{"type": "text", "text": "No response requested."}]),
+        json!({}),
+    );
+    placeholder["message"]["model"] = json!("<synthetic>");
+    assert_eq!(take(&mut transcript, &placeholder), None);
+
+    // The model wrote the same sentence itself; that line stays.
+    let mut real = assistant(
+        "a2",
+        json!([{"type": "text", "text": "No response requested."}]),
+        json!({}),
+    );
+    real["message"]["model"] = json!("claude-opus-4-5-20251101");
+    assert!(matches!(
+        take(&mut transcript, &real),
+        Some(Record::Assistant { .. })
+    ));
 }
 
 #[test]
