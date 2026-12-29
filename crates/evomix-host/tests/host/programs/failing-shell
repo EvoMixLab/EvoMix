@@ -1,0 +1,3 @@
+#!/bin/sh
+echo "profile: line 3: syntax error" >&2
+exit 3

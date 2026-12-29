@@ -1,0 +1,6 @@
+#!/bin/sh
+# A login shell whose profile prints a greeting and starts a program that stays.
+echo "Welcome back!"
+sleep 30 &
+[ "$1" = -ilc ] && exec env -i FROM_PROFILE="two
+lines" /bin/sh -c "$2"

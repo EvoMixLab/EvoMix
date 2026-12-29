@@ -1,0 +1,34 @@
+#!/bin/sh
+# An agent that does what each message says.
+if [ "$1" = --version ]; then
+    [ "$VERSION" = hang ] && exec sleep 30
+    [ -z "$VERSION" ] && echo "the installation is damaged" >&2 && exit 1
+    echo "$VERSION"
+    exit
+fi
+
+read -r greeting
+echo "ready ${1:-$greeting}"
+while read -r message; do
+    case $message in
+    "say "*) echo "text ${message#say }" ;;
+    ask) echo question && read -r answer && echo "text $answer" ;;
+    where) echo "text $PWD $VERSION ${HOME-without a home}" ;;
+    "give your number") echo "text $$" ;;
+    "invalid text") printf 'text \377\n' ;;
+    "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
+    "start a child") sleep 60 & echo "text $!" ;;
+    "start a child in its own session")
+        perl -e 'use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV' sleep 60 & ;;
+    "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
+    "kill its group") kill 0 ;;
+    fail) echo "out of memory" >&2 && exit 3 ;;
+    crash) kill -9 $$ ;;
+    "clean up when asked")
+        trap 'echo "text cleaned up"; exit' TERM && echo "text $$" && while :; do sleep 1; done ;;
+    hang) trap '' TERM && echo "text $$" && while :; do sleep 1; done ;;
+    "write forever") echo "text $$" && while :; do echo "text again"; done ;;
+    esac
+    echo waiting
+done
+echo "text bye"
