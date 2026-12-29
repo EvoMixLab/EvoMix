@@ -96,7 +96,11 @@ fn an_assistant_line_gives_its_blocks_and_usage() {
 #[test]
 fn an_assistant_line_without_usage_has_none() {
     let mut transcript = Transcript::default();
-    let line = assistant("a1", json!([{"type": "text", "text": "Done."}]), Value::Null);
+    let line = assistant(
+        "a1",
+        json!([{"type": "text", "text": "Done."}]),
+        Value::Null,
+    );
     let mut line = line;
     if let Some(message) = line["message"].as_object_mut() {
         message.remove("usage");
@@ -187,7 +191,10 @@ fn a_line_that_is_not_readable_is_ignored() {
     let mut transcript = Transcript::default();
 
     assert_eq!(transcript.take(b"{not json"), None);
-    assert_eq!(transcript.take(br#"{"type": "user", "message": {"content": "x"}}"#), None);
+    assert_eq!(
+        transcript.take(br#"{"type": "user", "message": {"content": "x"}}"#),
+        None
+    );
 }
 
 #[test]

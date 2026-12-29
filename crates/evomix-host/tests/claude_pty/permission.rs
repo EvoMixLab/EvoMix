@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
-use crate::claude_pty::permission::{Answer, Request, Reply, reply_body};
+use crate::claude_pty::permission::{
+    Answer, INVALID, QUESTIONS_UNSUPPORTED, Refusal, Reply, Request, refusal, reply_body,
+};
 
 fn request(extra: Value) -> Request {
     let mut body = json!({
@@ -22,18 +24,12 @@ fn request(extra: Value) -> Request {
     }
 }
 
-fn suggestion(destination: &str) -> Value {
-    json!({
-        "type": "addRules",
-        "rules": [{"toolName": "Bash", "ruleContent": "npm test"}],
-        "behavior": "allow",
-        "destination": destination,
-    })
-}
-
 fn decision(reply: &Reply) -> Value {
-    let body = reply_body(&request(json!({"permission_suggestions": [suggestion("localSettings")]})), reply);
-    assert_eq!(body["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
+    let body = reply_body(&request(json!({})), reply, true);
+    assert_eq!(
+        body["hookSpecificOutput"]["hookEventName"],
+        "PermissionRequest"
+    );
     body["hookSpecificOutput"]["decision"].clone()
 }
 
@@ -54,87 +50,27 @@ fn a_request_keeps_its_tool_and_input() {
 
 #[test]
 fn an_allow_once_answer_returns_the_input_unchanged() {
-    let body = reply_body(&request(json!({})), &selected("allow-once"));
+    // The request proposes a rule, so a rule added by mistake would show up in the decision.
+    let request = request(json!({"permission_suggestions": [{
+        "type": "addRules",
+        "rules": [{"toolName": "Bash", "ruleContent": "npm test"}],
+        "behavior": "allow",
+        "destination": "localSettings",
+    }]}));
 
-    assert_eq!(body["hookSpecificOutput"]["hookEventName"], "PermissionRequest");
-    let decision = &body["hookSpecificOutput"]["decision"];
+    let body = reply_body(&request, &selected("allow-once"), true);
+
     assert_eq!(
-        decision,
-        &json!({
+        body["hookSpecificOutput"]["hookEventName"],
+        "PermissionRequest"
+    );
+    assert_eq!(
+        body["hookSpecificOutput"]["decision"],
+        json!({
             "behavior": "allow",
             "updatedInput": {"command": "npm test", "description": "Run tests"},
         })
     );
-}
-
-#[test]
-fn allowing_for_the_session_adds_the_proposed_rule_for_the_session_only() {
-    let request = request(json!({"permission_suggestions": [
-        suggestion("localSettings"),
-        json!({"type": "addDirectories", "directories": ["/tmp"], "behavior": "allow",
-            "destination": "localSettings"}),
-    ]}));
-
-    let body = reply_body(&request, &selected("allow-session"));
-
-    let expected = json!([{
-        "type": "addRules",
-        "rules": [{"toolName": "Bash", "ruleContent": "npm test"}],
-        "behavior": "allow",
-        "destination": "session",
-    }]);
-    assert_eq!(body["hookSpecificOutput"]["decision"]["updatedPermissions"], expected);
-    assert_eq!(request.permission_suggestions[0]["destination"], "localSettings");
-}
-
-#[test]
-fn allowing_for_the_session_without_a_proposed_rule_only_allows_once() {
-    let request = request(json!({"permission_suggestions": [
-        json!({"type": "addDirectories", "directories": ["/tmp"], "behavior": "allow",
-            "destination": "localSettings"}),
-        json!({"type": "addRules", "rules": [{"toolName": "Bash"}], "behavior": "deny",
-            "destination": "localSettings"}),
-    ]}));
-
-    let body = reply_body(&request, &selected("allow-session"));
-
-    let decision = &body["hookSpecificOutput"]["decision"];
-    assert_eq!(decision["behavior"], "allow");
-    assert!(decision.get("updatedPermissions").is_none(), "{decision}");
-}
-
-#[test]
-fn allowing_in_the_project_saves_the_rule_in_the_project() {
-    let request = request(json!({"permission_suggestions": [suggestion("userSettings")]}));
-
-    let body = reply_body(&request, &selected("allow-always-project"));
-
-    let saved = &body["hookSpecificOutput"]["decision"]["updatedPermissions"];
-    assert_eq!(saved[0]["destination"], "localSettings");
-    assert_eq!(saved[0]["rules"], json!([{"toolName": "Bash", "ruleContent": "npm test"}]));
-}
-
-#[test]
-fn only_a_proposed_allow_rule_offers_allow_for_the_session() {
-    let plain = request(json!({}));
-    let rejections = [Answer::RejectOnce, Answer::RejectWithReason, Answer::RejectAndStop];
-    let mut expected = vec![Answer::AllowOnce];
-    expected.extend(rejections);
-    assert_eq!(plain.answers(false), expected);
-    assert_eq!(plain.answers(true), expected);
-
-    let refused = request(json!({"permission_suggestions": [
-        json!({"type": "addRules", "rules": [], "behavior": "allow", "destination": "localSettings"}),
-    ]}));
-    assert_eq!(refused.answers(false), expected);
-
-    let proposed = request(json!({"permission_suggestions": [suggestion("localSettings")]}));
-    let mut expected = vec![Answer::AllowOnce, Answer::AllowSession];
-    expected.extend(rejections);
-    assert_eq!(proposed.answers(false), expected);
-    let mut expected = vec![Answer::AllowOnce, Answer::AllowSession, Answer::AllowProject];
-    expected.extend(rejections);
-    assert_eq!(proposed.answers(true), expected);
 }
 
 #[test]
@@ -246,4 +182,64 @@ fn answers_round_trip_through_their_identifiers() {
         assert_eq!(Answer::from_id(id), Some(answer));
     }
     assert_eq!(Answer::from_id("allow"), None);
+}
+
+#[test]
+fn a_question_offers_only_refusals_for_now() {
+    let question = request(json!({
+        "tool_name": "AskUserQuestion",
+        "tool_input": {"questions": [{"question": "Which one?", "options": ["a", "b"]}]},
+    }));
+
+    for project_rules in [false, true] {
+        assert_eq!(
+            question.answers(project_rules),
+            [
+                Answer::RejectOnce,
+                Answer::RejectWithReason,
+                Answer::RejectAndStop
+            ]
+        );
+    }
+    // An allow option or an answer choice would approve the call without an answer.
+    for option in ["allow-once", "allow-session", "choice:0", "choice:1"] {
+        let body = reply_body(&question, &selected(option), true);
+        assert_eq!(
+            body["hookSpecificOutput"]["decision"],
+            json!({"behavior": "deny", "message": QUESTIONS_UNSUPPORTED, "interrupt": false}),
+            "{option}"
+        );
+    }
+    let rejected = reply_body(&question, &selected("reject-once"), true);
+    assert_eq!(
+        rejected["hookSpecificOutput"]["decision"]["message"],
+        "The user declined this tool use."
+    );
+    let stopped = reply_body(&question, &selected("reject-and-stop"), true);
+    assert_eq!(stopped["hookSpecificOutput"]["decision"]["interrupt"], true);
+}
+
+#[test]
+fn a_refusal_is_the_message_that_claude_receives() {
+    let request = request(json!({}));
+
+    assert_eq!(refusal(&request, &selected("allow-once"), true), None);
+    assert_eq!(
+        refusal(&request, &selected("reject-with-reason"), true),
+        Some(Refusal {
+            message: "The user declined this tool use.".to_owned(),
+            interrupt: false,
+        })
+    );
+    assert_eq!(
+        refusal(&request, &selected("reject-and-stop"), true),
+        Some(Refusal {
+            message: "The user declined this tool use.".to_owned(),
+            interrupt: true,
+        })
+    );
+    assert_eq!(
+        refusal(&request, &selected("allow-always-project"), false).map(|refusal| refusal.message),
+        Some(INVALID.to_owned())
+    );
 }

@@ -38,13 +38,14 @@ fn the_output_token_limit_ends_the_turn_with_max_tokens() {
 fn another_failure_goes_up_with_its_kind_and_the_last_words() {
     let mut turn = Turn::default();
 
+    // In `StopFailure`, `last_assistant_message` is the error text that Claude Code shows.
     let both = stop_failure(json!({"error": "rate_limit",
-        "error_details": "API Error: Rate limit reached", "last_assistant_message": "Let me check"}));
+        "error_details": "429 Too Many Requests", "last_assistant_message": "API Error: Rate limit reached"}));
     assert_eq!(
         turn.stop_failure(&both),
         TurnEnd::Failed {
             kind: "rate_limit".to_owned(),
-            detail: Some("Let me check".to_owned()),
+            detail: Some("API Error: Rate limit reached".to_owned()),
         }
     );
 
@@ -78,21 +79,39 @@ fn a_cancel_on_its_way_turns_every_ending_into_cancelled() {
     assert_eq!(turn.stop(), TurnEnd::Cancelled { rewind: false });
     for error in ["rate_limit", "max_output_tokens", "authentication_failed"] {
         let failure = stop_failure(json!({"error": error}));
-        assert_eq!(turn.stop_failure(&failure), TurnEnd::Cancelled { rewind: false }, "{error}");
+        assert_eq!(
+            turn.stop_failure(&failure),
+            TurnEnd::Cancelled { rewind: false },
+            "{error}"
+        );
     }
     let denied = interrupt(json!({"reason": "permission_denied"}));
-    assert_eq!(turn.interrupt(&denied), TurnEnd::Cancelled { rewind: false });
+    assert_eq!(
+        turn.interrupt(&denied),
+        TurnEnd::Cancelled { rewind: false }
+    );
 }
 
 #[test]
 fn an_interrupt_without_a_cancel_says_why_it_happened() {
     let mut turn = Turn::default();
     let cases = [
-        (json!({"source": "user", "via": "terminal", "reason": "stop"}),
-            TurnEnd::Cancelled { rewind: false }),
-        (json!({"source": "system", "reason": "permission_denied"}), TurnEnd::Refusal),
-        (json!({"source": "user", "reason": "rewind"}), TurnEnd::Cancelled { rewind: true }),
-        (json!({"reason": "something new"}), TurnEnd::Cancelled { rewind: false }),
+        (
+            json!({"source": "user", "via": "terminal", "reason": "stop"}),
+            TurnEnd::Cancelled { rewind: false },
+        ),
+        (
+            json!({"source": "system", "reason": "permission_denied"}),
+            TurnEnd::Refusal,
+        ),
+        (
+            json!({"source": "user", "reason": "rewind"}),
+            TurnEnd::Cancelled { rewind: true },
+        ),
+        (
+            json!({"reason": "something new"}),
+            TurnEnd::Cancelled { rewind: false },
+        ),
         (json!({}), TurnEnd::Cancelled { rewind: false }),
     ];
     for (line, expected) in cases {
@@ -148,4 +167,31 @@ fn tools_that_started_and_did_not_end_are_listed_in_order() {
     turn.tool_finished("toolu_1");
     turn.tool_finished("toolu_1");
     assert_eq!(turn.unfinished_tools(), ["toolu_3"]);
+}
+
+#[test]
+fn a_tool_that_finished_does_not_open_again_from_a_late_line() {
+    let mut turn = Turn::default();
+    turn.tool_started("toolu_1");
+    turn.tool_finished("toolu_1");
+
+    // The transcript may lag behind the hooks: its `tool_use` line comes after the result.
+    turn.tool_started("toolu_1");
+
+    assert!(turn.unfinished_tools().is_empty());
+}
+
+#[test]
+fn a_new_prompt_starts_with_no_open_tools() {
+    let mut turn = Turn::default();
+    turn.tool_started("toolu_1");
+    turn.tool_started("toolu_2");
+    turn.tool_finished("toolu_2");
+
+    turn.start();
+
+    assert!(turn.unfinished_tools().is_empty());
+    // The calls of the old turn are forgotten, so a new call may use their identifiers again.
+    turn.tool_started("toolu_2");
+    assert_eq!(turn.unfinished_tools(), ["toolu_2"]);
 }

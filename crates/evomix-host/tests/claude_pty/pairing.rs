@@ -32,8 +32,14 @@ fn the_same_tool_and_input_pair_the_same_way() {
     let second = PairingKey::new("Bash", &json!({"command": "ls", "description": "List"}));
 
     assert_eq!(first, second);
-    assert_ne!(first, PairingKey::new("Read", &json!({"command": "ls", "description": "List"})));
-    assert_ne!(first, PairingKey::new("Bash", &json!({"command": "ls -la", "description": "List"})));
+    assert_ne!(
+        first,
+        PairingKey::new("Read", &json!({"command": "ls", "description": "List"}))
+    );
+    assert_ne!(
+        first,
+        PairingKey::new("Bash", &json!({"command": "ls -la", "description": "List"}))
+    );
 }
 
 #[test]

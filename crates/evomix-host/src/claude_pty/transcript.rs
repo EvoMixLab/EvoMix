@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 
-use serde::Deserialize;
 use serde_json::Value;
+
+use super::jsonl::{Raw, RawBlock, RawUsage, ToolResultContent, UserContent};
 
 /// Reads the lines of a transcript and keeps every line that matters once.
 #[derive(Default)]
@@ -26,7 +27,10 @@ pub enum Record {
         usage: Option<Usage>,
     },
     /// What the tools returned.
-    ToolResults { uuid: String, results: Vec<ToolResult> },
+    ToolResults {
+        uuid: String,
+        results: Vec<ToolResult>,
+    },
 }
 
 /// One block of an assistant message.
@@ -52,6 +56,10 @@ pub struct ToolResult {
 }
 
 /// What one assistant message used, as Claude Code writes it.
+///
+/// Every line of a message carries the usage of the whole message so far, and the lines of a
+/// message may differ: the last line of a `message_id` has the final numbers, so the usage of a
+/// message is counted from its last line only.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -62,24 +70,39 @@ pub struct Usage {
 
 impl Transcript {
     /// What one line of the transcript holds, unless the line is not new or does not matter.
+    ///
+    /// Lines of a side agent are left out: only the conversation of the main thread is shown. So
+    /// are lines that Claude Code wrote itself, such as the `[Request interrupted by user]` mark of
+    /// a cancelled turn, and the error messages that an API failure puts in the conversation.
     pub fn take(&mut self, line: &[u8]) -> Option<Record> {
         match serde_json::from_slice(line).ok()? {
             Raw::User(user) => {
+                if user.is_sidechain == Some(true) || !user.is_person() {
+                    return None;
+                }
                 if !self.seen.insert(user.uuid.clone()) {
                     return None;
                 }
                 user_record(user.uuid, user.message.content)
             }
             Raw::Assistant(assistant) => {
+                if assistant.is_sidechain == Some(true)
+                    || assistant.is_api_error_message == Some(true)
+                {
+                    return None;
+                }
                 if !self.seen.insert(assistant.uuid.clone()) {
                     return None;
                 }
-                let blocks = assistant
+                let blocks: Vec<Block> = assistant
                     .message
                     .content
                     .into_iter()
                     .filter_map(block)
                     .collect();
+                if blocks.is_empty() {
+                    return None;
+                }
                 Some(Record::Assistant {
                     uuid: assistant.uuid,
                     message_id: assistant.message.id,
@@ -131,7 +154,8 @@ fn user_record(uuid: String, content: UserContent) -> Option<Record> {
 fn block(raw: RawBlock) -> Option<Block> {
     match raw {
         RawBlock::Text { text } => Some(Block::Text(text)),
-        RawBlock::Thinking { thinking } => Some(Block::Thinking(thinking)),
+        // Most thinking blocks of a real transcript are empty.
+        RawBlock::Thinking { thinking } if !thinking.is_empty() => Some(Block::Thinking(thinking)),
         RawBlock::ToolUse { id, name, input } => Some(Block::ToolUse(ToolUse { id, name, input })),
         _ => None,
     }
@@ -149,110 +173,13 @@ fn result_text(content: Option<ToolResultContent>) -> String {
     }
 }
 
-/// A line of the transcript, of the kinds that matter here.
-#[derive(Deserialize)]
-#[serde(tag = "type")]
-enum Raw {
-    #[serde(rename = "user")]
-    User(RawUser),
-    #[serde(rename = "assistant")]
-    Assistant(RawAssistant),
-    /// Everything else, such as `api-request-blob`, which repeats content in another shape.
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Deserialize)]
-struct RawUser {
-    uuid: String,
-    message: RawUserMessage,
-}
-
-#[derive(Deserialize)]
-struct RawUserMessage {
-    content: UserContent,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum UserContent {
-    Text(String),
-    Blocks(Vec<RawBlock>),
-}
-
-#[derive(Deserialize)]
-struct RawAssistant {
-    uuid: String,
-    message: RawAssistantMessage,
-}
-
-#[derive(Deserialize)]
-struct RawAssistantMessage {
-    #[serde(default)]
-    id: String,
-    #[serde(default)]
-    content: Vec<RawBlock>,
-    usage: Option<RawUsage>,
-}
-
-#[derive(Deserialize)]
-struct RawUsage {
-    #[serde(default)]
-    input_tokens: u64,
-    #[serde(default)]
-    cache_creation_input_tokens: u64,
-    #[serde(default)]
-    cache_read_input_tokens: u64,
-    #[serde(default)]
-    output_tokens: u64,
-}
-
 impl From<RawUsage> for Usage {
     fn from(raw: RawUsage) -> Self {
         Self {
-            input_tokens: raw.input_tokens,
-            cache_creation_input_tokens: raw.cache_creation_input_tokens,
-            cache_read_input_tokens: raw.cache_read_input_tokens,
-            output_tokens: raw.output_tokens,
+            input_tokens: raw.input_tokens.unwrap_or_default(),
+            cache_creation_input_tokens: raw.cache_creation_input_tokens.unwrap_or_default(),
+            cache_read_input_tokens: raw.cache_read_input_tokens.unwrap_or_default(),
+            output_tokens: raw.output_tokens.unwrap_or_default(),
         }
     }
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum RawBlock {
-    Text {
-        text: String,
-    },
-    Thinking {
-        thinking: String,
-    },
-    ToolUse {
-        id: String,
-        name: String,
-        #[serde(default)]
-        input: Value,
-    },
-    ToolResult {
-        tool_use_id: String,
-        content: Option<ToolResultContent>,
-        #[serde(default)]
-        is_error: bool,
-    },
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ToolResultContent {
-    Text(String),
-    Parts(Vec<Part>),
-}
-
-#[derive(Deserialize)]
-struct Part {
-    #[serde(rename = "type")]
-    kind: String,
-    text: Option<String>,
 }

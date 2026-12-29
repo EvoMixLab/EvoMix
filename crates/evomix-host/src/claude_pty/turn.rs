@@ -1,5 +1,7 @@
 //! How a turn of Claude Code ends, and what is still open when it does.
 
+use std::collections::HashSet;
+
 use serde::Deserialize;
 
 /// The `StopFailure` hook: Claude Code ended the turn with an error.
@@ -7,17 +9,19 @@ use serde::Deserialize;
 pub struct StopFailure {
     /// What kind of error it was, such as `rate_limit` or `max_output_tokens`.
     pub error: String,
-    /// What Claude Code adds about the error, when it adds anything.
+    /// What Claude Code adds about the error, when it adds anything, such as `429 Too Many
+    /// Requests`.
     #[serde(default)]
     pub error_details: Option<String>,
-    /// What the assistant wrote before the error, when it wrote anything.
+    /// The error text that Claude Code shows in the conversation, such as `API Error: Rate limit
+    /// reached`. Unlike `Stop`, it is not what the assistant wrote.
     #[serde(default)]
     pub last_assistant_message: Option<String>,
 }
 
 impl StopFailure {
-    /// What the person is told about the error: what the assistant wrote last, or else what
-    /// Claude Code says about the error.
+    /// What the person is told about the error: the error text Claude Code shows, or else what it
+    /// adds about the error.
     fn detail(&self) -> Option<String> {
         let last = self
             .last_assistant_message
@@ -56,7 +60,10 @@ pub enum TurnEnd {
     Refusal,
     /// The turn failed with an error, which becomes a JSON-RPC error on `session/prompt`, unless
     /// the client is cancelling.
-    Failed { kind: String, detail: Option<String> },
+    Failed {
+        kind: String,
+        detail: Option<String>,
+    },
 }
 
 /// One turn of a Claude Code session: whether a cancel is on its way, and the tools that are open.
@@ -65,12 +72,18 @@ pub struct Turn {
     cancelled: bool,
     /// The tool calls that started and have not ended, in the order that they started.
     open: Vec<String>,
+    /// The tool calls that ended in this turn. The transcript may lag behind the hooks, so a late
+    /// `tool_use` line must not open a call that already finished.
+    finished: HashSet<String>,
 }
 
 impl Turn {
-    /// A new prompt starts, and the cancel of an earlier turn no longer counts.
+    /// A new prompt starts, and the cancel of an earlier turn no longer counts. The tools of the
+    /// earlier turn are forgotten: the adapter closed what was still open when that turn ended.
     pub fn start(&mut self) {
         self.cancelled = false;
+        self.open.clear();
+        self.finished.clear();
     }
 
     /// The client asked to cancel the turn, with `session/cancel` or `$/cancel_request`.
@@ -125,14 +138,16 @@ impl Turn {
 
     /// A tool call became known, as from `PreToolUse` or a `tool_use` line.
     pub fn tool_started(&mut self, id: &str) {
-        if !self.open.iter().any(|open| open == id) {
-            self.open.push(id.to_owned());
+        if self.finished.contains(id) || self.open.iter().any(|open| open == id) {
+            return;
         }
+        self.open.push(id.to_owned());
     }
 
     /// A tool call ended, with a result or a failure.
     pub fn tool_finished(&mut self, id: &str) {
         self.open.retain(|open| open != id);
+        self.finished.insert(id.to_owned());
     }
 
     /// The tool calls that started and have not ended yet, in the order that they started, so that

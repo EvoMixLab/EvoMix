@@ -1,0 +1,155 @@
+//! The shapes of the lines in a Claude Code transcript, as far as this crate reads them.
+//!
+//! The top-level keys of a transcript line are camelCase (`isSidechain`, `interruptedMessageId`,
+//! `rowSource`, `isMeta`), while the hook bodies use snake_case; the keys inside `message` are the
+//! Anthropic API's own.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+/// A line of the transcript, of the kinds that matter here.
+#[derive(Deserialize)]
+#[serde(tag = "type")]
+pub(super) enum Raw {
+    #[serde(rename = "user")]
+    User(RawUser),
+    #[serde(rename = "assistant")]
+    Assistant(RawAssistant),
+    /// Everything else, such as `api-request-blob`, which repeats content in another shape, and
+    /// `attachment`, which is not part of the conversation.
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RawUser {
+    pub(super) uuid: String,
+    pub(super) message: RawUserMessage,
+    /// `true` on lines of a side agent that a task runs.
+    #[serde(default, rename = "isSidechain")]
+    pub(super) is_sidechain: Option<bool>,
+    /// Set on the mark that Claude Code writes when a turn is interrupted.
+    #[serde(default, rename = "interruptedMessageId")]
+    interrupted_message_id: Option<String>,
+    /// `harness` on lines that Claude Code wrote itself.
+    #[serde(default, rename = "rowSource")]
+    row_source: Option<String>,
+    /// Set on lines that Claude Code injects into the conversation.
+    #[serde(default, rename = "isMeta")]
+    is_meta: Option<bool>,
+    /// Set on the summary that Claude Code writes when the conversation is compacted.
+    #[serde(default, rename = "isCompactSummary")]
+    is_compact_summary: Option<bool>,
+    /// Where a line came from when Claude Code put it in the conversation itself.
+    #[serde(default)]
+    origin: Option<RawOrigin>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RawOrigin {
+    #[serde(default)]
+    pub(super) kind: Option<String>,
+}
+
+impl RawUser {
+    /// Whether the line is something the person wrote, and not a mark that Claude Code wrote
+    /// itself, such as the `[Request interrupted by user]` line of a cancelled turn or a
+    /// notification that a background task ended.
+    pub(super) fn is_person(&self) -> bool {
+        self.interrupted_message_id.is_none()
+            && self.row_source.as_deref() != Some("harness")
+            && self.is_meta != Some(true)
+            && self.is_compact_summary != Some(true)
+            && self
+                .origin
+                .as_ref()
+                .and_then(|origin| origin.kind.as_deref())
+                != Some("task-notification")
+    }
+}
+
+#[derive(Deserialize)]
+pub(super) struct RawUserMessage {
+    pub(super) content: UserContent,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum UserContent {
+    Text(String),
+    Blocks(Vec<RawBlock>),
+}
+
+#[derive(Deserialize)]
+pub(super) struct RawAssistant {
+    pub(super) uuid: String,
+    pub(super) message: RawAssistantMessage,
+    /// `true` on lines of a side agent that a task runs.
+    #[serde(default, rename = "isSidechain")]
+    pub(super) is_sidechain: Option<bool>,
+    /// Set on the error message that an API failure puts in the conversation.
+    #[serde(default, rename = "isApiErrorMessage")]
+    pub(super) is_api_error_message: Option<bool>,
+}
+
+#[derive(Deserialize)]
+pub(super) struct RawAssistantMessage {
+    #[serde(default)]
+    pub(super) id: String,
+    #[serde(default)]
+    pub(super) content: Vec<RawBlock>,
+    pub(super) usage: Option<RawUsage>,
+}
+
+/// The fields are optional: a number that Claude Code writes as `null` leaves the line readable
+/// instead of losing the whole message.
+#[derive(Deserialize)]
+pub(super) struct RawUsage {
+    #[serde(default)]
+    pub(super) input_tokens: Option<u64>,
+    #[serde(default)]
+    pub(super) cache_creation_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub(super) cache_read_input_tokens: Option<u64>,
+    #[serde(default)]
+    pub(super) output_tokens: Option<u64>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(super) enum RawBlock {
+    Text {
+        text: String,
+    },
+    Thinking {
+        thinking: String,
+    },
+    ToolUse {
+        id: String,
+        name: String,
+        #[serde(default)]
+        input: Value,
+    },
+    ToolResult {
+        tool_use_id: String,
+        content: Option<ToolResultContent>,
+        #[serde(default)]
+        is_error: bool,
+    },
+    #[serde(other)]
+    Other,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+pub(super) enum ToolResultContent {
+    Text(String),
+    Parts(Vec<Part>),
+}
+
+#[derive(Deserialize)]
+pub(super) struct Part {
+    #[serde(rename = "type")]
+    pub(super) kind: String,
+    pub(super) text: Option<String>,
+}
