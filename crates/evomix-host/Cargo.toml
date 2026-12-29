@@ -6,15 +6,24 @@ publish.workspace = true
 
 [dependencies]
 evomix-protocol.workspace = true
+rustix = { version = "1.1.7", features = ["net", "process", "stdio", "thread"] }
 semver = "1.0.28"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
 tempfile = "3.27.0"
-tokio = { version = "1.55.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio = { version = "1.55.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.192"
 
 [dev-dependencies]
 tokio = { version = "1.55.1", features = ["test-util"] }
 
-[lints]
-workspace = true
+# Like the workspace, except that the watcher may allow `unsafe` where it needs it.
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+expect_used = "deny"
+unwrap_used = "deny"

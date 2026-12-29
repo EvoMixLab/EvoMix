@@ -4,7 +4,7 @@ use std::{fmt, io};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::conversation::{Conversation, Request};
-use crate::process::{Mark, Process, Streams};
+use crate::process::{Process, Streams};
 use crate::store::{Journal, Progress};
 use crate::{Agent, Event, MessageId, Program, SessionEvent, SessionId, Setup, Store, StoreError};
 
@@ -39,7 +39,8 @@ impl Session {
         &self.id
     }
 
-    /// Stores a message and then hands it to the agent. Returns the number of the message.
+    /// Stores a message, and then hands it to the agent if that has not ended by then. Returns the
+    /// number of the message.
     ///
     /// Sending an identifier again returns the same number, and the agent does not get the message
     /// again.
@@ -98,7 +99,7 @@ async fn record_and_run<A: Agent>(
     let (journal, progress) = match recorded {
         Ok(recorded) => recorded,
         Err(failure) => {
-            // Without its input the agent can leave, and only `stop` is sure to reach the watcher.
+            // Without its input the agent has to go, and `stop` waits for that.
             drop(streams);
             let _ = process.stop().await;
             return Err(StartError::Store(failure));
@@ -116,19 +117,17 @@ async fn record_and_run<A: Agent>(
     })
 }
 
-/// Starts the agent's program, with a mark that leads the host to everything that it starts.
+/// Starts the agent's program.
 async fn launch<A: Agent>(
     agent: &A,
     program: &Program,
     setup: &Setup,
 ) -> Result<(Process, Streams), StartError> {
-    let mark = Mark::unique();
     let mut command = program.command();
     command
         .args(agent.arguments(setup))
-        .args(agent.arguments_to_pass_on(&mark.variables()))
         .current_dir(&setup.folder);
-    Process::start(command, &mark).await.map_err(|reason| {
+    Process::start(&command).await.map_err(|reason| {
         let path = program.path.clone();
         StartError::Program { path, reason }
     })

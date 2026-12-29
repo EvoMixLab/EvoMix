@@ -178,17 +178,6 @@ impl Agent for Codex {
         vec!["app-server".to_owned()]
     }
 
-    /// Codex can be configured to give its commands only a part of its environment. Two gaps remain: an
-    /// `include_only` in that configuration still removes the variables, and MCP servers never get them.
-    fn arguments_to_pass_on(&self, variables: &[(&str, &str)]) -> Vec<String> {
-        let set = |(name, value): &(&str, &str)| {
-            let value = Value::from(*value);
-            let setting = format!("shell_environment_policy.set.{name}={value}");
-            ["-c".to_owned(), setting]
-        };
-        variables.iter().flat_map(set).collect()
-    }
-
     fn start(&mut self, setup: &Setup) -> Step {
         self.folder.clone_from(&setup.folder);
         self.resume.clone_from(&setup.resume);

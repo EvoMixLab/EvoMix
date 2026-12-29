@@ -2,7 +2,7 @@ use std::path::Path;
 
 use evomix_host::{Event, MessageId, SendError, Session, SessionEvent, Store, StoreError};
 
-use crate::cleanup::{ask_for_process, assert_gone};
+use crate::cleanup::{ask_for_process, assert_gone, is_running_with};
 use crate::startup::run_sql;
 use crate::support::{
     agent_events, compared, database, history, in_time, ready, said, say, start, start_in, text,
@@ -271,14 +271,16 @@ async fn a_session_that_cannot_be_recorded_does_not_start() -> TestResult {
         let path = data.path().join("sessions.db");
         let store = Store::open(&path).await?;
         run_sql(&path, statements).await?;
+        let argument = data.path().display().to_string();
 
-        let result = start_in(&store, None).await;
+        let result = start_in(&store, Some(&argument)).await;
 
         let Err(error) = result else {
             return Err(format!("started, though {reason}").into());
         };
         assert!(error.to_string().contains(reason), "{error}");
         assert!(store.sessions().await?.is_empty());
+        assert!(!is_running_with(&argument).await?);
     }
     Ok(())
 }

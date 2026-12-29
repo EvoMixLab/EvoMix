@@ -1,4 +1,3 @@
-mod config;
 mod protocol;
 mod real;
 mod recorded;

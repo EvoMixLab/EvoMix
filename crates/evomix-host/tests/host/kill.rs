@@ -77,7 +77,7 @@ impl Report {
 
 /// Runs the program until it has reported this much, waits a little longer, and kills it.
 async fn killed_after(data: &Path, lines: usize, wait: Duration) -> TestResult<Report> {
-    let mut program = app("kill::an_app_that_writes")?
+    let mut program = app(&std::env::current_exe()?, "kill::an_app_that_writes")
         .env(DATA, data)
         .stdout(Stdio::piped())
         .spawn()?;

@@ -10,6 +10,7 @@ mod process;
 mod program;
 mod session;
 mod store;
+mod watcher;
 
 pub use agent::{Agent, Setup, Step};
 pub use codex::{ApprovalMode, Codex, CodexSettings};

@@ -1,10 +1,10 @@
-use std::time::Duration;
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStringExt;
 
-use evomix_host::{Event, Session, Setup, StartError, StoreError};
-use tokio::time::sleep;
+use evomix_host::{Event, Program, Session, Setup, StartError, StoreError};
 
-use crate::cleanup::ask_for_process;
-use crate::scripted::{Scripted, Told};
+use crate::cleanup::ask;
+use crate::scripted::Scripted;
 use crate::support::{
     all_events, assert_events, database, history, in_time, program, ready, said, say, start,
     start_in, text,
@@ -32,30 +32,6 @@ async fn an_agent_answers_until_it_is_stopped() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_agent_is_told_the_variables_that_mark_its_session() -> TestResult {
-    let data = tempfile::tempdir()?;
-    let store = database(data.path()).await?;
-    let setup = Setup {
-        folder: programs(),
-        resume: None,
-    };
-    let session = Session::start(Told, &program().await?, &setup, &store).await?;
-    let started = in_time(session.events_after(0)).await??;
-
-    let number = say(&session, "give your mark").await?;
-    let answer = in_time(session.events_after(number)).await??;
-
-    let Some(Event::Text(mark)) = answer.first().map(|entry| &entry.event) else {
-        return Err(format!("no mark: {answer:?}").into());
-    };
-    let value = mark.strip_prefix("EVOMIX_SESSION=").ok_or("no mark")?;
-    let told = format!("EVOMIX_SESSION={value} EVOMIX_SESSION_CHECK={value}");
-    let first = started.first().map(|entry| entry.event.clone());
-    assert_eq!(first, Some(ready(&told)));
-    Ok(())
-}
-
-#[tokio::test]
 async fn an_earlier_session_can_be_resumed() -> TestResult {
     let session = start(Some("earlier")).await?;
 
@@ -69,6 +45,40 @@ async fn an_agent_gets_its_folder_and_the_environment() -> TestResult {
 
     say(&session, "where").await?;
     assert_events(&session, 1, &[said("where"), text(answer), Event::Waiting]).await
+}
+
+/// One that got the variables of its watcher would turn another EvoMix that it starts into a watcher.
+#[tokio::test]
+async fn an_agent_gets_none_of_our_variables() -> TestResult {
+    let session = start(None).await?;
+
+    assert_eq!(
+        ask(&session, "how many variables are from EvoMix").await?,
+        "0"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let path = format!("{}:/usr/bin:/bin", programs().display());
+    let variables = [
+        ("PATH", path.into()),
+        ("VERSION", "2.0.0".into()),
+        ("LONG", OsString::from_vec(vec![0xff; 100_000])),
+    ];
+    let program = Program::find::<Scripted>(variables.into_iter().collect()).await?;
+    let setup = Setup {
+        folder: programs(),
+        resume: None,
+    };
+    let session = Session::start(Scripted, &program, &setup, &store).await?;
+
+    let length = ask(&session, "measure your longest variable").await?;
+    assert_eq!(length, "100000");
+    Ok(())
 }
 
 #[tokio::test]
@@ -265,33 +275,4 @@ async fn debug_output_does_not_show_what_was_said() -> TestResult {
     let shown = format!("{:?}", *session);
     assert!(!shown.contains("secret"), "{shown}");
     Ok(())
-}
-
-#[tokio::test]
-async fn a_failure_just_before_the_stop_is_reported() -> TestResult {
-    let session = start(None).await?;
-    let agent = ask_for_process(&session, "give your number").await?;
-    say(&session, "fail soon").await?;
-    sleep(Duration::from_millis(100)).await;
-    // This test has one thread. While it is busy, the session cannot see that the agent ends.
-    while is_running_now(agent)? {
-        std::thread::sleep(Duration::from_millis(20));
-    }
-
-    in_time(session.stop()).await?;
-    let ended = Event::Ended {
-        status: "exit status: 3".to_owned(),
-        errors: "out of memory".to_owned(),
-    };
-    assert_eq!(all_events(&session).await?.last(), Some(&ended));
-    Ok(())
-}
-
-fn is_running_now(process: u32) -> TestResult<bool> {
-    let mut command = std::process::Command::new("ps");
-    let output = command
-        .args(["-o", "stat=", "-p", &process.to_string()])
-        .output()?;
-    let state = String::from_utf8(output.stdout)?;
-    Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
 }

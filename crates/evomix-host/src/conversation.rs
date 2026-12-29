@@ -1,18 +1,19 @@
+use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
+use std::mem::take;
 use std::pin::{Pin, pin};
-use std::process::ExitStatus;
 use std::task::Poll;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
-use tokio::net::unix::pipe;
+use tokio::net::unix::{OwnedWriteHalf, pipe};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout_at};
 
 use crate::output::last_errors;
-use crate::process::{Process, Streams};
+use crate::process::{End, Process, Streams};
 use crate::session::number_of;
 use crate::store::Journal;
 use crate::{Agent, Event, MessageId, SendError, Setup, Step};
@@ -45,7 +46,7 @@ type Output = Split<BufReader<pipe::Receiver>>;
 pub struct Conversation<A> {
     agent: A,
     /// What the agent has not read yet.
-    unsent: Vec<u8>,
+    unsent: VecDeque<u8>,
     journal: Journal,
 }
 
@@ -54,7 +55,7 @@ impl<A: Agent> Conversation<A> {
         let first = agent.start(setup);
         let mut conversation = Self {
             agent,
-            unsent: Vec::new(),
+            unsent: VecDeque::new(),
             journal,
         };
         conversation.apply(first);
@@ -68,9 +69,10 @@ impl<A: Agent> Conversation<A> {
             .pass_on(&mut process, streams.input, &mut output, requests)
             .await;
         let last = match self.finish(process, &mut output).await {
-            Ok(_) if stopped => Event::Stopped,
-            status => Event::Ended {
-                status: status.map_or_else(|error| error.to_string(), |status| status.to_string()),
+            // An agent that had failed before it was stopped is reported as such.
+            Ok(end) if stopped && !end.by_itself => Event::Stopped,
+            end => Event::Ended {
+                status: end.map_or_else(|error| error.to_string(), |end| end.status.to_string()),
                 errors: last_errors(streams.errors)
                     .await
                     .unwrap_or_else(|error| error.to_string()),
@@ -84,7 +86,7 @@ impl<A: Agent> Conversation<A> {
     async fn pass_on(
         &mut self,
         process: &mut Process,
-        mut input: pipe::Sender,
+        mut input: OwnedWriteHalf,
         output: &mut Output,
         mut requests: Requests,
     ) -> bool {
@@ -100,13 +102,18 @@ impl<A: Agent> Conversation<A> {
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
-                    // An agent that has failed in the meantime is reported as such.
-                    Some(Request::Stop) | None => return process.is_running(),
+                    Some(Request::Stop) | None => {
+                        // The agent still gets what it has not read, but nothing waits for that.
+                        let mut unsent = take(&mut self.unsent);
+                        tokio::spawn(async move { input.write_all_buf(&mut unsent).await });
+                        return true;
+                    }
                 },
-                written = input.write(&self.unsent), if !self.unsent.is_empty() => match written {
-                    Ok(length) => drop(self.unsent.drain(..length)),
-                    Err(_) => return false,
-                },
+                written = input.write_buf(&mut self.unsent), if !self.unsent.is_empty() => {
+                    if written.is_err() {
+                        return false;
+                    }
+                }
                 () = process.ended() => return false,
             }
         }
@@ -148,14 +155,14 @@ impl<A: Agent> Conversation<A> {
 
     fn apply(&mut self, step: Step) {
         for line in step.lines {
-            self.unsent.extend_from_slice(line.as_bytes());
-            self.unsent.push(b'\n');
+            self.unsent.extend(line.as_bytes());
+            self.unsent.push_back(b'\n');
         }
         self.journal.add(step.events);
     }
 
-    /// Stops the agent, and takes in what it still has to say.
-    async fn finish(&mut self, process: Process, output: &mut Output) -> io::Result<ExitStatus> {
+    /// Waits until the agent is gone, and takes in what it still has to say.
+    async fn finish(&mut self, process: Process, output: &mut Output) -> io::Result<End> {
         let mut stop = pin!(process.stop());
         // Only the reading may be cut short, because storing may not.
         let status = loop {
