@@ -1,6 +1,8 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::pin;
+use std::process;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
@@ -24,7 +26,7 @@ impl Service {
         let host = url.host_str().ok_or("the service address needs a host")?;
         let port = url.port().ok_or("the service address needs a port")?;
         let upstream = format!("{host}:{port}");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let listener = listen().await?;
         let address = listener.local_addr()?;
         url.set_host(Some("127.0.0.1"))?;
         url.set_port(Some(address.port()))
@@ -60,6 +62,21 @@ impl Service {
 
     pub fn thaw(&self) {
         self.frozen.send_replace(false);
+    }
+}
+
+/// Listens on a port that the system never gives out by itself. While the service is stopped, any
+/// other port could go to somebody else.
+async fn listen() -> io::Result<TcpListener> {
+    static ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+    loop {
+        // Another test run on the same computer starts with other ports.
+        let number = process::id() * 64 + ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+        let port = 20_000 + (number % 12_000) as u16;
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+            result => return result,
+        }
     }
 }
 
