@@ -6,7 +6,7 @@ EvoMix is at an early stage, and there is nothing to install yet. The [milestone
 
 ## Agents
 
-EvoMix runs the agents that are installed on your computer, with your own login.
+EvoMix runs the agents that are installed on your computer, with your own login. If `ANTHROPIC_API_KEY` is set, Claude Code uses that key instead.
 
 | Agent | Versions |
 |---|---|

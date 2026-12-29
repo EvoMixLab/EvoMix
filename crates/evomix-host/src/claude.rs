@@ -12,7 +12,8 @@ use crate::{Agent, Setup, Step, Version};
 /// Marks the answer that says that Claude Code can work.
 const INITIALIZE: &str = "evomix-initialize";
 
-/// Claude Code, with the login and the settings that the person already has.
+/// Claude Code, with the login and the settings that the person already has. If
+/// `ANTHROPIC_API_KEY` is set, Claude Code uses that key instead of the login.
 ///
 /// Supported: 2.1.309 or later, the first that says what each turn used, subagents included.
 /// Checked with 2.1.309 and 2.1.358.
