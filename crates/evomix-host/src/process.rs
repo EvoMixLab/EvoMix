@@ -18,6 +18,23 @@ use crate::output::in_time;
 const MARK: &str = "EVOMIX_SESSION";
 const CHECK: &str = "EVOMIX_SESSION_CHECK";
 
+/// A value that no other session has, so that a watcher finds only what its own agent started.
+pub struct Mark(String);
+
+impl Mark {
+    pub fn unique() -> Self {
+        static SESSIONS: AtomicU64 = AtomicU64::new(0);
+        let number = SESSIONS.fetch_add(1, Ordering::Relaxed);
+        let time = UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
+        Self(format!("{}-{number}-{time}", std::process::id()))
+    }
+
+    /// The names and values of the variables that carry it.
+    pub fn variables(&self) -> [(&'static str, &str); 2] {
+        [(MARK, &self.0), (CHECK, &self.0)]
+    }
+}
+
 /// An agent's program, and a watcher that removes the agent with everything it started.
 pub struct Process {
     agent: Child,
@@ -35,17 +52,15 @@ pub struct Streams {
 }
 
 impl Process {
-    pub async fn start(mut command: Command) -> io::Result<(Self, Streams)> {
+    pub async fn start(mut command: Command, mark: &Mark) -> io::Result<(Self, Streams)> {
         let (agent_input, input) = io::pipe()?;
         let (output, agent_output) = io::pipe()?;
         let errors = tempfile::tempfile()?;
-        let mark = unique();
         let (watcher, mut lifeline) =
-            start_watcher(&mark, input.try_clone()?, output.try_clone()?).await?;
+            start_watcher(mark, input.try_clone()?, output.try_clone()?).await?;
         let group = watcher.id().and_then(|id| i32::try_from(id).ok());
         let agent = command
-            .env(MARK, &mark)
-            .env(CHECK, &mark)
+            .envs(mark.variables())
             .stdin(agent_input)
             .stdout(agent_output)
             .stderr(errors.try_clone()?)
@@ -98,7 +113,7 @@ impl Process {
 
 /// Returns when the watcher is ready, so that no agent ever runs without one.
 async fn start_watcher(
-    mark: &str,
+    mark: &Mark,
     agent_input: io::PipeWriter,
     agent_output: io::PipeReader,
 ) -> io::Result<(Child, UnixStream)> {
@@ -111,8 +126,8 @@ async fn start_watcher(
         .args(["-c", r#"eval "$SCRIPT""#])
         .env("SCRIPT", include_str!("watcher.sh"))
         .env("LC_ALL", "C")
-        .env("MARK", format!("{MARK}={mark}"))
-        .env("CHECK", format!("{CHECK}={mark}"))
+        .env("MARK", format!("{MARK}={}", mark.0))
+        .env("CHECK", format!("{CHECK}={}", mark.0))
         .stdin(OwnedFd::from(input))
         .stdout(agent_input)
         .stderr(agent_output)
@@ -123,12 +138,4 @@ async fn start_watcher(
         return Err(io::Error::other(problem));
     }
     Ok((watcher, lifeline))
-}
-
-/// A value that no other session has, so that a watcher finds only what its own agent started.
-fn unique() -> String {
-    static SESSIONS: AtomicU64 = AtomicU64::new(0);
-    let number = SESSIONS.fetch_add(1, Ordering::Relaxed);
-    let time = UNIX_EPOCH.elapsed().unwrap_or_default().as_nanos();
-    format!("{}-{number}-{time}", std::process::id())
 }

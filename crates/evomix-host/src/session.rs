@@ -4,7 +4,7 @@ use std::{fmt, io};
 use tokio::sync::{mpsc, watch};
 
 use crate::conversation::{Conversation, Request};
-use crate::process::Process;
+use crate::process::{Mark, Process};
 use crate::{Agent, Program, Setup};
 
 /// Something that happened in a session.
@@ -14,6 +14,27 @@ pub enum Event {
     Ready { session: String },
     /// A piece of the agent's answer.
     Text(String),
+    /// The agent started to use a tool, such as a command.
+    ToolStarted {
+        id: String,
+        tool: String,
+        input: String,
+    },
+    /// What the tool of the same identifier returned.
+    ToolFinished {
+        id: String,
+        output: String,
+        failed: bool,
+    },
+    /// The agent changed this file.
+    FileChanged { path: PathBuf },
+    /// The tokens that the agent used since the previous such event.
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+    },
+    /// The agent reported an error, and the session goes on.
+    Failed(String),
     /// The agent has finished and waits for the next message.
     Waiting,
     /// Somebody stopped the agent, and nothing that it started could be found afterwards. This is the
@@ -42,11 +63,14 @@ impl Session {
             let path = setup.folder.clone();
             return Err(StartError::Folder { path, reason });
         }
+        let mark = Mark::unique();
         let mut command = program.command();
         command
             .args(agent.arguments(setup))
+            .args(agent.arguments_to_pass_on(&mark.variables()))
             .current_dir(&setup.folder);
-        let (process, streams) = Process::start(command).await.map_err(|reason| {
+        let started = Process::start(command, &mark).await;
+        let (process, streams) = started.map_err(|reason| {
             let path = program.path.clone();
             StartError::Program { path, reason }
         })?;
