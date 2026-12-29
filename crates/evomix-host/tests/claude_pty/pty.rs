@@ -1,7 +1,7 @@
 use std::io;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use rustix::termios::{tcgetpgrp, tcgetwinsize};
 use tokio::process::{Child, Command};
@@ -70,21 +70,39 @@ async fn what_is_written_to_the_master_reaches_the_slave_and_comes_back() -> io:
 }
 
 #[tokio::test]
-async fn a_large_write_goes_out_in_chunks_and_arrives_whole() -> io::Result<()> {
+async fn a_large_write_waits_for_the_reader_and_arrives_whole() -> io::Result<()> {
     let (mut pty, slave) = Pty::open(50, 200)?;
     let file = tempfile::NamedTempFile::new()?;
-    let script = format!("printf ready; head -c 70000 > '{}'", file.path().display());
+    // The reader waits, so the write fills the terminal's buffer and has to wait for `writable`.
+    let script = format!(
+        "printf ready; sleep 0.3; head -c 70000 > '{}'",
+        file.path().display()
+    );
     let mut child = spawn_on(slave, &script).await?;
     assert_eq!(read_until(&mut pty, b"ready").await?, b"ready");
 
     let payload: Vec<u8> = (0..70_000u32)
         .map(|index| b'a' + (index % 26) as u8)
         .collect();
+    let started = Instant::now();
     let first = pty.write(&payload).await?;
     assert!((1..=4096).contains(&first));
     pty.write_all(&payload[first..]).await?;
+    assert!(started.elapsed() >= Duration::from_millis(150));
     assert!(child.wait().await?.success());
     assert_eq!(std::fs::read(file.path())?, payload);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_terminal_in_line_mode_is_not_ready_for_a_long_prompt() -> io::Result<()> {
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    assert!(pty.in_line_mode()?);
+
+    let mut child = spawn_on(slave, "printf ready; sleep 30").await?;
+    assert_eq!(read_until(&mut pty, b"ready").await?, b"ready");
+    assert!(!pty.in_line_mode()?);
+    child.kill().await?;
     Ok(())
 }
 

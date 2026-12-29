@@ -6,7 +6,7 @@ use std::os::fd::OwnedFd;
 use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
 use rustix::io::{Errno, FdFlags, fcntl_setfd, read, write};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
-use rustix::termios::{Winsize, tcsetwinsize};
+use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 use tokio::io::unix::AsyncFd;
 
 /// The most a single write to the terminal takes: the kernel's buffer is small, so a larger write
@@ -49,6 +49,13 @@ impl Pty {
         // SAFETY: the descriptor is owned by the AsyncFd and never closed or replaced while it lives.
         let master = unsafe { AsyncFd::register(master) }?;
         Ok((Self { master }, slave))
+    }
+
+    /// Whether the terminal is still in line mode (`ICANON`), where a write longer than a line is
+    /// dropped without an error instead of waiting for the reader.
+    pub fn in_line_mode(&self) -> io::Result<bool> {
+        let attributes = tcgetattr(self.master.get_ref())?;
+        Ok(attributes.local_modes.contains(LocalModes::ICANON))
     }
 
     /// Writes at most one chunk of `bytes` and returns how many it took.
