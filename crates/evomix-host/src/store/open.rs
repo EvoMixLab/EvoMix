@@ -151,6 +151,8 @@ async fn connect(path: &Path) -> sqlx::Result<SqlitePool> {
         .max_connections(1)
         .idle_timeout(None)
         .max_lifetime(None)
+        // A read that is given up while sqlx pings the idle connection would close it.
+        .test_before_acquire(false)
         .connect_with(options)
         .await
 }

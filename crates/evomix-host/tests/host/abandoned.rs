@@ -6,6 +6,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use evomix_host::{Event, SessionId, Store};
+use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
@@ -50,11 +51,14 @@ async fn reads_that_are_given_up_do_not_pile_up() -> TestResult {
     let session = start_in(&store, None).await?;
     in_time(session.events_after(0)).await??;
 
-    // As in a `select!` loop whose other branch is always ready first.
+    // As in a `select!` loop whose other branch wins before a read starts, or while it waits or runs.
     let history = SessionId("s".to_owned());
-    for _ in 0..2000 {
-        let read = pin!(store.events_after(&history, 0));
-        assert!(poll_once(read).await.is_pending());
+    for turns in (0..4).cycle().take(2000) {
+        let mut read = pin!(store.events_after(&history, 0));
+        let _ = poll_once(read.as_mut()).await;
+        for _ in 0..turns {
+            yield_now().await;
+        }
     }
 
     timeout(Duration::from_secs(10), say(&session, "say hello"))

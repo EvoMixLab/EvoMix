@@ -168,7 +168,37 @@ impl Drop for AbortOnDrop {
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+    use std::pin::pin;
+    use std::task::Poll;
+
+    use tokio::task::yield_now;
+
     use super::*;
+
+    #[tokio::test]
+    async fn a_read_that_is_given_up_leaves_the_connection_open()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let store = Store::open(&folder.path().join("sessions.db")).await?;
+        // A temporary table lasts only as long as the connection that made it.
+        let marker = sqlx::query("CREATE TEMP TABLE kept (x)");
+        marker.execute(&store.pool).await?;
+
+        // As in a `select!` loop whose other branch wins at one stage of the read or another.
+        let session = SessionId(String::new());
+        for turns in (0..4).cycle().take(200) {
+            let mut read = pin!(store.events_after(&session, 0));
+            let _ = poll_fn(|context| Poll::Ready(read.as_mut().poll(context))).await;
+            for _ in 0..turns {
+                yield_now().await;
+            }
+        }
+
+        let still_there = sqlx::query("SELECT x FROM kept");
+        still_there.fetch_all(&store.pool).await?;
+        Ok(())
+    }
 
     #[tokio::test]
     async fn a_panic_on_a_task_of_its_own_reaches_the_caller()
