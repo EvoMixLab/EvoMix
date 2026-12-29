@@ -22,6 +22,36 @@ pub(super) enum Raw {
     Other,
 }
 
+/// The `type` of a line, read first so that a line of another kind than `user` or `assistant` is
+/// not parsed whole: an `api-request-blob` line repeats a whole request.
+#[derive(Deserialize)]
+struct Kind {
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+impl Raw {
+    /// Reads a line of the transcript; a line of another kind than `user` or `assistant` becomes
+    /// `Raw::Other` without being parsed further.
+    pub(super) fn from_slice(line: &[u8]) -> Result<Self, serde_json::Error> {
+        if !is_conversation(&serde_json::from_slice::<Kind>(line)?.kind) {
+            return Ok(Raw::Other);
+        }
+        serde_json::from_slice(line)
+    }
+
+    pub(super) fn from_str(line: &str) -> Result<Self, serde_json::Error> {
+        if !is_conversation(&serde_json::from_str::<Kind>(line)?.kind) {
+            return Ok(Raw::Other);
+        }
+        serde_json::from_str(line)
+    }
+}
+
+fn is_conversation(kind: &str) -> bool {
+    matches!(kind, "user" | "assistant")
+}
+
 #[derive(Deserialize)]
 pub(super) struct RawUser {
     pub(super) uuid: String,

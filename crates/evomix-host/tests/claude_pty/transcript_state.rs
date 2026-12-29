@@ -155,3 +155,38 @@ fn the_lines_of_one_message_each_carry_the_usage_of_the_whole_message() {
         [Some(3), Some(8), Some(12)]
     );
 }
+
+#[test]
+fn the_transcript_keeps_the_last_usage_of_each_message() {
+    let mut transcript = Transcript::default();
+    for (uuid, output) in [("a1", 3), ("a2", 8), ("a3", 12)] {
+        let mut line = assistant(
+            uuid,
+            json!([{"type": "text", "text": "x"}]),
+            json!({"input_tokens": 2, "output_tokens": output}),
+        );
+        line["message"]["id"] = json!("msg_shared");
+        assert!(take(&mut transcript, &line).is_some());
+    }
+    let mut other = assistant(
+        "a4",
+        json!([{"type": "text", "text": "y"}]),
+        json!({"input_tokens": 1, "output_tokens": 5}),
+    );
+    other["message"]["id"] = json!("msg_other");
+    assert!(take(&mut transcript, &other).is_some());
+
+    assert_eq!(
+        transcript
+            .usage_of("msg_shared")
+            .map(|usage| usage.output_tokens),
+        Some(12)
+    );
+    assert_eq!(
+        transcript
+            .usage_of("msg_other")
+            .map(|usage| usage.output_tokens),
+        Some(5)
+    );
+    assert_eq!(transcript.usage_of("msg_unknown"), None);
+}

@@ -244,3 +244,29 @@ fn a_line_with_a_tool_result_and_text_keeps_both() {
         })
     );
 }
+
+#[test]
+fn an_empty_text_block_is_left_out() {
+    let mut transcript = Transcript::default();
+    let said = assistant(
+        "a1",
+        json!([{"type": "text", "text": ""}, {"type": "text", "text": "Done."}]),
+        json!({}),
+    );
+    let Some(Record::Assistant { blocks, .. }) = take(&mut transcript, &said) else {
+        panic!("not an assistant record");
+    };
+    assert_eq!(blocks, [Block::Text("Done.".to_owned())]);
+
+    let wrote = user(
+        "u1",
+        json!([{"type": "text", "text": ""}, {"type": "text", "text": "Hi."}]),
+    );
+    assert_eq!(
+        take(&mut transcript, &wrote),
+        Some(Record::User {
+            uuid: "u1".to_owned(),
+            text: "Hi.".to_owned(),
+        })
+    );
+}

@@ -31,11 +31,13 @@ fn text_without_the_wrapper_stays_as_it_is() {
 fn a_wrapper_with_another_id_or_a_strange_id_is_no_wrapper() {
     let mismatched = "\n\n<pasted_content id=\"a1b2\">\ntext\n</pasted_content id=\"c3d4\">\n";
     assert_eq!(unwrap_pasted(mismatched), mismatched);
-    for id in ["", "zzzz", "a1b", "a1b2c"] {
+    for id in ["", "zzzz"] {
         let wrapped = wrap(id, "text");
         assert_eq!(unwrap_pasted(&wrapped), wrapped, "{id:?}");
     }
-    assert_eq!(unwrap_pasted(&wrap("A1B2", "text")), "text");
+    for id in ["a1b", "A1B2", "a1b2c"] {
+        assert_eq!(unwrap_pasted(&wrap(id, "text")), "text", "{id:?}");
+    }
 }
 
 #[test]
@@ -90,5 +92,17 @@ fn two_pastes_in_one_text_are_both_taken_off() {
 #[test]
 fn a_wrapper_inside_the_pasted_text_is_left_alone() {
     let original = "code\n\n<pasted_content id=\"c3d4\">\nx\n</pasted_content id=\"c3d4\">\n";
+    assert_eq!(unwrap_pasted(&wrap("a1b2", original)), original);
+}
+
+#[test]
+fn two_pastes_with_one_id_are_each_taken_off() {
+    let text = "A\n\n<pasted_content id=\"a1b2\">\nfirst\n</pasted_content id=\"a1b2\">\n\nmid\n\n<pasted_content id=\"a1b2\">\nsecond\n</pasted_content id=\"a1b2\">\n\nB";
+    assert_eq!(unwrap_pasted(text), "A\n\nfirst\n\nmid\n\nsecond\n\nB");
+}
+
+#[test]
+fn a_wrapper_inside_the_pasted_text_with_the_same_id_stays() {
+    let original = "<pasted_content id=\"a1b2\">\ninner\n</pasted_content id=\"a1b2\">";
     assert_eq!(unwrap_pasted(&wrap("a1b2", original)), original);
 }

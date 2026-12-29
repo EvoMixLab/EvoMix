@@ -66,6 +66,13 @@ fn the_message_does_not_quote_the_line() {
         panic!("not an error");
     };
     assert!(!error.message.contains("secret"), "{}", error.message);
+
+    // A value of the wrong type is echoed by the JSON reader; the message must not keep it.
+    let wrong_type = br#"{"type": "user", "uuid": "u1", "isMeta": "SECRET-TEXT", "message": {"role": "user", "content": "hi"}}"#;
+    let Err(error) = transcript.take(wrong_type) else {
+        panic!("not an error");
+    };
+    assert!(!error.message.contains("SECRET"), "{}", error.message);
 }
 
 #[test]

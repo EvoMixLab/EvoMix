@@ -13,12 +13,12 @@ pub struct Unreadable {
 /// Reads a line of the transcript, first repairing a character that Claude Code cut in the middle
 /// of an emoji.
 pub(super) fn parse(line: &[u8]) -> Result<Raw, Unreadable> {
-    if let Ok(raw) = serde_json::from_slice::<Raw>(line) {
+    if let Ok(raw) = Raw::from_slice(line) {
         return Ok(raw);
     }
     let text = String::from_utf8_lossy(line);
     let repaired = without_half_characters(&text);
-    serde_json::from_str::<Raw>(&repaired).map_err(|error| Unreadable {
+    Raw::from_str(&repaired).map_err(|error| Unreadable {
         message: complaint(&error),
     })
 }
@@ -52,11 +52,14 @@ fn code_unit(text: &str) -> Option<u16> {
     u16::from_str_radix(digits, 16).ok()
 }
 
-/// What to say about a line that cannot be read. The line is not quoted: it can hold command
-/// output or other text that must stay out of error messages.
+/// What to say about a line that cannot be read. The line and its values are not quoted: they
+/// can hold command output or other text that must stay out of error messages.
 fn complaint(error: &serde_json::Error) -> String {
     if error.is_data() {
-        format!("EvoMix cannot read a line from Claude Code ({error})")
+        format!(
+            "EvoMix cannot read a line from Claude Code at column {}",
+            error.column()
+        )
     } else {
         "Claude Code wrote a line that is not JSON".to_owned()
     }
