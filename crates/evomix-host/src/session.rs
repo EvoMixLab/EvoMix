@@ -14,6 +14,27 @@ pub enum Event {
     Ready { session: String },
     /// A piece of the agent's answer.
     Text(String),
+    /// The agent started to use a tool, such as a command.
+    ToolStarted {
+        id: String,
+        tool: String,
+        input: String,
+    },
+    /// What the tool of the same identifier returned.
+    ToolFinished {
+        id: String,
+        output: String,
+        failed: bool,
+    },
+    /// The agent changed this file.
+    FileChanged { path: PathBuf },
+    /// The tokens that the agent used since the previous such event.
+    Usage {
+        input_tokens: u64,
+        output_tokens: u64,
+    },
+    /// The agent reported an error, and the session goes on.
+    Failed(String),
     /// The agent has finished and waits for the next message.
     Waiting,
     /// Somebody stopped the agent, and nothing that it started could be found afterwards. This is the
