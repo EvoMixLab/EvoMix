@@ -1,7 +1,10 @@
 mod app;
+mod claude;
 mod cleanup;
 mod environment;
 mod program;
+mod real_claude;
+mod recordings;
 mod scripted;
 mod session;
 
