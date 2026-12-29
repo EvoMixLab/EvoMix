@@ -1,0 +1,262 @@
+use std::path::Path;
+
+use evomix_host::{
+    Event, MessageId, SendError, Session, SessionEvent, Setup, StartError, Store, StoreError,
+};
+
+use crate::cleanup::{ask_for_process, assert_gone};
+use crate::scripted::Scripted;
+use crate::startup::run_sql;
+use crate::support::{
+    agent_events, compared, database, history, in_time, program, ready, said, start, start_in, text,
+};
+use crate::{TestResult, programs};
+
+fn numbers(events: &[SessionEvent]) -> Vec<u64> {
+    events.iter().map(|entry| entry.number).collect()
+}
+
+/// Runs a session to its end, so that the database is free again.
+async fn a_finished_session(store: &Store) -> TestResult<Vec<SessionEvent>> {
+    let session = start_in(store, None).await?;
+    in_time(session.events_after(0)).await??;
+    send(&session, "first", "say something").await?;
+    in_time(session.events_after(3)).await??;
+    in_time(session.stop()).await?;
+    history(&session).await
+}
+
+#[tokio::test]
+async fn a_session_and_its_events_survive_a_restart() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let events = a_finished_session(&store).await?;
+    drop(store);
+
+    let store = database(data.path()).await?;
+    let sessions = store.sessions().await?;
+    assert_eq!(sessions.len(), 1);
+    assert_eq!(sessions[0].agent, "scripted-agent");
+    assert_eq!(sessions[0].folder, programs());
+    let id = &sessions[0].id;
+    assert_eq!(store.events_after(id, 0).await?, events);
+    assert_eq!(store.events_after(id, 3).await?, events[3..]);
+    assert_eq!(numbers(&events), [1, 2, 3, 4, 5, 6]);
+    let expected = [
+        ready("hello"),
+        said("say something"),
+        text("something"),
+        Event::Waiting,
+        text("bye"),
+        Event::Stopped,
+    ];
+    assert_eq!(
+        events.into_iter().map(compared).collect::<Vec<_>>(),
+        expected
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn each_session_numbers_its_events_from_one() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+
+    let first = a_finished_session(&store).await?;
+    let second = a_finished_session(&store).await?;
+
+    assert_eq!(numbers(&first), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(numbers(&second), [1, 2, 3, 4, 5, 6]);
+    let ids: Vec<_> = store
+        .sessions()
+        .await?
+        .into_iter()
+        .map(|session| session.id)
+        .collect();
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    Ok(())
+}
+
+/// The answer to `say one` or `say two`.
+async fn wait_for_the_answer(session: &Session, message: u64) -> TestResult {
+    in_time(session.events_after(message + 1)).await??;
+    Ok(())
+}
+
+async fn send(session: &Session, id: &str, text: &str) -> Result<u64, SendError> {
+    session.send(MessageId(id.to_owned()), text).await
+}
+
+fn messages(events: &[SessionEvent]) -> usize {
+    let is_message = |entry: &&SessionEvent| matches!(entry.event, Event::Message { .. });
+    events.iter().filter(is_message).count()
+}
+
+#[tokio::test]
+async fn a_message_that_is_sent_twice_is_stored_and_answered_once() -> TestResult {
+    let session = start(None).await?;
+
+    let (first, second) = tokio::join!(
+        send(&session, "one", "say one"),
+        send(&session, "one", "say one")
+    );
+    let number = first?;
+    assert_eq!(second?, number);
+    wait_for_the_answer(&session, number).await?;
+    assert_eq!(send(&session, "one", "say one").await?, number);
+    let number = send(&session, "two", "say two").await?;
+    wait_for_the_answer(&session, number).await?;
+
+    in_time(session.stop()).await?;
+    let answers = [
+        ready("hello"),
+        text("one"),
+        Event::Waiting,
+        text("two"),
+        Event::Waiting,
+        text("bye"),
+        Event::Stopped,
+    ];
+    assert_eq!(agent_events(&session).await?, answers);
+    assert_eq!(messages(&history(&session).await?), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_identifier_cannot_name_a_second_message() -> TestResult {
+    let session = start(None).await?;
+
+    let number = send(&session, "one", "say one").await?;
+    let result = send(&session, "one", "say two").await;
+    assert!(
+        matches!(result, Err(SendError::Reused { number: first }) if first == number),
+        "{result:?}"
+    );
+    wait_for_the_answer(&session, number).await?;
+
+    in_time(session.stop()).await?;
+    assert!(!agent_events(&session).await?.contains(&text("two")));
+    assert_eq!(messages(&history(&session).await?), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_accepted_message_is_still_known_after_the_session() -> TestResult {
+    let session = start(None).await?;
+    let number = send(&session, "one", "say one").await?;
+    in_time(session.stop()).await?;
+    let events = history(&session).await?;
+
+    assert_eq!(send(&session, "one", "say one").await?, number);
+    let result = send(&session, "one", "say two").await;
+    assert!(
+        matches!(result, Err(SendError::Reused { .. })),
+        "{result:?}"
+    );
+    let result = send(&session, "two", "say one").await;
+    assert!(matches!(result, Err(SendError::Over)), "{result:?}");
+    assert_eq!(history(&session).await?, events);
+    Ok(())
+}
+
+/// Makes the database refuse some events, as a full disk would.
+async fn refuse_events(path: &Path, condition: &str) -> TestResult {
+    let trigger = format!(
+        "CREATE TRIGGER full BEFORE INSERT ON event WHEN {condition} \
+         BEGIN SELECT RAISE(FAIL, 'the disk is full'); END;"
+    );
+    run_sql(path, &trigger).await
+}
+
+/// The stored events that a reader gets, followed by the reason why there are no more.
+async fn read_to_the_failure(session: &Session) -> TestResult<(Vec<SessionEvent>, StoreError)> {
+    let mut events: Vec<SessionEvent> = Vec::new();
+    loop {
+        let last = events.last().map_or(0, |event| event.number);
+        match in_time(session.events_after(last)).await? {
+            Ok(more) if more.is_empty() => return Err("the session did not fail".into()),
+            Ok(more) => events.extend(more),
+            Err(failure) => return Ok((events, failure)),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_message_that_cannot_be_stored_stops_the_session_and_says_why() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let path = data.path().join("sessions.db");
+    let store = Store::open(&path).await?;
+    let session = start_in(&store, None).await?;
+    let child = ask_for_process(&session, "start a child").await?;
+    in_time(session.events_after(3)).await??;
+    refuse_events(&path, "NEW.body LIKE '{\"type\":\"message\"%'").await?;
+
+    let result = send(&session, "two", "say two").await;
+    let reason = "the disk is full";
+    let Err(SendError::Store(failure)) = result else {
+        panic!("{result:?}");
+    };
+    assert!(failure.to_string().contains(reason), "{failure}");
+    assert_gone(&[child]).await?;
+    let (events, failure) = read_to_the_failure(&session).await?;
+    assert!(failure.to_string().contains(reason), "{failure}");
+    assert_eq!(events.len(), 4);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let path = data.path().join("sessions.db");
+    let store = Store::open(&path).await?;
+    let session = start_in(&store, None).await?;
+    let agent = ask_for_process(&session, "give your number").await?;
+    refuse_events(
+        &path,
+        "NEW.body = '{\"type\":\"text\",\"data\":\"unstored\"}'",
+    )
+    .await?;
+
+    let number = send(&session, "two", "say unstored").await?;
+    let (events, failure) = read_to_the_failure(&session).await?;
+    assert!(
+        failure.to_string().contains("the disk is full"),
+        "{failure}"
+    );
+    assert_eq!(events.last().map(|event| event.number), Some(number));
+    assert_gone(&[agent]).await?;
+    drop((session, store));
+
+    let store = database(data.path()).await?;
+    let session = store.sessions().await?.remove(0).id;
+    let events = store.events_after(&session, number).await?;
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].event, Event::Interrupted);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_that_cannot_be_recorded_does_not_start() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let path = data.path().join("sessions.db");
+    let store = Store::open(&path).await?;
+    let trigger = "CREATE TRIGGER full BEFORE INSERT ON session \
+                   BEGIN SELECT RAISE(FAIL, 'the disk is full'); END;";
+    run_sql(&path, trigger).await?;
+    let setup = Setup {
+        folder: programs(),
+        resume: None,
+    };
+
+    let result = Session::start(Scripted, &program().await?, &setup, &store).await;
+
+    let Err(StartError::Store(failure)) = result else {
+        panic!("{result:?}");
+    };
+    assert!(
+        failure.to_string().contains("the disk is full"),
+        "{failure}"
+    );
+    Ok(())
+}

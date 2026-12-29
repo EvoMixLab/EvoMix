@@ -1,9 +1,13 @@
 mod app;
 mod cleanup;
 mod environment;
+mod kill;
 mod program;
 mod scripted;
 mod session;
+mod startup;
+mod storage;
+mod support;
 
 use std::path::PathBuf;
 

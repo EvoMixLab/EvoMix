@@ -1,0 +1,135 @@
+use std::future::Future;
+use std::ops::Deref;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use evomix_host::{Environment, Event, MessageId, Program, Session, SessionEvent, Setup, Store};
+use tempfile::TempDir;
+use tokio::time::timeout;
+
+use crate::scripted::Scripted;
+use crate::{TestResult, programs};
+
+/// Fails a test that would otherwise wait forever.
+pub async fn in_time<T>(work: impl Future<Output = T>) -> TestResult<T> {
+    let result = timeout(Duration::from_secs(60), work).await;
+    Ok(result.map_err(|_| "no result within a minute")?)
+}
+
+pub async fn program() -> TestResult<Program> {
+    let path = format!("{}:/usr/bin:/bin", programs().display());
+    let environment: Environment = [("PATH", path.as_str()), ("VERSION", "2.0.0")]
+        .into_iter()
+        .collect();
+    Ok(Program::find::<Scripted>(environment).await?)
+}
+
+pub async fn database(folder: &Path) -> TestResult<Store> {
+    Ok(Store::open(&folder.join("sessions.db")).await?)
+}
+
+/// Starts a session, without waiting for its agent.
+pub async fn start_in(store: &Store, resume: Option<&str>) -> TestResult<Session> {
+    let setup = Setup {
+        folder: programs(),
+        resume: resume.map(ToOwned::to_owned),
+    };
+    Ok(Session::start(Scripted, &program().await?, &setup, store).await?)
+}
+
+/// A session in a database of its own.
+pub struct Started {
+    session: Session,
+    _folder: TempDir,
+}
+
+impl Deref for Started {
+    type Target = Session;
+
+    fn deref(&self) -> &Session {
+        &self.session
+    }
+}
+
+/// Returns once the agent is ready, so that messages are stored after that event.
+pub async fn start(resume: Option<&str>) -> TestResult<Started> {
+    let folder = tempfile::tempdir()?;
+    let session = start_in(&database(folder.path()).await?, resume).await?;
+    in_time(session.events_after(0)).await??;
+    Ok(Started {
+        session,
+        _folder: folder,
+    })
+}
+
+/// Sends a message with an identifier of its own, and returns its number.
+pub async fn say(session: &Session, message: &str) -> TestResult<u64> {
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let id = MessageId(LAST.fetch_add(1, Ordering::Relaxed).to_string());
+    Ok(in_time(session.send(id, message)).await??)
+}
+
+pub fn text(text: impl Into<String>) -> Event {
+    Event::Text(text.into())
+}
+
+pub fn ready(session: &str) -> Event {
+    Event::Ready {
+        session: session.to_owned(),
+    }
+}
+
+/// A message as a test expects it. Its identifier differs from run to run, so it is left out.
+pub fn said(text: impl Into<String>) -> Event {
+    Event::Message {
+        id: MessageId(String::new()),
+        text: text.into(),
+    }
+}
+
+/// The event, without the identifier of a message.
+pub fn compared(entry: SessionEvent) -> Event {
+    match entry.event {
+        Event::Message { text, .. } => said(text),
+        event => event,
+    }
+}
+
+/// Waits until there are as many events after this number as expected, and compares them.
+pub async fn assert_events(session: &Session, mut after: u64, expected: &[Event]) -> TestResult {
+    let mut events = Vec::new();
+    while events.len() < expected.len() {
+        let more = in_time(session.events_after(after)).await??;
+        let Some(last) = more.last() else { break };
+        after = last.number;
+        events.extend(more.into_iter().map(compared));
+    }
+    assert_eq!(events, expected);
+    Ok(())
+}
+
+/// All stored events of a session that ends.
+pub async fn history(session: &Session) -> TestResult<Vec<SessionEvent>> {
+    let mut events: Vec<SessionEvent> = Vec::new();
+    loop {
+        let last = events.last().map_or(0, |entry| entry.number);
+        let more = in_time(session.events_after(last)).await??;
+        if more.is_empty() {
+            return Ok(events);
+        }
+        events.extend(more);
+    }
+}
+
+pub async fn all_events(session: &Session) -> TestResult<Vec<Event>> {
+    Ok(history(session).await?.into_iter().map(compared).collect())
+}
+
+/// What the agent of a session that ends did, without the messages that it got.
+pub async fn agent_events(session: &Session) -> TestResult<Vec<Event>> {
+    let events = all_events(session).await?.into_iter();
+    Ok(events
+        .filter(|event| !matches!(event, Event::Message { .. }))
+        .collect())
+}

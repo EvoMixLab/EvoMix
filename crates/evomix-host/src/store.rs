@@ -1,0 +1,121 @@
+mod error;
+mod journal;
+mod open;
+
+use std::ffi::OsString;
+use std::fmt;
+use std::os::unix::ffi::OsStringExt;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use sqlx::SqlitePool;
+
+use crate::{Event, MessageId, SessionEvent, SessionId};
+
+pub use error::StoreError;
+pub(crate) use journal::{Journal, Progress};
+
+/// The database of sessions and their events. Clones share it, and one host at a time can have it
+/// open.
+#[derive(Debug, Clone)]
+pub struct Store {
+    pool: SqlitePool,
+    path: Arc<Path>,
+    /// Keeps other hosts away until the last clone is gone.
+    _lock: Arc<open::Lock>,
+}
+
+/// A session as the database records it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StoredSession {
+    pub id: SessionId,
+    /// The name of the agent's program.
+    pub agent: String,
+    pub folder: PathBuf,
+}
+
+impl Store {
+    /// Opens the database in this file, and creates it if there is none. A session that was still
+    /// running when its host ended gets [`Event::Interrupted`].
+    pub async fn open(path: &Path) -> Result<Self, StoreError> {
+        let lock = open::lock(path).await?;
+        let pool = open::database(path).await?;
+        journal::interrupt_running(&pool)
+            .await
+            .map_err(|error| StoreError::from_sqlite(path, error))?;
+        Ok(Self {
+            pool,
+            path: path.into(),
+            _lock: Arc::new(lock),
+        })
+    }
+
+    pub async fn sessions(&self) -> Result<Vec<StoredSession>, StoreError> {
+        let query = "SELECT id, agent, folder FROM session ORDER BY rowid";
+        let rows: Vec<(String, String, Vec<u8>)> = sqlx::query_as(query)
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|error| self.broken(error))?;
+        let session = |(id, agent, folder)| StoredSession {
+            id: SessionId(id),
+            agent,
+            folder: OsString::from_vec(folder).into(),
+        };
+        Ok(rows.into_iter().map(session).collect())
+    }
+
+    /// The stored events with a higher number than this.
+    pub async fn events_after(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<Vec<SessionEvent>, StoreError> {
+        let query = "SELECT number, body FROM event WHERE session = ? AND number > ? \
+                     ORDER BY number";
+        let rows: Vec<(i64, String)> = sqlx::query_as(query)
+            .bind(&session.0)
+            .bind(i64::try_from(number).unwrap_or(i64::MAX))
+            .fetch_all(&self.pool)
+            .await
+            .map_err(|error| self.broken(error))?;
+        rows.into_iter()
+            .map(|row| self.entry(session, row))
+            .collect()
+    }
+
+    /// The message with this identifier, if the session has one.
+    pub(crate) async fn message(
+        &self,
+        session: &SessionId,
+        id: &MessageId,
+    ) -> Result<Option<SessionEvent>, StoreError> {
+        let query = "SELECT number, body FROM event WHERE session = ? AND message_id = ?";
+        let row: Option<(i64, String)> = sqlx::query_as(query)
+            .bind(&session.0)
+            .bind(&id.0)
+            .fetch_optional(&self.pool)
+            .await
+            .map_err(|error| self.broken(error))?;
+        row.map(|row| self.entry(session, row)).transpose()
+    }
+
+    /// An event as it is stored.
+    fn entry(
+        &self,
+        session: &SessionId,
+        (number, body): (i64, String),
+    ) -> Result<SessionEvent, StoreError> {
+        let unreadable = |reason: &dyn fmt::Display| {
+            let session = &session.0;
+            let reason = format!("event {number} of session {session} cannot be read: {reason}");
+            StoreError::failed(&self.path, reason)
+        };
+        let event: Event = serde_json::from_str(&body).map_err(|error| unreadable(&error))?;
+        let number = u64::try_from(number).map_err(|error| unreadable(&error))?;
+        Ok(SessionEvent { number, event })
+    }
+
+    fn broken(&self, error: sqlx::Error) -> StoreError {
+        StoreError::from_sqlite(&self.path, error)
+    }
+}

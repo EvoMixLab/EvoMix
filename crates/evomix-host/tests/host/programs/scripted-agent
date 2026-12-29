@@ -20,6 +20,13 @@ echo "ready ${1:-$greeting}"
 while read -r message; do
     case $message in
     "say "*) echo "text ${message#say }" ;;
+    "count "*)
+        i=0
+        while [ $i -lt 100 ]; do
+            i=$((i + 1))
+            echo "text ${message#count } $i"
+        done
+        ;;
     ask) echo question && read -r answer && echo "text $answer" ;;
     where) echo "text $PWD $VERSION ${HOME-without a home}" ;;
     "give your number") echo "text $$" ;;
@@ -38,6 +45,8 @@ while read -r message; do
         # Heeds neither the end of its input nor SIGTERM, and drops the environment that marks it.
         exec env -i /usr/bin/perl -e 'use POSIX "setsid"; setsid; $SIG{TERM} = "IGNORE"; $| = 1;
             print "text $$\n"; sleep 100' ;;
+    "leave a writing program out of reach")
+        sh -c 'env -i /usr/bin/perl -e "$0" $$ /bin/sh -c "while echo text again; do :; done" &' "$detached" ;;
     "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
     "kill its group") kill 0 ;;
     fail) echo "out of memory" >&2 && exit 3 ;;
