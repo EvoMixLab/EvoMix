@@ -238,13 +238,15 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
 #[test]
 fn a_reminder_an_echo_or_a_side_agent_is_not_user_text() {
     let mut transcript = Transcript::default();
-    // A reminder that Claude Code injects: `isMeta` is true.
-    let mut reminder = user(
-        "u5",
-        json!("<system-reminder>Keep the style.</system-reminder>"),
-    );
-    reminder["isMeta"] = json!(true);
-    assert_eq!(take(&mut transcript, &reminder), None);
+    // A reminder that Claude Code injects, and the output of a local command such as `/status`.
+    for text in [
+        "<system-reminder>Keep the style.</system-reminder>",
+        "<local-command-stdout>ok</local-command-stdout>",
+    ] {
+        let mut meta = user("u5", json!(text));
+        meta["isMeta"] = json!(true);
+        assert_eq!(take(&mut transcript, &meta), None);
+    }
 
     // The echo of a shell command the person ran with `!`.
     let mut echo = user("u6", json!("!ls -la"));

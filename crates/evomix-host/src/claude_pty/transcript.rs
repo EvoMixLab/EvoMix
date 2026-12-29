@@ -100,7 +100,8 @@ impl Transcript {
         }
     }
 
-    /// The usage of a message as of its last line so far; summing its lines would count it twice.
+    /// The usage of a message from its last readable line so far; summing its lines would count
+    /// it twice, and a line left out as unreadable leaves the count at the line before it.
     pub fn usage_of(&self, message_id: &str) -> Option<Usage> {
         self.usages.get(message_id).copied()
     }

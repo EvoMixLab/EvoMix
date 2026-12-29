@@ -8,7 +8,9 @@ const TAG_END: &str = "\">\n";
 const CLOSE: &str = "\n</pasted_content id=\"";
 /// Takes off each `<pasted_content id="xxxx">` wrapper Claude Code puts around a large pasted
 /// text wherever it stands, for `session/load` replay only: a live prompt is matched against
-/// the text that was sent, which can hold such tags itself.
+/// the text that was sent, which can hold such tags itself. The newline after an opening tag
+/// and the one before its closing tag belong to the wrapper and always go; the newlines outside
+/// it go only where nothing else stands on that side.
 pub fn unwrap_pasted(text: &str) -> String {
     // A text without any closing tag holds no complete wrapper; returning here saves a scan of the
     // rest for each opening tag it holds.

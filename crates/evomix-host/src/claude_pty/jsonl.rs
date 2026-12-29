@@ -22,8 +22,8 @@ pub(super) enum RawLine {
 }
 
 /// The `type` of a line, read first so that a line other than `user` or `assistant` is not parsed
-/// whole (an `api-request-blob` line repeats a whole request). A line without a string `type` is
-/// none of the kinds read here.
+/// whole (an `api-request-blob` line repeats a whole request), and read as a value so that a line
+/// without a string `type` is no error.
 #[derive(Deserialize)]
 struct LineKind {
     #[serde(rename = "type")]
@@ -31,8 +31,6 @@ struct LineKind {
 }
 
 impl RawLine {
-    /// Reads a line of the transcript; a line of another kind than `user` or `assistant` becomes
-    /// `RawLine::Other` without being parsed further.
     pub(super) fn from_slice(line: &[u8]) -> Result<Self, serde_json::Error> {
         if !is_conversation(serde_json::from_slice::<LineKind>(line)?.kind.as_ref()) {
             return Ok(RawLine::Other);

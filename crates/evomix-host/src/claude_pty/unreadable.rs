@@ -10,7 +10,8 @@ pub struct Unreadable {
     pub message: String,
 }
 
-/// Reads a line, after repairing a character that Claude Code cut in the middle of an emoji.
+/// Reads a line; a character that Claude Code cut in the middle of an emoji is repaired only when
+/// the line does not read as it is.
 pub(super) fn parse(line: &[u8]) -> Result<RawLine, Unreadable> {
     if let Ok(raw) = RawLine::from_slice(line) {
         return Ok(raw);
