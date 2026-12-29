@@ -167,6 +167,15 @@ async fn read_by_another_program(stops: bool) -> TestResult<usize> {
         in_time(session.stop()).await?;
     }
     let events = agent_events(&session).await?;
+    let end = if stops {
+        Event::Stopped
+    } else {
+        Event::Ended {
+            status: "exit status: 0".to_owned(),
+            errors: String::new(),
+        }
+    };
+    assert_eq!(events.last(), Some(&end));
     let read = events.iter().rev().find_map(|event| match event {
         Event::Text(read) => read.parse().ok(),
         _ => None,
@@ -175,7 +184,7 @@ async fn read_by_another_program(stops: bool) -> TestResult<usize> {
 }
 
 #[tokio::test]
-async fn nobody_else_gets_what_an_agent_that_has_ended_did_not_read() -> TestResult {
+async fn nothing_is_written_once_the_agent_has_ended() -> TestResult {
     let (stopped, ended) = (
         read_by_another_program(true),
         read_by_another_program(false),
