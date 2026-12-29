@@ -78,7 +78,7 @@ pub(crate) fn redact_hook_urls(text: &str) -> String {
         out.push_str("[redacted-hook-endpoint]");
         let skip_event = if let Some(tail) = after_token.strip_prefix('/') {
             let seg_end = tail
-                .find(|c: char| !c.is_ascii_alphabetic())
+                .find(|character: char| !character.is_ascii_alphabetic())
                 .unwrap_or(tail.len());
             if seg_end > 0 { 1 + seg_end } else { 0 }
         } else {

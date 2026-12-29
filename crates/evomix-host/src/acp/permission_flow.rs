@@ -55,6 +55,8 @@ pub(crate) struct FlowInner {
     approval_expiry: Duration,
     cancel_epoch: watch::Sender<u64>,
     active_count: AtomicUsize,
+    /// Set by a turn cancel and cleared when the next turn starts, so later hooks of the cancelled turn are denied.
+    turn_cancelled: AtomicBool,
     pub closed: AtomicBool,
 }
 
@@ -73,6 +75,7 @@ impl FlowInner {
             approval_expiry,
             cancel_epoch,
             active_count: AtomicUsize::new(0),
+            turn_cancelled: AtomicBool::new(false),
             closed: AtomicBool::new(false),
         })
     }
@@ -82,8 +85,14 @@ impl FlowInner {
     }
 
     pub(crate) fn cancel_all_pending(&self) {
+        // The flag is set first, so a hook that subscribes after the epoch moves still sees it.
+        self.turn_cancelled.store(true, Ordering::SeqCst);
         self.cancel_epoch
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+    }
+
+    pub(crate) fn begin_turn(&self) {
+        self.turn_cancelled.store(false, Ordering::SeqCst);
     }
 }
 
@@ -238,7 +247,7 @@ async fn run_standard_permission(
     cancel_rx: &mut watch::Receiver<u64>,
     guard: &TicketGuard,
 ) -> TicketOutcome {
-    if flow.closed.load(Ordering::SeqCst) {
+    if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();
     }
     let request = RequestPermissionRequest::new(

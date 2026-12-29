@@ -10,7 +10,8 @@ use serde_json::{Value, json};
 use tokio::net::TcpStream;
 
 use crate::TestResult;
-use crate::http_client::raw_http;
+use crate::http_client::{raw_http, raw_http_unread_body};
+use crate::permission_hook::{PostedHook, decision_of, denied};
 use crate::receiver_setup::{LONG_EXPIRY, ReceiverSetup};
 
 fn token_of(receiver: &HookReceiver) -> TestResult<String> {
@@ -126,6 +127,48 @@ async fn malformed_permission_request_is_denied_with_a_request_reason() -> TestR
     let behavior = &decision["hookSpecificOutput"]["decision"];
     assert_eq!(behavior["behavior"], json!("deny"));
     assert_eq!(behavior["message"], json!("Invalid permission request"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_request_without_an_input_object_is_denied_and_never_forwarded() -> TestResult {
+    let setup = ReceiverSetup::start("s-no-input", LONG_EXPIRY).await?;
+    let url = setup.receiver.hook_url("PermissionRequest");
+    for body in [
+        json!({"tool_name": "Bash"}),
+        json!({"tool_name": "Bash", "tool_input": null}),
+        json!({"tool_name": "Bash", "tool_input": "ls"}),
+    ] {
+        let reply = PostedHook::post(url.clone(), body.clone())
+            .reply_within(Duration::from_millis(500))
+            .await?;
+        assert_eq!(
+            decision_of(&reply)?,
+            denied("Invalid permission request"),
+            "{body}"
+        );
+    }
+    assert!(
+        setup.mock.sent_permissions().is_empty(),
+        "no request without an input object reaches the client"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrong_token_is_refused_before_a_large_body_is_buffered() -> TestResult {
+    // Larger than the receiver's body limit, so buffering before the token check would answer 413.
+    const OVER_LIMIT_BYTES: usize = 33 * 1024 * 1024;
+    let setup = ReceiverSetup::start("s-big", LONG_EXPIRY).await?;
+    let token = token_of(&setup.receiver)?;
+    let wrong_token = if token.starts_with('a') { "b" } else { "a" }.repeat(32);
+    let path = format!("/hook/{wrong_token}/PermissionRequest");
+    let reply =
+        raw_http_unread_body(setup.receiver.port(), &path, vec![b' '; OVER_LIMIT_BYTES]).await?;
+    assert_eq!(
+        reply.status, 404,
+        "a wrong token is refused without reading the body"
+    );
     Ok(())
 }
 

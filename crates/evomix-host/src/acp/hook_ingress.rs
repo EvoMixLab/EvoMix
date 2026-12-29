@@ -96,6 +96,10 @@ pub(crate) fn enqueue_non_permission(
     if !hook_events.try_send(event.clone()) {
         if droppable {
             // Render chunks may be dropped under backpressure; the driver reconciles text from JSONL.
+            tracing::warn!(
+                hook = "MessageDisplay",
+                "dropped a render chunk under backpressure"
+            );
             return true;
         }
         hook_events.report_fault(format!(

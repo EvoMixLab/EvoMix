@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -44,6 +46,39 @@ pub async fn raw_http(
         Err(error) => return Err(error),
     }
     Ok(parse_http_bytes(&raw))
+}
+
+/// Sends a POST whose body the server may answer without reading, so a reset while writing is expected.
+pub async fn raw_http_unread_body(
+    port: u16,
+    path: &str,
+    body: Vec<u8>,
+) -> std::io::Result<HttpReply> {
+    let request = format!(
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        body.len()
+    );
+    let stream = TcpStream::connect(("127.0.0.1", port)).await?;
+    let (mut reader, mut writer) = stream.into_split();
+    writer.write_all(request.as_bytes()).await?;
+    let writing = tokio::spawn(async move { writer.write_all(&body).await });
+
+    let mut raw = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(5), reader.read_to_end(&mut raw)).await;
+    writing.abort();
+    match read {
+        Err(_) => Err(std::io::Error::new(
+            std::io::ErrorKind::TimedOut,
+            "no response to the POST",
+        )),
+        Ok(Ok(_)) => Ok(parse_http_bytes(&raw)),
+        Ok(Err(error))
+            if !raw.is_empty() && error.kind() == std::io::ErrorKind::ConnectionReset =>
+        {
+            Ok(parse_http_bytes(&raw))
+        }
+        Ok(Err(error)) => Err(error),
+    }
 }
 
 pub fn parse_http_bytes(raw: &[u8]) -> HttpReply {

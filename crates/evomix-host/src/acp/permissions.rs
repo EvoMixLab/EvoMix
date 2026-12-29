@@ -148,7 +148,10 @@ impl PermissionTicket {
         let decision = match result {
             Ok(response) => decision_from_response(response, context),
             Err(error) if is_request_cancelled(error) => deny_decision(CANCELLED_MESSAGE, false),
-            Err(_) => deny_decision(INVALID_OUTCOME_MESSAGE, false),
+            Err(error) => {
+                tracing::warn!(code = %error.code, message = %error.message, "client failed a permission request");
+                deny_decision(INVALID_OUTCOME_MESSAGE, false)
+            }
         };
         self.settle_decision(TicketState::Answered, decision, false)
     }

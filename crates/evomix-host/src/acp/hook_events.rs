@@ -27,6 +27,7 @@ impl HookEventSender {
     pub fn report_fault(&self, reason: String) {
         let _ = self.fault_tx.send_if_modified(|slot| {
             if slot.is_none() {
+                tracing::warn!(%reason, "session hook fault recorded");
                 *slot = Some(reason);
                 true
             } else {

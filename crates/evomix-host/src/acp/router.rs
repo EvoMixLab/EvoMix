@@ -19,6 +19,7 @@ pub struct AcpServerConfig {
     pub approval_expiry: Duration,
     pub pairing_wait: Duration,
     pub cancel_fallback: Duration,
+    /// Bounds updates waiting for the forwarder; the ACP SDK's writer queue behind it is unbounded.
     pub update_queue_capacity: usize,
     pub turn_end_grace: Duration,
     pub hook_queue_capacity: usize,
@@ -108,11 +109,14 @@ async fn route_incoming(
             }
         }
         Dispatch::Notification(notification) => {
-            if notification.method() == "session/cancel"
-                && let Ok(cancel) =
-                    serde_json::from_value::<CancelNotification>(notification.params().clone())
-            {
-                state.cancel_session(&cancel.session_id.0);
+            if notification.method() == "session/cancel" {
+                match serde_json::from_value::<CancelNotification>(notification.params().clone()) {
+                    Ok(cancel) => state.cancel_session(&cancel.session_id.0),
+                    Err(error) => tracing::warn!(
+                        category = ?error.classify(),
+                        "session/cancel without a valid sessionId was ignored"
+                    ),
+                }
             }
         }
         Dispatch::Request(message, responder) => {

@@ -95,10 +95,10 @@ fn spawn_session_start(
         Ok(parts) => {
             let state = state.clone();
             let cx = cx.clone();
-            spawn_json_task(
-                responder,
-                async move { start_session(&state, &cx, parts).await },
-            );
+            let cancellation = responder.cancellation();
+            spawn_json_task(responder, async move {
+                start_session(&state, &cx, parts, cancellation).await
+            });
         }
         Err(error) => respond_error(responder, error),
     }

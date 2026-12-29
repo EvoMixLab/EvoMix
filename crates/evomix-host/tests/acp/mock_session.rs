@@ -49,6 +49,7 @@ pub struct MockSessionRecord {
     pub prompt_calls: AtomicUsize,
     pub cancel_calls: AtomicUsize,
     pub close_calls: AtomicUsize,
+    pub close_gate: Mutex<Option<watch::Receiver<bool>>>,
     pub cancel_delay: Mutex<Duration>,
     pub cancel_watch: watch::Sender<u64>,
     pub close_watch: watch::Sender<u64>,
@@ -93,6 +94,7 @@ impl MockSessionRecord {
             prompt_calls: AtomicUsize::new(0),
             cancel_calls: AtomicUsize::new(0),
             close_calls: AtomicUsize::new(0),
+            close_gate: Mutex::new(None),
             cancel_delay: Mutex::new(Duration::ZERO),
             cancel_watch,
             close_watch,
@@ -124,6 +126,13 @@ impl MockSessionRecord {
 
     pub fn cancel_count(&self) -> usize {
         self.cancel_calls.load(Ordering::SeqCst)
+    }
+
+    /// Makes the next close wait until the returned sender sends `true`.
+    pub fn hold_close(&self) -> watch::Sender<bool> {
+        let (release, gate) = watch::channel(false);
+        *lock(&self.close_gate) = Some(gate);
+        release
     }
 
     pub fn close_count(&self) -> usize {
@@ -184,6 +193,7 @@ impl DriverSession for MockDriverSession {
 
     fn close(&self) -> BoxFuture<'_, Result<(), DriverError>> {
         let record = self.record.clone();
+        let gate = lock(&record.close_gate).clone();
         Box::pin(async move {
             record.close_calls.fetch_add(1, Ordering::SeqCst);
             record
@@ -192,6 +202,7 @@ impl DriverSession for MockDriverSession {
             record
                 .cancel_watch
                 .send_modify(|value| *value = value.wrapping_add(1));
+            crate::mock_driver::pass_gate(gate).await;
             Ok(())
         })
     }

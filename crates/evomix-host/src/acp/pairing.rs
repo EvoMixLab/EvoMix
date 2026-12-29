@@ -49,16 +49,31 @@ struct PoolState {
     known_ids: HashSet<String>,
     orphans: HashMap<String, VecDeque<String>>,
     aliases: HashMap<String, String>,
+    ended: HashSet<String>,
 }
 
 impl PoolState {
+    /// Prefers an unfinished call, so a finished one answers only when nothing else is queued (and a late permission for it is denied).
     fn take_fifo(&mut self, key: &str) -> Option<String> {
         let queue = self.pre_tools.get_mut(key)?;
-        let id = queue.pop_front()?;
+        let position = queue
+            .iter()
+            .position(|id| !self.ended.contains(id))
+            .unwrap_or(0);
+        let id = queue.remove(position)?;
         if queue.is_empty() {
             self.pre_tools.remove(key);
         }
         Some(id)
+    }
+
+    /// Drops finished calls from the queues; their ids stay in `known_ids` so replayed hooks are still ignored.
+    fn forget_ended(&mut self) {
+        let ended = std::mem::take(&mut self.ended);
+        self.pre_tools.retain(|_, queue| {
+            queue.retain(|id| !ended.contains(id));
+            !queue.is_empty()
+        });
     }
 
     fn insert_id(&mut self, key: &str, tool_use_id: &str) -> bool {
@@ -209,6 +224,18 @@ impl PairingPool {
             .get(raw_id)
             .cloned()
             .unwrap_or_else(|| raw_id.to_owned())
+    }
+
+    /// Marks a finished call, so it answers a permission only when no unfinished call is queued.
+    pub fn mark_ended(&self, tool_use_id: &str) {
+        lock_unpoison(&self.state)
+            .ended
+            .insert(tool_use_id.to_owned());
+    }
+
+    /// Drops finished calls from the queues once their turn has been swept.
+    pub fn forget_ended(&self) {
+        lock_unpoison(&self.state).forget_ended();
     }
 }
 

@@ -1,4 +1,7 @@
-//! A session id is held from the start of its driver until the session is published.
+//! A session id is held from the start of its driver until the session is published or its close ends.
+
+use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -100,6 +103,67 @@ async fn closing_a_session_while_it_starts_refuses_the_start() -> TestResult {
         .await?;
     assert_eq!(error_code(&next), Some(-32002), "{next}");
 
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_for_an_id_that_is_closing_is_refused_until_the_close_ends() -> TestResult {
+    let driver = MockDriver::new();
+    let session = WireSession::start(driver.clone()).await?;
+    let opened = session
+        .client
+        .call("session/load", load_params(LOADED))
+        .await?;
+    assert!(opened.get("error").is_none(), "{opened}");
+    let record = driver
+        .find_record(LOADED)
+        .ok_or("the loaded session has no record")?;
+    let release = record.hold_close();
+
+    let closing = session
+        .client
+        .start_call("session/close", json!({"sessionId": LOADED}))
+        .await?;
+    eventually(|| record.close_count() == 1).await?;
+    let refused = session
+        .client
+        .call("session/resume", load_params(LOADED))
+        .await?;
+    assert_eq!(
+        error_code(&refused),
+        Some(-32600),
+        "an id whose close is running stays reserved: {refused}"
+    );
+    release.send_replace(true);
+
+    let closed = closing.wait().await?;
+    assert!(closed.get("error").is_none(), "{closed}");
+    let reopened = session
+        .client
+        .call("session/resume", load_params(LOADED))
+        .await?;
+    assert!(reopened.get("error").is_none(), "{reopened}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancelling_a_start_that_has_not_finished_ends_it_at_once() -> TestResult {
+    let driver = MockDriver::new();
+    let session = WireSession::start(driver.clone()).await?;
+    driver.hang_startup.store(true, Ordering::SeqCst);
+
+    let pending = session
+        .client
+        .start_call("session/resume", load_params("s-cancel-start"))
+        .await?;
+    session
+        .client
+        .send_notification("$/cancel_request", json!({"requestId": pending.id()}))
+        .await?;
+    let reply = pending.wait_within(Duration::from_secs(2)).await?;
+    assert_eq!(error_code(&reply), Some(-32800), "{reply}");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

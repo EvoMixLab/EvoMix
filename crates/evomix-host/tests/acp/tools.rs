@@ -10,8 +10,8 @@ use tokio::sync::mpsc;
 
 use crate::TestResult;
 
-fn make_tools() -> (ToolHandle, mpsc::UnboundedReceiver<SessionUpdate>) {
-    let (sender, receiver) = mpsc::unbounded_channel();
+fn make_tools() -> (ToolHandle, mpsc::Receiver<SessionUpdate>) {
+    let (sender, receiver) = mpsc::channel(1024);
     let tools = ToolHandle::new(
         SessionId::new("acp-s1"),
         UpdateSender::from_channel(sender),
@@ -20,7 +20,7 @@ fn make_tools() -> (ToolHandle, mpsc::UnboundedReceiver<SessionUpdate>) {
     (tools, receiver)
 }
 
-fn collect_updates(receiver: &mut mpsc::UnboundedReceiver<SessionUpdate>) -> Vec<SessionUpdate> {
+fn collect_updates(receiver: &mut mpsc::Receiver<SessionUpdate>) -> Vec<SessionUpdate> {
     let mut out = Vec::new();
     while let Ok(update) = receiver.try_recv() {
         out.push(update);

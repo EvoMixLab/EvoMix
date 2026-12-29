@@ -7,8 +7,7 @@ use std::time::Duration;
 use agent_client_protocol::v1::schema::SessionId;
 use axum::Json;
 use axum::Router;
-use axum::body::Bytes;
-use axum::extract::{DefaultBodyLimit, Path as AxumPath, State};
+use axum::extract::{Path as AxumPath, Request, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
@@ -122,7 +121,14 @@ impl HookReceiver {
         let port = listener.local_addr()?.port();
         let token = token::random_hex()?;
         let base_url = format!("http://127.0.0.1:{port}/hook/{token}");
-        let temp_settings = TempSettings::write(&base_url, config.approval_expiry)?;
+        let settings_base = base_url.clone();
+        let approval_expiry = config.approval_expiry;
+        // The settings file is blocking file I/O, so it is written off the async workers.
+        let temp_settings = tokio::task::spawn_blocking(move || {
+            TempSettings::write(&settings_base, approval_expiry)
+        })
+        .await
+        .map_err(std::io::Error::other)??;
         let settings_path = temp_settings.settings_path().to_path_buf();
         let flow = FlowInner::new(
             config.session_id,
@@ -141,21 +147,7 @@ impl HookReceiver {
             hook_events,
             tool_actions: tool_action_tx,
         });
-        let app = Router::new()
-            .route("/hook/{token}/{event}", post(hook_endpoint))
-            .fallback(not_found)
-            .layer(DefaultBodyLimit::max(MAX_HOOK_BODY_BYTES))
-            .with_state(route_state);
-
-        let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
-        let server_task = tokio::spawn(async move {
-            let server = axum::serve(listener, app).with_graceful_shutdown(async move {
-                let _ = shutdown_rx.await;
-            });
-            if let Err(error) = server.await {
-                tracing::warn!(%error, "hook server stopped with an error");
-            }
-        });
+        let (shutdown_tx, server_task) = serve_hooks(listener, route_state);
 
         Ok(Self {
             inner: Arc::new(Inner {
@@ -205,6 +197,32 @@ impl HookReceiver {
     pub fn cancel_pending_permissions(&self) {
         self.inner.flow.cancel_all_pending();
     }
+
+    /// Clears the turn's cancel state, so the permission hooks of the next turn are asked again.
+    pub(crate) fn begin_turn(&self) {
+        self.inner.flow.begin_turn();
+    }
+}
+
+/// Serves hook requests until the returned sender fires.
+fn serve_hooks(
+    listener: tokio::net::TcpListener,
+    route_state: Arc<RouteState>,
+) -> (oneshot::Sender<()>, JoinHandle<()>) {
+    let app = Router::new()
+        .route("/hook/{token}/{event}", post(hook_endpoint))
+        .fallback(not_found)
+        .with_state(route_state);
+    let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
+    let task = tokio::spawn(async move {
+        let server = axum::serve(listener, app).with_graceful_shutdown(async move {
+            let _ = shutdown_rx.await;
+        });
+        if let Err(error) = server.await {
+            tracing::warn!(%error, "hook server stopped with an error");
+        }
+    });
+    (shutdown_tx, task)
 }
 
 fn token_matches(expected: &str, provided: &str) -> bool {
@@ -222,38 +240,66 @@ async fn not_found() -> Response {
     StatusCode::NOT_FOUND.into_response()
 }
 
+/// Parses a PermissionRequest that can be answered, since a missing tool name or input would reach the client as null.
+fn parse_permission_hook(body: &[u8]) -> Option<PermissionRequestHook> {
+    match serde_json::from_slice::<PermissionRequestHook>(body) {
+        Ok(hook) if !hook.tool_name.is_empty() && hook.tool_input.is_object() => Some(hook),
+        Ok(_) => {
+            tracing::warn!("rejected a PermissionRequest without a tool name or an input object");
+            None
+        }
+        Err(error) => {
+            // Only the error class is logged, because serde messages can quote the body.
+            tracing::warn!(category = ?error.classify(), "rejected an unparseable PermissionRequest");
+            None
+        }
+    }
+}
+
 async fn hook_endpoint(
     State(state): State<Arc<RouteState>>,
     AxumPath((token, event)): AxumPath<(String, String)>,
-    body: Bytes,
+    request: Request,
 ) -> Response {
+    // Checked before the body is read, so a wrong token cannot make the server buffer a large body.
     if !token_matches(&state.token, &token) || !HOOK_EVENTS.contains(&event.as_str()) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    if event == "PermissionRequest" {
-        if state.closed.load(Ordering::SeqCst) {
-            let reply = permission_hook_reply(deny_decision(CLOSED_DENY_MESSAGE, false));
-            return (StatusCode::OK, Json(reply)).into_response();
+    let body = match axum::body::to_bytes(request.into_body(), MAX_HOOK_BODY_BYTES).await {
+        Ok(body) => body,
+        Err(error) => {
+            tracing::warn!(hook = %event, %error, "hook body was refused");
+            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
         }
-        let parsed: Option<PermissionRequestHook> =
-            serde_json::from_slice::<PermissionRequestHook>(&body)
-                .ok()
-                .filter(|hook| !hook.tool_name.is_empty());
-        let reply = match parsed {
-            Some(hook) => run_permission(state.flow.clone(), hook).await,
-            None => permission_hook_reply(deny_decision(INVALID_REQUEST_MESSAGE, false)),
-        };
+    };
+    if event == "PermissionRequest" {
+        permission_reply(&state, &body).await
+    } else {
+        non_permission_reply(&state, &event, &body)
+    }
+}
+
+async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
+    if state.closed.load(Ordering::SeqCst) {
+        let reply = permission_hook_reply(deny_decision(CLOSED_DENY_MESSAGE, false));
         return (StatusCode::OK, Json(reply)).into_response();
     }
+    let reply = match parse_permission_hook(body) {
+        Some(hook) => run_permission(state.flow.clone(), hook).await,
+        None => permission_hook_reply(deny_decision(INVALID_REQUEST_MESSAGE, false)),
+    };
+    (StatusCode::OK, Json(reply)).into_response()
+}
 
+fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Response {
     if state.closed.load(Ordering::SeqCst) {
         return (StatusCode::OK, Json(json!({}))).into_response();
     }
-    if serde_json::from_slice::<Value>(&body).map_or(true, |value| !value.is_object()) {
+    if serde_json::from_slice::<Value>(body).map_or(true, |value| !value.is_object()) {
         return (StatusCode::BAD_REQUEST, Json(json!({}))).into_response();
     }
     // Only the event name is logged: the body can hold conversation text.
-    let Some(hook_event) = parse_non_permission_event(&event, &body) else {
+    let Some(hook_event) = parse_non_permission_event(event, body) else {
         tracing::warn!(hook = %event, "hook body does not match its event schema");
         return (StatusCode::BAD_REQUEST, Json(json!({}))).into_response();
     };

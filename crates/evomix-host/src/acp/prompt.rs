@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
 use agent_client_protocol::RequestCancellation;
 use agent_client_protocol::v1::{Responder, schema::PromptResponse};
@@ -10,7 +11,7 @@ use tokio::sync::watch;
 use crate::acp::driver::{DriverError, DriverErrorKind, TurnOutcome};
 use crate::acp::error::from_driver_error;
 use crate::acp::router::AcpServerConfig;
-use crate::acp::session::{SessionEntry, TurnControl};
+use crate::acp::session_entry::{SessionEntry, TurnControl};
 
 pub(crate) struct PromptJob {
     pub entry: Arc<SessionEntry>,
@@ -71,16 +72,33 @@ async fn run_driver_phase(
     let mut prompt = Box::pin(prompt);
 
     let phase = select_turn_phase(job, cancel_rx, &mut prompt).await;
-    job.slot.end_driver_prompt();
-    if matches!(phase, TurnPhase::Cancelled)
-        && tokio::time::timeout(config.cancel_fallback, &mut prompt)
-            .await
-            .is_err()
-    {
+    let healthy = if matches!(phase, TurnPhase::Cancelled) {
+        // The prompt keeps being polled while cancel is delivered, since a driver may need it to accept cancel.
+        let (cancel_settled, prompt_ended) = tokio::join!(
+            settle_driver_cancel(job, config.cancel_fallback),
+            tokio::time::timeout(config.cancel_fallback, &mut prompt),
+        );
+        cancel_settled && prompt_ended.is_ok()
+    } else {
+        settle_driver_cancel(job, config.cancel_fallback).await
+    };
+    if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
         job.entry.close_wedged(config.cancel_fallback).await;
     }
     phase
+}
+
+/// Waits until no driver cancel is in flight, so one cannot reach a later turn; false if the driver is too slow.
+async fn settle_driver_cancel(job: &PromptJob, cancel_fallback: Duration) -> bool {
+    while let Some(cancel) = job.slot.finish_driver_prompt() {
+        match tokio::time::timeout(cancel_fallback, cancel).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "driver cancel task failed"),
+            Err(_) => return false,
+        }
+    }
+    true
 }
 
 async fn select_turn_phase<F>(

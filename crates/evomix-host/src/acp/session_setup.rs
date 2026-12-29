@@ -4,14 +4,15 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     LoadSessionResponse, NewSessionResponse, ResumeSessionResponse, SessionId, SessionUpdate,
 };
-use agent_client_protocol::{Client, Error as AcpError};
+use agent_client_protocol::{Client, Error as AcpError, RequestCancellation};
 use serde_json::Value;
 
 use crate::acp::driver::{DriverError, DriverSession, SessionSpec};
 use crate::acp::error::from_driver_error;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
-use crate::acp::session::{ConnectionState, SessionEntry, close_driver_entry};
+use crate::acp::session::ConnectionState;
+use crate::acp::session_entry::{SessionEntry, close_driver_entry};
 use crate::acp::session_parts::{SessionKind, SessionParts, parse_parts};
 use crate::acp::tools::ToolHandle;
 use crate::acp::{hook_event_channel, token};
@@ -161,6 +162,7 @@ pub(crate) async fn start_session(
     state: &Arc<ConnectionState>,
     cx: &ConnectionTo<Client>,
     parts: SessionParts,
+    cancellation: RequestCancellation,
 ) -> Result<Value, AcpError> {
     if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AcpError::request_cancelled());
@@ -185,7 +187,15 @@ pub(crate) async fn start_session(
         tools: env.tools.clone(),
         hook_events,
     };
-    let (session, history) = run_driver_startup(state, kind, spec, &env).await?;
+    let startup = run_driver_startup(state, kind, spec, &env);
+    let (session, history) = tokio::select! {
+        biased;
+        () = cancellation.cancelled() => {
+            env.close();
+            return Err(AcpError::request_cancelled());
+        }
+        started = startup => started?,
+    };
     let entry = build_entry(session_id.clone(), env, session);
     match guard.publish(entry.clone()) {
         Ok(Some(old)) => {

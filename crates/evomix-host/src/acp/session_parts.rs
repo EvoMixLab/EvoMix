@@ -24,46 +24,46 @@ pub(crate) struct SessionParts {
 }
 
 impl From<agent_client_protocol::v1::schema::NewSessionRequest> for SessionParts {
-    fn from(r: agent_client_protocol::v1::schema::NewSessionRequest) -> Self {
+    fn from(request: agent_client_protocol::v1::schema::NewSessionRequest) -> Self {
         Self {
             kind: SessionKind::New,
             requested_id: None,
-            cwd: r.cwd,
-            mcp_servers: r.mcp_servers,
-            additional_directories: r.additional_directories,
-            has_system_prompt: r.system_prompt.is_some(),
-            has_config_options: !r.config_options.is_empty(),
-            meta: r.meta,
+            cwd: request.cwd,
+            mcp_servers: request.mcp_servers,
+            additional_directories: request.additional_directories,
+            has_system_prompt: request.system_prompt.is_some(),
+            has_config_options: !request.config_options.is_empty(),
+            meta: request.meta,
         }
     }
 }
 
 impl From<agent_client_protocol::v1::schema::LoadSessionRequest> for SessionParts {
-    fn from(r: agent_client_protocol::v1::schema::LoadSessionRequest) -> Self {
+    fn from(request: agent_client_protocol::v1::schema::LoadSessionRequest) -> Self {
         Self {
             kind: SessionKind::Load,
-            requested_id: Some(r.session_id),
-            cwd: r.cwd,
-            mcp_servers: r.mcp_servers,
-            additional_directories: r.additional_directories,
-            has_system_prompt: r.system_prompt.is_some(),
-            has_config_options: !r.config_options.is_empty(),
-            meta: r.meta,
+            requested_id: Some(request.session_id),
+            cwd: request.cwd,
+            mcp_servers: request.mcp_servers,
+            additional_directories: request.additional_directories,
+            has_system_prompt: request.system_prompt.is_some(),
+            has_config_options: !request.config_options.is_empty(),
+            meta: request.meta,
         }
     }
 }
 
 impl From<agent_client_protocol::v1::schema::ResumeSessionRequest> for SessionParts {
-    fn from(r: agent_client_protocol::v1::schema::ResumeSessionRequest) -> Self {
+    fn from(request: agent_client_protocol::v1::schema::ResumeSessionRequest) -> Self {
         Self {
             kind: SessionKind::Resume,
-            requested_id: Some(r.session_id),
-            cwd: r.cwd,
-            mcp_servers: r.mcp_servers,
-            additional_directories: r.additional_directories,
-            has_system_prompt: r.system_prompt.is_some(),
-            has_config_options: !r.config_options.is_empty(),
-            meta: r.meta,
+            requested_id: Some(request.session_id),
+            cwd: request.cwd,
+            mcp_servers: request.mcp_servers,
+            additional_directories: request.additional_directories,
+            has_system_prompt: request.system_prompt.is_some(),
+            has_config_options: !request.config_options.is_empty(),
+            meta: request.meta,
         }
     }
 }

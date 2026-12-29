@@ -168,6 +168,26 @@ async fn cancel_never_blocks_dispatch_even_with_slow_driver_cancel() -> TestResu
 }
 
 #[tokio::test]
+async fn a_cancelled_turn_ends_only_after_driver_cancel_returns() -> TestResult {
+    let session = WireSession::start(driver_waiting_for_cancel()).await?;
+    *lock(&session.record.cancel_delay) = Duration::from_millis(400);
+    let pending = session.start_prompt("cancel me", 1).await?;
+
+    let start = Instant::now();
+    session.cancel().await?;
+    let reply = pending.wait_within(Duration::from_secs(2)).await?;
+    assert_eq!(reply["result"]["stopReason"], json!("cancelled"), "{reply}");
+    // A cancel still in flight when the turn ends could reach the next turn's prompt.
+    assert!(
+        start.elapsed() >= Duration::from_millis(400),
+        "the turn ended before driver.cancel returned: {:?}",
+        start.elapsed()
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancel_on_idle_session_does_not_send_interrupt_to_driver() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
 
@@ -299,6 +319,70 @@ async fn cancel_with_pending_permission_settles_http_deny_and_client_cancelled_i
         "session/cancel also sends $/cancel_request for outstanding permission request"
     );
     assert_eq!(session.record.cancel_count(), 1);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// Holds the first turn until it is cancelled, and keeps the second turn running long enough for a hook to arrive.
+fn driver_cancelled_then_slow() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, index, _blocks| {
+        Box::pin(async move {
+            if index == 0 {
+                let mut cancel_rx = ctx.cancel_rx.clone();
+                tokio::select! {
+                    _ = cancel_rx.changed() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+                }
+            } else {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Ok(TurnOutcome::end_turn())
+        })
+    })
+}
+
+#[tokio::test]
+async fn permission_in_the_turn_after_a_cancel_is_asked_again() -> TestResult {
+    let session = WireSession::start(driver_cancelled_then_slow()).await?;
+    let cancelled = session.start_prompt("first", 1).await?;
+    session.cancel().await?;
+    cancelled.wait().await?;
+
+    let next_turn = session.start_prompt("second", 2).await?;
+    let hook = session.post_permission("Bash", json!({"command": "ls"}), json!([]))?;
+    let permission = session.client.next_permission_request().await?;
+    session.select_option(&permission, "allow-once").await?;
+
+    let decision = hook.decision().await?;
+    assert_eq!(decision["behavior"], json!("allow"), "{decision}");
+    next_turn.wait().await?;
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn permission_hook_after_cancel_is_denied_without_a_client_prompt() -> TestResult {
+    let session = WireSession::start(driver_waiting_for_cancel()).await?;
+    let pending_prompt = session.start_prompt("run tool", 1).await?;
+
+    session.cancel().await?;
+    eventually(|| session.record.cancel_count() == 1).await?;
+    let hook = session.post_permission("Bash", json!({"command": "ls"}), json!([]))?;
+
+    let prompt = session
+        .client
+        .next_permission_within(Duration::from_millis(200))
+        .await?;
+    assert!(
+        prompt.is_none(),
+        "a permission asked after cancel must not reach the client: {prompt:?}"
+    );
+    let decision = hook.decision().await?;
+    assert_eq!(decision["behavior"], json!("deny"));
+    assert_eq!(decision["message"], json!("Cancelled by user"));
+
+    let prompt_reply = pending_prompt.wait().await?;
+    assert_eq!(prompt_reply["result"]["stopReason"], json!("cancelled"));
     session.client.shutdown_and_join().await??;
     Ok(())
 }

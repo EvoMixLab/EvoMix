@@ -19,7 +19,8 @@ use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 use crate::acp::router::AcpServerConfig;
-use crate::acp::session::{ConnectionState, SessionEntry};
+use crate::acp::session::ConnectionState;
+use crate::acp::session_entry::SessionEntry;
 use crate::acp::tools::ToolHandle;
 
 struct SilentPermissions;
@@ -93,7 +94,7 @@ async fn build_entry_with(
     driver_session: Arc<dyn DriverSession>,
 ) -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> {
     let session_id = SessionId::new("session-without-runtime");
-    let (updates_sender, _updates_receiver) = mpsc::unbounded_channel();
+    let (updates_sender, _updates_receiver) = mpsc::channel(8);
     let updates = UpdateSender::from_channel(updates_sender);
     let tools = ToolHandle::new(session_id.clone(), updates.clone(), Duration::ZERO);
     let (hook_events, _hook_stream) = hook_event_channel(8);
@@ -184,7 +185,7 @@ async fn cancel_never_reaches_an_unstarted_or_idle_driver() -> Result<(), Box<dy
     control
         .start_driver_prompt(|| ())
         .ok_or("prompt did not start")?;
-    control.end_driver_prompt();
+    assert!(control.finish_driver_prompt().is_none());
     entry.cancel_if_turn_active();
     assert_eq!(driver.cancels.load(Ordering::SeqCst), 0);
     Ok(())

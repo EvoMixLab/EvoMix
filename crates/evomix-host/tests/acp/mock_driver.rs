@@ -127,8 +127,8 @@ impl MockDriver {
     }
 }
 
-/// Waits until a test releases the start it holds; without a gate it returns at once.
-async fn pass_startup_gate(gate: Option<watch::Receiver<bool>>) {
+/// Waits until a test releases the start or close it holds; without a gate it returns at once.
+pub(crate) async fn pass_gate(gate: Option<watch::Receiver<bool>>) {
     let Some(mut gate) = gate else {
         return;
     };
@@ -174,7 +174,7 @@ impl Driver for MockDriver {
         }
         let gate = lock(&self.startup_gate).clone();
         Box::pin(async move {
-            pass_startup_gate(gate).await;
+            pass_gate(gate).await;
             self.build_session(spec, true, false)
                 .map(|(session, history)| LoadedSession {
                     session: Box::new(session) as Box<dyn DriverSession>,

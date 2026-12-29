@@ -23,6 +23,7 @@ mod prompt;
 mod router;
 mod router_requests;
 mod session;
+mod session_entry;
 mod session_parts;
 mod session_setup;
 pub mod transport;

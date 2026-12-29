@@ -288,3 +288,65 @@ async fn post_tool_use_polymorphic_response_and_tool_use_id_completion() -> Test
     setup.receiver.close();
     Ok(())
 }
+
+/// Ends a Bash call through its `PostToolUse` hook and waits until the client sees it completed.
+async fn post_bash_completed(
+    setup: &ReceiverSetup,
+    input: &Value,
+    tool_use_id: &str,
+) -> TestResult {
+    let post = json!({
+        "session_id": "s-live-hook", "tool_name": "Bash", "tool_input": input,
+        "tool_use_id": tool_use_id, "tool_response": {"stdout": "done"},
+    });
+    assert_eq!(setup.post("PostToolUse", &post).await?.status, 200);
+    eventually(|| {
+        setup
+            .tools_updated_to("completed")
+            .iter()
+            .any(|id| id == tool_use_id)
+    })
+    .await
+}
+
+#[tokio::test]
+async fn ended_auto_allowed_call_does_not_pair_with_a_later_identical_call() -> TestResult {
+    let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
+    let input = json!({"command": "ls"});
+    announce_bash(&setup, &input, "toolu_auto").await?;
+    post_bash_completed(&setup, &input, "toolu_auto").await?;
+
+    announce_bash(&setup, &input, "toolu_prompt").await?;
+    let hook = setup.post_bash_permission(input);
+    let received = setup.mock.next_permission().await?;
+    assert_eq!(
+        tool_call_id(&received),
+        "toolu_prompt",
+        "a call that already ended must not take the id of a later call"
+    );
+    setup.select_option(&received, "allow-once");
+    assert_eq!(behavior_of(hook).await?, "allow");
+    setup.receiver.close();
+    Ok(())
+}
+
+#[tokio::test]
+async fn ended_call_from_a_swept_turn_does_not_capture_a_later_permission() -> TestResult {
+    let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
+    let input = json!({"command": "pwd"});
+    announce_bash(&setup, &input, "toolu_old").await?;
+    post_bash_completed(&setup, &input, "toolu_old").await?;
+    setup.tools.sweep_open("Turn ended").await;
+
+    let hook = setup.post_bash_permission(input.clone());
+    let received = setup.mock.next_permission().await?;
+    assert!(
+        tool_call_id(&received).starts_with("call_"),
+        "a call from a finished turn must not answer a new permission, got {}",
+        tool_call_id(&received)
+    );
+    setup.select_option(&received, "allow-once");
+    assert_exact_allow_reply(&hook.reply().await?, &input)?;
+    setup.receiver.close();
+    Ok(())
+}

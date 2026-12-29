@@ -29,16 +29,17 @@ impl std::fmt::Debug for UpdateSender {
 }
 
 struct ChannelUpdateSink {
-    sender: mpsc::UnboundedSender<SessionUpdate>,
+    sender: mpsc::Sender<SessionUpdate>,
 }
 
 impl UpdateSink for ChannelUpdateSink {
     fn send_update(&self, update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
-        let result = self
-            .sender
-            .send(update)
-            .map_err(|_| DriverError::cancelled("session update receiver dropped"));
-        Box::pin(async move { result })
+        Box::pin(async move {
+            self.sender
+                .send(update)
+                .await
+                .map_err(|_| DriverError::cancelled("session update receiver dropped"))
+        })
     }
 
     fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
@@ -53,8 +54,8 @@ impl UpdateSender {
         }
     }
 
-    /// Wraps an unbounded channel as an immediately-flushed update sender.
-    pub fn from_channel(sender: mpsc::UnboundedSender<SessionUpdate>) -> Self {
+    /// Wraps a bounded channel as an immediately-flushed sender; `send` waits while the channel is full.
+    pub fn from_channel(sender: mpsc::Sender<SessionUpdate>) -> Self {
         Self::new(ChannelUpdateSink { sender })
     }
 
@@ -205,4 +206,32 @@ fn fill_default_tool_fields(
         serde_json::to_value(tool_call.kind).map_err(AcpErrorExt::into_acp)?,
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    fn tool_update(id: &str) -> SessionUpdate {
+        SessionUpdate::ToolCall(ToolCall::new(id.to_owned(), "Run".to_owned()))
+    }
+
+    #[tokio::test]
+    async fn a_full_channel_makes_the_next_update_wait() -> Result<(), Box<dyn std::error::Error>> {
+        let (sender, mut receiver) = mpsc::channel(1);
+        let updates = UpdateSender::from_channel(sender);
+        updates.send(tool_update("tool-1")).await?;
+
+        let blocked = tokio::time::timeout(
+            Duration::from_millis(50),
+            updates.send(tool_update("tool-2")),
+        )
+        .await;
+        assert!(blocked.is_err(), "a full channel must hold the next update");
+
+        assert!(receiver.recv().await.is_some());
+        Ok(())
+    }
 }
