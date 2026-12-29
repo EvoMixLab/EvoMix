@@ -5,6 +5,7 @@ use std::os::unix::net::UnixStream as BlockingStream;
 use std::os::unix::process::ExitStatusExt;
 use std::process::ExitStatus;
 
+use rustix::net::sockopt::set_socket_send_buffer_size;
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
@@ -13,6 +14,9 @@ use tokio::process::{Child, Command};
 
 use crate::output::{in_time, last_errors};
 use crate::watcher::{self, Order, Report, SOMETHING_LEFT};
+
+/// More than a pipe holds, so that the watcher does not slow down a long message.
+const SOCKET_BYTES: usize = 256 * 1024;
 
 /// How an agent ended.
 pub struct End {
@@ -45,8 +49,7 @@ impl Process {
         let (output, agent_output) = io::pipe()?;
         let output = pipe::Receiver::from_owned_fd(output.into())?;
         let errors = tempfile::tempfile()?;
-        let (lifeline, far_end) = BlockingStream::pair()?;
-        lifeline.set_nonblocking(true)?;
+        let (lifeline, far_end) = socket()?;
         let (reports, mut input) = UnixStream::from_std(lifeline)?.into_split();
         let mut reports = BufReader::new(reports);
         let mut watcher = start_watcher(far_end, agent_output, errors.try_clone()?)?;
@@ -111,6 +114,15 @@ impl Process {
     }
 }
 
+/// The host's end of the socket, and the watcher's.
+fn socket() -> io::Result<(BlockingStream, BlockingStream)> {
+    let (host, watcher) = BlockingStream::pair()?;
+    host.set_nonblocking(true)?;
+    // Without this, macOS takes 8 KiB at once, and then waits for the watcher.
+    set_socket_send_buffer_size(&host, SOCKET_BYTES)?;
+    Ok((host, watcher))
+}
+
 /// Says why a watcher ended before it could watch anything.
 fn not_watched(status: ExitStatus, errors: &str) -> io::Error {
     let problem = format!("nothing watches it: {status}\n{errors}");
@@ -149,6 +161,8 @@ async fn next_report(reports: &mut BufReader<OwnedReadHalf>) -> io::Result<Optio
 
 #[cfg(test)]
 mod tests {
+    use std::io::Write;
+
     use super::*;
 
     #[test]
@@ -159,6 +173,14 @@ mod tests {
             not_watched(status, "something else\n").to_string(),
             "nothing watches it: exit status: 3\nsomething else"
         );
+    }
+
+    #[test]
+    fn the_socket_takes_as_much_at_once_as_a_pipe() -> io::Result<()> {
+        let (mut host, _watcher) = socket()?;
+
+        assert_eq!(host.write(&[0; 64 * 1024])?, 64 * 1024);
+        Ok(())
     }
 
     #[tokio::test]

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
 use std::pin::{Pin, pin};
@@ -44,7 +45,7 @@ type Output = Split<BufReader<pipe::Receiver>>;
 pub struct Conversation<A> {
     agent: A,
     /// What the agent has not read yet.
-    unsent: Vec<u8>,
+    unsent: VecDeque<u8>,
     journal: Journal,
 }
 
@@ -53,7 +54,7 @@ impl<A: Agent> Conversation<A> {
         let first = agent.start(setup);
         let mut conversation = Self {
             agent,
-            unsent: Vec::new(),
+            unsent: VecDeque::new(),
             journal,
         };
         conversation.apply(first);
@@ -102,10 +103,11 @@ impl<A: Agent> Conversation<A> {
                     Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
                     Some(Request::Stop) | None => return true,
                 },
-                written = input.write(&self.unsent), if !self.unsent.is_empty() => match written {
-                    Ok(length) => drop(self.unsent.drain(..length)),
-                    Err(_) => return false,
-                },
+                written = input.write_buf(&mut self.unsent), if !self.unsent.is_empty() => {
+                    if written.is_err() {
+                        return false;
+                    }
+                }
                 () = process.ended() => return false,
             }
         }
@@ -147,8 +149,8 @@ impl<A: Agent> Conversation<A> {
 
     fn apply(&mut self, step: Step) {
         for line in step.lines {
-            self.unsent.extend_from_slice(line.as_bytes());
-            self.unsent.push(b'\n');
+            self.unsent.extend(line.as_bytes());
+            self.unsent.push_back(b'\n');
         }
         self.journal.add(step.events);
     }

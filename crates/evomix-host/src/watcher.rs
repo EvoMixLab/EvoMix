@@ -11,6 +11,7 @@ mod message;
 #[cfg_attr(target_os = "macos", path = "watcher/macos.rs")]
 mod system;
 
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::AsFd;
@@ -181,21 +182,22 @@ impl Watcher {
     /// Hands the agent what the host sends, until the host closes the socket or dies. Returns whether
     /// the agent has ended or closed its input before that.
     async fn pass_on(&mut self, lifeline: &mut Lifeline, input: &mut pipe::Sender) -> bool {
-        let mut unread = Vec::new();
+        let mut unread = VecDeque::new();
         while self.status.is_none() {
             tokio::select! {
                 read = lifeline.fill_buf() => match read {
                     Ok(bytes) if !bytes.is_empty() => {
-                        unread.extend_from_slice(bytes);
+                        unread.extend(bytes);
                         let length = bytes.len();
                         lifeline.consume(length);
                     }
                     _ => break,
                 },
-                written = input.write(&unread), if !unread.is_empty() => match written {
-                    Ok(length) => drop(unread.drain(..length)),
-                    Err(_) => return true,
-                },
+                written = input.write_buf(&mut unread), if !unread.is_empty() => {
+                    if written.is_err() {
+                        return true;
+                    }
+                }
                 _ = self.children.recv() => {
                     self.reap();
                 }
@@ -205,6 +207,8 @@ impl Watcher {
                 },
             }
         }
+        // The end may have been noticed before the message that came with it was passed on.
+        let _ = input.try_write(unread.make_contiguous());
         // The agent may have ended at the same moment.
         self.reap();
         self.status.is_some()
@@ -261,6 +265,8 @@ fn report_for(all_gone: bool, status: Option<i32>) -> Report {
 
 #[cfg(test)]
 mod tests {
+    use tokio::io::AsyncReadExt;
+
     use super::*;
 
     #[test]
@@ -274,23 +280,47 @@ mod tests {
         assert!(matches!(report_for(true, Some(0)), Report::Removed(0)));
     }
 
-    #[tokio::test(start_paused = true)]
-    async fn a_dead_host_is_noticed_even_if_the_socket_stays_open() -> io::Result<()> {
-        let (_open, lifeline) = UnixStream::pair()?;
-        let (mut input, _agent_input) = pipe::pipe()?;
-        let mut watcher = Watcher {
-            host: Pid::from_raw(i32::MAX),
+    fn watcher(host: Option<Pid>) -> io::Result<Watcher> {
+        Ok(Watcher {
+            host,
             agent: getpid(),
             group: None,
             status: None,
             children: signal(SignalKind::child())?,
             known: Vec::new(),
-        };
+        })
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_host_is_noticed_even_if_the_socket_stays_open() -> io::Result<()> {
+        let (_open, lifeline) = UnixStream::pair()?;
+        let (mut input, _agent_input) = pipe::pipe()?;
+        let mut watcher = watcher(Pid::from_raw(i32::MAX))?;
 
         let mut lifeline = BufReader::new(lifeline.into_split().0);
         let passing_on = watcher.pass_on(&mut lifeline, &mut input);
         let agent_has_ended = tokio::time::timeout(Duration::from_secs(60), passing_on).await?;
         assert!(!agent_has_ended);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_message_that_arrives_with_the_end_still_reaches_the_agent() -> io::Result<()> {
+        // Chance decides which of the two the watcher notices first.
+        for _ in 0..20 {
+            let (mut host, lifeline) = UnixStream::pair()?;
+            host.write_all(b"a message\n").await?;
+            drop(host);
+            let (mut input, mut agent_input) = pipe::pipe()?;
+
+            let mut lifeline = BufReader::new(lifeline.into_split().0);
+            watcher(getppid())?.pass_on(&mut lifeline, &mut input).await;
+            drop(input);
+
+            let mut message = String::new();
+            agent_input.read_to_string(&mut message).await?;
+            assert_eq!(message, "a message\n");
+        }
         Ok(())
     }
 }
