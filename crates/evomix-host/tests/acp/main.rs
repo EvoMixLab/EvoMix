@@ -31,6 +31,7 @@ mod session_load;
 mod session_reservation;
 mod session_startup;
 mod settings;
+mod slow_client;
 mod startup_settings;
 mod tools;
 mod turn;

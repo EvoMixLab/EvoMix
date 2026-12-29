@@ -9,6 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::{BoxFuture, DriverError};
+use crate::acp::outbound_budget::UpdateBudget;
 
 /// Sink for ordered `session/update` notifications plus an outgoing flush barrier.
 pub trait UpdateSink: Send + Sync {
@@ -112,9 +113,10 @@ impl AcpUpdateQueue {
         session_id: SessionId,
         connection: ConnectionTo<Client>,
         capacity: usize,
+        budget: UpdateBudget,
     ) -> (UpdateSender, JoinHandle<()>) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
-        let handle = tokio::spawn(run_forwarder(session_id, connection, receiver));
+        let handle = tokio::spawn(run_forwarder(session_id, connection, receiver, budget));
         (UpdateSender::new(ChannelQueueSink { sender }), handle)
     }
 }
@@ -123,10 +125,16 @@ async fn run_forwarder(
     session_id: SessionId,
     connection: ConnectionTo<Client>,
     mut receiver: mpsc::Receiver<QueueItem>,
+    budget: UpdateBudget,
 ) {
     while let Some(item) = receiver.recv().await {
         match item {
-            QueueItem::Update(update) => send_update_now(&connection, &session_id, update.as_ref()),
+            QueueItem::Update(update) => {
+                if !send_update_now(&connection, &session_id, update.as_ref(), &budget).await {
+                    tracing::debug!("session update forwarder stopped: transport closed");
+                    return;
+                }
+            }
             QueueItem::Barrier(done) => {
                 let _ = done.send(());
             }
@@ -144,28 +152,36 @@ fn is_allowed_m1_update(update: &SessionUpdate) -> bool {
             | SessionUpdate::ToolCall(_)
             | SessionUpdate::ToolCallUpdate(_)
             | SessionUpdate::Plan(_)
-            | SessionUpdate::AvailableCommandsUpdate(_)
-            | SessionUpdate::UsageUpdate(_)
     )
 }
 
-fn send_update_now(
+/// Returns `false` once the transport has closed.
+async fn send_update_now(
     connection: &ConnectionTo<Client>,
     session_id: &SessionId,
     update: &SessionUpdate,
-) {
+    budget: &UpdateBudget,
+) -> bool {
     if !is_allowed_m1_update(update) {
-        return;
+        tracing::warn!("session update outside the M1 set was dropped");
+        return true;
     }
-    match build_session_notification(session_id, update) {
-        Ok(notification) => {
-            // A failed enqueue means the client connection already closed; its EOF handler cleans up.
-            if let Err(error) = connection.send_notification(notification) {
-                tracing::debug!(%error, "session update not sent");
-            }
+    let notification = match build_session_notification(session_id, update) {
+        Ok(notification) => notification,
+        Err(error) => {
+            tracing::warn!(%error, "session update could not be encoded");
+            return true;
         }
-        Err(error) => tracing::warn!(%error, "session update could not be encoded"),
+    };
+    let Some(slot) = budget.reserve().await else {
+        return false;
+    };
+    // A failed enqueue means the client connection already closed; its EOF handler cleans up.
+    match connection.send_notification(notification) {
+        Ok(()) => slot.forget(),
+        Err(error) => tracing::debug!(%error, "session update not sent"),
     }
+    true
 }
 
 fn build_session_notification(
@@ -212,6 +228,8 @@ fn fill_default_tool_fields(
 mod tests {
     use std::time::Duration;
 
+    use agent_client_protocol::v1::schema::{AvailableCommandsUpdate, UsageUpdate};
+
     use super::*;
 
     fn tool_update(id: &str) -> SessionUpdate {
@@ -232,6 +250,23 @@ mod tests {
         assert!(blocked.is_err(), "a full channel must hold the next update");
 
         assert!(receiver.recv().await.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn only_the_verified_core_updates_are_allowed() -> Result<(), Box<dyn std::error::Error>> {
+        assert!(is_allowed_m1_update(&tool_update("tool-1")));
+        let usage = SessionUpdate::UsageUpdate(UsageUpdate::new(1, 2));
+        assert!(
+            !is_allowed_m1_update(&usage),
+            "usage_update stays off the wire until it is mapped and schema-tested"
+        );
+        let commands =
+            SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(Vec::new()));
+        assert!(
+            !is_allowed_m1_update(&commands),
+            "available_commands_update is not in the M1 update set"
+        );
         Ok(())
     }
 }

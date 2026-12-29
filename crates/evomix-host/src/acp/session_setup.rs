@@ -41,6 +41,7 @@ async fn prepare_env(
         session_id.clone(),
         cx.clone(),
         state.config.update_queue_capacity,
+        state.update_budget.clone(),
     );
     let (hook_tx, hook_rx) = hook_event_channel(state.config.hook_queue_capacity);
     let tools = ToolHandle::new(

@@ -69,7 +69,11 @@ pub(crate) fn parse_non_permission_event(event: &str, body: &[u8]) -> Option<Hoo
     match event {
         "SessionStart" => parse!(SessionStartHook, SessionStart),
         "UserPromptSubmit" => parse!(UserPromptSubmitHook, UserPromptSubmit),
-        "PreToolUse" => parse!(PreToolUseHook, PreToolUse),
+        // Without its id a PreToolUse cannot be paired with its tool, so it is refused instead.
+        "PreToolUse" => serde_json::from_slice::<PreToolUseHook>(body)
+            .ok()
+            .filter(|pre| !pre.tool_use_id.is_empty())
+            .map(HookEvent::PreToolUse),
         "PostToolUse" => parse!(PostToolUseHook, PostToolUse),
         "PostToolUseFailure" => parse!(PostToolUseFailureHook, PostToolUseFailure),
         "MessageDisplay" => parse!(MessageDisplayHook, MessageDisplay),
@@ -82,28 +86,19 @@ pub(crate) fn parse_non_permission_event(event: &str, body: &[u8]) -> Option<Hoo
     }
 }
 
-/// Enqueues one non-permission event with non-blocking `try_send` and explicit overflow policy.
-///
-/// Returns `true` when the HTTP hook should answer `200 {}` and `false` (HTTP 503) when a
-/// non-droppable event could not be delivered, in which case a session fault is also recorded.
+/// Enqueues one non-permission event without blocking. Events that do not fit wait in the ordered
+/// overflow, so none is dropped; `false` (HTTP 503) means the event was refused and a session fault
+/// was recorded.
 pub(crate) fn enqueue_non_permission(
     hook_events: &HookEventSender,
     tool_actions: &mpsc::Sender<ToolAction>,
     tools: &ToolHandle,
     event: HookEvent,
+    bytes: usize,
 ) -> bool {
-    let droppable = matches!(&event, HookEvent::MessageDisplay(display) if !display.is_final);
-    if !hook_events.try_send(event.clone()) {
-        if droppable {
-            // Render chunks may be dropped under backpressure; the driver reconciles text from JSONL.
-            tracing::warn!(
-                hook = "MessageDisplay",
-                "dropped a render chunk under backpressure"
-            );
-            return true;
-        }
+    if let Err(reason) = hook_events.try_send(event.clone(), bytes) {
         hook_events.report_fault(format!(
-            "hook event ingress failed for {} (queue full or stream closed)",
+            "hook event ingress failed for {}: {reason}",
             event.hook_name()
         ));
         return false;

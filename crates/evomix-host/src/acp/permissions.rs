@@ -28,6 +28,8 @@ pub const INVALID_REQUEST_MESSAGE: &str = "Invalid permission request";
 pub const TOOL_CLOSED_MESSAGE: &str =
     "The tool call had already ended, so this decision was not applied.";
 pub const EXPIRED_MESSAGE: &str = "Permission request expired before the user answered.";
+pub const PERMISSION_TOO_LARGE_MESSAGE: &str =
+    "EvoMix denied this action: the permission request was too large to review (over 32 MiB).";
 pub const MULTI_QUESTION_GUIDANCE: &str = "This question needs multiple answers or selections that this dialog cannot collect. Please state your choices in plain text in your next message.";
 
 /// In-flight permission (or form elicitation) request sent to the ACP client.
@@ -68,7 +70,6 @@ pub enum TicketState {
     Answered,
     Expired,
     Cancelled,
-    HttpClosed,
 }
 
 /// Effects produced by the winning transition of a permission ticket (at most once).
@@ -164,18 +165,6 @@ impl PermissionTicket {
     pub fn cancel(&mut self) -> Option<TicketOutcome> {
         let decision = deny_decision(CANCELLED_MESSAGE, false);
         self.settle_decision(TicketState::Cancelled, decision, true)
-    }
-
-    pub fn http_closed(&mut self) -> Option<TicketOutcome> {
-        self.transition(
-            TicketState::HttpClosed,
-            TicketOutcome {
-                http_body: None,
-                cancel_acp_request: true,
-                tool_allowed: false,
-                tool_message: CANCELLED_MESSAGE.to_owned(),
-            },
-        )
     }
 }
 

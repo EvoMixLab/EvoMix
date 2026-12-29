@@ -131,27 +131,25 @@ async fn setup_with_full_queue() -> TestResult<ReceiverSetup> {
     Ok(setup)
 }
 
-async fn assert_only_deltas_may_get_lost(setup: &ReceiverSetup) -> TestResult {
+async fn assert_full_queue_keeps_later_events(setup: &ReceiverSetup) -> TestResult {
     let overflow = json!({"session_id": "s-full", "agent_id": "a-overflow"});
     assert_eq!(
         setup.post("SubagentStart", &overflow).await?.status,
-        503,
-        "full queue must reject non-droppable event with 503"
+        200,
+        "a full queue holds the event behind the earlier ones instead of refusing it"
     );
+    assert_eq!(setup.post("Stop", &stop_body()).await?.status, 200);
+    for index in 0..2 {
+        let delta = setup
+            .post("MessageDisplay", &message_delta(index, "chunk"))
+            .await?;
+        assert_eq!(delta.status, 200);
+        assert_eq!(delta.json()?, json!({}));
+    }
     assert!(
-        setup.events.fault_reason().is_some(),
-        "overflow sets fault_reason"
+        setup.events.fault_reason().is_none(),
+        "queueing within the cap is not a fault"
     );
-    assert_eq!(
-        setup.post("Stop", &stop_body()).await?.status,
-        503,
-        "Stop on full queue must not return 200"
-    );
-    let delta = setup
-        .post("MessageDisplay", &message_delta(0, "chunk"))
-        .await?;
-    assert_eq!(delta.status, 200);
-    assert_eq!(delta.json()?, json!({}));
     Ok(())
 }
 
@@ -167,22 +165,25 @@ async fn assert_permission_bypasses_queue(setup: &ReceiverSetup) -> TestResult {
 }
 
 #[tokio::test]
-async fn hook_queue_full_policy_never_drops_critical_or_permissions() -> TestResult {
+async fn hook_queue_full_keeps_every_event_in_arrival_order() -> TestResult {
     let mut setup = setup_with_full_queue().await?;
-    assert_only_deltas_may_get_lost(&setup).await?;
+    assert_full_queue_keeps_later_events(&setup).await?;
     assert_permission_bypasses_queue(&setup).await?;
 
-    for agent_id in ["a0", "a1"] {
+    for agent_id in ["a0", "a1", "a-overflow"] {
         let event = setup.events.recv().await.ok_or("queued event")?;
         assert!(matches!(&event, HookEvent::SubagentStart(hook) if hook.agent_id == agent_id));
     }
-    assert_eq!(setup.post("Stop", &stop_body()).await?.status, 200);
     assert!(matches!(
         setup.events.recv().await,
         Some(HookEvent::Stop(_))
     ));
+    for index in 0..2 {
+        let event = setup.events.recv().await.ok_or("queued render delta")?;
+        assert!(matches!(&event, HookEvent::MessageDisplay(hook) if hook.index == index));
+    }
 
-    // Without a driver that reads events, critical hooks must fail at once instead of blocking.
+    // Without a driver that reads events, every hook must be refused at once instead of blocking.
     drop(setup.events);
     let receiver = setup.receiver;
     let stop = post_url(&receiver.hook_url("Stop"), &stop_body()).await?;
@@ -191,10 +192,10 @@ async fn hook_queue_full_policy_never_drops_critical_or_permissions() -> TestRes
         "Stop with closed event stream must return 503"
     );
     let delta_url = receiver.hook_url("MessageDisplay");
-    let delta = post_url(&delta_url, &message_delta(1, "late")).await?;
+    let delta = post_url(&delta_url, &message_delta(2, "late")).await?;
     assert_eq!(
-        delta.status, 200,
-        "droppable render delta on closed stream stays non-blocking 200"
+        delta.status, 503,
+        "a render delta on a closed event stream is refused, so the session faults"
     );
     receiver.close();
     Ok(())

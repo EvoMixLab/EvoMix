@@ -22,7 +22,8 @@ use crate::acp::hook_ingress::{
 use crate::acp::hook_types::{HookEventSender, PermissionRequestHook};
 use crate::acp::permission_flow::{CLOSED_DENY_MESSAGE, FlowInner, lock, run_permission};
 use crate::acp::permissions::{
-    INVALID_REQUEST_MESSAGE, PermissionChannel, deny_decision, permission_hook_reply,
+    INVALID_REQUEST_MESSAGE, PERMISSION_TOO_LARGE_MESSAGE, PermissionChannel, deny_decision,
+    permission_hook_reply,
 };
 use crate::acp::settings::{HOOK_EVENTS, TempSettings};
 use crate::acp::token;
@@ -269,7 +270,7 @@ async fn hook_endpoint(
         Ok(body) => body,
         Err(error) => {
             tracing::warn!(hook = %event, %error, "hook body was refused");
-            return StatusCode::PAYLOAD_TOO_LARGE.into_response();
+            return refused_body_reply(&event);
         }
     };
     if event == "PermissionRequest" {
@@ -277,6 +278,15 @@ async fn hook_endpoint(
     } else {
         non_permission_reply(&state, &event, &body)
     }
+}
+
+/// An oversized PermissionRequest is denied with a reason, because a bare 413 reaches the user only as a failed hook.
+fn refused_body_reply(event: &str) -> Response {
+    if event == "PermissionRequest" {
+        let reply = permission_hook_reply(deny_decision(PERMISSION_TOO_LARGE_MESSAGE, false));
+        return (StatusCode::OK, Json(reply)).into_response();
+    }
+    StatusCode::PAYLOAD_TOO_LARGE.into_response()
 }
 
 async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
@@ -308,6 +318,7 @@ fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Respons
         &state.tool_actions,
         &state.tools,
         hook_event,
+        body.len(),
     );
     let (status, body) = hook_status_body(delivered);
     (status, body).into_response()

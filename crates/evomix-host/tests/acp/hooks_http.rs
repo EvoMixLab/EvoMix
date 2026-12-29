@@ -5,12 +5,14 @@ use std::path::Path;
 use std::time::Duration;
 
 use evomix_host::acp::HookReceiver;
+use evomix_host::acp::permissions::PERMISSION_TOO_LARGE_MESSAGE;
 use evomix_host::acp::settings::{HOOK_EVENTS, build_settings_json};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 
 use crate::TestResult;
-use crate::http_client::{raw_http, raw_http_unread_body};
+use crate::http_client::{path_of, raw_http, raw_http_unread_body};
+use crate::mock_session::lock;
 use crate::permission_hook::{PostedHook, decision_of, denied};
 use crate::receiver_setup::{LONG_EXPIRY, ReceiverSetup};
 
@@ -211,5 +213,40 @@ async fn close_and_drop_remove_settings_and_stop_listener() -> TestResult {
     closed_twice.receiver.close();
     closed_twice.receiver.close();
     assert!(!closed_twice.receiver.settings_path().exists());
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_permission_request_is_denied_with_a_reason_and_never_forwarded() -> TestResult {
+    // Larger than the receiver's body limit, so the body is refused before it is parsed.
+    const OVER_LIMIT_BYTES: usize = 33 * 1024 * 1024;
+    let setup = ReceiverSetup::start("s-huge-permission", LONG_EXPIRY).await?;
+    let path = path_of(&setup.receiver.hook_url("PermissionRequest"))?;
+    let reply =
+        raw_http_unread_body(setup.receiver.port(), &path, vec![b' '; OVER_LIMIT_BYTES]).await?;
+    assert_eq!(decision_of(&reply)?, denied(PERMISSION_TOO_LARGE_MESSAGE));
+    assert!(
+        setup.mock.sent_permissions().is_empty(),
+        "an oversized request never reaches the client"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn pre_tool_use_without_a_tool_use_id_is_refused_and_announces_nothing() -> TestResult {
+    let setup = ReceiverSetup::start("s-no-tool-id", LONG_EXPIRY).await?;
+    let body = json!({
+        "session_id": "s-no-tool-id", "hook_event_name": "PreToolUse",
+        "tool_name": "Bash", "tool_input": {"command": "ls"}
+    });
+    let reply = setup.post("PreToolUse", &body).await?;
+    assert_eq!(
+        reply.status, 400,
+        "a PreToolUse without its id cannot be paired"
+    );
+    assert!(
+        lock(&setup.mock.updates).is_empty(),
+        "no tool_call is announced for it"
+    );
     Ok(())
 }

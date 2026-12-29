@@ -12,7 +12,7 @@ use crate::acp::router_requests::{
     handle_initialize, handle_unknown_or_uninit, handle_unrecognized_method, route_session_method,
 };
 use crate::acp::session::ConnectionState;
-use crate::acp::transport::byte_streams;
+use crate::acp::transport::budgeted_byte_streams;
 
 #[derive(Debug, Clone)]
 pub struct AcpServerConfig {
@@ -76,7 +76,7 @@ impl AcpServer {
                 agent_client_protocol::on_receive_dispatch!(),
             )
             .connect_with(
-                byte_streams(incoming, outgoing),
+                budgeted_byte_streams(incoming, outgoing, state.update_budget.clone()),
                 async move |cx: ConnectionTo<Client>| {
                     eof_state.ensure_connection(&cx);
                     cx.incoming_closed().await;
@@ -117,6 +117,8 @@ async fn route_incoming(
                         "session/cancel without a valid sessionId was ignored"
                     ),
                 }
+            } else if notification.method() == "$/cancel_request" {
+                cancel_client_request(state, notification.params());
             }
         }
         Dispatch::Request(message, responder) => {
@@ -125,6 +127,17 @@ async fn route_incoming(
     }
     // Never pass notifications or requests to default handlers (no retry parking, no echo).
     Ok(agent_client_protocol::Handled::Yes)
+}
+
+/// A requestId can also name the client's own prompt, so a waiting permission under the same id is denied, which is the safe outcome.
+fn cancel_client_request(state: &ConnectionState, params: &serde_json::Value) {
+    let Some(request_id) = params.get("requestId") else {
+        tracing::warn!("$/cancel_request without a requestId was ignored");
+        return;
+    };
+    if !state.client_cancels.cancel(request_id) {
+        tracing::debug!("$/cancel_request matched no waiting permission request");
+    }
 }
 
 fn route_request(

@@ -1,26 +1,28 @@
 use tokio::sync::{mpsc, watch};
 
+use crate::acp::hook_overflow::HookOverflow;
 use crate::acp::hook_types::{
     InterruptHook, MessageDisplayHook, PostToolUseFailureHook, PostToolUseHook, PreToolUseHook,
     SessionStartHook, StopFailureHook, StopHook, SubagentStartHook, SubagentStopHook,
     UserPromptSubmitHook,
 };
 
-/// Bounded sender for non-permission hook events; HTTP handlers never await queue capacity.
+/// Non-blocking sender for non-permission hook events; HTTP handlers never await queue capacity.
 ///
-/// Full-queue policy is enforced by the hook receiver: only non-final `MessageDisplay`
-/// render deltas may be dropped (the driver reconciles text from JSONL). Any other event
-/// failing `try_send` is reported through the stream's fault watch channel and answered
-/// with HTTP 503 instead of being silently dropped.
+/// Events that do not fit the queue wait in an ordered overflow, so none is dropped or reordered.
+/// Only an overflow past its byte cap, or a closed stream, refuses an event: the caller answers
+/// HTTP 503 and the fault is reported through the stream's fault watch channel.
 #[derive(Clone)]
 pub struct HookEventSender {
     pub(crate) sender: mpsc::Sender<HookEvent>,
     pub(crate) fault_tx: watch::Sender<Option<String>>,
+    pub(crate) overflow: HookOverflow,
 }
 
 impl HookEventSender {
-    pub fn try_send(&self, event: HookEvent) -> bool {
-        self.sender.try_send(event).is_ok()
+    /// `bytes` is the event's payload size, counted against the overflow cap.
+    pub fn try_send(&self, event: HookEvent, bytes: usize) -> Result<(), &'static str> {
+        self.overflow.deliver(&self.sender, event, bytes)
     }
 
     /// Records an ingress fault once so the owning driver can abort the affected session.
@@ -137,7 +139,11 @@ pub fn hook_event_channel(capacity: usize) -> (HookEventSender, HookEventStream)
     let (sender, receiver) = mpsc::channel(capacity.max(1));
     let (fault_tx, fault_rx) = watch::channel(None);
     (
-        HookEventSender { sender, fault_tx },
+        HookEventSender {
+            sender,
+            fault_tx,
+            overflow: HookOverflow::default(),
+        },
         HookEventStream { receiver, fault_rx },
     )
 }

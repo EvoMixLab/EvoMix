@@ -175,7 +175,6 @@ fn assert_answered_ticket_stays_answered(
     assert!(ticket.settle_response(answer, context).is_none());
     assert!(ticket.expire().is_none());
     assert!(ticket.cancel().is_none());
-    assert!(ticket.http_closed().is_none());
     assert_eq!(ticket.state(), TicketState::Answered);
     Ok(())
 }
@@ -212,12 +211,5 @@ fn ticket_resolves_at_most_once_and_ignores_late_transitions() -> TestResult {
     assert!(cancelled.cancel().is_some());
     assert_eq!(cancelled.state(), TicketState::Cancelled);
     assert!(cancelled.settle_response(&answer, &context).is_none());
-
-    let mut closed = PermissionTicket::new();
-    let outcome = closed.http_closed().ok_or("http_closed must settle")?;
-    assert_eq!(closed.state(), TicketState::HttpClosed);
-    assert!(outcome.http_body.is_none());
-    assert!(outcome.cancel_acp_request);
-    assert!(closed.settle_response(&answer, &context).is_none());
     Ok(())
 }

@@ -6,8 +6,10 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{Client, Error as AcpError};
 use tokio::task::JoinSet;
 
+use crate::acp::client_cancel::ClientCancels;
 use crate::acp::driver::Driver;
 use crate::acp::error::session_already_open;
+use crate::acp::outbound_budget::UpdateBudget;
 use crate::acp::permission_channel::AcpPermissionChannel;
 use crate::acp::permissions::PermissionChannel;
 use crate::acp::router::AcpServerConfig;
@@ -69,10 +71,15 @@ pub(crate) struct ConnectionState {
     starting: Mutex<HashMap<String, bool>>,
     connection: OnceLock<ConnectionTo<Client>>,
     permission_channel: OnceLock<Arc<dyn PermissionChannel>>,
+    /// Outgoing permission requests the client may cancel, shared by every session of this connection.
+    pub(crate) client_cancels: Arc<ClientCancels>,
+    /// Bounds the `session/update` frames that wait in the SDK's outbound queue.
+    pub(crate) update_budget: UpdateBudget,
 }
 
 impl ConnectionState {
     pub fn new(driver: Arc<dyn Driver>, config: AcpServerConfig) -> Self {
+        let update_budget = UpdateBudget::new(config.update_queue_capacity);
         Self {
             driver,
             config,
@@ -82,6 +89,8 @@ impl ConnectionState {
             starting: Mutex::new(HashMap::new()),
             connection: OnceLock::new(),
             permission_channel: OnceLock::new(),
+            client_cancels: Arc::new(ClientCancels::default()),
+            update_budget,
         }
     }
 
@@ -98,7 +107,10 @@ impl ConnectionState {
             .get()
             .cloned()
             .ok_or_else(AcpError::internal_error)?;
-        let created: Arc<dyn PermissionChannel> = Arc::new(AcpPermissionChannel::new(connection));
+        let created: Arc<dyn PermissionChannel> = Arc::new(AcpPermissionChannel::new(
+            connection,
+            self.client_cancels.clone(),
+        ));
         let _ = self.permission_channel.set(created);
         self.permission_channel
             .get()
@@ -176,6 +188,7 @@ impl ConnectionState {
 
     fn drain_and_close_sync(&self) -> Vec<Arc<SessionEntry>> {
         self.closed.store(true, Ordering::SeqCst);
+        self.update_budget.close();
         let drained: Vec<Arc<SessionEntry>> = {
             let mut map = lock(&self.sessions);
             map.drain().map(|(_, entry)| entry).collect()
@@ -188,6 +201,7 @@ impl ConnectionState {
 
     pub async fn shutdown_async(&self) {
         self.closed.store(true, Ordering::SeqCst);
+        self.update_budget.close();
         let drained: Vec<Arc<SessionEntry>> = {
             let mut map = lock(&self.sessions);
             map.drain().map(|(_, entry)| entry).collect()

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -267,12 +267,15 @@ impl ToolHandle {
                 ids.push(canonical.clone());
             }
         }
-        let raw_ids: Vec<String> = states
-            .aliases
-            .iter()
-            .filter(|(_, canonical)| ids.iter().any(|id| id == *canonical))
-            .map(|(raw, _)| raw.clone())
-            .collect();
+        let raw_ids: Vec<String> = {
+            let failed: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            states
+                .aliases
+                .iter()
+                .filter(|(_, canonical)| failed.contains(canonical.as_str()))
+                .map(|(raw, _)| raw.clone())
+                .collect()
+        };
         (ids, raw_ids)
     }
 }
