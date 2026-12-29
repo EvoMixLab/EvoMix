@@ -1,13 +1,11 @@
 //! The agent's standard files: pipes, or the terminal that the host made the watcher's output.
 
-use std::collections::VecDeque;
 use std::fs::File;
 use std::io;
 use std::os::fd::AsFd;
 use std::os::unix::process::CommandExt;
 
 use rustix::stdio::dup2_stdout;
-use tokio::io::AsyncWriteExt;
 use tokio::net::unix::pipe;
 
 /// Only the agent may hold the output open: the host waits for its end.
@@ -45,16 +43,5 @@ fn give_terminal(command: &mut std::process::Command) {
             rustix::process::ioctl_tiocsctty(rustix::stdio::stdin())?;
             Ok(())
         });
-    }
-}
-
-/// Writes what the host sent on to the agent; a terminal agent gets nothing from the host.
-pub(super) async fn forward(
-    input: &mut Option<&mut pipe::Sender>,
-    unread: &mut VecDeque<u8>,
-) -> io::Result<()> {
-    match input {
-        Some(sender) => sender.write_buf(unread).await.map(|_| ()),
-        None => std::future::pending().await,
     }
 }
