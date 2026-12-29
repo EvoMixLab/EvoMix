@@ -48,6 +48,13 @@ while read -r message; do
     "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
     "start a program of another user in its own session")
         perl -e "$own_session" sh -c 'exec top -l 60 >/dev/null' & ;;
+    "leave a reader behind")
+        # Reads the agent's input, but only once the agent has been gone for a while.
+        exec 3<&0
+        perl -e '$SIG{TERM} = "IGNORE"; my ($parent, $read) = (shift, 0);
+            select(undef, undef, undef, 0.01) while getppid == $parent; sleep 1;
+            while (my $count = sysread(STDIN, my $part, 65536)) { $read += $count } print "text $read\n"' $$ <&3 &
+        sleep 0.3 && exit ;;
     "leave its group")
         # It leads its group, so it can only join another one. Heeds neither the end of its input nor
         # SIGTERM.

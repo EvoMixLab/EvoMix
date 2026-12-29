@@ -220,9 +220,17 @@ impl Watcher {
         let _ = self.look();
         // The agent still gets what it has not read, but nothing waits for that.
         let mut unread = take(&mut self.unread);
-        tokio::spawn(async move { input.write_all_buf(&mut unread).await });
-        let all_gone = end_all(|| self.look()).await.unwrap_or(false);
-        if !all_gone && self.status.is_none() {
+        let rest = tokio::spawn(async move { input.write_all_buf(&mut unread).await });
+        let all_gone = end_all(|| {
+            let left = self.look();
+            if self.status.is_some() {
+                // Otherwise a program that the agent has left behind could read it.
+                rest.abort();
+            }
+            left
+        })
+        .await;
+        if !matches!(all_gone, Ok(true)) && self.status.is_none() {
             let _ = kill_process_group(self.agent, Signal::KILL);
         }
         report_for(all_gone, self.status.map(|status| status.as_raw()))
@@ -258,9 +266,10 @@ impl Watcher {
 }
 
 /// What to tell the host when the removal is over: a failure if anything may still be running.
-fn report_for(all_gone: bool, status: Option<i32>) -> Report {
+fn report_for(all_gone: io::Result<bool>, status: Option<i32>) -> Report {
     match (all_gone, status) {
-        (true, Some(status)) => Report::Removed(status),
+        (Ok(true), Some(status)) => Report::Removed(status),
+        (Err(error), _) => Report::Failed(format!("{SOMETHING_LEFT}: {error}")),
         _ => Report::Failed(SOMETHING_LEFT.to_owned()),
     }
 }
@@ -273,11 +282,11 @@ mod tests {
     fn leftovers_are_reported_even_when_the_agent_has_ended() {
         for status in [None, Some(0)] {
             assert!(matches!(
-                report_for(false, status),
+                report_for(Ok(false), status),
                 Report::Failed(message) if message == SOMETHING_LEFT
             ));
         }
-        assert!(matches!(report_for(true, Some(0)), Report::Removed(0)));
+        assert!(matches!(report_for(Ok(true), Some(0)), Report::Removed(0)));
     }
 
     fn watcher(host: Option<Pid>) -> io::Result<Watcher> {
