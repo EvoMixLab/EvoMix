@@ -1,0 +1,158 @@
+//! The loopback server of a session: its address, its settings file, and when both go away.
+
+use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::time::Duration;
+
+use evomix_host::acp::HookReceiver;
+use evomix_host::acp::settings::{HOOK_EVENTS, build_settings_json};
+use serde_json::{Value, json};
+use tokio::net::TcpStream;
+
+use crate::TestResult;
+use crate::http_client::raw_http;
+use crate::receiver_setup::{LONG_EXPIRY, ReceiverSetup};
+
+fn token_of(receiver: &HookReceiver) -> TestResult<String> {
+    let url = receiver.hook_url("PreToolUse");
+    url.split("/hook/")
+        .nth(1)
+        .and_then(|tail| tail.split('/').next())
+        .map(str::to_owned)
+        .ok_or_else(|| "hook url missing token".into())
+}
+
+fn assert_only_owner_has_access(settings_path: &Path) -> TestResult {
+    let mode_of =
+        |path: &Path| std::fs::metadata(path).map(|metadata| metadata.permissions().mode() & 0o777);
+    assert!(settings_path.starts_with(std::env::temp_dir()));
+    assert_eq!(mode_of(settings_path)?, 0o600);
+    let folder = settings_path.parent().ok_or("no parent")?;
+    assert_eq!(mode_of(folder)?, 0o700);
+    Ok(())
+}
+
+/// Checks that the settings file sends every event to the URL that the receiver serves for it.
+fn assert_settings_name_every_url(receiver: &HookReceiver, base: &str) -> TestResult {
+    let on_disk = std::fs::read_to_string(receiver.settings_path())?;
+    let on_disk: Value = serde_json::from_str(&on_disk)?;
+    assert_eq!(on_disk, build_settings_json(base, LONG_EXPIRY)?);
+    for event in HOOK_EVENTS {
+        let url = format!("{base}/{event}");
+        let handler = &on_disk["hooks"][event][0]["hooks"][0];
+        if event == "SessionStart" {
+            let command = handler["command"].as_str().unwrap_or_default();
+            assert!(
+                command.contains(&format!("'{url}'")),
+                "SessionStart bridge posts to session URL"
+            );
+        } else {
+            assert_eq!(handler["url"].as_str(), Some(url.as_str()));
+        }
+        assert_eq!(receiver.hook_url(event), url);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn settings_and_urls_use_128_bit_token_loopback_and_private_file() -> TestResult {
+    let first = ReceiverSetup::start("s-a", LONG_EXPIRY).await?.receiver;
+    let second = ReceiverSetup::start("s-b", LONG_EXPIRY).await?.receiver;
+    assert_ne!(first.port(), 0);
+    assert_eq!(first.port(), first.port());
+
+    let token = token_of(&first)?;
+    assert_eq!(token.len(), 32, "128-bit token encoded as 32 hex chars");
+    assert!(
+        token
+            .chars()
+            .all(|digit| digit.is_ascii_hexdigit() && !digit.is_ascii_uppercase())
+    );
+    assert_ne!(
+        token,
+        token_of(&second)?,
+        "tokens must be per-session random"
+    );
+
+    let base = format!("http://127.0.0.1:{}/hook/{token}", first.port());
+    assert_eq!(first.hook_url("Stop"), format!("{base}/Stop"));
+    assert_only_owner_has_access(first.settings_path())?;
+    assert_settings_name_every_url(&first, &base)
+}
+
+#[tokio::test]
+async fn wrong_token_wrong_path_and_wrong_method_never_change_state() -> TestResult {
+    let setup = ReceiverSetup::start("s-sec", LONG_EXPIRY).await?;
+    let receiver = &setup.receiver;
+    let port = receiver.port();
+    let token = token_of(receiver)?;
+    let wrong_token = if token.starts_with('a') { "b" } else { "a" }.repeat(32);
+
+    let permission =
+        json!({"session_id": "s-sec", "tool_name": "Bash", "tool_input": {"command": "ls"}});
+    let pre_tool = json!({"tool_name": "Bash", "tool_use_id": "toolu_x"});
+    for (path, body) in [
+        (
+            format!("/hook/{wrong_token}/PermissionRequest"),
+            &permission,
+        ),
+        (format!("/hook/{wrong_token}/PreToolUse"), &pre_tool),
+        (format!("/hook/{token}/NotAnEvent"), &permission),
+        (format!("/hook/{token}/PreToolUse/extra"), &permission),
+        ("/".to_owned(), &permission),
+        ("/hook".to_owned(), &permission),
+    ] {
+        let reply = raw_http(port, "POST", &path, Some(body)).await?;
+        assert_eq!(reply.status, 404, "{path}");
+    }
+    for event in ["PreToolUse", "PermissionRequest"] {
+        let reply = raw_http(port, "GET", &format!("/hook/{token}/{event}"), None).await?;
+        assert!(reply.status >= 400, "GET must not trigger {event}");
+    }
+
+    assert_eq!(receiver.pending_permission_count(), 0);
+    assert!(!receiver.is_closed());
+    Ok(())
+}
+
+/// Waits until nothing accepts on `port`, because the listener task stops asynchronously after `close`.
+async fn assert_listener_stops(port: u16) -> TestResult {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    while TcpStream::connect(("127.0.0.1", port)).await.is_ok() {
+        if tokio::time::Instant::now() >= deadline {
+            return Err(format!("listener on port {port} still accepts 2 s after close").into());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn close_and_drop_remove_settings_and_stop_listener() -> TestResult {
+    let direct = ReceiverSetup::start("s-close", LONG_EXPIRY).await?;
+    let settings_path = direct.receiver.settings_path().to_path_buf();
+    let folder = settings_path.parent().ok_or("folder")?.to_path_buf();
+    let port = direct.receiver.port();
+
+    direct.receiver.close();
+    assert!(direct.receiver.is_closed());
+    assert!(!settings_path.exists(), "settings file deleted on close");
+    assert!(!folder.exists(), "temp settings dir removed on close");
+    assert_listener_stops(port).await?;
+    drop(direct);
+
+    let dropped = ReceiverSetup::start("s-drop", LONG_EXPIRY).await?;
+    let settings_path = dropped.receiver.settings_path().to_path_buf();
+    let folder = settings_path.parent().ok_or("folder")?.to_path_buf();
+    let port = dropped.receiver.port();
+    drop(dropped);
+    assert!(!settings_path.exists(), "settings removed on last drop");
+    assert!(!folder.exists());
+    assert_listener_stops(port).await?;
+
+    let closed_twice = ReceiverSetup::start("s-idem", Duration::from_secs(60)).await?;
+    closed_twice.receiver.close();
+    closed_twice.receiver.close();
+    assert!(!closed_twice.receiver.settings_path().exists());
+    Ok(())
+}

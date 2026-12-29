@@ -1,5 +1,6 @@
 //! Runs coding agents as programs of their own. It has no user interface.
 
+pub mod acp;
 mod agent;
 mod codex;
 mod conversation;

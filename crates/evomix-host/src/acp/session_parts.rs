@@ -1,0 +1,120 @@
+use agent_client_protocol::Error as AcpError;
+use agent_client_protocol::v1::schema::{McpServer, McpServerStdio, Meta, SessionId};
+use serde_json::Value;
+use std::path::PathBuf;
+
+use crate::acp::error::invalid_params;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SessionKind {
+    New,
+    Load,
+    Resume,
+}
+
+pub(crate) struct SessionParts {
+    pub kind: SessionKind,
+    pub requested_id: Option<SessionId>,
+    pub cwd: PathBuf,
+    pub mcp_servers: Vec<McpServer>,
+    pub additional_directories: Vec<PathBuf>,
+    pub has_system_prompt: bool,
+    pub has_config_options: bool,
+    pub meta: Option<Meta>,
+}
+
+impl From<agent_client_protocol::v1::schema::NewSessionRequest> for SessionParts {
+    fn from(r: agent_client_protocol::v1::schema::NewSessionRequest) -> Self {
+        Self {
+            kind: SessionKind::New,
+            requested_id: None,
+            cwd: r.cwd,
+            mcp_servers: r.mcp_servers,
+            additional_directories: r.additional_directories,
+            has_system_prompt: r.system_prompt.is_some(),
+            has_config_options: !r.config_options.is_empty(),
+            meta: r.meta,
+        }
+    }
+}
+
+impl From<agent_client_protocol::v1::schema::LoadSessionRequest> for SessionParts {
+    fn from(r: agent_client_protocol::v1::schema::LoadSessionRequest) -> Self {
+        Self {
+            kind: SessionKind::Load,
+            requested_id: Some(r.session_id),
+            cwd: r.cwd,
+            mcp_servers: r.mcp_servers,
+            additional_directories: r.additional_directories,
+            has_system_prompt: r.system_prompt.is_some(),
+            has_config_options: !r.config_options.is_empty(),
+            meta: r.meta,
+        }
+    }
+}
+
+impl From<agent_client_protocol::v1::schema::ResumeSessionRequest> for SessionParts {
+    fn from(r: agent_client_protocol::v1::schema::ResumeSessionRequest) -> Self {
+        Self {
+            kind: SessionKind::Resume,
+            requested_id: Some(r.session_id),
+            cwd: r.cwd,
+            mcp_servers: r.mcp_servers,
+            additional_directories: r.additional_directories,
+            has_system_prompt: r.system_prompt.is_some(),
+            has_config_options: !r.config_options.is_empty(),
+            meta: r.meta,
+        }
+    }
+}
+
+pub(crate) fn meta_optional_string(
+    meta: &Option<Meta>,
+    key: &str,
+) -> Result<Option<String>, AcpError> {
+    let Some(value) = meta.as_ref().and_then(|m| m.get(key)) else {
+        return Ok(None);
+    };
+    match value {
+        Value::Null => Ok(None),
+        Value::String(text) if !text.trim().is_empty() => Ok(Some(text.clone())),
+        _ => Err(invalid_params(&format!("{key} must be a non-empty string"))),
+    }
+}
+
+fn stdio_servers(servers: Vec<McpServer>) -> Result<Vec<McpServerStdio>, AcpError> {
+    let mut out = Vec::with_capacity(servers.len());
+    for server in servers {
+        match server {
+            McpServer::Stdio(stdio) => out.push(stdio),
+            _ => return Err(invalid_params("Only stdio mcpServers are supported")),
+        }
+    }
+    Ok(out)
+}
+
+pub(crate) fn parse_parts(
+    parts: &SessionParts,
+) -> Result<(Vec<McpServerStdio>, Option<String>, String), AcpError> {
+    if !parts.additional_directories.is_empty() {
+        return Err(invalid_params("additionalDirectories is not advertised"));
+    }
+    if parts.has_system_prompt {
+        return Err(invalid_params("systemPrompt is not advertised"));
+    }
+    if parts.has_config_options {
+        return Err(invalid_params("configOptions is not advertised"));
+    }
+    let mcp = stdio_servers(parts.mcp_servers.clone())?;
+    let model = meta_optional_string(&parts.meta, "evomix/model")?;
+    let permission_mode = meta_optional_string(&parts.meta, "evomix/permissionMode")?
+        .map(|mode| {
+            if mode == "default" {
+                "manual".to_owned()
+            } else {
+                mode
+            }
+        })
+        .unwrap_or_else(|| "manual".to_owned());
+    Ok((mcp, model, permission_mode))
+}

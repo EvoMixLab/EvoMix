@@ -1,0 +1,200 @@
+use std::sync::Arc;
+
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{
+    LoadSessionResponse, NewSessionResponse, ResumeSessionResponse, SessionId, SessionUpdate,
+};
+use agent_client_protocol::{Client, Error as AcpError};
+use serde_json::Value;
+
+use crate::acp::driver::{DriverSession, SessionSpec};
+use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
+use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
+use crate::acp::session::{ConnectionState, SessionEntry, close_driver_entry};
+use crate::acp::session_parts::{SessionKind, SessionParts, parse_parts};
+use crate::acp::tools::ToolHandle;
+use crate::acp::{hook_event_channel, token};
+
+struct PreparedEnv {
+    hooks: HookReceiver,
+    updates: UpdateSender,
+    tools: ToolHandle,
+    forwarder_handle: tokio::task::JoinHandle<()>,
+    hook_rx: Option<crate::acp::hook_types::HookEventStream>,
+}
+
+impl PreparedEnv {
+    fn close(&self) {
+        self.hooks.close();
+        self.forwarder_handle.abort();
+    }
+}
+
+async fn prepare_env(
+    state: &Arc<ConnectionState>,
+    session_id: &SessionId,
+    cx: &ConnectionTo<Client>,
+) -> Result<PreparedEnv, AcpError> {
+    let (updates, forwarder_handle) = AcpUpdateQueue::start(
+        session_id.clone(),
+        cx.clone(),
+        state.config.update_queue_capacity,
+    );
+    let (hook_tx, hook_rx) = hook_event_channel(state.config.hook_queue_capacity);
+    let tools = ToolHandle::new(
+        session_id.clone(),
+        updates.clone(),
+        state.config.pairing_wait,
+    );
+    let hooks = match HookReceiver::start(
+        HookReceiverConfig {
+            session_id: session_id.clone(),
+            approval_expiry: state.config.approval_expiry,
+            pairing_wait: state.config.pairing_wait,
+        },
+        state.permission_channel()?,
+        tools.clone(),
+        hook_tx,
+    )
+    .await
+    {
+        Ok(receiver) => receiver,
+        Err(error) => {
+            forwarder_handle.abort();
+            return Err(AcpError::into_internal_error(error));
+        }
+    };
+    Ok(PreparedEnv {
+        hooks,
+        updates,
+        tools,
+        forwarder_handle,
+        hook_rx: Some(hook_rx),
+    })
+}
+
+async fn run_driver_startup(
+    state: &ConnectionState,
+    kind: SessionKind,
+    spec: SessionSpec,
+    env: &PreparedEnv,
+) -> Result<(Box<dyn DriverSession>, Vec<SessionUpdate>), AcpError> {
+    let session_id = spec.session_id.clone();
+    let startup = async {
+        match kind {
+            SessionKind::New => state
+                .driver
+                .create_session(spec)
+                .await
+                .map(|s| (s, Vec::new())),
+            SessionKind::Load => state
+                .driver
+                .load_session(spec)
+                .await
+                .map(|l| (l.session, l.history)),
+            SessionKind::Resume => state
+                .driver
+                .resume_session(spec)
+                .await
+                .map(|s| (s, Vec::new())),
+        }
+    };
+    match tokio::time::timeout(state.config.session_ready_timeout, startup).await {
+        Ok(Ok(pair)) => Ok(pair),
+        Ok(Err(driver_error)) => {
+            env.close();
+            Err(crate::acp::error::from_driver_error(
+                &driver_error,
+                &session_id.0,
+            ))
+        }
+        Err(_) => {
+            env.close();
+            Err(AcpError::new(
+                agent_client_protocol::ErrorCode::new(crate::acp::error::MODEL_FAILURE_CODE),
+                "Session startup timed out waiting for Claude Code SessionStart readiness; check directory trust, onboarding or API key confirmation prompts by running claude once in this directory",
+            ))
+        }
+    }
+}
+
+fn build_entry(
+    session_id: SessionId,
+    env: PreparedEnv,
+    session: Box<dyn DriverSession>,
+) -> Arc<SessionEntry> {
+    let driver_session: Arc<dyn DriverSession> = Arc::from(session);
+    Arc::new(SessionEntry {
+        session_id,
+        hooks: env.hooks,
+        tools: env.tools,
+        updates: env.updates,
+        driver_session,
+        forwarder_task: std::sync::Mutex::new(Some(env.forwarder_handle)),
+        turn: std::sync::Mutex::new(None),
+        closed: std::sync::atomic::AtomicBool::new(false),
+        close_started: std::sync::atomic::AtomicBool::new(false),
+    })
+}
+
+async fn replay_history(entry: &SessionEntry, history: Vec<SessionUpdate>) {
+    for update in history {
+        if entry.updates.send(update).await.is_err() {
+            break;
+        }
+    }
+    let _ = entry.updates.flush().await;
+}
+
+fn session_response(kind: SessionKind, session_id: SessionId) -> Result<Value, AcpError> {
+    match kind {
+        SessionKind::New => to_value(NewSessionResponse::new(session_id)),
+        SessionKind::Load => to_value(LoadSessionResponse::new()),
+        SessionKind::Resume => to_value(ResumeSessionResponse::new()),
+    }
+}
+
+pub(crate) async fn start_session(
+    state: &Arc<ConnectionState>,
+    cx: &ConnectionTo<Client>,
+    parts: SessionParts,
+) -> Result<Value, AcpError> {
+    if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        return Err(AcpError::request_cancelled());
+    }
+    let (mcp_servers, model, permission_mode) = parse_parts(&parts)?;
+    let kind = parts.kind;
+    let session_id = match parts.requested_id.clone() {
+        Some(id) => id,
+        None => SessionId::new(token::random_uuid_v4().map_err(AcpError::into_internal_error)?),
+    };
+    let mut env = prepare_env(state, &session_id, cx).await?;
+    let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
+    let spec = SessionSpec {
+        session_id: session_id.clone(),
+        cwd: parts.cwd,
+        model,
+        permission_mode,
+        mcp_servers,
+        settings_path: env.hooks.settings_path().to_path_buf(),
+        updates: env.updates.clone(),
+        tools: env.tools.clone(),
+        hook_events,
+    };
+    let (session, history) = run_driver_startup(state, kind, spec, &env).await?;
+    let entry = build_entry(session_id.clone(), env, session);
+    if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
+        close_driver_entry(&entry, state.config.cancel_fallback).await;
+        return Err(AcpError::request_cancelled());
+    }
+    if let Some(old) = state.register_session(entry.clone()) {
+        let fallback = state.config.cancel_fallback;
+        tokio::spawn(async move { close_driver_entry(&old, fallback).await });
+    }
+    replay_history(&entry, history).await;
+    session_response(kind, session_id)
+}
+
+fn to_value<T: serde::Serialize>(value: T) -> Result<Value, AcpError> {
+    serde_json::to_value(value).map_err(AcpError::into_internal_error)
+}
