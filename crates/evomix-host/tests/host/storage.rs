@@ -1,20 +1,11 @@
-use std::future::poll_fn;
 use std::path::Path;
-use std::pin::pin;
-use std::task::Poll;
-use std::time::Duration;
 
-use evomix_host::{
-    Event, MessageId, SendError, Session, SessionEvent, Setup, StartError, Store, StoreError,
-};
-use tokio::time::timeout;
+use evomix_host::{Event, MessageId, SendError, Session, SessionEvent, Store, StoreError};
 
 use crate::cleanup::{ask_for_process, assert_gone};
-use crate::scripted::Scripted;
 use crate::startup::run_sql;
 use crate::support::{
-    agent_events, compared, database, history, in_time, program, ready, said, say, start, start_in,
-    text,
+    agent_events, compared, database, history, in_time, ready, said, say, start, start_in, text,
 };
 use crate::{TestResult, programs};
 
@@ -167,19 +158,24 @@ async fn an_accepted_message_is_still_known_after_the_session() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_reader_that_looks_away_does_not_hold_up_an_agent() -> TestResult {
+async fn a_slow_disk_does_not_cut_off_what_an_agent_left_behind() -> TestResult {
     let data = tempfile::tempdir()?;
-    let store = database(data.path()).await?;
+    let path = data.path().join("sessions.db");
+    let store = Store::open(&path).await?;
+    // Every 256th event takes a while, so storing takes much longer than reading may.
+    let slow = "CREATE TRIGGER slow AFTER INSERT ON event WHEN NEW.number % 256 = 0 \
+                BEGIN SELECT count(*) FROM ( \
+                    WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM n \
+                                            WHERE x < 1000000) \
+                    SELECT x FROM n); END;";
+    run_sql(&path, slow).await?;
     let session = start_in(&store, None).await?;
-    in_time(session.events_after(0)).await??;
-    let mut read = pin!(store.events_after(session.id(), 0));
-    // One poll makes the read take a connection, and then nothing goes on with it.
-    let looked = poll_fn(|context| Poll::Ready(read.as_mut().poll(context))).await;
-    assert!(looked.is_pending());
 
-    timeout(Duration::from_secs(10), say(&session, "say hello"))
-        .await
-        .map_err(|_| "the reader held up the agent")??;
+    say(&session, "write and leave").await?;
+
+    let events = history(&session).await?;
+    // Ready, the message, every line and the end.
+    assert_eq!(events.len(), 1 + 1 + 2000 + 1);
     Ok(())
 }
 
@@ -263,25 +259,26 @@ async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
 
 #[tokio::test]
 async fn a_session_that_cannot_be_recorded_does_not_start() -> TestResult {
-    let data = tempfile::tempdir()?;
-    let path = data.path().join("sessions.db");
-    let store = Store::open(&path).await?;
-    let trigger = "CREATE TRIGGER full BEFORE INSERT ON session \
+    let at_once = "CREATE TRIGGER full BEFORE INSERT ON session \
                    BEGIN SELECT RAISE(FAIL, 'the disk is full'); END;";
-    run_sql(&path, trigger).await?;
-    let setup = Setup {
-        folder: programs(),
-        resume: None,
-    };
+    // Refuses only when the statement commits, as a full disk does.
+    let at_commit = "CREATE TABLE wanted (id TEXT PRIMARY KEY); \
+                     CREATE TABLE owed (id TEXT REFERENCES wanted DEFERRABLE INITIALLY DEFERRED); \
+                     CREATE TRIGGER late AFTER INSERT ON session \
+                     BEGIN INSERT INTO owed VALUES (NEW.id); END;";
+    for (statements, reason) in [(at_once, "the disk is full"), (at_commit, "FOREIGN KEY")] {
+        let data = tempfile::tempdir()?;
+        let path = data.path().join("sessions.db");
+        let store = Store::open(&path).await?;
+        run_sql(&path, statements).await?;
 
-    let result = Session::start(Scripted, &program().await?, &setup, &store).await;
+        let result = start_in(&store, None).await;
 
-    let Err(StartError::Store(failure)) = result else {
-        panic!("{result:?}");
-    };
-    assert!(
-        failure.to_string().contains("the disk is full"),
-        "{failure}"
-    );
+        let Err(error) = result else {
+            return Err(format!("started, though {reason}").into());
+        };
+        assert!(error.to_string().contains(reason), "{error}");
+        assert!(store.sessions().await?.is_empty());
+    }
     Ok(())
 }

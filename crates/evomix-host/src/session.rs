@@ -27,27 +27,11 @@ impl Session {
         store: &Store,
     ) -> Result<Self, StartError> {
         let folder = absolute_folder(&setup.folder).await?;
-        let (process, streams) = launch(&agent, program, setup).await?;
-        let recorded = Journal::create(store, A::PROGRAM, &folder).await;
-        let (journal, progress) = match recorded {
-            Ok(recorded) => recorded,
-            Err(failure) => {
-                // Without its input the agent can leave, and only `stop` is sure to reach the watcher.
-                drop(streams);
-                let _ = process.stop().await;
-                return Err(StartError::Store(failure));
-            }
-        };
-        let id = journal.session().clone();
-        let (requests, request_queue) = mpsc::unbounded_channel();
-        let conversation = Conversation::new(agent, setup, journal);
-        tokio::spawn(conversation.run(process, streams, request_queue));
-        Ok(Self {
-            id,
-            store: store.clone(),
-            requests,
-            progress,
-        })
+        let launched = launch(&agent, program, setup).await?;
+        // On a task of its own, so that a caller that stops waiting neither keeps the database from
+        // the others nor leaves a session that nothing runs.
+        let run = record_and_run(agent, setup.clone(), folder, launched, store.clone());
+        store.on_own_task(run).await.map_err(StartError::Store)?
     }
 
     /// The name of this session in the store.
@@ -100,6 +84,36 @@ impl Session {
             _ => Ok(events),
         }
     }
+}
+
+/// Records the session of a launched agent, and runs it from then on.
+async fn record_and_run<A: Agent>(
+    agent: A,
+    setup: Setup,
+    folder: PathBuf,
+    (process, streams): (Process, Streams),
+    store: Store,
+) -> Result<Session, StartError> {
+    let recorded = Journal::create(&store, A::PROGRAM, &folder).await;
+    let (journal, progress) = match recorded {
+        Ok(recorded) => recorded,
+        Err(failure) => {
+            // Without its input the agent can leave, and only `stop` is sure to reach the watcher.
+            drop(streams);
+            let _ = process.stop().await;
+            return Err(StartError::Store(failure));
+        }
+    };
+    let id = journal.session().clone();
+    let (requests, request_queue) = mpsc::unbounded_channel();
+    let conversation = Conversation::new(agent, &setup, journal);
+    tokio::spawn(conversation.run(process, streams, request_queue));
+    Ok(Session {
+        id,
+        store,
+        requests,
+        progress,
+    })
 }
 
 /// Starts the agent's program, with a mark that leads the host to everything that it starts.

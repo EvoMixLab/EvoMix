@@ -42,7 +42,11 @@ pub(super) async fn lock(path: &Path) -> Result<Lock, StoreError> {
         .map_err(failed)?
         .into_std()
         .await;
-    take(file, path).await
+    let lock = take(file, path).await?;
+    // SQLite would open a database that only allows reading, and leave files next to it that allow no
+    // more, which then stay in the way. Closing is safe, as SQLite has no lock on the file yet.
+    private_file().open(path).await.map_err(failed)?;
+    Ok(lock)
 }
 
 /// Locks the file, and waits a moment if something has it.
@@ -119,13 +123,16 @@ async fn prepare(pool: &SqlitePool, path: &Path) -> Result<(), StoreError> {
 
 /// SQLite keeps the old journal mode without an error when it cannot change it.
 async fn write_ahead_log(pool: &SqlitePool, path: &Path) -> Result<(), StoreError> {
-    let mode: String = sqlx::query_scalar("PRAGMA journal_mode = WAL")
-        .fetch_one(pool)
+    // All rows, because the change is committed after the last one, and `fetch_one` would drop the
+    // error of that commit.
+    let modes: Vec<String> = sqlx::query_scalar("PRAGMA journal_mode = WAL")
+        .fetch_all(pool)
         .await
         .map_err(|error| StoreError::from_sqlite(path, error))?;
-    if mode == "wal" {
+    if modes == ["wal"] {
         Ok(())
     } else {
+        let mode = modes.concat();
         let reason = format!("it cannot use a write-ahead log, only the journal mode {mode}");
         Err(StoreError::failed(path, reason))
     }

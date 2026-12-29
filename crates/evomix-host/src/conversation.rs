@@ -17,9 +17,13 @@ use crate::session::number_of;
 use crate::store::Journal;
 use crate::{Agent, Event, MessageId, SendError, Setup, Step};
 
-/// For what is left in the pipe when the agent is gone. A program that the watcher could not find
-/// may keep the pipe open.
+/// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
+/// find may keep the pipe open.
 const REST_LIMIT: Duration = Duration::from_secs(1);
+
+/// How much of it is read at most. A pipe holds 64 KiB, so more than this comes only from a program
+/// that never stops writing.
+const REST_BYTES: usize = 256 * 1024;
 
 /// How many lines go into one transaction at most.
 const LINE_LIMIT: usize = 256;
@@ -150,7 +154,7 @@ impl<A: Agent> Conversation<A> {
         self.journal.add(step.events);
     }
 
-    /// Stops the agent, and stores what it still has to say.
+    /// Stops the agent, and takes in what it still has to say.
     async fn finish(&mut self, process: Process, output: &mut Output) -> io::Result<ExitStatus> {
         let mut stop = pin!(process.stop());
         // Only the reading may be cut short, because storing may not.
@@ -166,18 +170,31 @@ impl<A: Agent> Conversation<A> {
                 }
             }
         };
-        let deadline = Instant::now() + REST_LIMIT;
-        // A program that never stops writing keeps each read from waiting, which is the only time
-        // that `timeout_at` looks at the clock.
-        while Instant::now() < deadline
-            && let Ok(lines) = timeout_at(deadline, next_lines(output)).await
-            && !lines.is_empty()
-        {
-            self.receive(lines);
-            self.journal.record().await;
-        }
+        // All of it is read before any of it is stored, so that a slow disk cannot cut the reading
+        // short. It is stored with the last event.
+        self.receive(rest_of(output).await);
         status
     }
+}
+
+/// Reads what an agent that is gone has left.
+async fn rest_of(output: &mut Output) -> Vec<Vec<u8>> {
+    let deadline = Instant::now() + REST_LIMIT;
+    let mut rest: Vec<Vec<u8>> = Vec::new();
+    let mut length = 0;
+    // A program that never stops writing keeps each read from waiting, which is the only time that
+    // `timeout_at` looks at the clock.
+    while length < REST_BYTES
+        && Instant::now() < deadline
+        && let Ok(lines) = timeout_at(deadline, next_lines(output)).await
+        && !lines.is_empty()
+    {
+        // The first line of all can have been half read before, however long it is.
+        let counted = lines.iter().skip(usize::from(rest.is_empty()));
+        length += counted.map(|line| line.len() + 1).sum::<usize>();
+        rest.extend(lines);
+    }
+    rest
 }
 
 /// Waits for a line, and takes those that have arrived with it. Returns none at the end of the
@@ -198,4 +215,26 @@ async fn next_lines(output: &mut Output) -> Vec<Vec<u8>> {
     })
     .await;
     lines
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_long_line_does_not_crowd_out_the_lines_after_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (mut sender, receiver) = pipe::pipe()?;
+        let mut output = BufReader::new(receiver).split(b'\n');
+        let written = format!("{}\n{}", "x".repeat(2 * REST_BYTES), "y\n".repeat(1000));
+        let writer = tokio::spawn(async move { sender.write_all(written.as_bytes()).await });
+
+        let rest = rest_of(&mut output).await;
+
+        writer.await??;
+        assert_eq!(rest.len(), 1001);
+        Ok(())
+    }
 }

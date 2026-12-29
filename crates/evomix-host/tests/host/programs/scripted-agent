@@ -50,6 +50,7 @@ while read -r message; do
     "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
     "kill its group") kill 0 ;;
     fail) echo "out of memory" >&2 && exit 3 ;;
+    "write and leave") seq 2000 | sed 's/^/text /' && exit ;;
     "fail soon") sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;
     "clean up when asked")

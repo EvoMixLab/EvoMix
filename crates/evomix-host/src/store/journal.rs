@@ -35,12 +35,7 @@ impl Journal {
         agent: &str,
         folder: &Path,
     ) -> Result<(Self, watch::Receiver<Progress>), StoreError> {
-        let query = "INSERT INTO session (id, agent, folder, running) \
-                     VALUES (lower(hex(randomblob(16))), ?, ?, 1) RETURNING id";
-        let id: String = sqlx::query_scalar(query)
-            .bind(agent)
-            .bind(folder.as_os_str().as_bytes())
-            .fetch_one(&store.pool)
+        let id = insert_session(&store.pool, agent, folder)
             .await
             .map_err(|error| store.broken(error))?;
         let (progress, readers) = watch::channel(Progress::default());
@@ -115,6 +110,22 @@ impl Journal {
             }
         }
     }
+}
+
+/// Records a new session, and returns its identifier.
+async fn insert_session(pool: &SqlitePool, agent: &str, folder: &Path) -> sqlx::Result<String> {
+    let query = "INSERT INTO session (id, agent, folder, running) \
+                 VALUES (lower(hex(randomblob(16))), ?, ?, 1) RETURNING id";
+    // Committed by itself, because sqlx stops at the returned row and drops the error of a commit
+    // that only the end of the statement would make.
+    let mut transaction = pool.begin().await?;
+    let id = sqlx::query_scalar(query)
+        .bind(agent)
+        .bind(folder.as_os_str().as_bytes())
+        .fetch_one(&mut *transaction)
+        .await?;
+    transaction.commit().await?;
+    Ok(id)
 }
 
 /// Adds `Interrupted` to every session that is still marked as running. Their host is gone, because

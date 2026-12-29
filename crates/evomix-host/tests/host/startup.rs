@@ -140,6 +140,19 @@ async fn a_database_with_a_broken_page_is_refused_and_left_alone() -> TestResult
 }
 
 #[tokio::test]
+async fn a_database_that_only_allows_reading_opens_once_it_allows_writing() -> TestResult {
+    let (_data, path) = folder()?;
+    a_database_with_events(&path).await?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o400))?;
+    refusal(&path).await?;
+
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
+
+    Store::open(&path).await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_database_of_a_newer_version_is_refused_and_left_alone() -> TestResult {
     let (_data, path) = folder()?;
     a_database_with_events(&path).await?;

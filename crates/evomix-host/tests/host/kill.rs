@@ -163,6 +163,12 @@ async fn check(
     earlier: &mut Vec<(SessionId, Vec<SessionEvent>)>,
 ) -> TestResult {
     let sessions = store.sessions().await?;
+    let reported = report.session.as_ref();
+    let is_there = |id: &SessionId| sessions.iter().any(|session| session.id == *id);
+    assert!(
+        reported.is_none_or(is_there),
+        "the reported session is gone"
+    );
     for (index, session) in sessions.iter().enumerate() {
         let events = stored(store, &session.id).await?;
         assert_whole(&events);

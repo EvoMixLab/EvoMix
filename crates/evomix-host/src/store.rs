@@ -59,7 +59,7 @@ impl Store {
         let query = sqlx::query_as("SELECT id, agent, folder FROM session ORDER BY rowid");
         let pool = self.pool.clone();
         let rows: Vec<(String, String, Vec<u8>)> = self
-            .on_own_task(async move { query.fetch_all(&pool).await })
+            .read(async move { query.fetch_all(&pool).await })
             .await?;
         let session = |(id, agent, folder)| StoredSession {
             id: SessionId(id),
@@ -83,7 +83,7 @@ impl Store {
             .bind(PAGE);
         let pool = self.pool.clone();
         let rows: Vec<(i64, String)> = self
-            .on_own_task(async move { query.fetch_all(&pool).await })
+            .read(async move { query.fetch_all(&pool).await })
             .await?;
         rows.into_iter()
             .map(|row| self.entry(session, row))
@@ -102,18 +102,29 @@ impl Store {
             .bind(id.0.clone());
         let pool = self.pool.clone();
         let row: Option<(i64, String)> = self
-            .on_own_task(async move { query.fetch_optional(&pool).await })
+            .read(async move { query.fetch_optional(&pool).await })
             .await?;
         row.map(|row| self.entry(session, row)).transpose()
     }
 
-    /// Reads on a task of its own, so that a caller that stops waiting cannot keep the connection.
-    async fn on_own_task<T: Send + 'static>(
+    /// Does work on a task of its own. It goes on when the caller stops waiting, and so never keeps
+    /// the connection to the database from the others. A panic in it goes on in the caller.
+    pub(crate) async fn on_own_task<T: Send + 'static>(
         &self,
-        read: impl Future<Output = sqlx::Result<T>> + Send + 'static,
+        work: impl Future<Output = T> + Send + 'static,
     ) -> Result<T, StoreError> {
-        let finished = tokio::spawn(read).await;
-        let result = finished.map_err(|error| StoreError::failed(&self.path, error))?;
+        let finished = tokio::spawn(work).await;
+        finished.map_err(|error| match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(error) => StoreError::failed(&self.path, error),
+        })
+    }
+
+    async fn read<T: Send + 'static>(
+        &self,
+        query: impl Future<Output = sqlx::Result<T>> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let result = self.on_own_task(query).await?;
         result.map_err(|error| self.broken(error))
     }
 
@@ -135,5 +146,23 @@ impl Store {
 
     fn broken(&self, error: sqlx::Error) -> StoreError {
         StoreError::from_sqlite(&self.path, error)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_panic_on_a_task_of_its_own_reaches_the_caller()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let store = Store::open(&folder.path().join("sessions.db")).await?;
+        let work = async { panic!("a broken adapter") };
+
+        let caller = tokio::spawn(async move { store.on_own_task::<()>(work).await });
+
+        assert!(caller.await.is_err_and(|error| error.is_panic()));
+        Ok(())
     }
 }
