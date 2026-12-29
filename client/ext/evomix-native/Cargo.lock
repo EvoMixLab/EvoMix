@@ -324,11 +324,17 @@ version = "0.1.0"
 dependencies = [
  "evomix-protocol",
  "nsh-core",
+ "tokio",
+ "url",
 ]
 
 [[package]]
 name = "evomix-protocol"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "flate2"

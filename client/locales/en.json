@@ -2,5 +2,20 @@
   "versions": {
     "app": "Version %{version}",
     "protocol": "Protocol %{version}"
+  },
+  "server": {
+    "address": "Server address",
+    "save": "Save",
+    "invalidAddress": "The address has to start with http:// or https://.",
+    "storageFull": "The address was not saved. The app's storage is full.",
+    "noAddress": "Enter the address of your EvoMix server.",
+    "checking": "Checking the server…",
+    "working": "The server works.",
+    "partlyDown": "The server runs, but it cannot reach %{services}.",
+    "unreachable": "The server cannot be reached.",
+    "timedOut": "The server did not answer in time.",
+    "newer": "The server uses a newer protocol. Update this app.",
+    "older": "The server uses an older protocol. Update the server.",
+    "somethingElse": "This address belongs to something other than an EvoMix server."
   }
 }
