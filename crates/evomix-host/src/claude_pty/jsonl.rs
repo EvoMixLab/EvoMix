@@ -22,33 +22,34 @@ pub(super) enum RawLine {
 }
 
 /// The `type` of a line, read first so that a line other than `user` or `assistant` is not parsed
-/// whole (an `api-request-blob` line repeats a whole request).
+/// whole (an `api-request-blob` line repeats a whole request). A line without a string `type` is
+/// none of the kinds read here.
 #[derive(Deserialize)]
 struct LineKind {
     #[serde(rename = "type")]
-    kind: String,
+    kind: Option<Value>,
 }
 
 impl RawLine {
     /// Reads a line of the transcript; a line of another kind than `user` or `assistant` becomes
     /// `RawLine::Other` without being parsed further.
     pub(super) fn from_slice(line: &[u8]) -> Result<Self, serde_json::Error> {
-        if !is_conversation(&serde_json::from_slice::<LineKind>(line)?.kind) {
+        if !is_conversation(serde_json::from_slice::<LineKind>(line)?.kind.as_ref()) {
             return Ok(RawLine::Other);
         }
         serde_json::from_slice(line)
     }
 
     pub(super) fn from_str(line: &str) -> Result<Self, serde_json::Error> {
-        if !is_conversation(&serde_json::from_str::<LineKind>(line)?.kind) {
+        if !is_conversation(serde_json::from_str::<LineKind>(line)?.kind.as_ref()) {
             return Ok(RawLine::Other);
         }
         serde_json::from_str(line)
     }
 }
 
-fn is_conversation(kind: &str) -> bool {
-    matches!(kind, "user" | "assistant")
+fn is_conversation(kind: Option<&Value>) -> bool {
+    matches!(kind.and_then(Value::as_str), Some("user" | "assistant"))
 }
 
 #[derive(Deserialize)]

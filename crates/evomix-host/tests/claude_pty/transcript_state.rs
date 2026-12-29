@@ -193,17 +193,12 @@ fn a_side_agent_line_does_not_count_for_usage() {
 }
 
 #[test]
-fn a_line_whose_block_is_broken_still_counts_for_usage() {
+fn a_line_whose_block_is_broken_does_not_count_for_usage() {
     let mut transcript = Transcript::default();
     let line = assistant("a1", json!([{"type": "text"}]), json!({"output_tokens": 7})).to_string();
 
     assert!(transcript.take(line.as_bytes()).is_err());
-    assert_eq!(
-        transcript
-            .usage_of("msg_1")
-            .map(|usage| usage.output_tokens),
-        Some(7)
-    );
+    assert_eq!(transcript.usage_of("msg_1"), None);
 }
 
 #[test]

@@ -10,8 +10,8 @@ const CLOSE: &str = "\n</pasted_content id=\"";
 /// text wherever it stands, for `session/load` replay only: a live prompt is matched against
 /// the text that was sent, which can hold such tags itself.
 pub fn unwrap_pasted(text: &str) -> String {
-    // Without a closing tag no wrapper is complete, and a text of unclosed opening tags would
-    // otherwise be scanned again for every one of them.
+    // A text without any closing tag holds no complete wrapper; returning here saves a scan of the
+    // rest for each opening tag it holds.
     if !text.contains(CLOSE) {
         return text.to_owned();
     }

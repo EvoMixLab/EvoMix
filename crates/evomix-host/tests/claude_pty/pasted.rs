@@ -96,6 +96,12 @@ fn a_wrapper_inside_the_pasted_text_is_left_alone() {
 }
 
 #[test]
+fn two_pastes_with_nothing_between_them_keep_the_newlines_between() {
+    let text = format!("{}{}", wrap("a1b2", "A"), wrap("c3d4", "B"));
+    assert_eq!(unwrap_pasted(&text), "A\n\n\nB");
+}
+
+#[test]
 fn two_pastes_with_one_id_are_each_taken_off() {
     let text = "A\n\n<pasted_content id=\"a1b2\">\nfirst\n</pasted_content id=\"a1b2\">\n\nmid\n\n<pasted_content id=\"a1b2\">\nsecond\n</pasted_content id=\"a1b2\">\n\nB";
     assert_eq!(unwrap_pasted(text), "A\n\nfirst\n\nmid\n\nsecond\n\nB");

@@ -116,9 +116,6 @@ impl Transcript {
         if self.seen.contains(&uuid) {
             return Ok(None);
         }
-        if let Some(counts) = message.usage.map(Usage::from) {
-            self.usages.insert(message.id.clone(), counts);
-        }
         let mut row = Row::default();
         let mut blocks = Vec::new();
         for raw in message.content {
@@ -126,6 +123,9 @@ impl Transcript {
             if let Some(block) = block {
                 blocks.push(block);
             }
+        }
+        if let Some(counts) = message.usage.map(Usage::from) {
+            self.usages.insert(message.id.clone(), counts);
         }
         self.seen.insert(uuid.clone());
         self.seen_tools.extend(row.tools);

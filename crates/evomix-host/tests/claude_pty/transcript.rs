@@ -205,6 +205,8 @@ fn lines_of_other_kinds_are_ignored() {
         json!({"type": "summary", "summary": "A summary"}),
         json!({"type": "system", "subtype": "compact_boundary", "uuid": "y"}),
         json!({"type": "queue-operation", "operation": "enqueue"}),
+        json!({"uuid": "x", "message": {"role": "user", "content": "no type"}}),
+        json!({"type": 5}),
     ];
 
     for line in lines {
