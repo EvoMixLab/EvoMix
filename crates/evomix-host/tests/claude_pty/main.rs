@@ -2,9 +2,6 @@
 mod claude_pty;
 
 mod lines;
-mod pairing;
-mod permission;
-mod permission_rules;
+mod pasted;
 mod transcript;
 mod transcript_lines;
-mod turn;

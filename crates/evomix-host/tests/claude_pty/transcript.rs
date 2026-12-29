@@ -206,3 +206,73 @@ fn a_line_with_a_uuid_that_was_seen_is_used_once() {
     assert_eq!(take(&mut transcript, &line), None);
     assert!(take(&mut transcript, &user("u2", json!("Hello"))).is_some());
 }
+
+#[test]
+fn the_lines_of_one_message_are_all_kept() {
+    let mut transcript = Transcript::default();
+    let mut thinking = assistant(
+        "a1",
+        json!([{"type": "thinking", "thinking": "Hmm."}]),
+        json!({}),
+    );
+    let mut text = assistant("a2", json!([{"type": "text", "text": "Done."}]), json!({}));
+    // Claude Code writes each block of a message as its own line; the lines share `message.id`.
+    for line in [&mut thinking, &mut text] {
+        line["message"]["id"] = json!("msg_shared");
+    }
+
+    let first = take(&mut transcript, &thinking);
+    let second = take(&mut transcript, &text);
+
+    assert_eq!(
+        first,
+        Some(Record::Assistant {
+            uuid: "a1".to_owned(),
+            message_id: "msg_shared".to_owned(),
+            blocks: vec![Block::Thinking("Hmm.".to_owned())],
+            usage: Some(Usage::default()),
+        })
+    );
+    assert_eq!(
+        second,
+        Some(Record::Assistant {
+            uuid: "a2".to_owned(),
+            message_id: "msg_shared".to_owned(),
+            blocks: vec![Block::Text("Done.".to_owned())],
+            usage: Some(Usage::default()),
+        })
+    );
+}
+
+#[test]
+fn a_repeated_tool_call_or_result_under_another_uuid_is_dropped() {
+    let mut transcript = Transcript::default();
+    let call =
+        json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}}]);
+    let first = assistant("a1", call.clone(), json!({}));
+    let mixed = assistant(
+        "a2",
+        json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "ls"}},
+        {"type": "text", "text": "Done."}]),
+        json!({}),
+    );
+    let only = assistant("a3", call, json!({}));
+
+    assert!(take(&mut transcript, &first).is_some());
+    let Some(Record::Assistant { blocks, .. }) = take(&mut transcript, &mixed) else {
+        panic!("mixed line lost");
+    };
+    assert_eq!(blocks, [Block::Text("Done.".to_owned())]);
+    assert_eq!(take(&mut transcript, &only), None);
+
+    let result = json!([{"tool_use_id": "toolu_1", "type": "tool_result", "content": "ok"}]);
+    assert!(take(&mut transcript, &user("u1", result.clone())).is_some());
+    assert_eq!(take(&mut transcript, &user("u2", result)), None);
+    let two = json!([{"tool_use_id": "toolu_1", "type": "tool_result", "content": "ok"},
+        {"tool_use_id": "toolu_2", "type": "tool_result", "content": "ok too"}]);
+    let Some(Record::ToolResults { results, .. }) = take(&mut transcript, &user("u3", two)) else {
+        panic!("results lost");
+    };
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].tool_use_id, "toolu_2");
+}

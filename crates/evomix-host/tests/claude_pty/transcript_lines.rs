@@ -267,3 +267,25 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
     side["isSidechain"] = json!(true);
     assert_eq!(take(&mut transcript, &side), None);
 }
+
+#[test]
+fn a_pasted_text_in_a_user_line_is_unwrapped() {
+    let mut transcript = Transcript::default();
+    let wrapped =
+        "\n\n<pasted_content id=\"a1b2\">\nline one\nline two\n</pasted_content id=\"a1b2\">\n";
+    assert_eq!(
+        take(&mut transcript, &user("u1", json!(wrapped))),
+        Some(Record::User {
+            uuid: "u1".to_owned(),
+            text: "line one\nline two".to_owned(),
+        })
+    );
+    let blocks = json!([{"type": "text", "text": wrapped}]);
+    assert_eq!(
+        take(&mut transcript, &user("u2", blocks)),
+        Some(Record::User {
+            uuid: "u2".to_owned(),
+            text: "line one\nline two".to_owned(),
+        })
+    );
+}

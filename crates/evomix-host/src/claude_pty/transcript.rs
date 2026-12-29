@@ -5,12 +5,17 @@ use std::collections::HashSet;
 use serde_json::Value;
 
 use super::jsonl::{Raw, RawBlock, RawUsage, ToolResultContent, UserContent};
+use super::pasted::unwrap_pasted;
 
 /// Reads the lines of a transcript and keeps every line that matters once.
 #[derive(Default)]
 pub struct Transcript {
     /// The identifiers of the lines that were taken already.
     seen: HashSet<String>,
+    /// The identifiers of the tool calls that were taken already.
+    seen_tools: HashSet<String>,
+    /// The identifiers of the tool results that were taken already.
+    seen_results: HashSet<String>,
 }
 
 /// One line of the transcript that matters: one that the person or the assistant wrote.
@@ -71,9 +76,9 @@ pub struct Usage {
 impl Transcript {
     /// What one line of the transcript holds, unless the line is not new or does not matter.
     ///
-    /// Lines of a side agent are left out: only the conversation of the main thread is shown. So
-    /// are lines that Claude Code wrote itself, such as the `[Request interrupted by user]` mark of
-    /// a cancelled turn, and the error messages that an API failure puts in the conversation.
+    /// Lines of a side agent are left out: only the conversation of the main thread is shown.
+    /// So are lines that Claude Code wrote itself, such as the `[Request interrupted by user]`
+    /// mark of a cancelled turn, which the person did not write.
     pub fn take(&mut self, line: &[u8]) -> Option<Record> {
         match serde_json::from_slice(line).ok()? {
             Raw::User(user) => {
@@ -83,7 +88,7 @@ impl Transcript {
                 if !self.seen.insert(user.uuid.clone()) {
                     return None;
                 }
-                user_record(user.uuid, user.message.content)
+                self.user_record(user.uuid, user.message.content)
             }
             Raw::Assistant(assistant) => {
                 if assistant.is_sidechain == Some(true)
@@ -98,7 +103,7 @@ impl Transcript {
                     .message
                     .content
                     .into_iter()
-                    .filter_map(block)
+                    .filter_map(|raw| self.block(raw))
                     .collect();
                 if blocks.is_empty() {
                     return None;
@@ -113,51 +118,66 @@ impl Transcript {
             Raw::Other => None,
         }
     }
-}
 
-fn user_record(uuid: String, content: UserContent) -> Option<Record> {
-    let UserContent::Blocks(blocks) = content else {
-        let UserContent::Text(text) = content else {
-            return None;
+    fn user_record(&mut self, uuid: String, content: UserContent) -> Option<Record> {
+        let UserContent::Blocks(blocks) = content else {
+            let UserContent::Text(text) = content else {
+                return None;
+            };
+            return Some(Record::User {
+                uuid,
+                text: unwrap_pasted(&text).to_owned(),
+            });
         };
-        return Some(Record::User { uuid, text });
-    };
-    let mut texts = Vec::new();
-    let mut results = Vec::new();
-    for block in blocks {
-        match block {
-            RawBlock::Text { text } => texts.push(text),
-            RawBlock::ToolResult {
-                tool_use_id,
-                content,
-                is_error,
-            } => results.push(ToolResult {
-                tool_use_id,
-                is_error,
-                text: result_text(content),
-            }),
-            _ => {}
+        let mut texts = Vec::new();
+        let mut results = Vec::new();
+        for block in blocks {
+            match block {
+                RawBlock::Text { text } => texts.push(unwrap_pasted(&text).to_owned()),
+                RawBlock::ToolResult {
+                    tool_use_id,
+                    content,
+                    is_error,
+                } => {
+                    // A result written again under another line is shown once.
+                    if self.seen_results.insert(tool_use_id.clone()) {
+                        results.push(ToolResult {
+                            tool_use_id,
+                            is_error,
+                            text: result_text(content),
+                        });
+                    }
+                }
+                _ => {}
+            }
+        }
+        if !results.is_empty() {
+            Some(Record::ToolResults { uuid, results })
+        } else if !texts.is_empty() {
+            Some(Record::User {
+                uuid,
+                text: texts.join("\n"),
+            })
+        } else {
+            None
         }
     }
-    if !results.is_empty() {
-        Some(Record::ToolResults { uuid, results })
-    } else if !texts.is_empty() {
-        Some(Record::User {
-            uuid,
-            text: texts.join("\n"),
-        })
-    } else {
-        None
-    }
-}
 
-fn block(raw: RawBlock) -> Option<Block> {
-    match raw {
-        RawBlock::Text { text } => Some(Block::Text(text)),
-        // Most thinking blocks of a real transcript are empty.
-        RawBlock::Thinking { thinking } if !thinking.is_empty() => Some(Block::Thinking(thinking)),
-        RawBlock::ToolUse { id, name, input } => Some(Block::ToolUse(ToolUse { id, name, input })),
-        _ => None,
+    fn block(&mut self, raw: RawBlock) -> Option<Block> {
+        match raw {
+            RawBlock::Text { text } => Some(Block::Text(text)),
+            // Most thinking blocks of a real transcript are empty.
+            RawBlock::Thinking { thinking } if !thinking.is_empty() => {
+                Some(Block::Thinking(thinking))
+            }
+            RawBlock::ToolUse { id, name, input } => {
+                // A call written again under another line is shown once.
+                self.seen_tools
+                    .insert(id.clone())
+                    .then_some(Block::ToolUse(ToolUse { id, name, input }))
+            }
+            _ => None,
+        }
     }
 }
 

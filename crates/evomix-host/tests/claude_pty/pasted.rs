@@ -1,0 +1,52 @@
+//! The wrapper that Claude Code puts around a large pasted text.
+
+use crate::claude_pty::pasted::unwrap_pasted;
+
+fn wrap(id: &str, text: &str) -> String {
+    format!("\n\n<pasted_content id=\"{id}\">\n{text}\n</pasted_content id=\"{id}\">\n")
+}
+
+#[test]
+fn the_wrapper_is_taken_off_and_the_text_stays_as_it_was() {
+    let original = "line one\n\nline three with é and 😀\n  indented";
+    let wrapped = wrap("a1b2", original);
+
+    assert_eq!(wrapped.chars().count() - original.chars().count(), 58);
+    assert_eq!(unwrap_pasted(&wrapped), original);
+}
+
+#[test]
+fn text_without_the_wrapper_stays_as_it_is() {
+    for text in [
+        "plain text",
+        "",
+        "\n\n<pasted_content id=\"a1b2\">\nonly a start",
+        "x\n</pasted_content id=\"a1b2\">\n",
+    ] {
+        assert_eq!(unwrap_pasted(text), text, "{text:?}");
+    }
+}
+
+#[test]
+fn a_wrapper_with_another_id_or_a_strange_id_is_no_wrapper() {
+    let mismatched = "\n\n<pasted_content id=\"a1b2\">\ntext\n</pasted_content id=\"c3d4\">\n";
+    assert_eq!(unwrap_pasted(mismatched), mismatched);
+    for id in ["", "zzzz", "a1b", "a1b2c"] {
+        let wrapped = wrap(id, "text");
+        assert_eq!(unwrap_pasted(&wrapped), wrapped, "{id:?}");
+    }
+    assert_eq!(unwrap_pasted(&wrap("A1B2", "text")), "text");
+}
+
+#[test]
+fn only_the_outer_wrapper_is_taken_off() {
+    let original = "before\n</pasted_content id=\"a1b2\">\nafter";
+    let wrapped = wrap("a1b2", original);
+
+    assert_eq!(unwrap_pasted(&wrapped), original);
+}
+
+#[test]
+fn an_empty_paste_is_unwrapped_to_nothing() {
+    assert_eq!(unwrap_pasted(&wrap("0f9e", "")), "");
+}

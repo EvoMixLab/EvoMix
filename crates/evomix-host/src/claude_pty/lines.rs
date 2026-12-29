@@ -10,6 +10,15 @@ pub struct LineBuffer {
 }
 
 impl LineBuffer {
+    /// A buffer whose file already holds `offset` bytes that were read before, such as the turns
+    /// of a session that `--resume` appends to: only the bytes after them are given out.
+    pub fn starting_at(offset: u64) -> Self {
+        Self {
+            offset,
+            partial: Vec::new(),
+        }
+    }
+
     /// Where the next read of the file starts.
     pub fn offset(&self) -> u64 {
         self.offset
@@ -35,5 +44,73 @@ impl LineBuffer {
         }
         self.partial.extend_from_slice(rest);
         lines
+    }
+}
+
+/// What a reader does with a file whose identity it has just looked at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// The same file as before: read the bytes after `offset`.
+    Continue { offset: u64 },
+    /// Another file than before, or the first one: read it from `offset`.
+    Restart { offset: u64 },
+}
+
+/// Follows one file by its identity rather than by its name, because Claude Code replaces a
+/// transcript by renaming it to `<name>.superseded-<time>` and writing a new file under the name.
+#[derive(Default)]
+pub struct Follow {
+    /// The identity of the file being read and how many of its bytes were read.
+    reading: Option<Reading>,
+    /// Where the first file is read from: the end of a transcript that a resumed session appends
+    /// to.
+    start: u64,
+}
+
+#[derive(Clone, Copy)]
+struct Reading {
+    device: u64,
+    inode: u64,
+    offset: u64,
+}
+
+impl Follow {
+    /// A follower whose first file is read from `offset`, such as the end of a transcript that a
+    /// resumed session appends to.
+    pub fn starting_at(offset: u64) -> Self {
+        Self {
+            reading: None,
+            start: offset,
+        }
+    }
+
+    /// Looks at a file with this device and inode. The same file goes on from where the last read
+    /// stopped; another file is read from the start.
+    pub fn look(&mut self, device: u64, inode: u64) -> Step {
+        match self.reading {
+            Some(reading) if reading.device == device && reading.inode == inode => Step::Continue {
+                offset: reading.offset,
+            },
+            _ => {
+                let offset = if self.reading.is_none() {
+                    self.start
+                } else {
+                    0
+                };
+                self.reading = Some(Reading {
+                    device,
+                    inode,
+                    offset,
+                });
+                Step::Restart { offset }
+            }
+        }
+    }
+
+    /// Records how many bytes of the file were read so far.
+    pub fn read(&mut self, offset: u64) {
+        if let Some(reading) = &mut self.reading {
+            reading.offset = offset;
+        }
     }
 }
