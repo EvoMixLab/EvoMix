@@ -1,0 +1,39 @@
+//! Cuts the bytes that a transcript gains into lines.
+
+/// The bytes that a file gained since the last read, cut into lines.
+#[derive(Default)]
+pub struct LineBuffer {
+    /// How many bytes have been given to `push`, which is where the next read of the file starts.
+    offset: u64,
+    /// The start of a line whose newline has not arrived yet.
+    partial: Vec<u8>,
+}
+
+impl LineBuffer {
+    /// Where the next read of the file starts.
+    pub fn offset(&self) -> u64 {
+        self.offset
+    }
+
+    /// Takes the bytes that the file gained since the last call and returns the lines that are
+    /// complete now, without their newline. The rest of a line that is still growing waits here
+    /// until the rest of it arrives.
+    pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
+        self.offset += bytes.len() as u64;
+        let mut lines = Vec::new();
+        let mut rest = bytes;
+        while let Some(end) = rest.iter().position(|&byte| byte == b'\n') {
+            let (head, tail) = rest.split_at(end);
+            let line = if self.partial.is_empty() {
+                head.to_vec()
+            } else {
+                self.partial.extend_from_slice(head);
+                std::mem::take(&mut self.partial)
+            };
+            lines.push(line);
+            rest = &tail[1..];
+        }
+        self.partial.extend_from_slice(rest);
+        lines
+    }
+}
