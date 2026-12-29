@@ -15,18 +15,14 @@ fn a_line_with_only_its_usage_keeps_the_count() {
         json!({"input_tokens": 2, "output_tokens": 32000}),
     );
 
+    assert_eq!(take(&mut transcript, &line), None);
     assert_eq!(
-        take(&mut transcript, &line),
-        Some(Record::Assistant {
-            uuid: "a1".to_owned(),
-            message_id: "msg_1".to_owned(),
-            blocks: Vec::new(),
-            usage: Some(Usage {
-                input_tokens: 2,
-                cache_creation_input_tokens: 0,
-                cache_read_input_tokens: 0,
-                output_tokens: 32000,
-            }),
+        transcript.usage_of("msg_1"),
+        Some(Usage {
+            input_tokens: 2,
+            cache_creation_input_tokens: 0,
+            cache_read_input_tokens: 0,
+            output_tokens: 32000,
         })
     );
 }
@@ -64,7 +60,6 @@ fn the_lines_of_one_message_are_all_kept() {
             uuid: "a1".to_owned(),
             message_id: "msg_shared".to_owned(),
             blocks: vec![Block::Thinking("Hmm.".to_owned())],
-            usage: Some(Usage::default()),
         })
     );
     assert_eq!(
@@ -73,7 +68,6 @@ fn the_lines_of_one_message_are_all_kept() {
             uuid: "a2".to_owned(),
             message_id: "msg_shared".to_owned(),
             blocks: vec![Block::Text("Done.".to_owned())],
-            usage: Some(Usage::default()),
         })
     );
 }
@@ -97,12 +91,9 @@ fn a_repeated_tool_call_or_result_under_another_uuid_is_dropped() {
         panic!("mixed line lost");
     };
     assert_eq!(blocks, [Block::Text("Done.".to_owned())]);
-    // The repeated call is left out, and the line stays for the usage it carries.
-    let Some(Record::Assistant { blocks, usage, .. }) = take(&mut transcript, &only) else {
-        panic!("the line with the repeated call lost its usage");
-    };
-    assert!(blocks.is_empty());
-    assert_eq!(usage, Some(Usage::default()));
+    // The repeated call is left out, and the line still counts for its usage.
+    assert_eq!(take(&mut transcript, &only), None);
+    assert_eq!(transcript.usage_of("msg_1"), Some(Usage::default()));
 
     let result = json!([{"tool_use_id": "toolu_1", "type": "tool_result", "content": "ok"}]);
     assert!(take(&mut transcript, &user("u1", result.clone())).is_some());
@@ -140,20 +131,16 @@ fn the_lines_of_one_message_each_carry_the_usage_of_the_whole_message() {
     }
 
     // Every line of a message repeats the usage so far: only the last one has the final count.
-    let usages: Vec<Option<Usage>> = lines
+    let counts: Vec<Option<u64>> = lines
         .iter()
-        .map(|line| match take(&mut transcript, line) {
-            Some(Record::Assistant { usage, .. }) => usage,
-            other => panic!("not an assistant record: {other:?}"),
+        .map(|line| {
+            assert!(take(&mut transcript, line).is_some());
+            transcript
+                .usage_of("msg_shared")
+                .map(|usage| usage.output_tokens)
         })
         .collect();
-    assert_eq!(
-        usages
-            .iter()
-            .map(|usage| usage.map(|counts| counts.output_tokens))
-            .collect::<Vec<_>>(),
-        [Some(3), Some(8), Some(12)]
-    );
+    assert_eq!(counts, [Some(3), Some(8), Some(12)]);
 }
 
 #[test]

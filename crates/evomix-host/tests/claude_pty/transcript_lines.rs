@@ -52,7 +52,7 @@ fn an_interrupt_marker_is_not_something_the_person_wrote() {
         "uuid": "u-marker",
         "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]},
         "rowSource": "harness",
-        "interruptedMessageId": "msg_f37d461edac1",
+        "interruptedMessageId": "msg_test",
         "isSidechain": false,
     });
     assert_eq!(take(&mut transcript, &marker), None);
@@ -181,12 +181,12 @@ fn a_number_written_as_null_in_usage_keeps_the_line() {
             "cache_read_input_tokens": 100, "output_tokens": 5}),
     );
 
-    let Some(Record::Assistant { blocks, usage, .. }) = take(&mut transcript, &line) else {
+    let Some(Record::Assistant { blocks, .. }) = take(&mut transcript, &line) else {
         panic!("the line was lost");
     };
     assert_eq!(blocks, [Block::Text("Done.".to_owned())]);
     assert_eq!(
-        usage,
+        transcript.usage_of("msg_1"),
         Some(Usage {
             input_tokens: 2,
             cache_creation_input_tokens: 0,
@@ -225,7 +225,7 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
     ] {
         let mut marker = user(uuid, json!([{"type": "text", "text": text}]));
         marker["rowSource"] = json!("harness");
-        marker["interruptedMessageId"] = json!("msg_f37d461edac1");
+        marker["interruptedMessageId"] = json!("msg_test");
         marker["isSidechain"] = json!(false);
         assert_eq!(take(&mut transcript, &marker), None, "{text}");
     }

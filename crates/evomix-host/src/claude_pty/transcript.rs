@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use super::jsonl::{
-    Raw, RawAssistant, RawBlock, RawUsage, RawUser, ToolResultContent, UserContent,
+    RawAssistant, RawBlock, RawLine, RawUsage, RawUser, ToolResultContent, UserContent,
 };
 use super::pasted::unwrap_pasted;
 pub use super::unreadable::Unreadable;
@@ -35,7 +35,6 @@ pub enum Record {
         /// The identifier of the message, which the lines of one message share.
         message_id: String,
         blocks: Vec<Block>,
-        usage: Option<Usage>,
     },
     /// What the tools returned, and the text that the person wrote in the same line, if any.
     ToolResults {
@@ -67,11 +66,8 @@ pub struct ToolResult {
     pub text: String,
 }
 
-/// What one assistant message used, as Claude Code writes it.
-///
-/// Every line of a message carries the usage of the whole message so far, and the lines of a
-/// message may differ: the last line of a `message_id` has the final numbers. `Transcript::usage_of`
-/// keeps that last usage for each message.
+/// What one assistant message used, as Claude Code writes it: every line of a message repeats
+/// the usage of the whole message so far, so `Transcript::usage_of` keeps the last one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Usage {
     pub input_tokens: u64,
@@ -81,17 +77,15 @@ pub struct Usage {
 }
 
 impl Transcript {
-    /// What one line of the transcript holds, unless the line is not new or does not matter.
-    ///
-    /// A line that cannot be read is an error and not skipped: the person has to hear that
-    /// something is missing. Lines of a side agent and lines Claude Code wrote itself, such as
-    /// the `[Request interrupted by user]` mark of a cancelled turn, are left out.
+    /// What one line of the transcript holds: `None` for a line that is not new, does not matter,
+    /// or is text Claude Code wrote itself (its tool results are kept), and an error for a line
+    /// that cannot be read, because the person has to hear that something is missing.
     pub fn take(&mut self, line: &[u8]) -> Result<Option<Record>, Unreadable> {
-        if line.is_empty() {
+        if line.trim_ascii().is_empty() {
             return Ok(None);
         }
         match parse(line)? {
-            Raw::User(user) => {
+            RawLine::User(user) => {
                 if user.is_sidechain == Some(true) {
                     return Ok(None);
                 }
@@ -100,13 +94,12 @@ impl Transcript {
                 }
                 Ok(self.user_record(user))
             }
-            Raw::Assistant(assistant) => Ok(self.assistant_record(assistant)),
-            Raw::Other => Ok(None),
+            RawLine::Assistant(assistant) => Ok(self.assistant_record(assistant)),
+            RawLine::Other => Ok(None),
         }
     }
 
-    /// The usage of a message as of its last line so far. Every line of a message repeats the
-    /// usage of the whole message so far, so summing the lines of a message counts it twice.
+    /// The usage of a message as of its last line so far; summing its lines would count it twice.
     pub fn usage_of(&self, message_id: &str) -> Option<Usage> {
         self.usages.get(message_id).copied()
     }
@@ -127,19 +120,16 @@ impl Transcript {
             .into_iter()
             .filter_map(|raw| self.block(raw))
             .collect();
-        let usage = message.usage.map(Usage::from);
-        if let Some(counts) = usage {
+        if let Some(counts) = message.usage.map(Usage::from) {
             self.usages.insert(message.id.clone(), counts);
         }
-        // A line that holds nothing else still carries the usage of its message.
-        if blocks.is_empty() && usage.is_none() {
+        if blocks.is_empty() {
             return None;
         }
         Some(Record::Assistant {
             uuid: assistant.uuid,
             message_id: message.id,
             blocks,
-            usage,
         })
     }
 
@@ -148,10 +138,11 @@ impl Transcript {
         let RawUser { uuid, message, .. } = user;
         let blocks = match message.content {
             UserContent::Text(text) if person => {
-                return Some(Record::User {
-                    uuid,
-                    text: unwrap_pasted(&text),
-                });
+                let text = unwrap_pasted(&text);
+                if text.is_empty() {
+                    return None;
+                }
+                return Some(Record::User { uuid, text });
             }
             UserContent::Text(_) => return None,
             UserContent::Blocks(blocks) => blocks,

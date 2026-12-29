@@ -10,39 +10,38 @@ use serde_json::Value;
 /// A line of the transcript, of the kinds that matter here.
 #[derive(Deserialize)]
 #[serde(tag = "type")]
-pub(super) enum Raw {
+pub(super) enum RawLine {
     #[serde(rename = "user")]
     User(RawUser),
     #[serde(rename = "assistant")]
     Assistant(RawAssistant),
-    /// Everything else, such as `api-request-blob`, which repeats content in another shape, and
-    /// `attachment` rows, which carry metadata. Prompts typed while Claude works are queued as
-    /// `queued_command` attachments and are not read yet.
+    /// Everything else: `api-request-blob`, `attachment` rows such as `queued_command` prompts
+    /// typed while Claude works (not read yet), and other internal kinds.
     #[serde(other)]
     Other,
 }
 
-/// The `type` of a line, read first so that a line of another kind than `user` or `assistant` is
-/// not parsed whole: an `api-request-blob` line repeats a whole request.
+/// The `type` of a line, read first so that a line other than `user` or `assistant` is not parsed
+/// whole (an `api-request-blob` line repeats a whole request).
 #[derive(Deserialize)]
-struct Kind {
+struct LineKind {
     #[serde(rename = "type")]
     kind: String,
 }
 
-impl Raw {
+impl RawLine {
     /// Reads a line of the transcript; a line of another kind than `user` or `assistant` becomes
-    /// `Raw::Other` without being parsed further.
+    /// `RawLine::Other` without being parsed further.
     pub(super) fn from_slice(line: &[u8]) -> Result<Self, serde_json::Error> {
-        if !is_conversation(&serde_json::from_slice::<Kind>(line)?.kind) {
-            return Ok(Raw::Other);
+        if !is_conversation(&serde_json::from_slice::<LineKind>(line)?.kind) {
+            return Ok(RawLine::Other);
         }
         serde_json::from_slice(line)
     }
 
     pub(super) fn from_str(line: &str) -> Result<Self, serde_json::Error> {
-        if !is_conversation(&serde_json::from_str::<Kind>(line)?.kind) {
-            return Ok(Raw::Other);
+        if !is_conversation(&serde_json::from_str::<LineKind>(line)?.kind) {
+            return Ok(RawLine::Other);
         }
         serde_json::from_str(line)
     }
@@ -189,11 +188,11 @@ pub(super) enum RawBlock {
 #[serde(untagged)]
 pub(super) enum ToolResultContent {
     Text(String),
-    Parts(Vec<Part>),
+    Parts(Vec<ResultPart>),
 }
 
 #[derive(Deserialize)]
-pub(super) struct Part {
+pub(super) struct ResultPart {
     #[serde(rename = "type")]
     pub(super) kind: String,
     pub(super) text: Option<String>,

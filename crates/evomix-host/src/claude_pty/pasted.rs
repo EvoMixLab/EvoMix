@@ -6,10 +6,8 @@ const OPEN: &str = "<pasted_content id=\"";
 const TAG_END: &str = "\">\n";
 /// What goes before the identifier in the closing tag.
 const CLOSE: &str = "\n</pasted_content id=\"";
-/// Takes off the wrappers Claude Code puts around large pasted texts, wherever they stand: a
-/// `<pasted_content id="xxxx">` tag, the pasted text, and a closing tag with the same id. Text
-/// typed around a paste and its newlines stay; a prompt that is only a paste comes back as the
-/// pasted text, and a pasted text is not searched for wrappers of its own.
+/// Takes off each `<pasted_content id="xxxx">` wrapper Claude Code puts around a large pasted
+/// text wherever it stands, without scanning the pasted text itself for wrappers.
 pub fn unwrap_pasted(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut rest = text;

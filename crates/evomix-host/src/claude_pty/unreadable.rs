@@ -1,6 +1,6 @@
 //! Lines of Claude Code that cannot be read as they are.
 
-use super::jsonl::Raw;
+use super::jsonl::RawLine;
 
 /// A line of the transcript that cannot be read, even after a character that Claude Code cut in
 /// half is repaired.
@@ -10,15 +10,14 @@ pub struct Unreadable {
     pub message: String,
 }
 
-/// Reads a line of the transcript, first repairing a character that Claude Code cut in the middle
-/// of an emoji.
-pub(super) fn parse(line: &[u8]) -> Result<Raw, Unreadable> {
-    if let Ok(raw) = Raw::from_slice(line) {
+/// Reads a line, after repairing a character that Claude Code cut in the middle of an emoji.
+pub(super) fn parse(line: &[u8]) -> Result<RawLine, Unreadable> {
+    if let Ok(raw) = RawLine::from_slice(line) {
         return Ok(raw);
     }
     let text = String::from_utf8_lossy(line);
     let repaired = without_half_characters(&text);
-    Raw::from_str(&repaired).map_err(|error| Unreadable {
+    RawLine::from_str(&repaired).map_err(|error| Unreadable {
         message: complaint(&error),
     })
 }

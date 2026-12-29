@@ -86,12 +86,15 @@ fn an_assistant_line_gives_its_blocks_and_usage() {
                     input: json!({"file_path": "/work/a.rs"}),
                 }),
             ],
-            usage: Some(Usage {
-                input_tokens: 2,
-                cache_creation_input_tokens: 160,
-                cache_read_input_tokens: 18525,
-                output_tokens: 111,
-            }),
+        })
+    );
+    assert_eq!(
+        transcript.usage_of("msg_1"),
+        Some(Usage {
+            input_tokens: 2,
+            cache_creation_input_tokens: 160,
+            cache_read_input_tokens: 18525,
+            output_tokens: 111,
         })
     );
 }
@@ -99,21 +102,34 @@ fn an_assistant_line_gives_its_blocks_and_usage() {
 #[test]
 fn an_assistant_line_without_usage_has_none() {
     let mut transcript = Transcript::default();
-    let line = assistant(
+    let mut line = assistant(
         "a1",
         json!([{"type": "text", "text": "Done."}]),
         Value::Null,
     );
-    let mut line = line;
     if let Some(message) = line["message"].as_object_mut() {
         message.remove("usage");
     }
 
-    let Some(Record::Assistant { usage, blocks, .. }) = take(&mut transcript, &line) else {
+    let Some(Record::Assistant { blocks, .. }) = take(&mut transcript, &line) else {
         panic!("not an assistant record");
     };
-    assert_eq!(usage, None);
     assert_eq!(blocks, [Block::Text("Done.".to_owned())]);
+    assert_eq!(transcript.usage_of("msg_1"), None);
+}
+
+#[test]
+fn a_line_of_only_spaces_is_not_an_error() {
+    let mut transcript = Transcript::default();
+
+    assert_eq!(transcript.take(b"  \r"), Ok(None));
+}
+
+#[test]
+fn an_empty_prompt_is_left_out() {
+    let mut transcript = Transcript::default();
+
+    assert_eq!(take(&mut transcript, &user("u1", json!(""))), None);
 }
 
 #[test]
