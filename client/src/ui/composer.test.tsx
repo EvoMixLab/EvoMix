@@ -1,24 +1,8 @@
 import { describe, expect, test } from "nsh/test";
-import type { App } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
 import { openLive } from "./open-edges";
 
 const SEND = "id:composer-idle >> role:button[Send]";
-
-/** Stop leaves with the focus, so wait for the composer to take it back before sending keys. */
-async function waitForStopToFinish(app: App, testID: string, expectFocus = true) {
-  const box = `id:${testID} >> id:composer-box`;
-  const resting = JSON.stringify(app.viewStyle(box)?.borderColors);
-  await app.waitFor(`id:${testID} >> role:button[Stop]`, { state: "gone" });
-  if (expectFocus) {
-    await app.waitUntil(() => JSON.stringify(app.viewStyle(box)?.borderColors) !== resting);
-  }
-}
-
-async function finishWhileStopFocused(app: App, testID: string) {
-  await app.keyboard.press("tab");
-  await waitForStopToFinish(app, testID);
-}
 
 describe("the composer", () => {
   test("Send is off until there is text, then sends it", async () => {
@@ -90,16 +74,6 @@ describe("the composer", () => {
     expect(app.value("label:Message to a working agent")).toBe("y");
   });
 
-  test("the text takes the focus when Stop goes away by itself", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "a");
-    await finishWhileStopFocused(app, "composer-finishing");
-    await app.keyboard.press("b");
-
-    expect(app.value("label:To the agent")).toBe("ab");
-  });
-
   // Only a real window (`--target macos`) fails this: a headless run takes any key for keyboard use.
   test("Tab from the composer shows the focus, also after the mouse was used", async () => {
     const app = await openLive();
@@ -111,182 +85,6 @@ describe("the composer", () => {
     await app.keyboard.press("shift+tab");
 
     expect(edge()).not.toEqual(resting);
-  });
-
-  test("the first Return after Stop goes away does not send the draft", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await finishWhileStopFocused(app, "composer-finishing");
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).not.toContain("agent sent");
-    expect(app.value("label:To the agent")).toContain("keep this draft");
-
-    await app.keyboard.press("enter");
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  test("moving the caret lets Return send after Stop went away", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await finishWhileStopFocused(app, "composer-finishing");
-
-    await app.keyboard.press("left");
-    await app.keyboard.press("enter");
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  for (const key of [
-    "shift+left",
-    "shift+right",
-    "shift+up",
-    "shift+down",
-    "shift+home",
-    "shift+end",
-    "alt+left",
-    "alt+right",
-    "alt+up",
-    "alt+down",
-    "pageup",
-    "pagedown",
-  ]) {
-    test(`${key} lets Return send after Stop went away`, async () => {
-      const app = await openLive();
-
-      await app.type("label:To the agent", "keep this draft");
-      await finishWhileStopFocused(app, "composer-finishing");
-      await app.keyboard.press(key);
-      await app.keyboard.press("enter");
-
-      expect(app.texts()).toContain("agent sent");
-    });
-  }
-
-  test("editing the draft lets Return send after Stop went away", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await finishWhileStopFocused(app, "composer-finishing");
-    await app.keyboard.press("x");
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  test("leaving the field lets Return send after Stop went away", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await finishWhileStopFocused(app, "composer-finishing");
-    await app.keyboard.press("tab");
-    await app.keyboard.press("shift+tab");
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  test("clicking the field lets Return send after Stop went away", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await finishWhileStopFocused(app, "composer-finishing");
-    await app.press("label:To the agent");
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  test("Send still sends the draft after Stop went away", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await finishWhileStopFocused(app, "composer-finishing");
-    await app.press("id:composer-finishing >> role:button[Send]");
-
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  test("Return stays protected after Stop was pressed more than once", async () => {
-    const app = await openLive();
-
-    await app.press("role:button[Start repeated]");
-    await app.type("label:Stop twice", "keep this too");
-    await app.keyboard.press("tab");
-    await app.keyboard.press("enter");
-    await app.keyboard.press("tab");
-    await app.keyboard.press("enter");
-    await waitForStopToFinish(app, "composer-repeated", false);
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).not.toContain("repeated sent");
-    expect(app.value("label:Stop twice")).toContain("keep this too");
-  });
-
-  test("Stop pressed twice with the mouse keeps Return protected", async () => {
-    const app = await openLive();
-
-    await app.press("role:button[Start repeated]");
-    await app.type("label:Stop twice", "keep this too");
-    await app.press("id:composer-repeated >> role:button[Stop]");
-    await app.press("id:composer-repeated >> role:button[Stop]");
-    await waitForStopToFinish(app, "composer-repeated", false);
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).not.toContain("repeated sent");
-    expect(app.value("label:Stop twice")).toContain("keep this too");
-  });
-
-  test("a new run does not inherit the previous Stop's focus", async () => {
-    const app = await openLive();
-
-    await app.press("role:button[Start repeated]");
-    await app.type("label:Stop twice", "first run");
-    await finishWhileStopFocused(app, "composer-repeated");
-
-    await app.press("role:button[Start repeated]");
-    await app.type("label:Stop twice", "second run");
-    await app.waitFor("id:composer-repeated >> role:button[Stop]", { state: "gone" });
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).toContain("repeated sent");
-  });
-
-  test("the text keeps the focus after one Stop and focus returns to Stop", async () => {
-    const app = await openLive();
-
-    await app.type("label:To the agent", "keep this draft");
-    await app.keyboard.press("tab");
-    await app.keyboard.press("enter");
-    await app.keyboard.press("tab");
-    await waitForStopToFinish(app, "composer-finishing");
-    await app.keyboard.press("x");
-    await app.keyboard.press("enter");
-
-    expect(app.value("label:To the agent")).toBe("keep this draftx");
-    expect(app.texts()).toContain("agent sent");
-  });
-
-  test("Return sends after Stop was pressed by hand", async () => {
-    const app = await openLive();
-
-    await app.type("label:Manually stopped", "x");
-    await app.keyboard.press("tab");
-    await app.keyboard.press("enter");
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).toContain("manual sent");
-  });
-
-  test("Return sends after a single Stop finishes later", async () => {
-    const app = await openLive();
-
-    await app.press("id:composer-delayed >> role:button[Stop]");
-    await app.waitFor("id:composer-delayed >> role:button[Stop]", { state: "gone" });
-    await app.keyboard.press("enter");
-
-    expect(app.texts()).toContain("delayed sent");
   });
 
   test("the box marks the focus of the text, not of its buttons", async () => {

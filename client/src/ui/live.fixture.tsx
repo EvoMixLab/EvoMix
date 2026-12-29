@@ -49,6 +49,10 @@ function Finishing() {
   const draft = signal("");
   const sent = signal("");
   let finish: ReturnType<typeof setTimeout> | undefined;
+  const finishLater = () => {
+    clearTimeout(finish);
+    finish = setTimeout(() => working.set(false), 3000);
+  };
   return (
     <View testID="composer-finishing">
       <Composer
@@ -56,16 +60,11 @@ function Finishing() {
         value={draft()}
         onChange={(value) => {
           draft.set(value);
-          // The agent finishes while the focus can still be on Stop.
-          clearTimeout(finish);
-          finish = setTimeout(() => working.set(false), 1000);
+          finishLater();
         }}
         onSend={() => sent.set("agent sent")}
         working={working()}
-        onStop={() => {
-          clearTimeout(finish);
-          finish = setTimeout(() => working.set(false), 1000);
-        }}
+        onStop={finishLater}
       />
       <Text>{sent()}</Text>
     </View>
@@ -74,14 +73,15 @@ function Finishing() {
 
 function DelayedStop() {
   const working = signal(true);
+  const draft = signal("keep this draft");
   const sent = signal("");
   return (
     <View class="gap-2">
       <View testID="composer-delayed">
         <Composer
           label="Delayed stop"
-          value="keep this draft"
-          onChange={() => {}}
+          value={draft()}
+          onChange={(value) => draft.set(value)}
           onSend={() => sent.set("delayed sent")}
           working={working()}
           onStop={() => setTimeout(() => working.set(false), 300)}
@@ -94,14 +94,15 @@ function DelayedStop() {
 
 function ManuallyStopped() {
   const working = signal(true);
+  const draft = signal("send this");
   const sent = signal("");
   return (
     <View class="gap-2">
       <View testID="composer-manual">
         <Composer
           label="Manually stopped"
-          value="send this"
-          onChange={() => {}}
+          value={draft()}
+          onChange={(value) => draft.set(value)}
           onSend={() => sent.set("manual sent")}
           working={working()}
           onStop={() => working.set(false)}
@@ -120,7 +121,7 @@ function RepeatedStop() {
   let finish: ReturnType<typeof setTimeout> | undefined;
   const finishLater = () => {
     clearTimeout(finish);
-    finish = setTimeout(() => working.set(false), 2000);
+    finish = setTimeout(() => working.set(false), 3000);
   };
   return (
     <View class="gap-2">

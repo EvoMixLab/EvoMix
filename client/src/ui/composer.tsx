@@ -192,6 +192,7 @@ function useStopReturn(
   const stop = () => {
     if (stopPressed) protect();
     stopPressed = true;
+    stopFocused = false;
     props.onStop?.();
     input()?.focus();
   };
@@ -207,7 +208,7 @@ function useStopReturn(
       stopFocused = false;
       stopPressed = false;
     } else if (stopped && stopFocused) {
-      if (!stopPressed) protect();
+      protect();
       input()?.focus();
     }
   });

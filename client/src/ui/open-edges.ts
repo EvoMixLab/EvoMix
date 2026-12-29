@@ -1,5 +1,5 @@
 import { open } from "nsh/test";
-import type { OpenOptions } from "nsh/test";
+import type { App, OpenOptions } from "nsh/test";
 
 const WINDOW: OpenOptions = { platform: "macos", width: 900, height: 1000 };
 
@@ -16,4 +16,19 @@ export function openNarrow() {
 /** Controls that change under the focus. */
 export function openLive() {
   return open("./live.fixture.tsx", WINDOW);
+}
+
+/** Wait for Stop to leave, optionally waiting for the composer to take focus. */
+export async function waitForStopToFinish(app: App, testID: string, expectFocus = true) {
+  const box = `id:${testID} >> id:composer-box`;
+  const resting = JSON.stringify(app.viewStyle(box)?.borderColors);
+  await app.waitFor(`id:${testID} >> role:button[Stop]`, { state: "gone" });
+  if (expectFocus) {
+    await app.waitUntil(() => JSON.stringify(app.viewStyle(box)?.borderColors) !== resting);
+  }
+}
+
+export async function finishWhileStopFocused(app: App, testID: string) {
+  await app.keyboard.press("tab");
+  await waitForStopToFinish(app, testID);
 }
