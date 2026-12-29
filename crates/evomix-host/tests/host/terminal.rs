@@ -10,6 +10,7 @@ use evomix_host::{Process, Pty};
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::process::Command;
+use tokio::time::timeout;
 
 use crate::TestResult;
 use crate::app::app;
@@ -139,6 +140,36 @@ async fn stopping_a_terminal_agent_removes_what_it_started() -> TestResult {
     drop(stop);
     in_time(process.stop()).await??;
     assert_gone(&[child]).await
+}
+
+/// Sends a signal to a process, and tells whether it was taken.
+async fn send_signal(signal: &str, pid: u32) -> TestResult<bool> {
+    let mut command = Command::new("kill");
+    Ok(command
+        .args([signal, &pid.to_string()])
+        .status()
+        .await?
+        .success())
+}
+
+#[tokio::test]
+async fn a_paused_terminal_agent_is_not_taken_for_one_that_has_ended() -> TestResult {
+    let script = "stty raw -echo; echo \"text $$\"; while :; do read line; done";
+    let (mut process, mut master, stop) = start(script).await?;
+    let said = read_until(&mut master, "\n").await?;
+    let pid: u32 = said.trim().strip_prefix("text ").unwrap_or("").parse()?;
+
+    assert!(send_signal("-STOP", pid).await?);
+    // A paused agent has not ended, so the watcher must report no end for it.
+    let ended = timeout(Duration::from_millis(300), process.ended()).await;
+    assert!(ended.is_err(), "a paused agent was taken for ended");
+    assert!(is_running(pid).await?);
+
+    assert!(send_signal("-CONT", pid).await?);
+    drop(stop);
+    let end = in_time(process.stop()).await??;
+    assert_eq!(end.status.signal(), Some(1));
+    Ok(())
 }
 
 #[tokio::test]
