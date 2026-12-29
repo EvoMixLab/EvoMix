@@ -83,11 +83,9 @@ pub(super) struct RawOrigin {
 }
 
 impl RawUser {
-    /// Whether the line is something the person wrote, and not a line that Claude Code put in
-    /// the conversation itself: the mark of an interrupted turn (`rowSource: "harness"`), an
-    /// injected reminder (`isMeta`), the echo of a shell command run with `!` (`rowSource:
-    /// "local"`), the summary of a compaction, or a line whose `origin.kind` is anything other
-    /// than `human` (a notice from a channel, a peer, a background task or a coordinator).
+    /// Whether the line is something the person wrote, not text Claude Code put in the
+    /// conversation itself (`rowSource`, `isMeta`, `isCompactSummary`, `interruptedMessageId`,
+    /// another `origin.kind`).
     pub(super) fn is_person(&self) -> bool {
         self.interrupted_message_id.is_none()
             && self.row_source.is_none()
@@ -134,11 +132,9 @@ impl RawAssistant {
 
 #[derive(Deserialize)]
 pub(super) struct RawAssistantMessage {
-    #[serde(default)]
     pub(super) id: String,
     #[serde(default)]
     pub(super) model: String,
-    #[serde(default)]
     pub(super) content: Vec<RawBlock>,
     pub(super) usage: Option<RawUsage>,
 }

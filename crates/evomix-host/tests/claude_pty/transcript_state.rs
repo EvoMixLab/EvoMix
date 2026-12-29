@@ -177,3 +177,51 @@ fn the_transcript_keeps_the_last_usage_of_each_message() {
     );
     assert_eq!(transcript.usage_of("msg_unknown"), None);
 }
+
+#[test]
+fn a_side_agent_line_does_not_count_for_usage() {
+    let mut transcript = Transcript::default();
+    let mut line = assistant(
+        "a1",
+        json!([{"type": "text", "text": "Sub."}]),
+        json!({"output_tokens": 9}),
+    );
+    line["isSidechain"] = json!(true);
+
+    assert_eq!(take(&mut transcript, &line), None);
+    assert_eq!(transcript.usage_of("msg_1"), None);
+}
+
+#[test]
+fn a_line_whose_block_is_broken_still_counts_for_usage() {
+    let mut transcript = Transcript::default();
+    let line = assistant("a1", json!([{"type": "text"}]), json!({"output_tokens": 7})).to_string();
+
+    assert!(transcript.take(line.as_bytes()).is_err());
+    assert_eq!(
+        transcript
+            .usage_of("msg_1")
+            .map(|usage| usage.output_tokens),
+        Some(7)
+    );
+}
+
+#[test]
+fn a_result_written_in_two_lines_is_shown_once() {
+    let mut transcript = Transcript::default();
+    let in_assistant = assistant(
+        "a1",
+        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+        json!({}),
+    );
+    let in_user = user(
+        "u1",
+        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+    );
+
+    let Some(Record::Assistant { blocks, .. }) = take(&mut transcript, &in_assistant) else {
+        panic!("not an assistant record");
+    };
+    assert_eq!(blocks.len(), 1);
+    assert_eq!(take(&mut transcript, &in_user), None);
+}

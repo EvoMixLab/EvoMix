@@ -75,23 +75,6 @@ fn a_result_in_an_assistant_line_is_the_result_of_its_call() {
 }
 
 #[test]
-fn a_result_written_in_two_lines_is_shown_once() {
-    let mut transcript = Transcript::default();
-    let in_assistant = assistant(
-        "a1",
-        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
-        json!({}),
-    );
-    let in_user = user(
-        "u1",
-        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
-    );
-
-    assert_eq!(blocks_of(&mut transcript, &in_assistant).len(), 1);
-    assert_eq!(take(&mut transcript, &in_user), None);
-}
-
-#[test]
 fn a_tool_reference_part_gives_the_tool_name_and_other_parts_their_type() {
     let mut transcript = Transcript::default();
     let line = user(
@@ -142,7 +125,7 @@ fn a_result_that_is_one_part_is_read_like_a_list_of_one() {
 }
 
 #[test]
-fn a_redacted_thought_is_left_out_and_an_unknown_block_shows_its_type() {
+fn a_redacted_thought_is_left_out_and_an_unknown_block_keeps_its_type() {
     let mut transcript = Transcript::default();
     let line = assistant(
         "a1",
@@ -155,7 +138,25 @@ fn a_redacted_thought_is_left_out_and_an_unknown_block_shows_its_type() {
 
     assert_eq!(
         blocks_of(&mut transcript, &line),
-        [Block::Text("[document]".to_owned())]
+        [Block::Other("document".to_owned())]
+    );
+}
+
+#[test]
+fn an_unknown_block_in_an_assistant_line_is_a_block_of_its_own() {
+    let mut transcript = Transcript::default();
+    let line = assistant(
+        "a1",
+        json!([{"type": "text", "text": "Done."}, {"type": "document", "source": {}}]),
+        json!({}),
+    );
+
+    assert_eq!(
+        blocks_of(&mut transcript, &line),
+        [
+            Block::Text("Done.".to_owned()),
+            Block::Other("document".to_owned()),
+        ]
     );
 }
 
@@ -207,4 +208,79 @@ fn a_block_that_lacks_a_field_is_an_error() {
         "{}",
         error.message
     );
+}
+
+#[test]
+fn a_part_that_lacks_a_field_is_an_error() {
+    let cases = [
+        (json!([{"type": "text"}]), "a `text` part has no `text`"),
+        (
+            json!([{"type": "tool_reference"}]),
+            "a `tool_reference` part has no `tool_name`",
+        ),
+        (json!([{"x": 1}]), "a part with no `type`"),
+        (json!(["loose"]), "a part that is not an object"),
+    ];
+    for (content, expected) in cases {
+        let mut transcript = Transcript::default();
+        let line = user(
+            "u1",
+            json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": content}]),
+        )
+        .to_string();
+        let Err(error) = transcript.take(line.as_bytes()) else {
+            panic!("not an error: {expected}");
+        };
+        assert!(error.message.contains(expected), "{}", error.message);
+    }
+}
+
+#[test]
+fn an_empty_paste_in_a_prompt_block_is_left_out() {
+    let mut transcript = Transcript::default();
+    let line = user(
+        "u1",
+        json!([{"type": "text",
+            "text": "\n\n<pasted_content id=\"a1b2\">\n\n</pasted_content id=\"a1b2\">\n"}]),
+    );
+
+    assert_eq!(take(&mut transcript, &line), None);
+}
+
+#[test]
+fn an_assistant_line_without_a_message_id_or_content_is_an_error() {
+    let mut without_id = assistant("a1", json!([{"type": "text", "text": "Hi."}]), json!({}));
+    if let Some(message) = without_id["message"].as_object_mut() {
+        message.remove("id");
+    }
+    let mut transcript = Transcript::default();
+    let line = without_id.to_string();
+    assert!(transcript.take(line.as_bytes()).is_err());
+
+    let mut without_content = assistant("a2", json!([]), json!({}));
+    if let Some(message) = without_content["message"].as_object_mut() {
+        message.remove("content");
+    }
+    let line = without_content.to_string();
+    assert!(transcript.take(line.as_bytes()).is_err());
+}
+
+#[test]
+fn a_broken_result_does_not_hide_a_later_one() {
+    let mut transcript = Transcript::default();
+    let broken = user(
+        "u1",
+        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text"}]}]),
+    )
+    .to_string();
+    assert!(transcript.take(broken.as_bytes()).is_err());
+
+    let good = user(
+        "u2",
+        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+    );
+    assert!(matches!(
+        take(&mut transcript, &good),
+        Some(Record::ToolResults { .. })
+    ));
 }

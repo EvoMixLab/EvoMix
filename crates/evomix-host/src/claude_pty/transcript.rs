@@ -50,6 +50,8 @@ pub enum Block {
     Thinking(String),
     ToolUse(ToolUse),
     ToolResult(ToolResult),
+    /// A block of another type, with that type's name; it is shown in brackets.
+    Other(String),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,9 +79,8 @@ pub struct Usage {
 }
 
 impl Transcript {
-    /// What one line of the transcript holds: `None` for a line that is not new, does not matter,
-    /// or is text Claude Code wrote itself (its tool results are kept), and an error for a line
-    /// that cannot be read, because the person has to hear that something is missing.
+    /// What one line of the transcript holds, unless it is not new, does not matter, or is text
+    /// Claude Code wrote itself; a line that cannot be read is an error, never skipped.
     pub fn take(&mut self, line: &[u8]) -> Result<Option<Record>, Unreadable> {
         if line.trim_ascii().is_empty() {
             return Ok(None);
@@ -115,15 +116,15 @@ impl Transcript {
             return Ok(None);
         }
         let message = assistant.message;
+        if let Some(counts) = message.usage.map(Usage::from) {
+            self.usages.insert(message.id.clone(), counts);
+        }
         let mut blocks = Vec::new();
         for raw in message.content {
             let block = assistant_block(raw, &mut self.seen_tools, &mut self.seen_results)?;
             if let Some(block) = block {
                 blocks.push(block);
             }
-        }
-        if let Some(counts) = message.usage.map(Usage::from) {
-            self.usages.insert(message.id.clone(), counts);
         }
         if blocks.is_empty() {
             return Ok(None);

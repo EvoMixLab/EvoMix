@@ -24,8 +24,8 @@ impl LineBuffer {
         self.offset
     }
 
-    /// Takes the bytes the file gained since the last call and returns the lines that are
-    /// complete now without their newline, keeping the rest of a growing line for the next call.
+    /// Returns the lines the new bytes complete, without their newline; a growing line waits
+    /// for the next call.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {
         self.offset += bytes.len() as u64;
         let mut lines = Vec::new();

@@ -106,3 +106,15 @@ fn a_wrapper_inside_the_pasted_text_with_the_same_id_stays() {
     let original = "<pasted_content id=\"a1b2\">\ninner\n</pasted_content id=\"a1b2\">";
     assert_eq!(unwrap_pasted(&wrap("a1b2", original)), original);
 }
+
+#[test]
+fn text_before_a_paste_keeps_its_newlines_and_the_paste_loses_its_trailing_one() {
+    let text = "Hello\n\n<pasted_content id=\"a1b2\">\nX\n</pasted_content id=\"a1b2\">\n";
+    assert_eq!(unwrap_pasted(text), "Hello\n\nX");
+}
+
+#[test]
+fn text_after_a_paste_keeps_its_newline_and_the_paste_loses_its_leading_ones() {
+    let text = "\n\n<pasted_content id=\"a1b2\">\nX\n</pasted_content id=\"a1b2\">\nafter";
+    assert_eq!(unwrap_pasted(text), "X\nafter");
+}

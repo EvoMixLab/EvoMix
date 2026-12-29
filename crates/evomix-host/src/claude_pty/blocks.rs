@@ -39,7 +39,7 @@ pub(super) fn assistant_block(
         _ if is_tool_result(&kind) => {
             result(kind.as_str(), fields, seen_results)?.map(Block::ToolResult)
         }
-        _ => Some(Block::Text(format!("[{kind}]"))),
+        _ => Some(Block::Other(kind.clone())),
     };
     Ok(block)
 }
@@ -56,9 +56,9 @@ pub(super) fn user_blocks(
     for raw in blocks {
         let RawBlock { kind, mut fields } = raw;
         if kind == "text" {
-            let text = string_field(&mut fields, &kind, "text")?;
+            let text = unwrap_pasted(&string_field(&mut fields, &kind, "text")?);
             if person && !text.is_empty() {
-                texts.push(unwrap_pasted(&text));
+                texts.push(text);
             }
         } else if is_tool_result(&kind) {
             if let Some(result) = result(&kind, fields, seen_results)? {
@@ -77,10 +77,6 @@ fn result(
     seen_results: &mut HashSet<String>,
 ) -> Result<Option<ToolResult>, Unreadable> {
     let tool_use_id = string_field(&mut fields, kind, "tool_use_id")?;
-    // A result written again under another line is shown once.
-    if !seen_results.insert(tool_use_id.clone()) {
-        return Ok(None);
-    }
     let is_error = match fields.remove("is_error") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => flag,
@@ -91,6 +87,10 @@ fn result(
         }
     };
     let text = result_text(fields.remove("content"), kind)?;
+    // A result written again under another line is shown once.
+    if !seen_results.insert(tool_use_id.clone()) {
+        return Ok(None);
+    }
     Ok(Some(ToolResult {
         tool_use_id,
         is_error,
@@ -136,27 +136,41 @@ fn result_text(content: Option<Value>, kind: &str) -> Result<String, Unreadable>
     match content {
         None | Some(Value::Null) => Ok(String::new()),
         Some(Value::String(text)) => Ok(text),
-        Some(Value::Object(part)) => Ok(part_text(&Value::Object(part))),
-        Some(Value::Array(parts)) => Ok(parts.iter().map(part_text).collect::<Vec<_>>().join("\n")),
+        Some(Value::Object(part)) => part_text(&Value::Object(part)),
+        Some(Value::Array(parts)) => {
+            let mut texts = Vec::with_capacity(parts.len());
+            for part in &parts {
+                texts.push(part_text(part)?);
+            }
+            Ok(texts.join("\n"))
+        }
         Some(_) => Err(unreadable(format!(
             "a `{kind}` block has a `content` of another shape"
         ))),
     }
 }
 
-fn part_text(part: &Value) -> String {
-    let kind = part.get("type").and_then(Value::as_str).unwrap_or("part");
-    match kind {
-        "text" => part
-            .get("text")
-            .and_then(Value::as_str)
-            .unwrap_or("[text]")
-            .to_owned(),
-        "tool_reference" => part
-            .get("tool_name")
-            .and_then(Value::as_str)
-            .unwrap_or("[tool_reference]")
-            .to_owned(),
-        _ => format!("[{kind}]"),
+fn part_text(part: &Value) -> Result<String, Unreadable> {
+    let Some(part) = part.as_object() else {
+        return Err(unreadable("a part that is not an object".to_owned()));
+    };
+    let Some(part_kind) = part.get("type").and_then(Value::as_str) else {
+        return Err(unreadable("a part with no `type`".to_owned()));
+    };
+    match part_kind {
+        "text" => string_part(part, "text", "text"),
+        "tool_reference" => string_part(part, "tool_reference", "tool_name"),
+        _ => Ok(format!("[{part_kind}]")),
     }
+}
+
+fn string_part(
+    part: &Map<String, Value>,
+    part_kind: &str,
+    field: &str,
+) -> Result<String, Unreadable> {
+    part.get(field)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| unreadable(format!("a `{part_kind}` part has no `{field}`")))
 }
