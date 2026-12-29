@@ -13,8 +13,10 @@ use tokio::process::{Child, Command};
 
 use crate::output::in_time;
 
-/// The variable that marks everything that one session starts.
+/// The variables that mark everything that one session starts. There are two, because a command line
+/// that only names one of them must not count.
 const MARK: &str = "EVOMIX_SESSION";
+const CHECK: &str = "EVOMIX_SESSION_CHECK";
 
 /// An agent's program, and a watcher that removes the agent with everything it started.
 pub struct Process {
@@ -43,6 +45,7 @@ impl Process {
         let group = watcher.id().and_then(|id| i32::try_from(id).ok());
         let agent = command
             .env(MARK, &mark)
+            .env(CHECK, &mark)
             .stdin(agent_input)
             .stdout(agent_output)
             .stderr(errors.try_clone()?)
@@ -109,6 +112,7 @@ async fn start_watcher(
         .env("SCRIPT", include_str!("watcher.sh"))
         .env("LC_ALL", "C")
         .env("MARK", format!("{MARK}={mark}"))
+        .env("CHECK", format!("{CHECK}={mark}"))
         .stdin(OwnedFd::from(input))
         .stdout(agent_input)
         .stderr(agent_output)

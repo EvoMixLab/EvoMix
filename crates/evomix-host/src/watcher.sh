@@ -6,8 +6,8 @@
 # Standard output is a copy of the agent's input, and standard error a copy of the other end of its
 # output. Without them an agent notices when the host dies, and can exit before its children are known.
 #
-# MARK is a variable that the agent gets, and with it everything that it starts. Only a program that
-# drops its environment is without it, or on macOS one that writes its title over it.
+# MARK and CHECK are variables that the agent gets, and with it everything that it starts. Only a
+# program that drops its environment is without them, or one that writes its title over it.
 #
 # Exits with 0 when nothing is left of the agent.
 exec 3>&2 2>/dev/null
@@ -48,14 +48,10 @@ find_marked() {
     if [ -r /proc/self/environ ]; then
         grep -lszx "$MARK" /proc/[0-9]*/environ | awk -F/ '{ print $3 }'
     else
-        # ps prints the variables after the arguments, which may name the mark as well. It writes a line
-        # break in either as \012, so that each process has one line.
-        { ps -x -ww -o pid=,command=; echo; ps -x -E -ww -o pid=,command=; } | awk '
-            !NF { with_variables = 1; next }
-            { id = $1; sub(/^ *[0-9]+ /, "") }
-            !with_variables { arguments[id] = $0; next }
-            id in arguments && index($0, arguments[id]) == 1 &&
-                index(substr($0, length(arguments[id]) + 1) " ", " " ENVIRON["MARK"] " ") { print id }'
+        # ps does not say where the arguments end, and a new title can move that, so both marks have to
+        # show: a command that names one does not count. A line break shows as \012.
+        ps -x -E -ww -o pid=,command= | awk '{ line = $0 " " }
+            index(line, " " ENVIRON["MARK"] " ") && index(line, " " ENVIRON["CHECK"] " ") { print $1 }'
     fi
 }
 

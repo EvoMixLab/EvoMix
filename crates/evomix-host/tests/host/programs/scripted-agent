@@ -11,6 +11,9 @@ fi
 own_session='use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV'
 detached='use POSIX "setsid"; my $parent = shift; setsid;
     select(undef, undef, undef, 0.01) while getppid == $parent; $| = 1; print "text $$\n"; exec @ARGV'
+# The same, but writes a new title over its arguments instead of running another program.
+renamed='use POSIX "setsid"; my $parent = shift; setsid;
+    select(undef, undef, undef, 0.01) while getppid == $parent; $0 = "renamed"; $| = 1; print "text $$\n"; sleep 600'
 
 read -r greeting
 echo "ready ${1:-$greeting}"
@@ -27,6 +30,9 @@ while read -r message; do
     "start a child in its own session") perl -e "$own_session" sleep 600 & ;;
     "start a child that drops the mark") env -i /usr/bin/perl -e "$own_session" /bin/sleep 600 & ;;
     "leave a program behind") sh -c 'perl -e "$0" $$ sleep 600 &' "$detached" ;;
+    "leave a renamed program behind")
+        sh -c 'env -i EVOMIX_SESSION="$EVOMIX_SESSION" EVOMIX_SESSION_CHECK="$EVOMIX_SESSION_CHECK" \
+            /usr/bin/perl -e "$0" $$ &' "$renamed" ;;
     "leave a program out of reach") sh -c 'env -i /usr/bin/perl -e "$0" $$ /bin/sleep 600 &' "$detached" ;;
     "leave its group")
         # Heeds neither the end of its input nor SIGTERM, and drops the environment that marks it.

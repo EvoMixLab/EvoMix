@@ -121,6 +121,18 @@ async fn an_agent_that_fails_leaves_nothing_behind() -> TestResult {
     assert_gone(&[child, left_behind]).await
 }
 
+/// Linux is left out, because a new title wipes the variables there, which is a known limit.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_program_that_renames_itself_is_still_found() -> TestResult {
+    let session = start(None).await?;
+    let renamed = ask_for_process(&session, "leave a renamed program behind").await?;
+
+    in_time(session.stop()).await?;
+    assert!(!is_running(renamed).await?, "it is still running");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_program_that_only_names_the_mark_is_left_alone() -> TestResult {
     let session = start(None).await?;
