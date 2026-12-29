@@ -185,7 +185,18 @@ mod tests {
         let marker = sqlx::query("CREATE TEMP TABLE kept (x)");
         marker.execute(&store.pool).await?;
 
-        // As in a `select!` loop whose other branch wins at one stage of the read or another.
+        // An idle connection is handed out at once: a read given up while it waited for one, as in
+        // a `select!` loop whose other branch wins, closed the only connection.
+        for _ in 0..50 {
+            while store.pool.num_idle() == 0 {
+                yield_now().await;
+            }
+            let mut acquiring = pin!(store.pool.acquire());
+            let acquired = poll_fn(|context| Poll::Ready(acquiring.as_mut().poll(context))).await;
+            assert!(matches!(acquired, Poll::Ready(Ok(_))), "{acquired:?}");
+        }
+
+        // The same, with reads given up at one stage of their work or another.
         let session = SessionId(String::new());
         for turns in (0..4).cycle().take(200) {
             let mut read = pin!(store.events_after(&session, 0));
