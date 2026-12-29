@@ -23,7 +23,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - name: Check that the lock file is up to date
-        # Without git add, a lock file that was removed and generated again goes unnoticed.
+        # Without --intent-to-add, a lock file that was removed and generated again goes unnoticed.
         run: git add --intent-to-add . && git diff --exit-code
 
   app:
@@ -58,5 +58,5 @@ jobs:
       - run: nsh check client
       - run: nsh test client
       - name: Check that the lock files are up to date
-        # Without git add, a lock file that was removed and generated again goes unnoticed.
+        # Without --intent-to-add, a lock file that was removed and generated again goes unnoticed.
         run: git add --intent-to-add . && git diff --exit-code
