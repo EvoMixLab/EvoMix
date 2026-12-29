@@ -1,0 +1,6 @@
+{
+  "versions": {
+    "app": "Version %{version}",
+    "protocol": "Protocol %{version}"
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "version": 2,
+  "packages": [
+    {
+      "name": "evomix-native",
+      "version": "0.1.0",
+      "path": "ext/evomix-native",
+      "module": "evomix-native"
+    }
+  ]
+}

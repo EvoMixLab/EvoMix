@@ -39,13 +39,30 @@ Work without product behavior, such as tooling, goes straight to Build. Commit m
 
 ## Commands
 
-Run these in the repository root. They need Rust 1.85 or later.
+Run these in the repository root.
+
+The server and the shared code need Rust 1.85 or later:
 
 ```bash
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
 cargo run -p evomix-server -- --version
+```
+
+The app needs [nsh](https://nsh.dev/docs/installation) 0.11.1 and Rust 1.97 or later. Running it also needs macOS 14 or later. The first build compiles nsh and takes several minutes:
+
+```bash
+nsh check client
+nsh test client
+nsh run client
+```
+
+The app's Rust module is a Cargo workspace of its own, so check it separately:
+
+```bash
+cargo fmt --check --manifest-path client/ext/evomix-native/Cargo.toml
+cargo clippy --all-targets --manifest-path client/ext/evomix-native/Cargo.toml -- -D warnings
 ```
 
 ## Code
@@ -63,3 +80,4 @@ Generated files and lockfiles do not count. Split code where responsibilities di
 - **Names** say what a thing is. No single-letter variables.
 - **Rust**: `cargo fmt --check` and `cargo clippy --all-targets -- -D warnings` pass. No `unwrap` or `expect` on anything that can fail at run time. Async code never blocks a worker thread.
 - **TypeScript**: strict mode, with no `any` and no `@ts-ignore`. Validate data that crosses a boundary.
+- **nsh**: draw our screens with native views. A web view may show web content, but never our interface. Look APIs up in the [documentation](https://nsh.dev/docs) and the generated `client/.nsh/types/`, because nsh changes quickly. Stay on the stable release that `client/nsh.json` pins. Upgrade it in a pull request of its own, after reading the breaking changes of every release in between.

@@ -1,0 +1,15 @@
+{
+  "name": "EvoMix",
+  "id": "io.github.evomixlab.evomix",
+  "version": "0.1.0",
+  "build": 1,
+  "nsh": "=0.11.1",
+  "window": {
+    "title": "EvoMix"
+  },
+  "dependencies": {
+    "evomix-native": {
+      "path": "ext/evomix-native"
+    }
+  }
+}
