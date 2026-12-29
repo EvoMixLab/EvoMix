@@ -532,6 +532,8 @@ dependencies = [
  "axum",
  "evomix-protocol",
  "getrandom",
+ "libc",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

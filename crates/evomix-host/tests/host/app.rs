@@ -1,26 +1,24 @@
-use std::ffi::{OsStr, OsString};
-use std::io;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::process::Command;
+use tokio::process::{Child, Command};
 
-use evomix_host::Event;
-
-use crate::cleanup::{ask_for_process, assert_gone, is_running, kill};
-use crate::support::{all_events, database, in_time, start, start_in};
-use crate::{TestResult, programs};
+use crate::TestResult;
+use crate::cleanup::{ask_for_process, assert_gone, is_running};
+use crate::support::{database, in_time, start, start_in};
 
 /// Where the app that stands in for the desktop app keeps its database.
 const DATA: &str = "EVOMIX_TEST_DATA";
 
 /// Runs an ignored test as a program of its own, which stands in for the app.
-pub fn app(test: &str) -> io::Result<Command> {
-    let mut command = Command::new(std::env::current_exe()?);
+pub fn app(program: &Path, test: &str) -> Command {
+    let mut command = Command::new(program);
     command
         .args([test, "--exact", "--ignored", "--nocapture"])
         .kill_on_drop(true);
-    Ok(command)
+    command
 }
 
 #[tokio::test]
@@ -37,7 +35,6 @@ async fn an_app_with_agents() -> TestResult {
         let children = [
             "start a child",
             "start a child in its own session",
-            "start a child that drops the mark",
             "leave a program behind",
         ];
         for message in children.into_iter().chain([state]) {
@@ -49,104 +46,107 @@ async fn an_app_with_agents() -> TestResult {
     std::future::pending().await
 }
 
-#[tokio::test]
-async fn killing_the_app_leaves_no_agent_running() -> TestResult {
-    let data = tempfile::tempdir()?;
-    let mut app = app("app::an_app_with_agents")?
-        .env(DATA, data.path())
+/// Starts an app with agents, and waits for the numbers of all their programs.
+async fn start_app(program: &Path, data: &Path) -> TestResult<(Child, Vec<u32>)> {
+    let mut app = app(program, "app::an_app_with_agents")
+        .env(DATA, data)
         .stdout(Stdio::piped())
+        .process_group(0)
         .spawn()?;
     let output = app.stdout.take().ok_or("the app has no output")?;
     let mut lines = BufReader::new(output).lines();
-    let mut processes = Vec::new();
-    while processes.is_empty() {
+    loop {
         let line = lines.next_line().await?.ok_or("the app has ended")?;
         if let Some(numbers) = line.strip_prefix("processes ") {
-            processes = numbers
-                .split(' ')
-                .map(str::parse)
-                .collect::<Result<_, _>>()?;
+            let processes: Result<Vec<_>, _> = numbers.split(' ').map(str::parse).collect();
+            return Ok((app, processes?));
         }
     }
+}
+
+#[tokio::test]
+async fn killing_the_app_leaves_no_agent_running() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let (app, processes) = start_app(&std::env::current_exe()?, data.path()).await?;
     for process in &processes {
         assert!(is_running(*process).await?);
     }
 
-    app.kill().await?;
+    // A program that kills an app often kills its whole process group.
+    let group = app.id().ok_or("the app has ended")?.to_string();
+    let mut command = Command::new("sh");
+    command.args(["-c", r#"kill -9 "-$0""#, &group]);
+    assert!(command.status().await?.success());
     assert_gone(&processes).await
 }
 
-/// Runs an ignored test on a computer that has only these programs, or these before all others.
-async fn passes_with(path: impl AsRef<OsStr>, test: &str) -> TestResult<bool> {
-    let status = app(test)?.env("PATH", path).status();
-    Ok(in_time(status).await??.success())
+/// People do this to an app that hangs.
+#[tokio::test]
+async fn killing_all_programs_with_the_name_of_the_app_leaves_no_agent_running() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    // Nothing else on this computer has this name.
+    let name = folder.path().file_name().and_then(OsStr::to_str);
+    let name = name.ok_or("the folder has no name")?.replace('.', "");
+    let program = copy_of_this_program(folder.path(), &name).await?;
+    let (_app, processes) = start_app(&program, folder.path()).await?;
+
+    let path = program.to_str().ok_or("the path is not text")?;
+    let by_path = Command::new("pkill").args(["-9", "-f", path]).status();
+    assert!(by_path.await?.success());
+    Command::new("pkill").args(["-9", &name]).status().await?;
+    assert_gone(&processes).await
 }
 
-/// A `PATH` in which the `ps` from this folder comes first.
-fn path_with(folder: &str) -> TestResult<OsString> {
-    let own = std::env::var_os("PATH").ok_or("there is no PATH")?;
-    let folders = std::env::split_paths(&own);
-    Ok(std::env::join_paths(
-        [programs().join(folder)].into_iter().chain(folders),
-    )?)
+async fn copy_of_this_program(folder: &Path, name: &str) -> TestResult<PathBuf> {
+    let copy = folder.join(name);
+    // Linux does not start a file that is open for writing. If this program wrote it, a child that
+    // another test starts at the same time could hold it open.
+    let mut command = Command::new("cp");
+    let copied = command.arg(std::env::current_exe()?).arg(&copy).status();
+    assert!(copied.await?.success());
+    Ok(copy)
 }
 
 #[tokio::test]
-#[ignore = "expects that ps is missing"]
-async fn an_app_without_ps() {
-    let error = start(None).await.err().map(|error| error.to_string());
+#[ignore = "removes its own program"]
+async fn an_app_that_is_removed_while_it_runs() -> TestResult {
+    let own = std::env::current_exe()?;
+    std::fs::remove_file(&own)?;
 
-    assert!(
-        error.as_ref().is_some_and(|error| {
-            error.ends_with("cannot list the running programs with ps, awk and grep")
-        }),
-        "{error:?}"
-    );
+    let error = start(None).await.err().ok_or("the agent has started")?;
+    let expected = format!("EvoMix cannot start its own program {}", own.display());
+    assert!(error.to_string().contains(&expected), "{error}");
+    Ok(())
 }
 
+/// Linux does not find a program that was replaced, so the message is the one above.
+#[cfg(target_os = "macos")]
 #[tokio::test]
-async fn an_agent_does_not_start_when_nothing_can_watch_it() -> TestResult {
-    assert!(passes_with("/no/such/folder", "app::an_app_without_ps").await?);
+#[ignore = "replaces its own program"]
+async fn an_app_that_is_replaced_while_it_runs() -> TestResult {
+    let own = std::env::current_exe()?;
+    let permissions = std::fs::metadata(&own)?.permissions();
+    std::fs::remove_file(&own)?;
+    std::fs::write(&own, "#!/bin/sh\necho 'something else' >&2; exit 3\n")?;
+    std::fs::set_permissions(&own, permissions)?;
+
+    let error = start(None).await.err().ok_or("the agent has started")?;
+    let expected = "exit status: 3\nsomething else";
+    assert!(error.to_string().ends_with(expected), "{error}");
     Ok(())
 }
 
 #[tokio::test]
-#[ignore = "expects the ps from programs/other-times"]
-async fn an_app_whose_numbers_are_used_again() -> TestResult {
-    let session = start(None).await?;
-    let other = ask_for_process(&session, "start a child that drops the mark").await?;
-
-    in_time(session.stop()).await?;
-    assert!(is_running(other).await?);
-    kill(other).await
-}
-
-#[tokio::test]
-async fn a_program_that_got_the_number_of_a_child_is_left_alone() -> TestResult {
-    let path = path_with("other-times")?;
-
-    assert!(passes_with(path, "app::an_app_whose_numbers_are_used_again").await?);
-    Ok(())
-}
-
-#[tokio::test]
-#[ignore = "expects the ps from programs/ghost"]
-async fn an_app_with_a_program_that_never_ends() -> TestResult {
-    let session = start(None).await?;
-    let ended = Event::Ended {
-        status: "some programs that the agent started may still be running".to_owned(),
-        errors: String::new(),
-    };
-
-    in_time(session.stop()).await?;
-    assert_eq!(all_events(&session).await?.last(), Some(&ended));
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_program_that_cannot_be_ended_is_reported() -> TestResult {
-    let path = path_with("ghost")?;
-
-    assert!(passes_with(path, "app::an_app_with_a_program_that_never_ends").await?);
+async fn an_app_that_cannot_start_a_watcher_says_why() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    for name in [
+        "an_app_that_is_removed_while_it_runs",
+        #[cfg(target_os = "macos")]
+        "an_app_that_is_replaced_while_it_runs",
+    ] {
+        let copy = copy_of_this_program(folder.path(), name).await?;
+        let status = app(&copy, &format!("app::{name}")).status();
+        assert!(in_time(status).await??.success());
+    }
     Ok(())
 }

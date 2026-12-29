@@ -6,7 +6,8 @@ use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::support::{
-    agent_events, all_events, database, in_time, ready, say, start, start_in, text,
+    agent_events, all_events, assert_events, database, in_time, ready, said, say, something_left,
+    start, start_in, text,
 };
 
 /// Sends a message that the agent answers with a process number.
@@ -14,7 +15,7 @@ pub async fn ask_for_process(session: &Session, message: &str) -> TestResult<u32
     Ok(ask(session, message).await?.parse()?)
 }
 
-async fn ask(session: &Session, message: &str) -> TestResult<String> {
+pub async fn ask(session: &Session, message: &str) -> TestResult<String> {
     let mut number = say(session, message).await?;
     loop {
         for entry in in_time(session.events_after(number)).await?? {
@@ -27,11 +28,25 @@ async fn ask(session: &Session, message: &str) -> TestResult<String> {
 }
 
 /// What `ps` says about a process.
-async fn property(process: u32, name: &str) -> TestResult<String> {
+pub async fn property(process: u32, name: &str) -> TestResult<String> {
     let mut command = Command::new("ps");
     command.args(["-o", &format!("{name}="), "-p", &process.to_string()]);
     let output = String::from_utf8(command.output().await?.stdout)?;
     Ok(output.trim().to_owned())
+}
+
+/// The watcher of an agent, which has started it.
+pub async fn watcher_of(agent: u32) -> TestResult<u32> {
+    let watcher = property(agent, "ppid").await?.parse()?;
+    assert_ne!(watcher, std::process::id(), "it has no watcher");
+    Ok(watcher)
+}
+
+/// Whether a program with this argument runs.
+pub async fn is_running_with(argument: &str) -> TestResult<bool> {
+    let list = ["-axww", "-o", "args="];
+    let output = Command::new("ps").args(list).output().await?;
+    Ok(String::from_utf8_lossy(&output.stdout).contains(argument))
 }
 
 pub async fn is_running(process: u32) -> TestResult<bool> {
@@ -47,13 +62,18 @@ pub async fn kill(process: u32) -> TestResult {
 
 pub async fn assert_gone(processes: &[u32]) -> TestResult {
     for process in processes {
-        in_time(async {
+        let gone = async {
             while is_running(*process).await? {
                 sleep(Duration::from_millis(50)).await;
             }
             TestResult::Ok(())
-        })
-        .await??;
+        };
+        if let Err(error) = in_time(gone).await {
+            let state = property(*process, "stat=,ppid=,args=")
+                .await
+                .unwrap_or_default();
+            return Err(format!("process {process} stays: {state} ({error})").into());
+        }
     }
     Ok(())
 }
@@ -65,7 +85,6 @@ async fn assert_stopping_removes_everything(state: &str) -> TestResult {
     let children = [
         "start a child",
         "start a child in its own session",
-        "start a child that drops the mark",
         "leave a program behind",
     ];
     for message in children.into_iter().chain([state]) {
@@ -91,6 +110,21 @@ async fn stopping_an_agent_that_hangs_removes_what_it_started() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_agent_has_time_to_finish_when_its_input_ends() -> TestResult {
+    let session = start(None).await?;
+    let message = "take your time at the end";
+    say(&session, message).await?;
+    assert_events(&session, 1, &[said(message), Event::Waiting]).await?;
+
+    in_time(session.stop()).await?;
+    assert_eq!(
+        all_events(&session).await?[3..],
+        [text("bye"), Event::Stopped]
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_agent_may_clean_up_when_it_is_stopped() -> TestResult {
     let session = start(None).await?;
     ask_for_process(&session, "clean up when asked").await?;
@@ -98,7 +132,7 @@ async fn an_agent_may_clean_up_when_it_is_stopped() -> TestResult {
     in_time(session.stop()).await?;
     assert_eq!(
         all_events(&session).await?[3..],
-        [text("cleaned up"), Event::Stopped]
+        [text("cleaned up after 1"), Event::Stopped]
     );
     Ok(())
 }
@@ -113,6 +147,19 @@ async fn an_agent_stops_when_nobody_holds_its_session() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_agent_that_closes_its_output_is_stopped() -> TestResult {
+    let session = start(None).await?;
+    let ended = Event::Ended {
+        status: "signal: 15 (SIGTERM)".to_owned(),
+        errors: String::new(),
+    };
+
+    say(&session, "close your output").await?;
+    assert_eq!(agent_events(&session).await?[1..], [ended]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_agent_that_fails_leaves_nothing_behind() -> TestResult {
     let session = start(None).await?;
     let child = ask_for_process(&session, "start a child").await?;
@@ -120,33 +167,6 @@ async fn an_agent_that_fails_leaves_nothing_behind() -> TestResult {
 
     say(&session, "fail").await?;
     assert_gone(&[child, left_behind]).await
-}
-
-/// Linux is left out, because a new title wipes the variables there, which is a known limit.
-#[cfg(target_os = "macos")]
-#[tokio::test]
-async fn a_program_that_renames_itself_is_still_found() -> TestResult {
-    let session = start(None).await?;
-    let renamed = ask_for_process(&session, "leave a renamed program behind").await?;
-
-    in_time(session.stop()).await?;
-    assert!(!is_running(renamed).await?, "it is still running");
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_program_that_only_names_the_mark_is_left_alone() -> TestResult {
-    let session = start(None).await?;
-    let mark = ask(&session, "give your mark").await?;
-    // Such as a `grep` for the mark. It is not a part of the session.
-    let mut bystander = Command::new("perl")
-        .args(["-e", "sleep 60", "--", &mark])
-        .kill_on_drop(true)
-        .spawn()?;
-
-    in_time(session.stop()).await?;
-    assert!(bystander.try_wait()?.is_none(), "it was ended");
-    Ok(())
 }
 
 #[tokio::test]
@@ -166,6 +186,7 @@ async fn stopping_an_agent_leaves_the_others_alone() -> TestResult {
 async fn an_agent_that_leaves_its_group_is_still_stopped() -> TestResult {
     let session = start(None).await?;
     let agent = ask_for_process(&session, "leave its group").await?;
+    assert_ne!(property(agent, "pgid").await?, agent.to_string());
 
     in_time(session.stop()).await?;
     assert_eq!(all_events(&session).await?.last(), Some(&Event::Stopped));
@@ -202,53 +223,42 @@ async fn a_signal_to_the_whole_group_leaves_nothing_in_it() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
+async fn an_agent_that_kills_its_whole_group_leaves_nothing_behind() -> TestResult {
     let session = start(None).await?;
-    let agent = ask_for_process(&session, "hang").await?;
-    let watcher = property(agent, "pgid").await?.parse()?;
+    let child = ask_for_process(&session, "start a child in its own session").await?;
+    let left_behind = ask_for_process(&session, "leave a program behind").await?;
     let ended = Event::Ended {
-        status: "some programs that the agent started may still be running".to_owned(),
+        status: "signal: 9 (SIGKILL)".to_owned(),
         errors: String::new(),
     };
 
-    kill(watcher).await?;
-    assert_eq!(agent_events(&session).await?[2..], [ended]);
-    assert_gone(&[agent]).await
+    say(&session, "kill its group at once").await?;
+    assert_eq!(agent_events(&session).await?[5..], [ended]);
+    assert_gone(&[child, left_behind]).await
 }
 
 #[tokio::test]
-async fn an_agent_does_not_hit_its_watcher_by_name() -> TestResult {
+async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
     let session = start(None).await?;
+    let out_of_reach = ask_for_process(&session, "leave a program behind").await?;
     let agent = ask_for_process(&session, "hang").await?;
-    let watcher = property(agent, "pgid").await?.parse()?;
 
-    let command = property(watcher, "command").await?;
-    assert_eq!(command, r#"/bin/sh -c eval "$SCRIPT""#);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_program_out_of_reach_does_not_hold_up_the_end() -> TestResult {
-    let session = start(None).await?;
-    let child = ask_for_process(&session, "leave a program out of reach").await?;
-    let ended = Event::Ended {
-        status: "exit status: 3".to_owned(),
-        errors: "out of memory".to_owned(),
-    };
-
-    say(&session, "fail").await?;
-    assert_eq!(agent_events(&session).await?[3..], [ended]);
-    kill(child).await
+    kill(watcher_of(agent).await?).await?;
+    // The program that is left keeps the output open, which must not hold up the end.
+    assert_eq!(agent_events(&session).await?[4..], [something_left()]);
+    assert_gone(&[agent]).await?;
+    kill(out_of_reach).await
 }
 
 #[tokio::test]
 async fn a_program_out_of_reach_that_never_stops_writing_does_not_hold_up_the_end() -> TestResult {
     let session = start(None).await?;
-    let child = ask_for_process(&session, "leave a writing program out of reach").await?;
+    let agent = ask_for_process(&session, "give your number").await?;
+    let out_of_reach = ask_for_process(&session, "leave a writing program behind").await?;
 
-    say(&session, "fail").await?;
+    kill(watcher_of(agent).await?).await?;
     // There is no number that high, so this returns when the session is over.
     in_time(session.events_after(u64::MAX)).await??;
     // Nobody reads its output any more, which ends it.
-    assert_gone(&[child]).await
+    assert_gone(&[out_of_reach]).await
 }

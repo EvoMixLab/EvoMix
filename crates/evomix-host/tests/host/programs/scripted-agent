@@ -7,13 +7,17 @@ if [ "$1" = --version ]; then
     exit
 fi
 
-# Each starts a session of its own and says its number. The second first waits until its parent has ended.
+# Each starts a session of its own and says its number.
 own_session='use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV'
+# This one has no variables, writes a new title over its arguments, and first waits until its parent
+# has ended. So nothing that `ps` shows leads from it to the agent.
 detached='use POSIX "setsid"; my $parent = shift; setsid;
-    select(undef, undef, undef, 0.01) while getppid == $parent; $| = 1; print "text $$\n"; exec @ARGV'
-# The same, but writes a new title over its arguments instead of running another program.
-renamed='use POSIX "setsid"; my $parent = shift; setsid;
-    select(undef, undef, undef, 0.01) while getppid == $parent; $0 = "renamed"; $| = 1; print "text $$\n"; sleep 600'
+    select(undef, undef, undef, 0.01) while getppid == $parent; $0 = "renamed"; $| = 1; print "text $$\n";
+    if (@ARGV) { 1 while print "text again\n"; exit } sleep 600'
+# Goes on in another process every few milliseconds, settles down after a while and ignores SIGTERM.
+restless='use POSIX "setsid"; $SIG{TERM} = "IGNORE";
+    for (1 .. 150) { fork and exit; setsid; select(undef, undef, undef, 0.002) }
+    $0 = "renamed"; $| = 1; print "text $$\n"; sleep 600'
 
 read -r greeting
 echo "ready ${1:-$greeting}"
@@ -30,34 +34,45 @@ while read -r message; do
     ask) echo question && read -r answer && echo "text $answer" ;;
     where) echo "text $PWD $VERSION ${HOME-without a home}" ;;
     "give your number") echo "text $$" ;;
-    "give your mark") echo "text EVOMIX_SESSION=$EVOMIX_SESSION" ;;
+    "how many variables are from EvoMix") echo "text $(env | grep -c EVOMIX)" ;;
+    "measure your longest variable") echo "text $(printf %s "$LONG" | wc -c | tr -d ' ')" ;;
+    "measure messages")
+        exec perl -ne 'BEGIN { $| = 1; print "text measuring\n" } print "text ", length() - 1, "\n"' ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
     "start a child") sleep 600 & echo "text $!" ;;
     "start a child in its own session") perl -e "$own_session" sleep 600 & ;;
-    "start a child that drops the mark") env -i /usr/bin/perl -e "$own_session" /bin/sleep 600 & ;;
-    "leave a program behind") sh -c 'perl -e "$0" $$ sleep 600 &' "$detached" ;;
-    "leave a renamed program behind")
-        sh -c 'env -i EVOMIX_SESSION="$EVOMIX_SESSION" EVOMIX_SESSION_CHECK="$EVOMIX_SESSION_CHECK" \
-            /usr/bin/perl -e "$0" $$ &' "$renamed" ;;
-    "leave a program out of reach") sh -c 'env -i /usr/bin/perl -e "$0" $$ /bin/sleep 600 &' "$detached" ;;
+    "leave a program behind") sh -c 'env -i /usr/bin/perl -e "$0" $$ &' "$detached" ;;
+    "leave a writing program behind") sh -c 'env -i /usr/bin/perl -e "$0" $$ write &' "$detached" ;;
+    "leave a restless program behind") perl -e "$restless" & ;;
+    "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
+    "start a program of another user in its own session")
+        perl -e "$own_session" sh -c 'exec top -l 60 >/dev/null' & ;;
     "leave its group")
-        # Heeds neither the end of its input nor SIGTERM, and drops the environment that marks it.
-        exec env -i /usr/bin/perl -e 'use POSIX "setsid"; setsid; $SIG{TERM} = "IGNORE"; $| = 1;
-            print "text $$\n"; sleep 100' ;;
-    "leave a writing program out of reach")
-        sh -c 'env -i /usr/bin/perl -e "$0" $$ /bin/sh -c "while echo text again; do :; done" &' "$detached" ;;
+        # It leads its group, so it can only join another one. Heeds neither the end of its input nor
+        # SIGTERM.
+        exec perl -e '$SIG{TERM} = "IGNORE"; $| = 1; my $child = fork; sleep 100 and exit if !$child;
+            setpgrp $child, $child; setpgrp 0, $child; print "text $$\n"; sleep 100' ;;
     "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
     "kill its group") kill 0 ;;
+    "kill its group at once") kill -9 0 ;;
     fail) echo "out of memory" >&2 && exit 3 ;;
     "write and leave") seq 2000 | sed 's/^/text /' && exit ;;
     "fail soon") sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
+    "close your input and fail soon") exec <&-; sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;
     "clean up when asked")
-        trap 'echo "text cleaned up"; exit' TERM && echo "text $$" && while :; do sleep 1; done ;;
+        # Takes a second, in which it would notice another signal.
+        exec perl -e '$| = 1; my $signals = 0; $SIG{TERM} = sub { $signals++ }; print "text $$\n";
+            select(undef, undef, undef, 0.1) until $signals; select(undef, undef, undef, 0.1) for 1 .. 10;
+            print "text cleaned up after $signals\n"' ;;
     hang) trap '' TERM && echo "text $$" && while :; do sleep 1; done ;;
+    "take your time at the end") slow=1 ;;
+    "close your input") exec sleep 600 <&- ;;
+    "close your output") exec sleep 600 >&- ;;
     "write forever") echo "text $$" && while :; do echo "text again"; done ;;
     esac
     echo waiting
 done
+[ -n "$slow" ] && sleep 1
 echo "text bye"

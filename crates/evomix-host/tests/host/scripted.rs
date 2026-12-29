@@ -16,7 +16,13 @@ impl Agent for Scripted {
     }
 
     fn send(&mut self, message: &str) -> Step {
-        line(message)
+        let Some(rest) = message.strip_prefix("note this and ") else {
+            return line(message);
+        };
+        Step {
+            events: vec![Event::Text("noted".to_owned())],
+            ..line(rest)
+        }
     }
 
     fn receive(&mut self, output: &str) -> Step {
@@ -33,37 +39,6 @@ impl Agent for Scripted {
             events: vec![event],
             ..Step::default()
         }
-    }
-}
-
-/// The scripted agent, told the variables of its session in its argument.
-pub struct Told;
-
-impl Agent for Told {
-    const PROGRAM: &'static str = Scripted::PROGRAM;
-    const LOWEST_VERSION: Version = Scripted::LOWEST_VERSION;
-
-    fn arguments(&self, _setup: &Setup) -> Vec<String> {
-        Vec::new()
-    }
-
-    fn arguments_to_pass_on(&self, variables: &[(&str, &str)]) -> Vec<String> {
-        let variables = variables
-            .iter()
-            .map(|(name, value)| format!("{name}={value}"));
-        vec![variables.collect::<Vec<_>>().join(" ")]
-    }
-
-    fn start(&mut self, setup: &Setup) -> Step {
-        Scripted.start(setup)
-    }
-
-    fn send(&mut self, message: &str) -> Step {
-        Scripted.send(message)
-    }
-
-    fn receive(&mut self, output: &str) -> Step {
-        Scripted.receive(output)
     }
 }
 

@@ -72,8 +72,9 @@ jobs:
       - run: cargo clippy --all-targets --manifest-path "$MODULE/Cargo.toml" -- -D warnings
       - run: nsh check client
       - run: nsh test client
-      # The agent host starts and stops programs, which every system does in its own way.
-      - run: cargo test -p evomix-host
+      # The agent host starts and stops programs, which every system does in its own way. macOS hides some
+      # things about them while System Integrity Protection is on, so the log shows whether it is.
+      - run: csrutil status && cargo test -p evomix-host
       - name: Check that the lock files are up to date
         # Without --intent-to-add, a lock file that was removed and generated again goes unnoticed.
         run: git add --intent-to-add . && git diff --exit-code

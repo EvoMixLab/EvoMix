@@ -1,5 +1,7 @@
 //! ACP v1 protocol server, HTTP hook receiver and permission handling for Claude Code.
 
+#![forbid(unsafe_code)]
+
 pub mod driver;
 pub mod hooks;
 pub mod pairing;

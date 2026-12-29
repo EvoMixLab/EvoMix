@@ -28,23 +28,6 @@ fn codex_runs_as_an_app_server() {
 }
 
 #[test]
-fn codex_passes_the_marks_of_a_session_on_to_what_it_runs() {
-    let variables = [
-        ("EVOMIX_SESSION", "1-0-2"),
-        ("EVOMIX_SESSION_CHECK", "1-0-2"),
-    ];
-    let codex = Codex::new(CodexSettings::default());
-
-    let expected = [
-        "-c",
-        "shell_environment_policy.set.EVOMIX_SESSION=\"1-0-2\"",
-        "-c",
-        "shell_environment_policy.set.EVOMIX_SESSION_CHECK=\"1-0-2\"",
-    ];
-    assert_eq!(codex.arguments_to_pass_on(&variables), expected);
-}
-
-#[test]
 fn each_approval_mode_sets_the_sandbox_and_when_codex_asks() -> TestResult {
     for (mode, sandbox, approval) in [
         (ApprovalMode::ReadOnly, "read-only", "on-request"),
