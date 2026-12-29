@@ -65,16 +65,17 @@ impl Service {
     }
 }
 
-/// Listens on a port that the system never gives out by itself. While the service is stopped, any
-/// other port could go to somebody else.
+/// Listens on a port that a system with default settings never gives out by itself, so that nobody
+/// takes the port of a stopped service.
 async fn listen() -> io::Result<TcpListener> {
     static ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+    let mut busy = 0;
     loop {
         // Another test run on the same computer starts with other ports.
         let number = process::id() * 64 + ATTEMPTS.fetch_add(1, Ordering::Relaxed);
         let port = 20_000 + (number % 12_000) as u16;
         match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
-            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {}
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && busy < 100 => busy += 1,
             result => return result,
         }
     }
