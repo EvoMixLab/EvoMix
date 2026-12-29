@@ -4,7 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::blocks::{assistant_block, user_blocks};
+use super::blocks::{Row, assistant_block, user_blocks};
 use super::jsonl::{RawAssistant, RawLine, RawUsage, RawUser, UserContent};
 use super::pasted::unwrap_pasted;
 pub use super::unreadable::Unreadable;
@@ -80,7 +80,8 @@ pub struct Usage {
 
 impl Transcript {
     /// What one line of the transcript holds, unless it is not new, does not matter, or is text
-    /// Claude Code wrote itself; a line that cannot be read is an error, never skipped.
+    /// Claude Code wrote itself; a line that cannot be read, or holds a block that cannot be
+    /// read, is an error for the whole line.
     pub fn take(&mut self, line: &[u8]) -> Result<Option<Record>, Unreadable> {
         if line.trim_ascii().is_empty() {
             return Ok(None);
@@ -88,9 +89,6 @@ impl Transcript {
         match parse(line)? {
             RawLine::User(user) => {
                 if user.is_sidechain == Some(true) {
-                    return Ok(None);
-                }
-                if !self.seen.insert(user.uuid.clone()) {
                     return Ok(None);
                 }
                 self.user_record(user)
@@ -112,25 +110,29 @@ impl Transcript {
         {
             return Ok(None);
         }
-        if !self.seen.insert(assistant.uuid.clone()) {
+        let RawAssistant { uuid, message, .. } = assistant;
+        if self.seen.contains(&uuid) {
             return Ok(None);
         }
-        let message = assistant.message;
         if let Some(counts) = message.usage.map(Usage::from) {
             self.usages.insert(message.id.clone(), counts);
         }
+        let mut row = Row::default();
         let mut blocks = Vec::new();
         for raw in message.content {
-            let block = assistant_block(raw, &mut self.seen_tools, &mut self.seen_results)?;
+            let block = assistant_block(raw, &self.seen_tools, &self.seen_results, &mut row)?;
             if let Some(block) = block {
                 blocks.push(block);
             }
         }
+        self.seen.insert(uuid.clone());
+        self.seen_tools.extend(row.tools);
+        self.seen_results.extend(row.results);
         if blocks.is_empty() {
             return Ok(None);
         }
         Ok(Some(Record::Assistant {
-            uuid: assistant.uuid,
+            uuid,
             message_id: message.id,
             blocks,
         }))
@@ -139,29 +141,40 @@ impl Transcript {
     fn user_record(&mut self, user: RawUser) -> Result<Option<Record>, Unreadable> {
         let person = user.is_person();
         let RawUser { uuid, message, .. } = user;
-        let blocks = match message.content {
+        if self.seen.contains(&uuid) {
+            return Ok(None);
+        }
+        let record = match message.content {
             UserContent::Text(text) if person => {
                 let text = unwrap_pasted(&text);
-                return Ok((!text.is_empty()).then_some(Record::User { uuid, text }));
+                (!text.is_empty()).then_some(Record::User {
+                    uuid: uuid.clone(),
+                    text,
+                })
             }
-            UserContent::Text(_) => return Ok(None),
-            UserContent::Blocks(blocks) => blocks,
+            UserContent::Text(_) => None,
+            UserContent::Blocks(blocks) => {
+                let mut row = Row::default();
+                let (texts, results) = user_blocks(blocks, person, &self.seen_results, &mut row)?;
+                self.seen_results.extend(row.results);
+                if !results.is_empty() {
+                    Some(Record::ToolResults {
+                        uuid: uuid.clone(),
+                        results,
+                        text: (!texts.is_empty()).then(|| texts.join("\n")),
+                    })
+                } else if !texts.is_empty() {
+                    Some(Record::User {
+                        uuid: uuid.clone(),
+                        text: texts.join("\n"),
+                    })
+                } else {
+                    None
+                }
+            }
         };
-        let (texts, results) = user_blocks(blocks, person, &mut self.seen_results)?;
-        if !results.is_empty() {
-            Ok(Some(Record::ToolResults {
-                uuid,
-                results,
-                text: (!texts.is_empty()).then(|| texts.join("\n")),
-            }))
-        } else if !texts.is_empty() {
-            Ok(Some(Record::User {
-                uuid,
-                text: texts.join("\n"),
-            }))
-        } else {
-            Ok(None)
-        }
+        self.seen.insert(uuid);
+        Ok(record)
     }
 }
 

@@ -9,11 +9,20 @@ use super::pasted::unwrap_pasted;
 use super::transcript::{Block, ToolResult, ToolUse};
 use super::unreadable::Unreadable;
 
+/// The calls and results that the line being read shows: the transcript keeps them only when the
+/// whole line is read, so a line that fails later does not hide them from the next one.
+#[derive(Default)]
+pub(super) struct Row {
+    pub(super) tools: HashSet<String>,
+    pub(super) results: HashSet<String>,
+}
+
 /// What one block of an assistant line becomes, unless it was shown already.
 pub(super) fn assistant_block(
     raw: RawBlock,
-    seen_tools: &mut HashSet<String>,
-    seen_results: &mut HashSet<String>,
+    seen_tools: &HashSet<String>,
+    seen_results: &HashSet<String>,
+    row: &mut Row,
 ) -> Result<Option<Block>, Unreadable> {
     let RawBlock { kind, mut fields } = raw;
     let block = match kind.as_str() {
@@ -30,15 +39,15 @@ pub(super) fn assistant_block(
             let name = string_field(&mut fields, &kind, "name")?;
             let input = input_field(&mut fields, &kind)?;
             // A call written again under another line is shown once.
-            seen_tools
-                .insert(id.clone())
-                .then_some(Block::ToolUse(ToolUse { id, name, input }))
+            if seen_tools.contains(&id) || !row.tools.insert(id.clone()) {
+                None
+            } else {
+                Some(Block::ToolUse(ToolUse { id, name, input }))
+            }
         }
         // The content of a redacted thought is encrypted and cannot be shown.
         "redacted_thinking" => None,
-        _ if is_tool_result(&kind) => {
-            result(kind.as_str(), fields, seen_results)?.map(Block::ToolResult)
-        }
+        _ if is_tool_result(&kind) => result(fields, seen_results, row)?.map(Block::ToolResult),
         _ => Some(Block::Other(kind.clone())),
     };
     Ok(block)
@@ -49,7 +58,8 @@ pub(super) fn assistant_block(
 pub(super) fn user_blocks(
     blocks: Vec<RawBlock>,
     person: bool,
-    seen_results: &mut HashSet<String>,
+    seen_results: &HashSet<String>,
+    row: &mut Row,
 ) -> Result<(Vec<String>, Vec<ToolResult>), Unreadable> {
     let mut texts = Vec::new();
     let mut results = Vec::new();
@@ -61,7 +71,7 @@ pub(super) fn user_blocks(
                 texts.push(text);
             }
         } else if is_tool_result(&kind) {
-            if let Some(result) = result(&kind, fields, seen_results)? {
+            if let Some(result) = result(fields, seen_results, row)? {
                 results.push(result);
             }
         } else if person && kind != "redacted_thinking" {
@@ -72,23 +82,23 @@ pub(super) fn user_blocks(
 }
 
 fn result(
-    kind: &str,
     mut fields: Map<String, Value>,
-    seen_results: &mut HashSet<String>,
+    seen_results: &HashSet<String>,
+    row: &mut Row,
 ) -> Result<Option<ToolResult>, Unreadable> {
-    let tool_use_id = string_field(&mut fields, kind, "tool_use_id")?;
+    let tool_use_id = string_field(&mut fields, "tool_result", "tool_use_id")?;
     let is_error = match fields.remove("is_error") {
         None | Some(Value::Null) => false,
         Some(Value::Bool(flag)) => flag,
         Some(_) => {
-            return Err(unreadable(format!(
-                "a `{kind}` block has an `is_error` that is not a boolean"
-            )));
+            return Err(unreadable(
+                "a `tool_result` block has an `is_error` that is not a boolean".to_owned(),
+            ));
         }
     };
-    let text = result_text(fields.remove("content"), kind)?;
+    let text = result_text(fields.remove("content"))?;
     // A result written again under another line is shown once.
-    if !seen_results.insert(tool_use_id.clone()) {
+    if seen_results.contains(&tool_use_id) || !row.results.insert(tool_use_id.clone()) {
         return Ok(None);
     }
     Ok(Some(ToolResult {
@@ -132,7 +142,7 @@ fn input_field(fields: &mut Map<String, Value>, kind: &str) -> Result<Value, Unr
     }
 }
 
-fn result_text(content: Option<Value>, kind: &str) -> Result<String, Unreadable> {
+fn result_text(content: Option<Value>) -> Result<String, Unreadable> {
     match content {
         None | Some(Value::Null) => Ok(String::new()),
         Some(Value::String(text)) => Ok(text),
@@ -144,9 +154,9 @@ fn result_text(content: Option<Value>, kind: &str) -> Result<String, Unreadable>
             }
             Ok(texts.join("\n"))
         }
-        Some(_) => Err(unreadable(format!(
-            "a `{kind}` block has a `content` of another shape"
-        ))),
+        Some(_) => Err(unreadable(
+            "a `tool_result` block has a `content` of another shape".to_owned(),
+        )),
     }
 }
 

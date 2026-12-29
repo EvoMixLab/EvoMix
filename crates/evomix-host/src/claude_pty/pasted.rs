@@ -22,8 +22,9 @@ pub fn unwrap_pasted(text: &str) -> String {
         };
         let close = format!("{CLOSE}{id}\">");
         let open = format!("{OPEN}{id}{TAG_END}");
-        // A wrapper is closed by the last tag of its id before the next wrapper of that id
-        // opens: a pasted text may hold a close tag of its own, but wrappers never nest.
+        // A wrapper is closed by the last tag of its id before the next wrapper of that id opens,
+        // or by the last close of its id when none stands before: a pasted text may hold a close
+        // tag of its own, but wrappers never nest.
         let before_next = after_open
             .find(&open)
             .map_or(after_open, |next| &after_open[..next]);

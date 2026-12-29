@@ -10,8 +10,9 @@ pub struct LineBuffer {
 }
 
 impl LineBuffer {
-    /// A buffer whose file already holds `offset` bytes that were read before, such as the turns
-    /// of a session that `--resume` appends to: only the bytes after them are given out.
+    /// A buffer whose file already holds `offset` bytes that were read before, on a line boundary
+    /// and taken before `--resume` writes, such as the turns of a session that `--resume` appends
+    /// to: only the bytes after them are given out.
     pub fn starting_at(offset: u64) -> Self {
         Self {
             offset,

@@ -225,3 +225,64 @@ fn a_result_written_in_two_lines_is_shown_once() {
     assert_eq!(blocks.len(), 1);
     assert_eq!(take(&mut transcript, &in_user), None);
 }
+
+#[test]
+fn a_broken_line_does_not_hide_a_call_in_a_later_line() {
+    let mut transcript = Transcript::default();
+    let broken = assistant(
+        "a1",
+        json!([
+            {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}},
+            {"type": "text"},
+        ]),
+        json!({}),
+    )
+    .to_string();
+    assert!(transcript.take(broken.as_bytes()).is_err());
+
+    let later = assistant(
+        "a2",
+        json!([{"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {}}]),
+        json!({}),
+    );
+    let Some(Record::Assistant { blocks, .. }) = take(&mut transcript, &later) else {
+        panic!("the later line lost its call");
+    };
+    assert_eq!(blocks.len(), 1);
+}
+
+#[test]
+fn a_broken_line_does_not_hide_a_result_in_a_later_line() {
+    let mut transcript = Transcript::default();
+    let broken = user(
+        "u1",
+        json!([
+            {"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"},
+            {"type": "text"},
+        ]),
+    )
+    .to_string();
+    assert!(transcript.take(broken.as_bytes()).is_err());
+
+    let later = user(
+        "u2",
+        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+    );
+    assert!(matches!(
+        take(&mut transcript, &later),
+        Some(Record::ToolResults { .. })
+    ));
+}
+
+#[test]
+fn a_broken_line_does_not_use_up_its_uuid() {
+    let mut transcript = Transcript::default();
+    let broken = assistant("a1", json!([{"type": "text"}]), json!({})).to_string();
+    assert!(transcript.take(broken.as_bytes()).is_err());
+
+    let fixed = assistant("a1", json!([{"type": "text", "text": "Hi."}]), json!({}));
+    assert!(matches!(
+        take(&mut transcript, &fixed),
+        Some(Record::Assistant { .. })
+    ));
+}
