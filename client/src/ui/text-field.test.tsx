@@ -36,6 +36,19 @@ describe("text fields", () => {
     expect(edge()).not.toEqual(resting);
   });
 
+  // Only a real window (`--target macos`) fails this: a headless run takes any key for keyboard use.
+  test("Tab from a field of several lines shows the focus", async () => {
+    const app = await openLive();
+    const edge = () => app.viewStyle("id:after-multiline")?.borderColors;
+    const resting = edge();
+
+    await app.press("id:after-multiline");
+    await app.type("label:Several lines", "x");
+    await app.keyboard.press("tab");
+
+    expect(edge()).not.toEqual(resting);
+  });
+
   test("a field with an error has its own edge", async () => {
     const app = await openGallery();
 

@@ -16,7 +16,8 @@ const TINTS: Record<Tone, string> = {
   destructive: "tint-destructive-text",
 };
 
-const EMPTY_RING = "rounded-md focus-visible:outline-2 focus-visible:outline-ring";
+const EMPTY_RING =
+  "rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring";
 const ROW = `min-h-11 justify-center rounded-md px-2 py-1.5 ${quick} hover:bg-accent/50 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
 
 export interface ListItem {

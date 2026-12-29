@@ -1,7 +1,7 @@
 import { Text, View } from "nsh";
 import type { AutoCapitalize, JSX, KeyboardType } from "nsh";
 import { Input } from "nsh/base";
-import { countKeys } from "./focus";
+import { bindFocusKeys } from "./focus";
 import { quick } from "./motion";
 
 const CONTROL = `rounded-md border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground ${quick} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
@@ -27,6 +27,7 @@ export interface TextFieldProps {
 }
 
 export function TextField(props: TextFieldProps) {
+  const { focused, blurred } = bindFocusKeys();
   const control = () => {
     const height = props.multiline ? "min-h-20 py-2" : "h-8";
     const edge = props.error ? "border-destructive" : "border-input";
@@ -39,6 +40,8 @@ export function TextField(props: TextFieldProps) {
       <View class="flex-row gap-2">
         <Input
           class={control()}
+          onFocus={focused}
+          onBlur={blurred}
           accessibilityLabel={props.label}
           accessibilityDescription={spoken()}
           accessibilityState={{ invalid: Boolean(props.error) }}
@@ -55,7 +58,6 @@ export function TextField(props: TextFieldProps) {
           autoCorrect={props.autoCorrect}
           onChange={({ value }) => props.onChange(value)}
           onSubmit={() => props.onSubmit?.()}
-          onKeyDown={countKeys}
         />
         {props.trailing}
       </View>

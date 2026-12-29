@@ -1,5 +1,21 @@
+import { cleanup, keymap } from "nsh";
+
 /**
- * For `onKeyDown` of an input. nsh 0.11.1 counts its keys as keyboard use only with a listener, and
- * without that Tab leaves the focus ring hidden after the mouse was used.
+ * A multi-line field keeps Tab from its key listeners, so bind it while the field has the focus.
+ * Passing the key on still marks keyboard use, which shows the next control's focus ring.
  */
-export function countKeys() {}
+export function bindFocusKeys(onFocus?: () => void, onBlur?: () => void) {
+  let remove: (() => void) | undefined;
+  const focused = () => {
+    onFocus?.();
+    remove?.();
+    remove = keymap.bind("tab", () => {}, { passThrough: true });
+  };
+  const blurred = () => {
+    onBlur?.();
+    remove?.();
+    remove = undefined;
+  };
+  cleanup(blurred);
+  return { focused, blurred };
+}

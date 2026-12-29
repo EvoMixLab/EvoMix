@@ -3,6 +3,8 @@ import { openGallery } from "../gallery/open-gallery";
 import { openEdges, openNarrow } from "./open-edges";
 
 const DONE = "role:button[Run tests, cargo test, Done]";
+const COMMAND =
+  "cargo clippy --all-targets --manifest-path client/ext/native/Cargo.toml -- -D warnings";
 
 describe("messages", () => {
   test("say who wrote them, and show the code of the agent", async () => {
@@ -72,10 +74,24 @@ describe("messages", () => {
   test("the agent's text has the sizes of the theme", async () => {
     const app = await openNarrow();
 
-    for (const text of ["One line.", "One item", "One quote", "Small heading"]) {
+    const wrapped = [
+      "One line.",
+      "One item",
+      "One task",
+      "One quote",
+      "One warning",
+      "Small heading",
+    ];
+    for (const text of wrapped) {
       expect(app.layout(`text:${text}`)!.height).toBeLessThanOrEqual(20);
     }
     expect(app.layout("text:Heading")!.height).toBeLessThanOrEqual(28);
+    // Code is 13 pt on 20 pt lines, and a table 13 pt on 20 pt lines.
+    const one = app.layout("id:code-one")!;
+    const two = app.layout("id:code-two")!;
+    expect(two.height - one.height).toBeLessThanOrEqual(20);
+    expect(app.layout("text:src/main.rs")!.height).toBeLessThanOrEqual(20);
+    expect(app.layout("text:Ready")!.height).toBeLessThanOrEqual(20);
   });
 
   test("a long tool name leaves room for its state", async () => {

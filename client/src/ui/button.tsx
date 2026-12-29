@@ -39,7 +39,7 @@ const SIZES: Record<ButtonSize, { labelled: string; square: string }> = {
   small: { labelled: "h-7 gap-1.5 px-2.5", square: "size-7" },
 };
 
-const BASE = `items-center justify-center rounded-md border ${quick} focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60`;
+const BASE = `max-w-full items-center justify-center rounded-md border ${quick} focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60`;
 
 export interface ButtonProps {
   /** What the button says. A button that shows only its icon still says it to screen readers. */

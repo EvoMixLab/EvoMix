@@ -36,7 +36,9 @@ describe("buttons", () => {
   test("a loading button is not dimmed, so that its focus ring stays clear", async () => {
     const app = await openGallery();
 
-    expect(app.viewStyle("role:button[Saving…]")?.opacity ?? 1).toBe(1);
+    const button = app.layout("role:button[Saving…]");
+    expect(button).not.toBeNull();
+    expect(app.viewStyle("role:button[Saving…]")?.opacity).toBe(1);
   });
 
   test("hover changes the fill of a secondary button", async () => {

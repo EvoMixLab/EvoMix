@@ -4,7 +4,7 @@ import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
-import { countKeys } from "./focus";
+import { bindFocusKeys } from "./focus";
 import { quick } from "./motion";
 
 /** While the agent is at work, Stop shows beside Send. */
@@ -34,6 +34,7 @@ export function Composer(props: ComposerProps) {
   // The button that was pressed loses the focus as it turns off or goes, so the text takes it.
   const send = () => {
     if (!sendable()) return;
+    skipReturn = false;
     props.onSend();
     input?.focus();
   };
@@ -42,6 +43,19 @@ export function Composer(props: ComposerProps) {
     input?.focus();
   };
   const typing = signal(false);
+  let skipReturn = false;
+  const resume = (byHand: boolean) => {
+    input?.focus();
+    // The Return that was meant for Stop must not send a draft it used to stop.
+    skipReturn = !byHand;
+  };
+  const { focused, blurred } = bindFocusKeys(
+    () => typing.set(true),
+    () => {
+      typing.set(false);
+      skipReturn = false;
+    },
+  );
   // `focus-within:` would also mark the box while one of its buttons has the focus and its ring.
   const box = () => {
     const edge = typing() ? "border-ring outline-2 -outline-offset-2 outline-ring" : "border-input";
@@ -52,8 +66,8 @@ export function Composer(props: ComposerProps) {
     <View class={box()} testID="composer-box">
       <Input
         ref={(element) => (input = element)}
-        onFocus={() => typing.set(true)}
-        onBlur={() => typing.set(false)}
+        onFocus={focused}
+        onBlur={blurred}
         class="max-h-40 min-h-12 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground"
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
@@ -63,15 +77,23 @@ export function Composer(props: ComposerProps) {
         disabled={props.disabled}
         // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
         readonly={props.disabled}
-        onChange={({ value }) => props.onChange(value)}
-        onSubmit={send}
-        onKeyDown={countKeys}
+        onChange={({ value }) => {
+          skipReturn = false;
+          props.onChange(value);
+        }}
+        onSubmit={() => {
+          if (skipReturn) {
+            skipReturn = false;
+            return;
+          }
+          send();
+        }}
       />
       <View class="flex-row items-center gap-2 px-2 pb-2">
         {props.leading}
         <View class="flex-1" />
         <If when={props.working}>
-          <StopButton onStop={stop} onLeaveFocused={() => input?.focus()} />
+          <StopButton onStop={stop} onLeaveFocused={resume} />
         </If>
         <Button
           label={t("ui.send")}
@@ -86,11 +108,12 @@ export function Composer(props: ComposerProps) {
   );
 }
 
-function StopButton(props: { onStop: () => void; onLeaveFocused: () => void }) {
+function StopButton(props: { onStop: () => void; onLeaveFocused: (byHand: boolean) => void }) {
   let focused = false;
+  let pressed = false;
   // It goes when the agent is done, and would take the keyboard focus along.
   cleanup(() => {
-    if (focused) props.onLeaveFocused();
+    if (focused) props.onLeaveFocused(pressed);
   });
   return (
     <View onFocusIn={() => (focused = true)} onFocusOut={() => (focused = false)}>
@@ -100,7 +123,10 @@ function StopButton(props: { onStop: () => void; onLeaveFocused: () => void }) {
         iconOnly
         size="small"
         variant="outline"
-        onPress={props.onStop}
+        onPress={() => {
+          pressed = true;
+          props.onStop();
+        }}
       />
     </View>
   );

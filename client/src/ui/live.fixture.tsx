@@ -1,5 +1,5 @@
 /** What changes while the focus is on it, and what the focus does after a text field. */
-import { mount, signal, View } from "nsh";
+import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "./button";
 import { Composer } from "./composer";
@@ -16,6 +16,8 @@ mount(() => (
     <View class="flex-1 gap-3 bg-background p-4">
       <AfterField />
       <Finishing />
+      <FinishedWithDraft />
+      <ManuallyStopped />
       <Reloading />
     </View>
   </Window>
@@ -31,6 +33,12 @@ function AfterField() {
         class="h-8 border border-input focus-visible:border-destructive"
         onPress={() => {}}
       />
+      <TextField label="Several lines" value="" onChange={() => {}} multiline />
+      <View
+        testID="after-multiline"
+        class="h-8 border border-input focus-visible:border-destructive"
+        onPress={() => {}}
+      />
     </View>
   );
 }
@@ -39,18 +47,61 @@ function Finishing() {
   const working = signal(true);
   const draft = signal("");
   return (
-    <Composer
-      label="To the agent"
-      value={draft()}
-      // The agent is done a while after you start to type.
-      onChange={(value) => {
-        draft.set(value);
-        setTimeout(() => working.set(false), 1000);
-      }}
-      onSend={() => {}}
-      working={working()}
-      onStop={() => {}}
-    />
+    <View testID="composer-finishing">
+      <Composer
+        label="To the agent"
+        value={draft()}
+        // The agent is done a while after you start to type.
+        onChange={(value) => {
+          draft.set(value);
+          setTimeout(() => working.set(false), 1000);
+        }}
+        onSend={() => {}}
+        working={working()}
+        onStop={() => {}}
+      />
+    </View>
+  );
+}
+
+function FinishedWithDraft() {
+  const working = signal(false);
+  const sent = signal("");
+  return (
+    <View class="gap-2">
+      <Button label="Start" onPress={() => working.set(true)} />
+      <View testID="composer-finished">
+        <Composer
+          label="Unfinished draft"
+          value="keep this draft"
+          onChange={() => {}}
+          onSend={() => sent.set("sent")}
+          working={working()}
+          onStop={() => {}}
+        />
+      </View>
+      <Text>{sent()}</Text>
+    </View>
+  );
+}
+
+function ManuallyStopped() {
+  const working = signal(true);
+  const sent = signal("");
+  return (
+    <View class="gap-2">
+      <View testID="composer-manual">
+        <Composer
+          label="Manually stopped"
+          value="send this"
+          onChange={() => {}}
+          onSend={() => sent.set("manual sent")}
+          working={working()}
+          onStop={() => working.set(false)}
+        />
+      </View>
+      <Text>{sent()}</Text>
+    </View>
   );
 }
 

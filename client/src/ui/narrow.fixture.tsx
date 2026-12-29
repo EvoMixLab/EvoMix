@@ -8,8 +8,12 @@ import { ToolCall } from "./tool-call";
 
 const COMMAND =
   "cargo clippy --all-targets --manifest-path client/ext/native/Cargo.toml -- -D warnings";
-const ANSWER = `One line.\n\n# Heading\n\n- One item\n\n> One quote\n\n#### Small heading\n\n\`\`\`sh\n${COMMAND}\n\`\`\``;
-const ACTIONS = ["Abbrechen und zurück", "Änderungen verwerfen", "Speichern und Sitzung starten"];
+const ANSWER = `One line.\n\n# Heading\n\n- One item\n\n> One quote\n\n#### Small heading\n\n- [ ] One task\n\n> [!WARNING]\n> One warning\n\n| File | State |\n|---|---|\n| src/main.rs | Ready |\n\n\`\`\`sh\necho ok\necho two\n\`\`\`\n\n\`\`\`sh\n${COMMAND}\n\`\`\``;
+const ACTIONS = [
+  "Abbrechen und zurück",
+  "Änderungen verwerfen",
+  "Save this session and start a new one with the changes that were made",
+];
 
 mount(() => (
   <Window id="main">
@@ -18,6 +22,12 @@ mount(() => (
         <Message from="agent" name="Agent" text={ANSWER} />
         <Message from="you" name="You" text={"x".repeat(160)} />
         <ToolCall name="mcp__design-systems__list_all_components_and_more" status="failed" />
+        <View testID="code-one">
+          <Message from="agent" name="Agent" text={"```\necho ok\n```"} />
+        </View>
+        <View testID="code-two">
+          <Message from="agent" name="Agent" text={"```\necho ok\necho two\n```"} />
+        </View>
       </View>
       <LongActions />
     </View>

@@ -11,7 +11,11 @@ const MARKDOWN = {
   heading1: "text-xl leading-7",
   heading2: "text-lg leading-6",
   heading3: "text-base leading-5",
+  tableCell: "text-sm",
+  taskMarker: "mt-[2.5px]",
+  alertIcon: "mt-0.5",
   codeBlock: "rounded-md border border-border bg-background",
+  codeBlockCode: "text-sm leading-5",
   code: "rounded-sm bg-muted",
 };
 // Images would reveal that a message was read, `$` would start a formula and `<div>` would vanish.

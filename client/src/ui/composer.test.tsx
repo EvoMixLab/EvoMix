@@ -82,8 +82,48 @@ describe("the composer", () => {
     await app.wait(1500);
     await app.keyboard.press("b");
 
-    expect(app.count("role:button[Stop]")).toBe(0);
+    expect(app.count("id:composer-finishing >> role:button[Stop]")).toBe(0);
     expect(app.value("label:To the agent")).toBe("ab");
+  });
+
+  // Only a real window (`--target macos`) fails this: a headless run takes any key for keyboard use.
+  test("Tab from the composer shows the focus, also after the mouse was used", async () => {
+    const app = await openLive();
+    const edge = () => app.viewStyle("id:after-multiline")?.borderColors;
+    const resting = edge();
+
+    await app.press("id:after-multiline");
+    await app.type("label:To the agent", "x");
+    await app.keyboard.press("shift+tab");
+
+    expect(edge()).not.toEqual(resting);
+  });
+
+  test("Return held for Stop does not send the draft when the agent finishes", async () => {
+    const app = await openLive();
+
+    await app.press("role:button[Start]");
+    await app.type("label:Unfinished draft", "x");
+    await app.keyboard.press("tab");
+    await app.wait(1500);
+    await app.keyboard.press("enter");
+
+    expect(app.texts()).not.toContain("sent");
+    expect(app.value("label:Unfinished draft")).toContain("keep this draft");
+
+    await app.press("id:composer-finished >> role:button[Send]");
+    expect(app.texts()).toContain("sent");
+  });
+
+  test("Return sends after Stop was pressed by hand", async () => {
+    const app = await openLive();
+
+    await app.type("label:Manually stopped", "x");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("enter");
+
+    expect(app.texts()).toContain("manual sent");
   });
 
   test("the box marks the focus of the text, not of its buttons", async () => {
