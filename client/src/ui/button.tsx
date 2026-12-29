@@ -17,7 +17,7 @@ const BOXES: Record<ButtonVariant, { look: string; feedback: string }> = {
   },
   secondary: {
     look: "border-transparent bg-secondary",
-    feedback: "hover:opacity-90 active:opacity-80",
+    feedback: "hover:bg-foreground/10 active:bg-foreground/10",
   },
   ghost: { look: "border-transparent", feedback: "hover:bg-accent active:bg-accent" },
   destructive: {
@@ -50,6 +50,7 @@ export interface ButtonProps {
   /** The icon follows the label, as the arrow of a button that opens a menu does. */
   iconAtEnd?: boolean;
   iconOnly?: boolean;
+  /** Its action is under way, so a press does nothing. A menu that it triggers still opens. */
   loading?: boolean;
   disabled?: boolean;
   /** Layout only, such as `flex-1`. */
@@ -64,8 +65,8 @@ export function Button(props: ButtonProps) {
     const shape = props.iconOnly ? size.square : size.labelled;
     const direction = props.iconAtEnd ? "flex-row-reverse" : "flex-row";
     const { look, feedback } = BOXES[props.variant ?? "primary"];
-    // A disabled button loses the keyboard focus, so a loading one stays enabled.
-    const state = props.loading ? "opacity-60" : `${feedback} active:scale-[0.97]`;
+    // Disabling would drop the keyboard focus, and dimming would fade its ring.
+    const state = props.loading ? "" : `${feedback} active:scale-[0.97]`;
     return `${direction} ${BASE} ${look} ${state} ${shape} ${props.class ?? ""}`;
   };
   return (

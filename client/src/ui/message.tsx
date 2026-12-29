@@ -2,7 +2,15 @@ import { openUrl, Text, View } from "nsh";
 import { AlertDialog, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 
+// A heading keeps the line height of its own size unless it is given one.
 const MARKDOWN = {
+  paragraph: "text-sm",
+  listItem: "text-sm",
+  blockquote: "text-sm",
+  heading: "text-sm leading-5",
+  heading1: "text-xl leading-7",
+  heading2: "text-lg leading-6",
+  heading3: "text-base leading-5",
   codeBlock: "rounded-md border border-border bg-background",
   code: "rounded-sm bg-muted",
 };
@@ -37,9 +45,10 @@ export interface MessageProps {
 export function Message(props: MessageProps) {
   const own = () => props.from === "you";
   return (
-    <View class={`max-w-5/6 gap-1 ${own() ? "items-end self-end" : "items-start self-start"}`}>
+    // A width, not a maximum: under a maximum, text that wraps is measured as one line.
+    <View class={`w-5/6 gap-1 ${own() ? "items-end self-end" : "items-start self-start"}`}>
       <Text class="text-xs text-muted-foreground">{props.name}</Text>
-      <View class={`rounded-lg px-3 py-2 ${own() ? "bg-primary" : "bg-secondary"}`}>
+      <View class={`max-w-full rounded-lg px-3 py-2 ${own() ? "bg-primary" : "bg-secondary"}`}>
         <If
           when={own()}
           else={

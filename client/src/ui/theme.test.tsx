@@ -57,18 +57,17 @@ describe("the theme", () => {
       layers.reduce((under, layer) => over(color(layer), under), page);
 
     test(`${mode}: the edge of a field or an outline button is 3:1 against what is behind`, () => {
-      for (const behind of [page, on(colors.popover)]) {
-        expect(contrast(over(color(colors.input), behind), behind)).toBeGreaterThanOrEqual(3);
+      const surfaces = [page, on(colors.popover)];
+      // A field is filled with the page color also in a dialog, which has the popover color.
+      for (const behind of surfaces) {
+        for (const fill of surfaces) {
+          expect(contrast(over(color(colors.input), fill), behind)).toBeGreaterThanOrEqual(3);
+        }
       }
     });
 
     test(`${mode}: the colors of a state are 3:1, on a selected row too`, () => {
-      const rows = [
-        page,
-        on(colors.accent),
-        on(colors.sidebar),
-        on(colors.sidebar, colors.accent),
-      ];
+      const rows = [page, on(colors.accent), on(colors.sidebar), on(colors.sidebar, colors.accent)];
       const states = [colors.success, colors.warning, colors.info, colors["destructive-text"]];
       for (const behind of rows) {
         for (const state of states) {

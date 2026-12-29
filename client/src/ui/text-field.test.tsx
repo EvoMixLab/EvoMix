@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openLive } from "./open-edges";
 
 describe("text fields", () => {
   test("a field is named by its label and reports what is typed and sent", async () => {
@@ -20,6 +21,27 @@ describe("text fields", () => {
     await app.keyboard.press("x");
 
     expect(app.value("label:Name")).toBe("Adax");
+  });
+
+  // Only a real window (`--target macos`) fails this: a headless run takes any key for keyboard use.
+  test("Tab from a field shows the focus, also after the mouse was used", async () => {
+    const app = await openLive();
+    const edge = () => app.viewStyle("id:after-field")?.borderColors;
+    const resting = edge();
+
+    await app.press("id:after-field");
+    await app.type("label:Typed in", "x");
+    await app.keyboard.press("tab");
+
+    expect(edge()).not.toEqual(resting);
+  });
+
+  test("a field with an error has its own edge", async () => {
+    const app = await openGallery();
+
+    const edge = app.viewStyle("label:Project folder")?.borderColors;
+
+    expect(edge).not.toEqual(app.viewStyle("label:Name")?.borderColors);
   });
 
   test("an error is read as an alert", async () => {

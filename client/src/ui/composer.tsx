@@ -1,9 +1,10 @@
 import { ArrowUp, Square } from "lucide";
-import { signal, View } from "nsh";
+import { cleanup, signal, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
+import { countKeys } from "./focus";
 import { quick } from "./motion";
 
 /** While the agent is at work, Stop shows beside Send. */
@@ -64,19 +65,13 @@ export function Composer(props: ComposerProps) {
         readonly={props.disabled}
         onChange={({ value }) => props.onChange(value)}
         onSubmit={send}
+        onKeyDown={countKeys}
       />
       <View class="flex-row items-center gap-2 px-2 pb-2">
         {props.leading}
         <View class="flex-1" />
         <If when={props.working}>
-          <Button
-            label={t("ui.stop")}
-            icon={Square}
-            iconOnly
-            size="small"
-            variant="outline"
-            onPress={stop}
-          />
+          <StopButton onStop={stop} onLeaveFocused={() => input?.focus()} />
         </If>
         <Button
           label={t("ui.send")}
@@ -87,6 +82,26 @@ export function Composer(props: ComposerProps) {
           onPress={send}
         />
       </View>
+    </View>
+  );
+}
+
+function StopButton(props: { onStop: () => void; onLeaveFocused: () => void }) {
+  let focused = false;
+  // It goes when the agent is done, and would take the keyboard focus along.
+  cleanup(() => {
+    if (focused) props.onLeaveFocused();
+  });
+  return (
+    <View onFocusIn={() => (focused = true)} onFocusOut={() => (focused = false)}>
+      <Button
+        label={t("ui.stop")}
+        icon={Square}
+        iconOnly
+        size="small"
+        variant="outline"
+        onPress={props.onStop}
+      />
     </View>
   );
 }

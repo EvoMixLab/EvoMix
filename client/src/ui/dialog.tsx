@@ -47,7 +47,7 @@ export function Dialog(props: DialogProps) {
           {props.children}
         </View>
       </Scroll>
-      <View class="flex-row justify-end gap-2">{props.actions}</View>
+      <View class="flex-row flex-wrap justify-end gap-2">{props.actions}</View>
     </BaseDialog>
   );
 }

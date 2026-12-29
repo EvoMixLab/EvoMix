@@ -16,6 +16,7 @@ const TINTS: Record<Tone, string> = {
   destructive: "tint-destructive-text",
 };
 
+const EMPTY_RING = "rounded-md focus-visible:outline-2 focus-visible:outline-ring";
 const ROW = `min-h-11 justify-center rounded-md px-2 py-1.5 ${quick} hover:bg-accent/50 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
 
 export interface ListItem {
@@ -53,12 +54,12 @@ export function List(props: ListProps) {
         disabled: item.disabled,
       }),
     );
+  // Rows show the ring of the list, so an empty one has to draw its own.
+  const box = () => `${props.items.length > 0 ? "" : EMPTY_RING} ${props.class ?? ""}`;
   return (
     <Tree
-      class={props.class}
+      class={box()}
       accessibilityLabel={props.label}
-      // An empty tree is still a stop for Tab, one that shows no focus ring.
-      focusable={props.items.length > 0 ? undefined : false}
       items={rows()}
       selected={props.selected}
       onSelectedChange={({ selected }) => props.onSelect(selected)}

@@ -42,8 +42,9 @@ export function ToolCall(props: ToolCallProps) {
         <Collapsible open={open()} reveal content={<Output text={props.output ?? ""} />}>
           <BaseButton
             class={`${ROW} ${quick} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring`}
-            accessibilityLabel={`${props.name}, ${t(`ui.${props.status}`)}`}
-            accessibilityHint={props.summary}
+            accessibilityLabel={[props.name, props.summary, t(`ui.${props.status}`)]
+              .filter(Boolean)
+              .join(", ")}
             expanded={open()}
             onPress={() => open.set(!open())}
           >
@@ -63,7 +64,7 @@ function Summary(props: { call: ToolCallProps }) {
   return (
     <>
       <Icon icon={STATUS[props.call.status].icon} class={STATUS[props.call.status].class} />
-      <Text class="text-sm font-medium text-foreground">{props.call.name}</Text>
+      <Text class="shrink truncate text-sm font-medium text-foreground">{props.call.name}</Text>
       <Text class="flex-1 truncate text-sm text-muted-foreground">{props.call.summary ?? ""}</Text>
       <Text class="text-xs text-muted-foreground">{t(`ui.${props.call.status}`)}</Text>
     </>

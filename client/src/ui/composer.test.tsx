@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openLive } from "./open-edges";
 
 const SEND = "id:composer-idle >> role:button[Send]";
 
@@ -71,6 +72,18 @@ describe("the composer", () => {
     await app.keyboard.press("y");
 
     expect(app.value("label:Message to a working agent")).toBe("y");
+  });
+
+  test("the text takes the focus when Stop goes away by itself", async () => {
+    const app = await openLive();
+
+    await app.type("label:To the agent", "a");
+    await app.keyboard.press("tab");
+    await app.wait(1500);
+    await app.keyboard.press("b");
+
+    expect(app.count("role:button[Stop]")).toBe(0);
+    expect(app.value("label:To the agent")).toBe("ab");
   });
 
   test("the box marks the focus of the text, not of its buttons", async () => {

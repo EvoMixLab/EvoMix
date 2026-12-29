@@ -33,6 +33,22 @@ describe("buttons", () => {
     expect(app.texts()).not.toContain("Chosen: Saving…");
   });
 
+  test("a loading button is not dimmed, so that its focus ring stays clear", async () => {
+    const app = await openGallery();
+
+    expect(app.viewStyle("role:button[Saving…]")?.opacity ?? 1).toBe(1);
+  });
+
+  test("hover changes the fill of a secondary button", async () => {
+    const app = await openGallery();
+    const fill = () => app.viewStyle("role:button[Secondary]")?.backgroundColor;
+    const resting = fill();
+
+    await app.hover("role:button[Secondary]");
+
+    expect(fill()).not.toEqual(resting);
+  });
+
   test("a button keeps the focus while it loads", async () => {
     const app = await openEdges();
 

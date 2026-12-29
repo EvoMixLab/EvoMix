@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openLive } from "./open-edges";
 
 const DARK_MODE = "role:treeitem[Add dark mode, Needs an answer]";
 
@@ -48,13 +49,26 @@ describe("lists", () => {
     expect(app.texts()).toContain("No sessions yet");
   });
 
-  test("Tab does not stop at an empty list", async () => {
+  test("an empty list is a stop for Tab, as any list is", async () => {
     const app = await openGallery();
 
     await app.type("label:Message", "x");
-    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("shift+tab");
+    for (let stop = 0; stop < 4; stop++) await app.keyboard.press("shift+tab");
     await app.keyboard.press("down");
 
     expect(app.accessibility(DARK_MODE)?.selected).toBe(true);
+  });
+
+  test("a list keeps the focus while it reloads", async () => {
+    const app = await openLive();
+
+    await app.type("label:Before the list", "x");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("tab");
+    await app.wait(2500);
+    await app.keyboard.press("down");
+
+    expect(app.accessibility("role:treeitem[Second]")?.selected).toBe(true);
   });
 });

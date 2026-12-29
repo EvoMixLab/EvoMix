@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import type { AutoCapitalize, JSX, KeyboardType } from "nsh";
 import { Input } from "nsh/base";
+import { countKeys } from "./focus";
 import { quick } from "./motion";
 
 const CONTROL = `rounded-md border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground ${quick} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
@@ -54,6 +55,7 @@ export function TextField(props: TextFieldProps) {
           autoCorrect={props.autoCorrect}
           onChange={({ value }) => props.onChange(value)}
           onSubmit={() => props.onSubmit?.()}
+          onKeyDown={countKeys}
         />
         {props.trailing}
       </View>

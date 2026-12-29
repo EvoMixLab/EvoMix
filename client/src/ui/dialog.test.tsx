@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { openEdges } from "./open-edges";
+import { openEdges, openNarrow } from "./open-edges";
 
 describe("dialogs", () => {
   test("a dialog is named by its title and closes with its actions", async () => {
@@ -57,6 +57,17 @@ describe("dialogs", () => {
 
     // Tab went from the only button to the content, so Return did not close the dialog.
     expect(app.count("role:dialog[Long]")).toBe(1);
+  });
+
+  test("long buttons stay inside the dialog", async () => {
+    const app = await openNarrow();
+
+    await app.press("role:button[Ask]");
+    // The title starts where the content of the card does.
+    const title = app.layout("text:Changes")!;
+    const first = app.layout("role:button[Abbrechen und zurück]")!;
+
+    expect(first.x).toBeGreaterThanOrEqual(title.x);
   });
 
   test("Back closes the dialog", async () => {
