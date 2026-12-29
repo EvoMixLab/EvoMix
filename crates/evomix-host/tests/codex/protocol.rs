@@ -1,6 +1,6 @@
 //! Cases that the recorded sessions do not contain, written after the protocol of Codex 0.179.0.
 
-use evomix_host::{Agent, ApprovalMode, Codex, CodexSettings, Event, Setup};
+use evomix_host::{Agent, ApprovalMode, Codex, CodexSettings, Event, Setup, Version};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -23,6 +23,8 @@ fn codex_runs_as_an_app_server() {
     };
     let codex = Codex::new(CodexSettings::default());
     assert_eq!(codex.arguments(&setup), ["app-server"]);
+    // Release 0.150.0 cannot resume a session without its whole history.
+    assert_eq!(Codex::LOWEST_VERSION, Version::new(0, 160, 0));
 }
 
 #[test]

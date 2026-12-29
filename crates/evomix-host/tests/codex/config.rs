@@ -2,12 +2,33 @@
 //! tokens, so a folder of its own keeps it away from the person's configuration.
 
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Command, Stdio};
+use std::process::{ChildStdout, Command, Stdio};
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
 
 use evomix_host::{Agent, Codex, CodexSettings, Setup};
 use serde_json::{Value, json};
 
 use crate::TestResult;
+
+/// The response with this identifier. A Codex that never answers fails the test.
+fn answer_to(id: u64, output: ChildStdout) -> TestResult<Value> {
+    let (sender, lines) = mpsc::channel();
+    thread::spawn(move || {
+        let lines = BufReader::new(output).lines();
+        lines
+            .map_while(Result::ok)
+            .try_for_each(|line| sender.send(line))
+    });
+    loop {
+        let line = lines.recv_timeout(Duration::from_secs(60))?;
+        let message: Value = serde_json::from_str(&line)?;
+        if message["id"] == id {
+            return Ok(message);
+        }
+    }
+}
 
 /// The `shell_environment_policy` that applies when `codex` runs with these arguments.
 fn effective_policy(folder: &std::path::Path, arguments: Vec<String>) -> TestResult<Value> {
@@ -23,7 +44,7 @@ fn effective_policy(folder: &std::path::Path, arguments: Vec<String>) -> TestRes
         .stderr(Stdio::null())
         .spawn()?;
     let mut input = codex.stdin.take().ok_or("no input")?;
-    let output = BufReader::new(codex.stdout.take().ok_or("no output")?);
+    let output = codex.stdout.take().ok_or("no output")?;
     let client = json!({"name": "evomix", "title": "EvoMix", "version": "0.1.0"});
     let requests = [
         json!({"id": 1, "method": "initialize", "params": {"clientInfo": client}}),
@@ -33,17 +54,11 @@ fn effective_policy(folder: &std::path::Path, arguments: Vec<String>) -> TestRes
     for request in requests {
         writeln!(input, "{request}")?;
     }
-    let mut policy = None;
-    for line in output.lines() {
-        let message: Value = serde_json::from_str(&line?)?;
-        if message["id"] == 2 {
-            policy = Some(message["result"]["config"]["shell_environment_policy"].clone());
-            break;
-        }
-    }
-    drop(input);
+    let policy = answer_to(2, output);
+    // A Codex that never answers is stopped, so that the test fails instead of waiting forever.
+    codex.kill()?;
     codex.wait()?;
-    Ok(policy.ok_or("Codex gave no configuration")?)
+    Ok(policy?["result"]["config"]["shell_environment_policy"].clone())
 }
 
 /// Runs with the installed Codex: `cargo test -p evomix-host --test codex -- --ignored`
