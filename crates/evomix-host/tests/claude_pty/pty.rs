@@ -1,0 +1,139 @@
+use std::io;
+use std::io::Write as _;
+use std::os::fd::OwnedFd;
+use std::time::Duration;
+
+use rustix::termios::{tcgetpgrp, tcgetwinsize};
+use tokio::process::{Child, Command};
+use tokio::time::sleep;
+
+use crate::claude_pty::pty::Pty;
+
+/// Starts a shell on the slave, with the terminal in raw mode so that bytes pass through as sent.
+async fn spawn_on(slave: OwnedFd, script: &str) -> io::Result<Child> {
+    let command = format!("stty raw -echo; {script}");
+    let mut process = Command::new("/bin/sh");
+    process
+        .args(["-c", &command])
+        .stdin(slave.try_clone()?)
+        .stdout(slave.try_clone()?)
+        .stderr(slave);
+    process.spawn()
+}
+
+/// Reads until `expected` has arrived, and returns everything that came up to its end.
+async fn read_until(pty: &mut Pty, expected: &[u8]) -> io::Result<Vec<u8>> {
+    let mut got = Vec::new();
+    let mut buf = [0u8; 4096];
+    while !got.ends_with(expected) {
+        let count = pty.read(&mut buf).await?;
+        assert!(count > 0, "the terminal ended before {expected:?} arrived");
+        got.extend_from_slice(&buf[..count]);
+    }
+    Ok(got)
+}
+
+#[tokio::test]
+async fn the_terminal_has_the_size_it_was_opened_with() -> io::Result<()> {
+    let (_pty, slave) = Pty::open(50, 200)?;
+    let size = tcgetwinsize(&slave)?;
+    assert_eq!((size.ws_row, size.ws_col), (50, 200));
+
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    let mut child = spawn_on(slave, "stty size").await?;
+    assert_eq!(read_until(&mut pty, b"50 200\n").await?, b"50 200\n");
+    assert!(child.wait().await?.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_terminal_belongs_to_no_one_yet() -> io::Result<()> {
+    let (_pty, slave) = Pty::open(50, 200)?;
+    assert!(tcgetpgrp(&slave).is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn what_is_written_to_the_master_reaches_the_slave_and_comes_back() -> io::Result<()> {
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    let mut child = spawn_on(slave, "printf ready; exec cat").await?;
+    assert_eq!(read_until(&mut pty, b"ready").await?, b"ready");
+
+    pty.write_all(b"hello, claude\n").await?;
+    assert_eq!(
+        read_until(&mut pty, b"hello, claude\n").await?,
+        b"hello, claude\n"
+    );
+
+    child.kill().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_large_write_goes_out_in_chunks_and_arrives_whole() -> io::Result<()> {
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    let file = tempfile::NamedTempFile::new()?;
+    let script = format!("printf ready; head -c 70000 > '{}'", file.path().display());
+    let mut child = spawn_on(slave, &script).await?;
+    assert_eq!(read_until(&mut pty, b"ready").await?, b"ready");
+
+    let payload: Vec<u8> = (0..70_000u32)
+        .map(|index| b'a' + (index % 26) as u8)
+        .collect();
+    let first = pty.write(&payload).await?;
+    assert!((1..=4096).contains(&first));
+    pty.write_all(&payload[first..]).await?;
+    assert!(child.wait().await?.success());
+    assert_eq!(std::fs::read(file.path())?, payload);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_program_that_writes_a_lot_waits_until_the_host_reads() -> io::Result<()> {
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    let payload = vec![b'x'; 1 << 20];
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(&payload)?;
+    let script = format!("printf ready; cat '{}'", file.path().display());
+    let mut child = spawn_on(slave, &script).await?;
+    let first = read_until(&mut pty, b"ready").await?;
+
+    sleep(Duration::from_millis(200)).await;
+    let waiting = child.try_wait()?.is_none();
+    assert!(
+        waiting,
+        "the program ended although nobody read the terminal"
+    );
+
+    let mut got = first.len() - b"ready".len();
+    let mut buf = [0u8; 65536];
+    while got < payload.len() {
+        let count = pty.read(&mut buf).await?;
+        assert!(count > 0);
+        assert!(buf[..count].iter().all(|&byte| byte == b'x'));
+        got += count;
+    }
+    assert!(child.wait().await?.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_terminal_ends_when_the_slave_is_closed() -> io::Result<()> {
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    drop(slave);
+    let mut buf = [0u8; 64];
+    assert_eq!(pty.read(&mut buf).await?, 0);
+    assert_eq!(pty.read(&mut buf).await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_read_gives_what_the_program_wrote_and_then_ends() -> io::Result<()> {
+    let (mut pty, slave) = Pty::open(50, 200)?;
+    let mut child = spawn_on(slave, "printf bye").await?;
+    assert_eq!(read_until(&mut pty, b"bye").await?, b"bye");
+    assert!(child.wait().await?.success());
+    let mut buf = [0u8; 64];
+    assert_eq!(pty.read(&mut buf).await?, 0);
+    Ok(())
+}

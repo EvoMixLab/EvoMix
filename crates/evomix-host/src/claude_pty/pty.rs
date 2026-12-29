@@ -1,0 +1,100 @@
+//! The terminal an agent runs in: the host keeps the master, the slave goes to the watcher.
+
+use std::io;
+use std::os::fd::OwnedFd;
+
+use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
+use rustix::io::{Errno, FdFlags, fcntl_setfd, read, write};
+use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
+use rustix::termios::{Winsize, tcsetwinsize};
+use tokio::io::unix::AsyncFd;
+
+/// The most a single write to the terminal takes: the kernel's buffer is small, so a larger write
+/// would only be cut short.
+const CHUNK: usize = 4096;
+
+/// The host's end of an agent's terminal. The slave side goes to the watcher as its standard output.
+pub struct Pty {
+    master: AsyncFd<OwnedFd>,
+}
+
+impl Pty {
+    /// Opens a terminal of `rows` by `cols`. Neither end can become this program's controlling
+    /// terminal, and the master is non-blocking.
+    #[expect(
+        unsafe_code,
+        reason = "AsyncFd takes the descriptor's lifetime as a promise"
+    )]
+    pub fn open(rows: u16, cols: u16) -> io::Result<(Self, OwnedFd)> {
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+        // macOS cannot pass CLOEXEC to openpt.
+        fcntl_setfd(&master, FdFlags::CLOEXEC)?;
+        grantpt(&master)?;
+        unlockpt(&master)?;
+        let name = ptsname(&master, Vec::new())?;
+        let slave = open(
+            name.as_c_str(),
+            OFlags::RDWR | OFlags::NOCTTY | OFlags::CLOEXEC,
+            Mode::empty(),
+        )?;
+        // macOS refuses the size on the master until the slave is open.
+        let size = Winsize {
+            ws_row: rows,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        tcsetwinsize(&master, size)?;
+        fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
+        // SAFETY: the descriptor is owned by the AsyncFd and never closed or replaced while it lives.
+        let master = unsafe { AsyncFd::register(master) }?;
+        Ok((Self { master }, slave))
+    }
+
+    /// Writes at most one chunk of `bytes` and returns how many it took.
+    pub async fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let chunk = &bytes[..bytes.len().min(CHUNK)];
+        loop {
+            let mut guard = self.master.writable().await?;
+            let attempt =
+                guard.try_io(|inner| write(inner.get_ref(), chunk).map_err(io::Error::from));
+            match attempt {
+                Ok(Ok(count)) => return Ok(count),
+                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(Err(error)) => return Err(error),
+                Err(_would_block) => continue,
+            }
+        }
+    }
+
+    /// Writes all of `bytes`, a chunk at a time.
+    pub async fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+        while !bytes.is_empty() {
+            let taken = self.write(bytes).await?;
+            if taken == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+            bytes = &bytes[taken..];
+        }
+        Ok(())
+    }
+
+    /// Reads what the agent wrote, up to `buf.len()` bytes; 0 when the terminal has ended.
+    pub async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let mut guard = self.master.readable().await?;
+            let attempt =
+                guard.try_io(|inner| read(inner.get_ref(), &mut *buf).map_err(io::Error::from));
+            match attempt {
+                Ok(Ok(count)) => return Ok(count),
+                // Linux says EIO once the slave side is closed; macOS reads 0.
+                Ok(Err(error)) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => {
+                    return Ok(0);
+                }
+                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(Err(error)) => return Err(error),
+                Err(_would_block) => continue,
+            }
+        }
+    }
+}
