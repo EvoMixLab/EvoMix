@@ -8,6 +8,7 @@ mod output;
 mod process;
 mod program;
 mod session;
+mod watcher;
 
 pub use agent::{Agent, Setup, Step};
 pub use codex::{ApprovalMode, Codex, CodexSettings};

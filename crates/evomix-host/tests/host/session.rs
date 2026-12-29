@@ -1,11 +1,13 @@
+use std::ffi::OsString;
 use std::future::Future;
+use std::os::unix::ffi::OsStringExt;
 use std::time::Duration;
 
 use evomix_host::{Environment, Event, Program, Session, Setup, StartError};
 use tokio::time::{sleep, timeout};
 
-use crate::cleanup::ask_for_process;
-use crate::scripted::{Scripted, Told};
+use crate::cleanup::{ask, ask_for_process};
+use crate::scripted::Scripted;
 use crate::{TestResult, programs};
 
 /// Fails a test that would otherwise wait forever.
@@ -82,29 +84,6 @@ async fn an_agent_answers_until_it_is_stopped() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_agent_is_told_the_variables_that_mark_its_session() -> TestResult {
-    let setup = Setup {
-        folder: programs(),
-        resume: None,
-    };
-    let session = Session::start(Told, &program().await?, &setup).await?;
-
-    session.send("give your mark")?;
-    let mut events = Vec::new();
-    while events.len() < 3 {
-        events.extend(in_time(session.events_after(events.len())).await?);
-    }
-
-    let Event::Text(mark) = &events[1] else {
-        return Err(format!("no mark: {events:?}").into());
-    };
-    let value = mark.strip_prefix("EVOMIX_SESSION=").ok_or("no mark")?;
-    let told = format!("EVOMIX_SESSION={value} EVOMIX_SESSION_CHECK={value}");
-    assert_eq!(events[0], Event::Ready { session: told });
-    Ok(())
-}
-
-#[tokio::test]
 async fn an_earlier_session_can_be_resumed() -> TestResult {
     let session = start(Some("earlier")).await?;
     let ready = Event::Ready {
@@ -121,6 +100,35 @@ async fn an_agent_gets_its_folder_and_the_environment() -> TestResult {
 
     session.send("where")?;
     assert_events(&session, 1, &[text(answer), Event::Waiting]).await
+}
+
+/// One that got the variables of its watcher would turn another EvoMix that it starts into a watcher.
+#[tokio::test]
+async fn an_agent_gets_none_of_our_variables() -> TestResult {
+    let session = start(None).await?;
+
+    assert_eq!(ask(&session, "count your variables of EvoMix").await?, "0");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
+    let path = format!("{}:/usr/bin:/bin", programs().display());
+    let variables = [
+        ("PATH", path.into()),
+        ("VERSION", "2.0.0".into()),
+        ("LONG", OsString::from_vec(vec![0xff; 100_000])),
+    ];
+    let program = Program::find::<Scripted>(variables.into_iter().collect()).await?;
+    let setup = Setup {
+        folder: programs(),
+        resume: None,
+    };
+    let session = Session::start(Scripted, &program, &setup).await?;
+
+    let length = ask(&session, "measure your longest variable").await?;
+    assert_eq!(length, "100000");
+    Ok(())
 }
 
 #[tokio::test]

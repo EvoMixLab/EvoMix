@@ -1,0 +1,292 @@
+//! A watcher starts an agent, and removes it with everything that it started. That happens when the
+//! host closes their socket or dies, and when the agent ends by itself.
+//!
+//! It is a copy of the app, because macOS asks for permissions in the name of the program that is
+//! responsible for an agent. The host sends it what to start, and then what the agent should read.
+
+mod family;
+mod message;
+#[cfg_attr(target_os = "linux", path = "watcher/linux.rs")]
+#[cfg_attr(target_os = "macos", path = "watcher/macos.rs")]
+mod system;
+
+use std::collections::HashSet;
+use std::ffi::OsStr;
+use std::fs::File;
+use std::os::fd::AsFd;
+use std::os::unix::net::UnixStream as BlockingStream;
+use std::os::unix::process::CommandExt;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+use std::{env, io};
+
+use rustix::process::{
+    Pid, Signal, WaitOptions, WaitStatus, getpid, getppid, kill_process, kill_process_group, wait,
+};
+use rustix::stdio::dup2_stdout;
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
+use tokio::process::Command;
+use tokio::signal::unix::{Signal as SignalStream, SignalKind, signal};
+use tokio::time::sleep;
+
+use self::family::{Running, family};
+pub use self::message::{End, Order, Report, line};
+
+/// Only a watcher has this variable.
+const STAGE: &str = "EVOMIX_WATCHER";
+
+/// How often to look for what is left, and how many times before the next signal.
+const PAUSE: Duration = Duration::from_millis(100);
+const TURNS: usize = 20;
+
+/// How often to look whether the host is still there.
+const HOST_PAUSE: Duration = Duration::from_secs(5);
+
+pub const SOMETHING_LEFT: &str = "some programs that the agent started may still be running";
+
+/// Calls the function before `main`, so that a copy of the app never opens a window.
+#[expect(unsafe_code, reason = "the system calls whatever this section holds")]
+#[used]
+#[cfg_attr(target_os = "linux", unsafe(link_section = ".init_array"))]
+#[cfg_attr(target_os = "macos", unsafe(link_section = "__DATA,__mod_init_func"))]
+static HOOK: extern "C" fn() = become_watcher;
+
+/// Whether that has worked, here and so in every copy of this program.
+static HOOKED: AtomicBool = AtomicBool::new(false);
+
+/// Starts this program once more, as a watcher.
+pub fn command() -> io::Result<Command> {
+    // Without the hook the copy would be another app, which would start copies of its own.
+    if !HOOKED.load(Ordering::Relaxed) {
+        return Err(io::Error::other("this build of EvoMix cannot watch agents"));
+    }
+    let mut command = Command::new(env::current_exe()?);
+    // In a group of its own, neither Ctrl-C in a terminal nor a signal from the agent hits it.
+    command.env(STAGE, "1").process_group(0);
+    Ok(command)
+}
+
+extern "C" fn become_watcher() {
+    HOOKED.store(true, Ordering::Relaxed);
+    let Some(stage) = env::var_os(STAGE) else {
+        return;
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build();
+    let result = runtime.and_then(|runtime| runtime.block_on(run(&stage)));
+    if let Err(error) = &result {
+        eprintln!("the watcher failed: {error}");
+    }
+    std::process::exit(i32::from(result.is_err()));
+}
+
+type Lifeline = BufReader<OwnedReadHalf>;
+
+async fn run(stage: &OsStr) -> io::Result<()> {
+    let lifeline = BlockingStream::from(io::stdin().as_fd().try_clone_to_owned()?);
+    lifeline.set_nonblocking(true)?;
+    let (lifeline, mut host) = UnixStream::from_std(lifeline)?.into_split();
+    let mut lifeline = BufReader::new(lifeline);
+    let (mut watcher, mut input) = match Watcher::start(stage, &mut lifeline).await {
+        Ok(started) => started,
+        Err(error) => return tell(&mut host, &Report::Failed(error.to_string())).await,
+    };
+    // A host that has died does not need the answer, but the agent still has to go.
+    let _ = tell(&mut host, &Report::Started(watcher.agent.as_raw_pid())).await;
+    watcher.pass_on(&mut lifeline, &mut input).await;
+    let last = watcher.finish(input).await;
+    tell(&mut host, &last).await
+}
+
+async fn tell(host: &mut OwnedWriteHalf, report: &Report) -> io::Result<()> {
+    host.write_all(&line(report)?).await
+}
+
+/// Fails when this program cannot see the others, because it would believe that nothing is left.
+fn find_host() -> io::Result<Option<Pid>> {
+    let host = getppid();
+    let running = system::running()?;
+    if running.iter().any(|program| Some(program.id) == host) {
+        return Ok(host);
+    }
+    let problem = "EvoMix cannot see which programs are running";
+    Err(io::Error::other(problem))
+}
+
+/// Gives these signals a handler. The agent would inherit it if they were ignored.
+fn outlive_signals() -> io::Result<()> {
+    for kind in [
+        SignalKind::hangup(),
+        SignalKind::interrupt(),
+        SignalKind::terminate(),
+        SignalKind::pipe(),
+    ] {
+        drop(signal(kind)?);
+    }
+    Ok(())
+}
+
+struct Watcher {
+    host: Option<Pid>,
+    agent: Pid,
+    /// How the agent ended.
+    status: Option<WaitStatus>,
+    /// Tells when a child has ended.
+    children: SignalStream,
+    /// What was there at the last look.
+    known: Vec<Running>,
+}
+
+impl Watcher {
+    /// Starts the agent that the host orders.
+    async fn start(stage: &OsStr, lifeline: &mut Lifeline) -> io::Result<(Self, pipe::Sender)> {
+        system::take_charge(stage)?;
+        let host = find_host()?;
+        outlive_signals()?;
+        let children = signal(SignalKind::child())?;
+        let mut order = Vec::new();
+        lifeline.read_until(b'\n', &mut order).await?;
+        let mut command = serde_json::from_slice::<Order>(&order)?.command();
+        let (agent_input, input) = io::pipe()?;
+        let input = pipe::Sender::from_owned_fd(input.into())?;
+        // The host waits for the end of the output, so only the agent may hold it open.
+        let output = io::stdout().as_fd().try_clone_to_owned()?;
+        dup2_stdout(File::options().write(true).open("/dev/null")?)?;
+        command.stdin(agent_input).stdout(output).process_group(0);
+        // Nothing may fail after this, because the agent would go on without a watcher.
+        let agent = Pid::from_child(&command.spawn()?);
+        let watcher = Self {
+            host,
+            agent,
+            status: None,
+            children,
+            known: Vec::new(),
+        };
+        Ok((watcher, input))
+    }
+
+    /// Hands the agent what the host sends, until the host closes the socket or dies, or the agent ends.
+    async fn pass_on(&mut self, lifeline: &mut Lifeline, input: &mut pipe::Sender) {
+        let mut unread = Vec::new();
+        while self.status.is_none() {
+            tokio::select! {
+                read = lifeline.fill_buf() => match read {
+                    Ok(bytes) if !bytes.is_empty() => {
+                        unread.extend_from_slice(bytes);
+                        let length = bytes.len();
+                        lifeline.consume(length);
+                    }
+                    _ => return,
+                },
+                written = input.write(&unread), if !unread.is_empty() => match written {
+                    Ok(length) => drop(unread.drain(..length)),
+                    Err(_) => return,
+                },
+                _ = self.children.recv() => self.reap(),
+                // The app may have started another program at a moment when it inherits the socket.
+                () = sleep(HOST_PAUSE) => if getppid() != self.host {
+                    return;
+                },
+            }
+        }
+    }
+
+    /// Removes everything that is left of the agent.
+    async fn finish(mut self, input: pipe::Sender) -> Report {
+        self.reap();
+        let by_itself = self.status.is_some();
+        // The end of the input makes the agent go, and it may take with it what leads to the others.
+        let _ = self.look();
+        drop(input);
+        let all_gone = end_all(|| self.look()).await;
+        match (all_gone, self.status) {
+            (Ok(true), Some(status)) => Report::Ended(End::new(status.as_raw(), by_itself)),
+            (_, status) => {
+                if status.is_none() {
+                    let _ = kill_process_group(self.agent, Signal::KILL);
+                }
+                Report::Failed(SOMETHING_LEFT.to_owned())
+            }
+        }
+    }
+
+    /// Finds what is left of the agent.
+    fn look(&mut self) -> io::Result<Vec<Pid>> {
+        self.reap();
+        self.known = family(getpid(), &self.known, system::running()?);
+        let mut left: Vec<Pid> = self.known.iter().map(|program| program.id).collect();
+        if self.status.is_none() && !left.contains(&self.agent) {
+            left.push(self.agent);
+        }
+        Ok(left)
+    }
+
+    /// Takes leave of the children that have ended. On Linux these are also the orphans.
+    fn reap(&mut self) {
+        while let Ok(Some((child, status))) = wait(WaitOptions::NOHANG) {
+            if child == self.agent {
+                self.status.get_or_insert(status);
+            }
+        }
+    }
+}
+
+/// Gives the programs that `look` finds some time, and then ends them. Returns whether all are gone.
+///
+/// It keeps their order. A parent that goes first cannot start a child again, or complain about its end.
+async fn end_all(mut look: impl FnMut() -> io::Result<Vec<Pid>>) -> io::Result<bool> {
+    for signal in [None, Some(Signal::TERM), Some(Signal::KILL)] {
+        // A program that appears later gets the signal too.
+        let mut told = HashSet::new();
+        for _ in 0..TURNS {
+            let left = look()?;
+            if left.is_empty() {
+                return Ok(true);
+            }
+            for program in left {
+                if let Some(signal) = signal
+                    && told.insert(program)
+                {
+                    let _ = kill_process(program, signal);
+                }
+            }
+            sleep(PAUSE).await;
+        }
+    }
+    Ok(look()?.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_program_that_no_signal_ends_is_noticed() -> io::Result<()> {
+        // No system gives a program such a high number.
+        let ghost = Pid::from_raw(i32::MAX).unwrap_or(Pid::INIT);
+
+        assert!(!end_all(|| Ok(vec![ghost])).await?);
+        Ok(())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_dead_host_is_noticed_even_if_the_socket_stays_open() -> io::Result<()> {
+        let (_open, lifeline) = UnixStream::pair()?;
+        let (mut input, _agent_input) = pipe::pipe()?;
+        let mut watcher = Watcher {
+            host: Pid::from_raw(i32::MAX),
+            agent: getpid(),
+            status: None,
+            children: signal(SignalKind::child())?,
+            known: Vec::new(),
+        };
+
+        let mut lifeline = BufReader::new(lifeline.into_split().0);
+        let passing_on = watcher.pass_on(&mut lifeline, &mut input);
+        tokio::time::timeout(Duration::from_secs(60), passing_on).await?;
+        Ok(())
+    }
+}

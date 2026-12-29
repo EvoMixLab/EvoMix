@@ -346,6 +346,8 @@ dependencies = [
 name = "evomix-host"
 version = "0.1.0"
 dependencies = [
+ "libc",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

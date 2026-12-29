@@ -1,23 +1,20 @@
-use std::ffi::{OsStr, OsString};
-use std::io;
+use std::path::Path;
 use std::process::Stdio;
 
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 
-use evomix_host::Event;
-
-use crate::cleanup::{ask_for_process, assert_gone, is_running, kill};
-use crate::session::{all_events, in_time, start};
-use crate::{TestResult, programs};
+use crate::TestResult;
+use crate::cleanup::{ask_for_process, assert_gone, is_running};
+use crate::session::{in_time, start};
 
 /// Runs an ignored test as a program of its own, which stands in for the app.
-fn app(test: &str) -> io::Result<Command> {
-    let mut command = Command::new(std::env::current_exe()?);
+fn app(program: &Path, test: &str) -> Command {
+    let mut command = Command::new(program);
     command
         .args([test, "--exact", "--ignored", "--nocapture"])
         .kill_on_drop(true);
-    Ok(command)
+    command
 }
 
 #[tokio::test]
@@ -32,7 +29,6 @@ async fn an_app_with_agents() -> TestResult {
         let children = [
             "start a child",
             "start a child in its own session",
-            "start a child that drops the mark",
             "leave a program behind",
         ];
         for message in children.into_iter().chain([state]) {
@@ -46,7 +42,7 @@ async fn an_app_with_agents() -> TestResult {
 
 #[tokio::test]
 async fn killing_the_app_leaves_no_agent_running() -> TestResult {
-    let mut app = app("app::an_app_with_agents")?
+    let mut app = app(&std::env::current_exe()?, "app::an_app_with_agents")
         .stdout(Stdio::piped())
         .spawn()?;
     let output = app.stdout.take().ok_or("the app has no output")?;
@@ -69,77 +65,58 @@ async fn killing_the_app_leaves_no_agent_running() -> TestResult {
     assert_gone(&processes).await
 }
 
-/// Runs an ignored test on a computer that has only these programs, or these before all others.
-async fn passes_with(path: impl AsRef<OsStr>, test: &str) -> TestResult<bool> {
-    let status = app(test)?.env("PATH", path).status();
-    Ok(in_time(status).await??.success())
-}
-
-/// A `PATH` in which the `ps` from this folder comes first.
-fn path_with(folder: &str) -> TestResult<OsString> {
-    let own = std::env::var_os("PATH").ok_or("there is no PATH")?;
-    let folders = std::env::split_paths(&own);
-    Ok(std::env::join_paths(
-        [programs().join(folder)].into_iter().chain(folders),
-    )?)
-}
-
+#[cfg(target_os = "macos")]
 #[tokio::test]
-#[ignore = "expects that ps is missing"]
-async fn an_app_without_ps() {
-    let error = start(None).await.err().map(|error| error.to_string());
-
-    assert!(
-        error.as_ref().is_some_and(|error| {
-            error.ends_with("cannot list the running programs with ps, awk and grep")
-        }),
-        "{error:?}"
-    );
+#[ignore = "expects a sandbox that hides other programs"]
+async fn an_app_that_sees_no_other_programs() -> TestResult {
+    let error = start(None).await.err().ok_or("the agent has started")?;
+    let expected = "cannot see which programs are running";
+    assert!(error.to_string().ends_with(expected), "{error}");
+    Ok(())
 }
 
+#[cfg(target_os = "macos")]
 #[tokio::test]
 async fn an_agent_does_not_start_when_nothing_can_watch_it() -> TestResult {
-    assert!(passes_with("/no/such/folder", "app::an_app_without_ps").await?);
+    let sandbox = "(version 1) (allow default) (deny process-info-pidinfo) \
+                   (allow process-info-pidinfo (target self))";
+    let app = app(
+        &std::env::current_exe()?,
+        "app::an_app_that_sees_no_other_programs",
+    );
+
+    let status = Command::new("/usr/bin/sandbox-exec")
+        .args(["-p", sandbox])
+        .arg(app.as_std().get_program())
+        .args(app.as_std().get_args())
+        .status();
+    assert!(in_time(status).await??.success());
     Ok(())
 }
 
 #[tokio::test]
-#[ignore = "expects the ps from programs/other-times"]
-async fn an_app_whose_numbers_are_used_again() -> TestResult {
-    let session = start(None).await?;
-    let other = ask_for_process(&session, "start a child that drops the mark").await?;
+#[ignore = "removes its own program"]
+async fn an_app_that_is_removed_while_it_runs() -> TestResult {
+    let own = std::env::current_exe()?;
+    std::fs::remove_file(&own)?;
 
-    in_time(session.stop()).await?;
-    assert!(is_running(other).await?);
-    kill(other).await
-}
-
-#[tokio::test]
-async fn a_program_that_got_the_number_of_a_child_is_left_alone() -> TestResult {
-    let path = path_with("other-times")?;
-
-    assert!(passes_with(path, "app::an_app_whose_numbers_are_used_again").await?);
+    let error = start(None).await.err().ok_or("the agent has started")?;
+    let expected = format!("EvoMix cannot start its own program {}", own.display());
+    assert!(error.to_string().contains(&expected), "{error}");
     Ok(())
 }
 
 #[tokio::test]
-#[ignore = "expects the ps from programs/ghost"]
-async fn an_app_with_a_program_that_never_ends() -> TestResult {
-    let session = start(None).await?;
-    let ended = Event::Ended {
-        status: "some programs that the agent started may still be running".to_owned(),
-        errors: String::new(),
-    };
+async fn an_app_that_cannot_start_a_watcher_says_why() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let copy = folder.path().join("app");
+    // Linux does not start a file that is open for writing. If this program wrote it, a child that
+    // another test starts at the same time could hold it open.
+    let mut command = Command::new("cp");
+    let copied = command.arg(std::env::current_exe()?).arg(&copy).status();
+    assert!(copied.await?.success());
 
-    in_time(session.stop()).await?;
-    assert_eq!(all_events(&session).await?.last(), Some(&ended));
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_program_that_cannot_be_ended_is_reported() -> TestResult {
-    let path = path_with("ghost")?;
-
-    assert!(passes_with(path, "app::an_app_with_a_program_that_never_ends").await?);
+    let status = app(&copy, "app::an_app_that_is_removed_while_it_runs").status();
+    assert!(in_time(status).await??.success());
     Ok(())
 }
