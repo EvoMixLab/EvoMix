@@ -1,0 +1,3 @@
+#!/bin/sh
+# Gives every process another start time in each listing, as if its number belonged to another one.
+/bin/ps "$@" | sed "s/[0-9]* *$/$$/"
