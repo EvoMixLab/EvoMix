@@ -198,15 +198,14 @@ async fn a_watcher_that_sees_nothing_any_more_still_ends_the_agent() -> TestResu
     let mut limit = Command::new("prlimit");
     limit.args(["--pid", &watcher, "--nofile=3"]);
     assert!(limit.status().await?.success());
+    let cause = "Too many open files (os error 24)";
+    let ended = Event::Ended {
+        status: format!("some programs that the agent started may still be running: {cause}"),
+        errors: String::new(),
+    };
 
     in_time(session.stop()).await?;
-    let Some(Event::Ended { status, .. }) = all_events(&session).await?.pop() else {
-        return Err("the session does not say how it ended".into());
-    };
-    assert_eq!(
-        status,
-        "some programs that the agent started may still be running: Too many open files (os error 24)"
-    );
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
     assert_gone(&[agent]).await
 }
 

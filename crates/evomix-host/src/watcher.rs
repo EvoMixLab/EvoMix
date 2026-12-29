@@ -286,6 +286,11 @@ mod tests {
                 Report::Failed(message) if message == SOMETHING_LEFT
             ));
         }
+        let error = io::Error::other("no more files");
+        assert!(matches!(
+            report_for(Err(error), Some(0)),
+            Report::Failed(message) if message == format!("{SOMETHING_LEFT}: no more files")
+        ));
         assert!(matches!(report_for(Ok(true), Some(0)), Report::Removed(0)));
     }
 
