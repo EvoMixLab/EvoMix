@@ -13,6 +13,10 @@ own_session='use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV'
 # has ended. So nothing that `ps` shows leads from it to the agent.
 detached='use POSIX "setsid"; my $parent = shift; setsid;
     select(undef, undef, undef, 0.01) while getppid == $parent; $0 = "renamed"; $| = 1; print "text $$\n"; sleep 600'
+# Goes on in another process every few milliseconds, settles down after a while and ignores SIGTERM.
+restless='use POSIX "setsid"; $SIG{TERM} = "IGNORE";
+    for (1 .. 150) { fork and exit; setsid; select(undef, undef, undef, 0.002) }
+    $0 = "renamed"; $| = 1; print "text $$\n"; sleep 600'
 
 read -r greeting
 echo "ready ${1:-$greeting}"
@@ -29,9 +33,11 @@ while read -r message; do
     "start a child") sleep 600 & echo "text $!" ;;
     "start a child in its own session") perl -e "$own_session" sleep 600 & ;;
     "leave a program behind") sh -c 'env -i /usr/bin/perl -e "$0" $$ &' "$detached" ;;
+    "leave a restless program behind") perl -e "$restless" & ;;
+    "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
     "leave its group")
         # Heeds neither the end of its input nor SIGTERM.
-        exec env -i /usr/bin/perl -e 'use POSIX "setsid"; setsid; $SIG{TERM} = "IGNORE"; $| = 1;
+        exec perl -e 'use POSIX "setsid"; setsid; $SIG{TERM} = "IGNORE"; $| = 1;
             print "text $$\n"; sleep 100' ;;
     "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
     "kill its group") kill 0 ;;
@@ -43,6 +49,7 @@ while read -r message; do
         trap 'echo "text cleaned up"; exit' TERM && echo "text $$" && while :; do sleep 1; done ;;
     hang) trap '' TERM && echo "text $$" && while :; do sleep 1; done ;;
     "take your time at the end") slow=1 ;;
+    "close your input") exec sleep 600 <&- ;;
     "close your output") exec sleep 600 >&- ;;
     "write forever") echo "text $$" && while :; do echo "text again"; done ;;
     esac

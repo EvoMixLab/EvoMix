@@ -9,8 +9,7 @@ use tokio::task::coop::consume_budget;
 use tokio::time::timeout;
 
 use crate::output::last_errors;
-use crate::process::{Process, Streams};
-use crate::watcher::End;
+use crate::process::{End, Process, Streams};
 use crate::{Agent, Event, Setup, Step};
 
 /// For what is left in the pipe when the agent is gone. A program that the watcher could not find
@@ -56,7 +55,7 @@ impl<A: Agent> Conversation<A> {
             // An agent that had failed before it was stopped is reported as such.
             Ok(end) if stopped && !end.by_itself => Event::Stopped,
             end => Event::Ended {
-                status: end.map_or_else(|error| error.to_string(), |end| end.status().to_string()),
+                status: end.map_or_else(|error| error.to_string(), |end| end.status.to_string()),
                 errors: last_errors(streams.errors)
                     .await
                     .unwrap_or_else(|error| error.to_string()),

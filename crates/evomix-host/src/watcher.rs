@@ -4,13 +4,13 @@
 //! It is a copy of the app, because macOS asks for permissions in the name of the program that is
 //! responsible for an agent. The host sends it what to start, and then what the agent should read.
 
+mod ending;
 mod family;
 mod message;
 #[cfg_attr(target_os = "linux", path = "watcher/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "watcher/macos.rs")]
 mod system;
 
-use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::fs::File;
 use std::os::fd::AsFd;
@@ -20,8 +20,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{env, io};
 
+use rustix::io::Errno;
 use rustix::process::{
-    Pid, Signal, WaitOptions, WaitStatus, getpid, getppid, kill_process, kill_process_group, wait,
+    Pid, Signal, WaitOptions, WaitStatus, getpid, getppid, kill_process_group, wait,
 };
 use rustix::stdio::dup2_stdout;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -31,15 +32,14 @@ use tokio::process::Command;
 use tokio::signal::unix::{Signal as SignalStream, SignalKind, signal};
 use tokio::time::sleep;
 
+use self::ending::end_all;
 use self::family::{Running, family};
-pub use self::message::{End, Order, Report, line};
+pub use self::message::{Order, Report, line};
 
 /// Only a watcher has this variable.
 const STAGE: &str = "EVOMIX_WATCHER";
-
-/// How often to look for what is left, and how many times before the next signal.
-const PAUSE: Duration = Duration::from_millis(100);
-const TURNS: usize = 20;
+/// Not the app's name, or a command that ends the app by name would end its watchers too.
+const NAME: &str = "agent-watcher";
 
 /// How often to look whether the host is still there.
 const HOST_PAUSE: Duration = Duration::from_secs(5);
@@ -65,6 +65,9 @@ pub fn command() -> io::Result<Command> {
     let mut command = Command::new(env::current_exe()?);
     // In a group of its own, neither Ctrl-C in a terminal nor a signal from the agent hits it.
     command.env(STAGE, "1").process_group(0);
+    // On macOS the watcher starts again under its new name; on Linux the first arguments stay.
+    #[cfg(target_os = "linux")]
+    command.arg0(NAME);
     Ok(command)
 }
 
@@ -97,6 +100,11 @@ async fn run(stage: &OsStr) -> io::Result<()> {
     // A host that has died does not need the answer, but the agent still has to go.
     let _ = tell(&mut host, &Report::Started(watcher.agent.as_raw_pid())).await;
     watcher.pass_on(&mut lifeline, &mut input).await;
+    watcher.reap();
+    if watcher.status.is_some() {
+        // The host takes no more messages now, although the removal can take seconds.
+        let _ = tell(&mut host, &Report::Ended).await;
+    }
     let last = watcher.finish(input).await;
     tell(&mut host, &last).await
 }
@@ -132,6 +140,8 @@ fn outlive_signals() -> io::Result<()> {
 struct Watcher {
     host: Option<Pid>,
     agent: Pid,
+    /// The agent's process group, for as long as it has a member.
+    group: Option<Pid>,
     /// How the agent ended.
     status: Option<WaitStatus>,
     /// Tells when a child has ended.
@@ -161,6 +171,7 @@ impl Watcher {
         let watcher = Self {
             host,
             agent,
+            group: Some(agent),
             status: None,
             children,
             known: Vec::new(),
@@ -185,7 +196,9 @@ impl Watcher {
                     Ok(length) => drop(unread.drain(..length)),
                     Err(_) => return,
                 },
-                _ = self.children.recv() => self.reap(),
+                _ = self.children.recv() => {
+                    self.reap();
+                }
                 // The app may have started another program at a moment when it inherits the socket.
                 () = sleep(HOST_PAUSE) => if getppid() != self.host {
                     return;
@@ -196,80 +209,71 @@ impl Watcher {
 
     /// Removes everything that is left of the agent.
     async fn finish(mut self, input: pipe::Sender) -> Report {
-        self.reap();
-        let by_itself = self.status.is_some();
         // The end of the input makes the agent go, and it may take with it what leads to the others.
         let _ = self.look();
         drop(input);
-        let all_gone = end_all(|| self.look()).await;
-        match (all_gone, self.status) {
-            (Ok(true), Some(status)) => Report::Ended(End::new(status.as_raw(), by_itself)),
-            (_, status) => {
-                if status.is_none() {
-                    let _ = kill_process_group(self.agent, Signal::KILL);
+        let all_gone = end_all(|| self.look()).await.unwrap_or(false);
+        if !all_gone && self.status.is_none() {
+            let _ = kill_process_group(self.agent, Signal::KILL);
+        }
+        report_for(all_gone, self.status.map(|status| status.as_raw()))
+    }
+
+    /// Finds what is left of the agent. Returns nothing when there is no sign of it.
+    fn look(&mut self) -> io::Result<Option<Vec<Pid>>> {
+        let has_children = self.reap();
+        self.known = family(getpid(), self.group, &self.known, system::running()?);
+        // Once the group has no member, another program can get its number.
+        let group_has_members = self.group.is_some_and(|group| {
+            self.known
+                .iter()
+                .any(|program| program.group == Some(group))
+        });
+        if self.status.is_some() && !group_has_members {
+            self.group = None;
+        }
+        let left: Vec<Pid> = self.known.iter().map(|program| program.id).collect();
+        // The system knows of every child, even one that the list of programs has missed.
+        Ok((has_children || !left.is_empty()).then_some(left))
+    }
+
+    /// Takes leave of the children that have ended, which on Linux are also the orphans. Returns
+    /// whether any are left.
+    fn reap(&mut self) -> bool {
+        loop {
+            match wait(WaitOptions::NOHANG) {
+                Ok(Some((child, status))) if child == self.agent => {
+                    self.status.get_or_insert(status);
                 }
-                Report::Failed(SOMETHING_LEFT.to_owned())
-            }
-        }
-    }
-
-    /// Finds what is left of the agent.
-    fn look(&mut self) -> io::Result<Vec<Pid>> {
-        self.reap();
-        self.known = family(getpid(), &self.known, system::running()?);
-        let mut left: Vec<Pid> = self.known.iter().map(|program| program.id).collect();
-        if self.status.is_none() && !left.contains(&self.agent) {
-            left.push(self.agent);
-        }
-        Ok(left)
-    }
-
-    /// Takes leave of the children that have ended. On Linux these are also the orphans.
-    fn reap(&mut self) {
-        while let Ok(Some((child, status))) = wait(WaitOptions::NOHANG) {
-            if child == self.agent {
-                self.status.get_or_insert(status);
+                Ok(Some(_)) => (),
+                Ok(None) => return true,
+                Err(error) => return error != Errno::CHILD,
             }
         }
     }
 }
 
-/// Gives the programs that `look` finds some time, and then ends them. Returns whether all are gone.
-///
-/// It keeps their order. A parent that goes first cannot start a child again, or complain about its end.
-async fn end_all(mut look: impl FnMut() -> io::Result<Vec<Pid>>) -> io::Result<bool> {
-    for signal in [None, Some(Signal::TERM), Some(Signal::KILL)] {
-        // A program that appears later gets the signal too.
-        let mut told = HashSet::new();
-        for _ in 0..TURNS {
-            let left = look()?;
-            if left.is_empty() {
-                return Ok(true);
-            }
-            for program in left {
-                if let Some(signal) = signal
-                    && told.insert(program)
-                {
-                    let _ = kill_process(program, signal);
-                }
-            }
-            sleep(PAUSE).await;
-        }
+/// What to tell the host when the removal is over: a failure if anything may still be running.
+fn report_for(all_gone: bool, status: Option<i32>) -> Report {
+    match (all_gone, status) {
+        (true, Some(status)) => Report::Removed(status),
+        _ => Report::Failed(SOMETHING_LEFT.to_owned()),
     }
-    Ok(look()?.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[tokio::test(start_paused = true)]
-    async fn a_program_that_no_signal_ends_is_noticed() -> io::Result<()> {
-        // No system gives a program such a high number.
-        let ghost = Pid::from_raw(i32::MAX).unwrap_or(Pid::INIT);
-
-        assert!(!end_all(|| Ok(vec![ghost])).await?);
-        Ok(())
+    #[test]
+    fn leftovers_are_reported_even_when_the_agent_has_ended() {
+        for status in [None, Some(0)] {
+            assert!(matches!(
+                report_for(false, status),
+                Report::Failed(message) if message == SOMETHING_LEFT
+            ));
+        }
+        assert!(matches!(report_for(true, Some(0)), Report::Removed(0)));
     }
 
     #[tokio::test(start_paused = true)]
@@ -279,6 +283,7 @@ mod tests {
         let mut watcher = Watcher {
             host: Pid::from_raw(i32::MAX),
             agent: getpid(),
+            group: None,
             status: None,
             children: signal(SignalKind::child())?,
             known: Vec::new(),

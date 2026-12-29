@@ -2,8 +2,11 @@ mod app;
 mod cleanup;
 mod environment;
 mod program;
+#[cfg(target_os = "macos")]
+mod sandbox;
 mod scripted;
 mod session;
+mod watcher;
 
 use std::path::PathBuf;
 

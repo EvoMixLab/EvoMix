@@ -7,23 +7,31 @@ use rustix::process::Pid;
 pub struct Running {
     pub id: Pid,
     pub parent: Option<Pid>,
+    /// Its process group.
+    pub group: Option<Pid>,
     /// Only macOS knows this.
     pub responsible: Option<Pid>,
     /// Tells it from a program that gets its number later.
     pub start: u64,
 }
 
-/// Finds everything that leads back to the watcher, or to a program that is known already. The oldest
-/// comes first, so that a program comes before those that it started.
-pub fn family(watcher: Pid, known: &[Running], running: Vec<Running>) -> Vec<Running> {
+/// Finds everything that leads back to the watcher, to the agent's process group or to a program that
+/// is known already. The oldest comes first, so that a program comes before those that it started.
+pub fn family(
+    watcher: Pid,
+    group: Option<Pid>,
+    known: &[Running],
+    running: Vec<Running>,
+) -> Vec<Running> {
     let is_known = |program: &&Running| {
         let same = |known: &Running| (known.id, known.start) == (program.id, program.start);
         known.iter().any(same)
     };
+    let in_group = |program: &Running| group.is_some() && program.group == group;
     let mut ids: HashSet<Pid> = running
         .iter()
-        .filter(is_known)
-        .map(|known| known.id)
+        .filter(|program| is_known(program) || in_group(program))
+        .map(|found| found.id)
         .collect();
     ids.insert(watcher);
     loop {
@@ -59,14 +67,20 @@ mod tests {
         Running {
             id: Pid::from_raw(id.into()).unwrap_or(Pid::INIT),
             parent: Pid::from_raw(parent),
+            group: None,
             responsible: Pid::from_raw(responsible),
             start: id.into(),
         }
     }
 
     fn found(known: &[Running], running: Vec<Running>) -> Vec<i32> {
+        found_with(None, known, running)
+    }
+
+    fn found_with(group: Option<i32>, known: &[Running], running: Vec<Running>) -> Vec<i32> {
         let watcher = Pid::from_raw(WATCHER).unwrap_or(Pid::INIT);
-        family(watcher, known, running)
+        let group = group.and_then(Pid::from_raw);
+        family(watcher, group, known, running)
             .iter()
             .map(|program| program.id.as_raw_pid())
             .collect()
@@ -93,6 +107,19 @@ mod tests {
         let other = program(14, 1, 14);
 
         assert_eq!(found(&[], vec![orphan, its_child, other]), [12, 13]);
+    }
+
+    /// macOS tells neither parent nor responsible program of another user's program, once its parent
+    /// has ended.
+    #[test]
+    fn a_member_of_the_agents_group_belongs_to_the_watcher() {
+        let member = Running {
+            group: Pid::from_raw(11),
+            ..program(12, 1, 0)
+        };
+        let running = vec![member, program(13, 12, 0), program(14, 1, 0)];
+
+        assert_eq!(found_with(Some(11), &[], running), [12, 13]);
     }
 
     #[test]

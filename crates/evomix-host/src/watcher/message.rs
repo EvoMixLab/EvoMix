@@ -1,7 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::io;
-use std::os::unix::process::ExitStatusExt;
-use std::process::{Command, ExitStatus};
+use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -45,25 +44,10 @@ pub enum Report {
     /// The agent runs, and this is its process number.
     Started(i32),
     Failed(String),
-    /// Nothing is left of the agent.
-    Ended(End),
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct End {
-    status: i32,
-    /// Whether the agent had ended before the host closed the socket.
-    pub by_itself: bool,
-}
-
-impl End {
-    pub fn new(status: i32, by_itself: bool) -> Self {
-        Self { status, by_itself }
-    }
-
-    pub fn status(&self) -> ExitStatus {
-        ExitStatus::from_raw(self.status)
-    }
+    /// The agent has ended by itself. What it has started is removed next.
+    Ended,
+    /// Nothing is left of the agent. This is how it ended.
+    Removed(i32),
 }
 
 /// A message, as it goes over the socket.

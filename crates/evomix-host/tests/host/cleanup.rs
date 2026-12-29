@@ -34,7 +34,7 @@ async fn property(process: u32, name: &str) -> TestResult<String> {
 }
 
 /// The watcher of an agent, which has started it.
-async fn watcher_of(agent: u32) -> TestResult<u32> {
+pub async fn watcher_of(agent: u32) -> TestResult<u32> {
     let watcher = property(agent, "ppid").await?.parse()?;
     assert_ne!(watcher, std::process::id(), "it has no watcher");
     Ok(watcher)
@@ -53,13 +53,18 @@ pub async fn kill(process: u32) -> TestResult {
 
 pub async fn assert_gone(processes: &[u32]) -> TestResult {
     for process in processes {
-        in_time(async {
+        let gone = async {
             while is_running(*process).await? {
                 sleep(Duration::from_millis(50)).await;
             }
             TestResult::Ok(())
-        })
-        .await??;
+        };
+        if let Err(error) = in_time(gone).await {
+            let state = property(*process, "stat=,ppid=,args=")
+                .await
+                .unwrap_or_default();
+            return Err(format!("process {process} stays: {state} ({error})").into());
+        }
     }
     Ok(())
 }
@@ -233,14 +238,4 @@ async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
     assert_events(&session, 4, &[ended]).await?;
     assert_gone(&[agent]).await?;
     kill(out_of_reach).await
-}
-
-#[tokio::test]
-async fn an_agent_does_not_hit_its_watcher_by_name() -> TestResult {
-    let session = start(None).await?;
-    let agent = ask_for_process(&session, "hang").await?;
-
-    let command = property(watcher_of(agent).await?, "command").await?;
-    assert_eq!(command, std::env::current_exe()?.display().to_string());
-    Ok(())
 }

@@ -16,8 +16,8 @@ use libc::{
 };
 use rustix::process::{Pid, getpid};
 
-use super::STAGE;
 use super::family::Running;
+use super::{NAME, STAGE};
 
 // Apple does not document these two.
 unsafe extern "C" {
@@ -44,7 +44,8 @@ pub fn take_charge(stage: &OsStr) -> io::Result<()> {
 /// Returns only when it fails.
 fn start_again() -> io::Result<()> {
     let program = CString::new(env::current_exe()?.as_os_str().as_bytes())?;
-    let arguments = [program.as_ptr().cast_mut(), ptr::null_mut()];
+    let name = CString::new(NAME)?;
+    let arguments = [name.as_ptr().cast_mut(), ptr::null_mut()];
     let mut attributes: posix_spawnattr_t = ptr::null_mut();
     // SAFETY: Nothing else in this program uses its variables yet. The attributes are set up first,
     // and the list of arguments ends with a null pointer.
@@ -98,17 +99,19 @@ pub fn running() -> io::Result<Vec<Running>> {
 
 /// Returns nothing for a program that has ended.
 fn program(id: pid_t) -> Option<Running> {
-    let (parent, start) = if let Some(info) = info::<proc_bsdinfo>(id) {
+    let (parent, group, start) = if let Some(info) = info::<proc_bsdinfo>(id) {
         let start = info.pbi_start_tvsec * 1_000_000 + info.pbi_start_tvusec;
-        (info.pbi_ppid, start)
+        (info.pbi_ppid, info.pbi_pgid, start)
     } else {
         // macOS says less about the programs of other users, such as those that `sudo` starts.
-        (info::<proc_bsdshortinfo>(id)?.pbsi_ppid, 0)
+        let info = info::<proc_bsdshortinfo>(id)?;
+        (info.pbsi_ppid, info.pbsi_pgid, 0)
     };
     let id = Pid::from_raw(id)?;
     Some(Running {
         id,
         parent: Pid::from_raw(pid_t::try_from(parent).ok()?),
+        group: Pid::from_raw(pid_t::try_from(group).ok()?),
         responsible: responsible_for(id),
         start,
     })

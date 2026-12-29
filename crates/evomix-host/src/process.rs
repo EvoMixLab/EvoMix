@@ -2,6 +2,8 @@ use std::fs::File;
 use std::io;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as BlockingStream;
+use std::os::unix::process::ExitStatusExt;
+use std::process::ExitStatus;
 
 use rustix::process::{Pid, Signal, kill_process_group};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -10,7 +12,14 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
 use tokio::process::{Child, Command};
 
 use crate::output::{in_time, last_errors};
-use crate::watcher::{self, End, Order, Report, SOMETHING_LEFT};
+use crate::watcher::{self, Order, Report, SOMETHING_LEFT};
+
+/// How an agent ended.
+pub struct End {
+    pub status: ExitStatus,
+    /// Whether it had ended before the host closed the socket.
+    pub by_itself: bool,
+}
 
 /// The watcher of an agent, which runs the agent's program and removes it with all that it started.
 pub struct Process {
@@ -40,7 +49,7 @@ impl Process {
         lifeline.set_nonblocking(true)?;
         let (reports, mut input) = UnixStream::from_std(lifeline)?.into_split();
         let mut reports = BufReader::new(reports);
-        let watcher = start_watcher(far_end, agent_output, errors.try_clone()?)?;
+        let mut watcher = start_watcher(far_end, agent_output, errors.try_clone()?)?;
         let order = watcher::line(&Order::new(command.as_std()))?;
         let answer = async {
             // This fails when the watcher has failed, and its answer says why.
@@ -51,8 +60,9 @@ impl Process {
             Some(Report::Started(agent)) => agent,
             Some(Report::Failed(reason)) => return Err(io::Error::other(reason)),
             _ => {
+                let status = in_time(watcher.wait()).await?;
                 let errors = last_errors(errors).await?;
-                return Err(io::Error::other(format!("nothing watches it: {errors}")));
+                return Err(not_watched(status, &errors));
             }
         };
         let process = Self {
@@ -68,8 +78,7 @@ impl Process {
         Ok((process, streams))
     }
 
-    /// Returns when the agent has ended by itself and nothing is left of it, or when nothing watches
-    /// it any more.
+    /// Returns when the agent has ended by itself, or when nothing watches it any more.
     pub async fn ended(&mut self) {
         let _ = self.reports.fill_buf().await;
     }
@@ -77,10 +86,19 @@ impl Process {
     /// Returns once the agent and everything that it started are gone. Without the end of its input,
     /// that can take forever.
     pub async fn stop(mut self) -> io::Result<End> {
-        let last = next_report(&mut self.reports).await;
+        let mut by_itself = false;
+        let last = loop {
+            match next_report(&mut self.reports).await {
+                Ok(Some(Report::Ended)) => by_itself = true,
+                other => break other,
+            }
+        };
         let _ = self.watcher.wait().await;
         match last {
-            Ok(Some(Report::Ended(end))) => return Ok(end),
+            Ok(Some(Report::Removed(status))) => {
+                let status = ExitStatus::from_raw(status);
+                return Ok(End { status, by_itself });
+            }
             Ok(Some(Report::Failed(reason))) => return Err(io::Error::other(reason)),
             _ => (),
         }
@@ -90,6 +108,12 @@ impl Process {
         }
         Err(io::Error::other(SOMETHING_LEFT))
     }
+}
+
+/// Says why a watcher ended before it could watch anything.
+fn not_watched(status: ExitStatus, errors: &str) -> io::Error {
+    let problem = format!("nothing watches it: {status}\n{errors}");
+    io::Error::other(problem.trim_end().to_owned())
 }
 
 fn start_watcher(
@@ -117,4 +141,19 @@ async fn next_report(reports: &mut BufReader<OwnedReadHalf>) -> io::Result<Optio
         return Ok(None);
     }
     Ok(Some(serde_json::from_str(&line)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_watcher_that_ends_at_once_is_reported_with_its_end() {
+        let status = ExitStatus::from_raw(3 << 8);
+
+        assert_eq!(
+            not_watched(status, "something else\n").to_string(),
+            "nothing watches it: exit status: 3\nsomething else"
+        );
+    }
 }
