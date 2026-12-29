@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -146,37 +147,36 @@ impl PairingPool {
         tool_name: &str,
         input: &Value,
         wait: Duration,
-    ) -> PairMatch {
+    ) -> io::Result<PairMatch> {
         let key = pool_key(session_id, tool_name, input);
         let mut receiver = self.changed.subscribe();
-        if wait > Duration::ZERO {
-            let deadline = tokio::time::Instant::now() + wait;
-            loop {
-                let change = receiver.changed();
-                {
-                    let mut state = lock_unpoison(&self.state);
-                    if let Some(id) = state.take_fifo(&key) {
-                        return PairMatch {
-                            tool_call_id: id,
-                            paired_pre_tool: true,
-                        };
-                    }
-                }
-                tokio::select! {
-                    _ = change => continue,
-                    () = tokio::time::sleep_until(deadline) => break,
-                }
+        let deadline = tokio::time::Instant::now() + wait;
+        loop {
+            let change = receiver.changed();
+            let paired = lock_unpoison(&self.state).take_fifo(&key);
+            if let Some(id) = paired {
+                return Ok(PairMatch {
+                    tool_call_id: id,
+                    paired_pre_tool: true,
+                });
+            }
+            if tokio::time::Instant::now() >= deadline {
+                break;
+            }
+            tokio::select! {
+                _ = change => continue,
+                () = tokio::time::sleep_until(deadline) => break,
             }
         }
-        let synthetic = self.add_synthetic(&orphan_key(tool_name, input));
-        PairMatch {
+        let synthetic = self.add_synthetic(&orphan_key(tool_name, input))?;
+        Ok(PairMatch {
             tool_call_id: synthetic,
             paired_pre_tool: false,
-        }
+        })
     }
 
-    fn add_synthetic(&self, key: &str) -> String {
-        let id = token::random_call_id();
+    fn add_synthetic(&self, key: &str) -> io::Result<String> {
+        let id = token::random_call_id()?;
         let mut state = lock_unpoison(&self.state);
         state.known_ids.insert(id.clone());
         state
@@ -184,7 +184,7 @@ impl PairingPool {
             .entry(key.to_owned())
             .or_default()
             .push_back(id.clone());
-        id
+        Ok(id)
     }
 
     /// Binds a real `tool_use_id` to an unbound synthetic `call_...` id with the same tool+input key.

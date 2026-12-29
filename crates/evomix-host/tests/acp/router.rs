@@ -203,7 +203,7 @@ async fn malformed_json_line_does_not_break_connection() -> TestResult {
 }
 
 #[tokio::test]
-async fn initialize_captures_client_capabilities_for_elicitation() -> TestResult {
+async fn initialize_accepts_elicitation_form_capability() -> TestResult {
     let driver = MockDriver::new();
     let client = WireClient::start(driver);
     let reply = client

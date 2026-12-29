@@ -4,13 +4,14 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::SessionUpdate;
 use evomix_host::acp::HookReceiverConfig;
+use evomix_host::acp::permissions::TOOL_CLOSED_MESSAGE;
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::http_client::HttpReply;
 use crate::mock::{MockPermissionChannel, ReceivedPermission, eventually};
 use crate::mock_session::lock;
-use crate::permission_hook::{PostedHook, decision_of};
+use crate::permission_hook::{PostedHook, decision_of, denied};
 use crate::receiver_setup::{AMPLE_QUEUE, LONG_EXPIRY, ReceiverSetup, receiver_config};
 
 fn tool_call_id(received: &ReceivedPermission) -> &str {
@@ -126,6 +127,8 @@ async fn concurrent_identical_inputs_pair_without_duplicates_or_cross_answers() 
     tool_ids.sort_unstable();
     assert_eq!(tool_ids, vec!["toolu_a", "toolu_b"]);
 
+    let rejected = tool_call_id(&first).to_owned();
+    let allowed = tool_call_id(&second).to_owned();
     setup.select_option(&first, "reject-once");
     setup.select_option(&second, "allow-once");
     let mut behaviors = Vec::new();
@@ -134,12 +137,51 @@ async fn concurrent_identical_inputs_pair_without_duplicates_or_cross_answers() 
     }
     behaviors.sort_unstable();
     assert_eq!(behaviors, vec!["allow", "deny"]);
+    // The hooks have identical bodies, so each decision is checked through the tool it was asked about.
+    let order = setup.mock.order_summary();
+    assert!(
+        order.contains(&format!("tool_update:{rejected}:failed")),
+        "rejected tool ends failed: {order:?}"
+    );
+    assert!(
+        order.contains(&format!("tool_update:{allowed}:in_progress")),
+        "allowed tool runs: {order:?}"
+    );
 
     let tool_calls = lock(&setup.mock.updates)
         .iter()
         .filter(|update| matches!(update, SessionUpdate::ToolCall(_)))
         .count();
     assert_eq!(tool_calls, 2, "only one tool_call per PreToolUse id");
+    setup.receiver.close();
+    Ok(())
+}
+
+#[tokio::test]
+async fn allow_after_tool_call_ended_is_denied_with_its_own_message() -> TestResult {
+    let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
+    let input = json!({"command": "ls"});
+    announce_bash(&setup, &input, "toolu_ended").await?;
+    let hook = setup.post_bash_permission(input.clone());
+    let received = setup.mock.next_permission().await?;
+    assert_eq!(tool_call_id(&received), "toolu_ended");
+
+    // The tool ends while its permission is still open, so the allow has no pending call left to start.
+    let failed = json!({
+        "session_id": "acp-live", "tool_name": "Bash", "tool_input": input,
+        "tool_use_id": "toolu_ended", "error": "interrupted",
+    });
+    assert_eq!(setup.post("PostToolUseFailure", &failed).await?.status, 200);
+    eventually(|| {
+        setup
+            .tools_updated_to("failed")
+            .iter()
+            .any(|id| id == "toolu_ended")
+    })
+    .await?;
+
+    setup.select_option(&received, "allow-once");
+    assert_eq!(hook.decision().await?, denied(TOOL_CLOSED_MESSAGE));
     setup.receiver.close();
     Ok(())
 }

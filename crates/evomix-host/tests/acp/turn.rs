@@ -205,6 +205,20 @@ fn stop_failure_detail_falls_back_to_last_message_when_details_are_empty() {
     assert_eq!(error.detail, "API Error: Rate limit reached");
 }
 
+#[test]
+fn stop_failure_detail_stays_empty_when_no_text_is_present() {
+    let signal = TurnEndSignal::StopFailure {
+        error: "server_error".into(),
+        error_details: None,
+        last_assistant_message: None,
+    };
+    let error = map_turn_end(&signal, false)
+        .err()
+        .unwrap_or_else(unreachable_err);
+    assert_eq!(error.hook_kind.as_deref(), Some("server_error"));
+    assert_eq!(error.detail, "");
+}
+
 fn unreachable_err() -> evomix_host::acp::driver::DriverError {
     evomix_host::acp::driver::DriverError::general("expected error")
 }

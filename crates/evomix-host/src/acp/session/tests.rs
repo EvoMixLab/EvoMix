@@ -1,8 +1,8 @@
 //! Regression: sessions closed after their runtime stopped must cancel turns without panicking.
 
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
@@ -86,6 +86,12 @@ impl Driver for UnusedDriver {
 }
 
 async fn build_entry() -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> {
+    build_entry_with(Arc::new(IdleSession)).await
+}
+
+async fn build_entry_with(
+    driver_session: Arc<dyn DriverSession>,
+) -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> {
     let session_id = SessionId::new("session-without-runtime");
     let (updates_sender, _updates_receiver) = mpsc::unbounded_channel();
     let updates = UpdateSender::from_channel(updates_sender);
@@ -108,12 +114,80 @@ async fn build_entry() -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> 
         hooks,
         tools,
         updates,
-        driver_session: Arc::new(IdleSession),
+        driver_session,
         forwarder_task: Mutex::new(None),
         turn: Mutex::new(None),
         closed: AtomicBool::new(false),
         close_started: AtomicBool::new(false),
     }))
+}
+
+/// Counts the `cancel` calls that reach the driver; its prompt never finishes.
+#[derive(Default)]
+struct CountingSession {
+    cancels: AtomicUsize,
+}
+
+impl DriverSession for CountingSession {
+    fn prompt(
+        &self,
+        _prompt: Vec<ContentBlock>,
+    ) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
+        Box::pin(std::future::pending::<Result<TurnOutcome, DriverError>>())
+    }
+
+    fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        self.cancels.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok::<(), DriverError>(()) })
+    }
+
+    fn close(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok::<(), DriverError>(()) })
+    }
+}
+
+#[tokio::test]
+async fn cancel_reaches_the_driver_once_while_its_prompt_runs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let driver = Arc::new(CountingSession::default());
+    let entry = build_entry_with(driver.clone()).await?;
+    let (control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+
+    control
+        .start_driver_prompt(|| ())
+        .ok_or("prompt did not start")?;
+    entry.cancel_if_turn_active();
+    entry.cancel_if_turn_active();
+    let cancelled_by = Instant::now() + Duration::from_secs(2);
+    while driver.cancels.load(Ordering::SeqCst) == 0 {
+        if Instant::now() >= cancelled_by {
+            return Err("driver cancel was not reached".into());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(driver.cancels.load(Ordering::SeqCst), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_never_reaches_an_unstarted_or_idle_driver() -> Result<(), Box<dyn std::error::Error>>
+{
+    let driver = Arc::new(CountingSession::default());
+    let entry = build_entry_with(driver.clone()).await?;
+
+    let (control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    entry.cancel_if_turn_active();
+    assert!(control.start_driver_prompt(|| ()).is_none());
+    entry.finish_turn(&control);
+
+    let (control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    control
+        .start_driver_prompt(|| ())
+        .ok_or("prompt did not start")?;
+    control.end_driver_prompt();
+    entry.cancel_if_turn_active();
+    assert_eq!(driver.cancels.load(Ordering::SeqCst), 0);
+    Ok(())
 }
 
 async fn connection_with_active_turn()

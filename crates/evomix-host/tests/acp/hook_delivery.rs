@@ -47,6 +47,30 @@ fn assert_events_carry_fields(received: &[HookEvent]) {
 }
 
 #[tokio::test]
+async fn known_event_with_mistyped_field_answers_400_and_is_not_delivered() -> TestResult {
+    let mut setup = ReceiverSetup::start("s-typed", LONG_EXPIRY).await?;
+    let reply = setup.post("PostToolUse", &json!({"session_id": 7})).await?;
+    assert_eq!(reply.status, 400, "{}", reply.body_text());
+    assert!(
+        setup.events.try_recv().is_err(),
+        "a body that does not fit its event schema must not reach the driver"
+    );
+
+    let well_formed = setup
+        .post("PostToolUse", &json!({"session_id": "s-typed"}))
+        .await?;
+    assert_eq!(well_formed.status, 200);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), setup.events.recv())
+            .await?
+            .is_some(),
+        "the session keeps delivering after a rejected body"
+    );
+    setup.receiver.close();
+    Ok(())
+}
+
+#[tokio::test]
 async fn non_permission_hooks_answer_200_empty_object_fast_and_deliver_typed_events() -> TestResult
 {
     let mut setup = ReceiverSetup::start("s-hooks", LONG_EXPIRY).await?;

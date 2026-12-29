@@ -23,7 +23,7 @@ use crate::acp::hook_ingress::{
 use crate::acp::hook_types::{HookEventSender, PermissionRequestHook};
 use crate::acp::permission_flow::{CLOSED_DENY_MESSAGE, FlowInner, lock, run_permission};
 use crate::acp::permissions::{
-    INVALID_OUTCOME_MESSAGE, PermissionChannel, deny_decision, permission_hook_reply,
+    INVALID_REQUEST_MESSAGE, PermissionChannel, deny_decision, permission_hook_reply,
 };
 use crate::acp::settings::{HOOK_EVENTS, TempSettings};
 use crate::acp::token;
@@ -55,7 +55,7 @@ struct RouteState {
     closed: Arc<AtomicBool>,
     flow: Arc<FlowInner>,
     hook_events: HookEventSender,
-    tool_actions: mpsc::UnboundedSender<ToolAction>,
+    tool_actions: mpsc::Sender<ToolAction>,
 }
 
 struct Inner {
@@ -152,7 +152,9 @@ impl HookReceiver {
             let server = axum::serve(listener, app).with_graceful_shutdown(async move {
                 let _ = shutdown_rx.await;
             });
-            let _ = server.await;
+            if let Err(error) = server.await {
+                tracing::warn!(%error, "hook server stopped with an error");
+            }
         });
 
         Ok(Self {
@@ -239,7 +241,7 @@ async fn hook_endpoint(
                 .filter(|hook| !hook.tool_name.is_empty());
         let reply = match parsed {
             Some(hook) => run_permission(state.flow.clone(), hook).await,
-            None => permission_hook_reply(deny_decision(INVALID_OUTCOME_MESSAGE, false)),
+            None => permission_hook_reply(deny_decision(INVALID_REQUEST_MESSAGE, false)),
         };
         return (StatusCode::OK, Json(reply)).into_response();
     }
@@ -250,15 +252,17 @@ async fn hook_endpoint(
     if serde_json::from_slice::<Value>(&body).map_or(true, |value| !value.is_object()) {
         return (StatusCode::BAD_REQUEST, Json(json!({}))).into_response();
     }
-    let mut delivered = true;
-    if let Some(hook_event) = parse_non_permission_event(&event, &body) {
-        delivered = enqueue_non_permission(
-            &state.hook_events,
-            &state.tool_actions,
-            &state.tools,
-            hook_event,
-        );
-    }
+    // Only the event name is logged: the body can hold conversation text.
+    let Some(hook_event) = parse_non_permission_event(&event, &body) else {
+        tracing::warn!(hook = %event, "hook body does not match its event schema");
+        return (StatusCode::BAD_REQUEST, Json(json!({}))).into_response();
+    };
+    let delivered = enqueue_non_permission(
+        &state.hook_events,
+        &state.tool_actions,
+        &state.tools,
+        hook_event,
+    );
     let (status, body) = hook_status_body(delivered);
     (status, body).into_response()
 }

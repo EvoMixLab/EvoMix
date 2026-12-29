@@ -1,13 +1,10 @@
-use std::io::{self, Read};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::io;
 
 const HEX_DIGITS: &[u8; 16] = b"0123456789abcdef";
-static FALLBACK_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 fn read_random_16() -> io::Result<[u8; 16]> {
     let mut bytes = [0_u8; 16];
-    let mut file = std::fs::File::open("/dev/urandom")?;
-    file.read_exact(&mut bytes)?;
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(bytes)
 }
 
@@ -20,7 +17,7 @@ fn encode_hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Reads 16 random bytes from `/dev/urandom` as 32 lowercase hex characters.
+/// Reads 16 bytes from the operating system's random source as 32 lowercase hex characters.
 pub fn random_hex() -> io::Result<String> {
     Ok(encode_hex(&read_random_16()?))
 }
@@ -42,16 +39,6 @@ pub fn random_uuid_v4() -> io::Result<String> {
 }
 
 /// Opaque synthetic `toolCallId` for a `PermissionRequest` that could not be paired.
-pub(crate) fn random_call_id() -> String {
-    match read_random_16() {
-        Ok(bytes) => format!("call_{}", encode_hex(&bytes)),
-        Err(_) => {
-            let nanos = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos();
-            let count = FALLBACK_COUNTER.fetch_add(1, Ordering::Relaxed);
-            format!("call_{nanos:x}_{count:x}")
-        }
-    }
+pub(crate) fn random_call_id() -> io::Result<String> {
+    Ok(format!("call_{}", encode_hex(&read_random_16()?)))
 }

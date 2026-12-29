@@ -24,6 +24,9 @@ pub const DEFAULT_DENY_MESSAGE: &str = "The user declined this tool use.";
 pub const CANCELLED_MESSAGE: &str = "Cancelled by user";
 pub const INVALID_OPTION_MESSAGE: &str = "Invalid permission option";
 pub const INVALID_OUTCOME_MESSAGE: &str = "Invalid permission outcome";
+pub const INVALID_REQUEST_MESSAGE: &str = "Invalid permission request";
+pub const TOOL_CLOSED_MESSAGE: &str =
+    "The tool call had already ended, so this decision was not applied.";
 pub const EXPIRED_MESSAGE: &str = "Permission request expired before the user answered.";
 pub const MULTI_QUESTION_GUIDANCE: &str = "This question needs multiple answers or selections that this dialog cannot collect. Please state your choices in plain text in your next message.";
 
@@ -102,6 +105,7 @@ impl PermissionTicket {
 
     fn transition(&mut self, next: TicketState, outcome: TicketOutcome) -> Option<TicketOutcome> {
         if self.state != TicketState::Pending {
+            tracing::debug!("late or duplicate permission outcome ignored");
             return None;
         }
         self.state = next;

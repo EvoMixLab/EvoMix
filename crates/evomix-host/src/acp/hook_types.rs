@@ -153,7 +153,7 @@ pub struct StopHook {
     #[serde(default)]
     pub stop_hook_active: bool,
     #[serde(default)]
-    /// Only the final text segment of the turn (batch-1 measurement); not whole-turn text.
+    /// The final text segment of the turn, not the whole turn.
     pub last_assistant_message: Option<String>,
     #[serde(default, flatten)]
     pub extra: serde_json::Map<String, Value>,

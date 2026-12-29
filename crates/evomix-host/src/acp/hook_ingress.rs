@@ -15,15 +15,16 @@ pub(crate) enum ToolAction {
     Failed(PostToolUseFailureHook),
 }
 
-pub(crate) fn spawn_tool_worker(
-    tools: ToolHandle,
-) -> (mpsc::UnboundedSender<ToolAction>, JoinHandle<()>) {
-    let (sender, receiver) = mpsc::unbounded_channel();
+/// Pending tool lifecycle actions; a full queue refuses the action (HTTP 503) instead of growing.
+pub(crate) const TOOL_ACTION_CAPACITY: usize = 1024;
+
+pub(crate) fn spawn_tool_worker(tools: ToolHandle) -> (mpsc::Sender<ToolAction>, JoinHandle<()>) {
+    let (sender, receiver) = mpsc::channel(TOOL_ACTION_CAPACITY);
     let handle = tokio::spawn(run_tool_worker(tools, receiver));
     (sender, handle)
 }
 
-async fn run_tool_worker(tools: ToolHandle, mut receiver: mpsc::UnboundedReceiver<ToolAction>) {
+async fn run_tool_worker(tools: ToolHandle, mut receiver: mpsc::Receiver<ToolAction>) {
     while let Some(action) = receiver.recv().await {
         match action {
             ToolAction::Pre(pre) => {
@@ -87,31 +88,38 @@ pub(crate) fn parse_non_permission_event(event: &str, body: &[u8]) -> Option<Hoo
 /// non-droppable event could not be delivered, in which case a session fault is also recorded.
 pub(crate) fn enqueue_non_permission(
     hook_events: &HookEventSender,
-    tool_actions: &mpsc::UnboundedSender<ToolAction>,
+    tool_actions: &mpsc::Sender<ToolAction>,
     tools: &ToolHandle,
     event: HookEvent,
 ) -> bool {
     let droppable = matches!(&event, HookEvent::MessageDisplay(display) if !display.is_final);
-    if hook_events.try_send(event.clone()) {
-        record_tool_action(tool_actions, tools, &event);
-        return true;
+    if !hook_events.try_send(event.clone()) {
+        if droppable {
+            // Render chunks may be dropped under backpressure; the driver reconciles text from JSONL.
+            return true;
+        }
+        hook_events.report_fault(format!(
+            "hook event ingress failed for {} (queue full or stream closed)",
+            event.hook_name()
+        ));
+        return false;
     }
-    if droppable {
-        // Render chunks may be dropped under backpressure; the driver reconciles text from JSONL.
+    if record_tool_action(tool_actions, tools, &event) {
         return true;
     }
     hook_events.report_fault(format!(
-        "hook event ingress failed for {} (queue full or stream closed)",
+        "tool lifecycle queue full or closed for {}",
         event.hook_name()
     ));
     false
 }
 
+/// Returns `false` when the tool action was refused, so the caller can fail the request.
 fn record_tool_action(
-    tool_actions: &mpsc::UnboundedSender<ToolAction>,
+    tool_actions: &mpsc::Sender<ToolAction>,
     tools: &ToolHandle,
     event: &HookEvent,
-) {
+) -> bool {
     match event {
         HookEvent::PreToolUse(pre) => {
             // Synchronous pool insert so a concurrent PermissionRequest pairs immediately.
@@ -121,16 +129,24 @@ fn record_tool_action(
                 &pre.tool_input,
                 &pre.tool_use_id,
             );
-            let _ = tool_actions.send(ToolAction::Pre(pre.clone()));
+            queue_tool_action(tool_actions, ToolAction::Pre(pre.clone()))
         }
         HookEvent::PostToolUse(done) => {
-            let _ = tool_actions.send(ToolAction::Done(done.clone()));
+            queue_tool_action(tool_actions, ToolAction::Done(done.clone()))
         }
         HookEvent::PostToolUseFailure(failed) => {
-            let _ = tool_actions.send(ToolAction::Failed(failed.clone()));
+            queue_tool_action(tool_actions, ToolAction::Failed(failed.clone()))
         }
-        _ => {}
+        _ => true,
     }
+}
+
+/// Never waits: a full queue is reported to the caller instead of blocking the HTTP handler.
+pub(crate) fn queue_tool_action(
+    tool_actions: &mpsc::Sender<ToolAction>,
+    action: ToolAction,
+) -> bool {
+    tool_actions.try_send(action).is_ok()
 }
 
 /// Builds an HTTP status/body for non-permission hook results without extra wrapper types.
@@ -141,4 +157,25 @@ pub(crate) fn hook_status_body(ok: bool) -> (axum::http::StatusCode, axum::Json<
         axum::http::StatusCode::SERVICE_UNAVAILABLE
     };
     (status, axum::Json(json!({})))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ToolAction, queue_tool_action};
+    use crate::acp::hook_types::PostToolUseFailureHook;
+    use tokio::sync::mpsc;
+
+    #[test]
+    fn full_tool_queue_refuses_the_action_instead_of_growing() {
+        let (sender, _receiver) = mpsc::channel(1);
+        let failed = PostToolUseFailureHook::default();
+        assert!(queue_tool_action(
+            &sender,
+            ToolAction::Failed(failed.clone())
+        ));
+        assert!(
+            !queue_tool_action(&sender, ToolAction::Failed(failed)),
+            "a second action must be refused while the queue is full"
+        );
+    }
 }

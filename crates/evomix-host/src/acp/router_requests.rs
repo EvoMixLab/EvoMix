@@ -20,7 +20,9 @@ use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::start_session;
 
 pub(crate) fn respond(responder: Responder<Value>, result: Result<Value, AcpError>) {
-    let _ = responder.respond_with_result(result);
+    if let Err(error) = responder.respond_with_result(result) {
+        tracing::debug!(%error, "response not sent; the client connection closed");
+    }
 }
 
 fn respond_error(responder: Responder<Value>, error: AcpError) {
@@ -139,7 +141,10 @@ fn handle_prompt_request(
         );
     }
     let session_key = request.session_id.0.to_string();
-    let Some(entry) = state.get_session(&session_key).filter(|e| !e.is_closed()) else {
+    let Some(entry) = state
+        .get_session(&session_key)
+        .filter(|entry| !entry.is_closed())
+    else {
         return respond_error(responder, session_not_found(&session_key));
     };
     match entry.start_turn() {

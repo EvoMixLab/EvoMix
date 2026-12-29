@@ -100,7 +100,7 @@ pub fn map_turn_end(
             }
             let detail =
                 first_non_empty([error_details.as_deref(), last_assistant_message.as_deref()])
-                    .unwrap_or(error.as_str());
+                    .unwrap_or("");
             Err(DriverError::model_error(error, detail))
         }
         TurnEndSignal::Interrupt {
@@ -139,6 +139,10 @@ pub fn format_prompt_text(blocks: &[ContentBlock]) -> String {
 fn resource_path(uri: &str) -> String {
     match uri.strip_prefix("file://") {
         Some(rest) => {
+            let rest = rest
+                .strip_prefix("localhost")
+                .filter(|path| path.starts_with('/'))
+                .unwrap_or(rest);
             let path_end = rest.find(['?', '#']).unwrap_or(rest.len());
             percent_decode(&rest[..path_end])
         }
@@ -173,12 +177,9 @@ fn percent_decode(input: &str) -> String {
 }
 
 fn hex_value(digit: u8) -> Option<u8> {
-    match digit {
-        b'0'..=b'9' => Some(digit - b'0'),
-        b'a'..=b'f' => Some(digit - b'a' + 10),
-        b'A'..=b'F' => Some(digit - b'A' + 10),
-        _ => None,
-    }
+    char::from(digit)
+        .to_digit(16)
+        .and_then(|value| u8::try_from(value).ok())
 }
 
 /// Metadata helper for rewind interruption info.

@@ -115,6 +115,20 @@ async fn wrong_token_wrong_path_and_wrong_method_never_change_state() -> TestRes
     Ok(())
 }
 
+#[tokio::test]
+async fn malformed_permission_request_is_denied_with_a_request_reason() -> TestResult {
+    let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
+    let reply = setup
+        .post("PermissionRequest", &json!({"tool_name": ""}))
+        .await?;
+    assert_eq!(reply.status, 200);
+    let decision = reply.json()?;
+    let behavior = &decision["hookSpecificOutput"]["decision"];
+    assert_eq!(behavior["behavior"], json!("deny"));
+    assert_eq!(behavior["message"], json!("Invalid permission request"));
+    Ok(())
+}
+
 /// Waits until nothing accepts on `port`, because the listener task stops asynchronously after `close`.
 async fn assert_listener_stops(port: u16) -> TestResult {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(2);

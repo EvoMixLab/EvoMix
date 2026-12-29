@@ -7,7 +7,8 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Client, Error as AcpError};
 use serde_json::Value;
 
-use crate::acp::driver::{DriverSession, SessionSpec};
+use crate::acp::driver::{DriverError, DriverSession, SessionSpec};
+use crate::acp::error::from_driver_error;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
 use crate::acp::session::{ConnectionState, SessionEntry, close_driver_entry};
@@ -86,17 +87,17 @@ async fn run_driver_startup(
                 .driver
                 .create_session(spec)
                 .await
-                .map(|s| (s, Vec::new())),
+                .map(|session| (session, Vec::new())),
             SessionKind::Load => state
                 .driver
                 .load_session(spec)
                 .await
-                .map(|l| (l.session, l.history)),
+                .map(|loaded| (loaded.session, loaded.history)),
             SessionKind::Resume => state
                 .driver
                 .resume_session(spec)
                 .await
-                .map(|s| (s, Vec::new())),
+                .map(|session| (session, Vec::new())),
         }
     };
     match tokio::time::timeout(state.config.session_ready_timeout, startup).await {
@@ -113,7 +114,8 @@ async fn run_driver_startup(
             Err(AcpError::new(
                 agent_client_protocol::ErrorCode::new(crate::acp::error::MODEL_FAILURE_CODE),
                 "Session startup timed out waiting for Claude Code SessionStart readiness; check directory trust, onboarding or API key confirmation prompts by running claude once in this directory",
-            ))
+            )
+            .data(Some(serde_json::json!({"kind": "startup_timeout"}))))
         }
     }
 }
@@ -137,13 +139,14 @@ fn build_entry(
     })
 }
 
-async fn replay_history(entry: &SessionEntry, history: Vec<SessionUpdate>) {
+async fn replay_history(
+    entry: &SessionEntry,
+    history: Vec<SessionUpdate>,
+) -> Result<(), DriverError> {
     for update in history {
-        if entry.updates.send(update).await.is_err() {
-            break;
-        }
+        entry.updates.send(update).await?;
     }
-    let _ = entry.updates.flush().await;
+    entry.updates.flush().await
 }
 
 fn session_response(kind: SessionKind, session_id: SessionId) -> Result<Value, AcpError> {
@@ -168,6 +171,7 @@ pub(crate) async fn start_session(
         Some(id) => id,
         None => SessionId::new(token::random_uuid_v4().map_err(AcpError::into_internal_error)?),
     };
+    let guard = ConnectionState::begin_start(state, &session_id.0)?;
     let mut env = prepare_env(state, &session_id, cx).await?;
     let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
     let spec = SessionSpec {
@@ -183,15 +187,21 @@ pub(crate) async fn start_session(
     };
     let (session, history) = run_driver_startup(state, kind, spec, &env).await?;
     let entry = build_entry(session_id.clone(), env, session);
-    if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
-        close_driver_entry(&entry, state.config.cancel_fallback).await;
-        return Err(AcpError::request_cancelled());
+    match guard.publish(entry.clone()) {
+        Ok(Some(old)) => {
+            let fallback = state.config.cancel_fallback;
+            tokio::spawn(async move { close_driver_entry(&old, fallback).await });
+        }
+        Ok(None) => {}
+        Err(error) => {
+            close_driver_entry(&entry, state.config.cancel_fallback).await;
+            return Err(error);
+        }
     }
-    if let Some(old) = state.register_session(entry.clone()) {
-        let fallback = state.config.cancel_fallback;
-        tokio::spawn(async move { close_driver_entry(&old, fallback).await });
+    if let Err(error) = replay_history(&entry, history).await {
+        state.close_session(&session_id.0).await;
+        return Err(from_driver_error(&error, &session_id.0));
     }
-    replay_history(&entry, history).await;
     session_response(kind, session_id)
 }
 

@@ -104,7 +104,7 @@ fn quote_shell_path(path: &Path) -> io::Result<String> {
     }
     let safe_unquoted = text
         .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-'));
+        .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'));
     if safe_unquoted {
         Ok(text.to_owned())
     } else {

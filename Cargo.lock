@@ -531,7 +531,7 @@ dependencies = [
  "agent-client-protocol",
  "axum",
  "evomix-protocol",
- "libc",
+ "getrandom",
  "semver",
  "serde",
  "serde_json",
@@ -539,6 +539,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-util",
+ "tracing",
 ]
 
 [[package]]

@@ -23,6 +23,11 @@ fn malformed_escapes_and_invalid_utf8_keep_the_text_as_written() {
 }
 
 #[test]
+fn localhost_authority_is_dropped_from_file_uris() {
+    assert_eq!(link_text("file://localhost/tmp/a.md"), "/tmp/a.md");
+}
+
+#[test]
 fn query_and_fragment_are_dropped_from_file_uris() {
     assert_eq!(link_text("file:///tmp/a.md?line=3#top"), "/tmp/a.md");
 }

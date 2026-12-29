@@ -10,7 +10,7 @@ use crate::acp::driver::BoxFuture;
 use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::permissions::{
     CANCELLED_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionChannel, PermissionContext,
-    PermissionTicket, TicketOutcome, deny_decision, is_unsupported_ask_user,
+    PermissionTicket, TOOL_CLOSED_MESSAGE, TicketOutcome, deny_decision, is_unsupported_ask_user,
     multi_question_deny_reply, permission_hook_reply, permission_options,
 };
 use crate::acp::tools::ToolHandle;
@@ -120,7 +120,9 @@ impl Drop for TicketGuard {
                 tools
                     .complete_tool(&tool_id, true, CANCELLED_MESSAGE, None)
                     .await;
-                let _ = tools.flush().await;
+                if let Err(error) = tools.flush().await {
+                    tracing::warn!(%error, "flush after cancelling a tool failed");
+                }
             });
         }
     }
@@ -223,7 +225,9 @@ async fn deny_unsupported_question(flow: &FlowInner, hook: &PermissionRequestHoo
         flow.tools
             .complete_tool(&tool_id, true, MULTI_QUESTION_GUIDANCE, None)
             .await;
-        let _ = flow.tools.flush().await;
+        if let Err(error) = flow.tools.flush().await {
+            tracing::warn!(%error, "flush after permission tool completion failed");
+        }
     }
 }
 
@@ -263,16 +267,20 @@ async fn apply_outcome(
     if outcome.cancel_acp_request {
         shared.cancel_outstanding(&*flow.channel);
     }
-    let delivered = if outcome.tool_allowed {
-        flow.tools.mark_in_progress(tool_id).await && flow.tools.flush().await.is_ok()
+    if outcome.tool_allowed {
+        if !flow.tools.mark_in_progress(tool_id).await {
+            return permission_hook_reply(deny_decision(TOOL_CLOSED_MESSAGE, false));
+        }
+        if flow.tools.flush().await.is_err() {
+            return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
+        }
     } else {
         flow.tools
             .complete_tool(tool_id, true, &outcome.tool_message, None)
             .await;
-        flow.tools.flush().await.is_ok()
-    };
-    if outcome.tool_allowed && !delivered {
-        return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
+        if flow.tools.flush().await.is_err() {
+            tracing::warn!("the rejected tool's final status could not reach the client");
+        }
     }
     outcome
         .http_body

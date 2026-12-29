@@ -67,7 +67,7 @@ async fn open_with_mode(client: &WireClient, permission_mode: &str) -> TestResul
     Ok(())
 }
 
-/// Opens the sessions with the driver indices 1 to 3.
+/// Opens the sessions with the driver indices 1 and 2.
 async fn assert_default_mode_becomes_manual(
     client: &WireClient,
     driver: &MockDriver,
@@ -83,8 +83,6 @@ async fn assert_default_mode_becomes_manual(
 
     open_with_mode(client, "default").await?;
     assert_eq!(driver.record(2)?.permission_mode, "manual");
-    open_with_mode(client, "plan").await?;
-    assert_eq!(driver.record(3)?.permission_mode, "plan");
     Ok(())
 }
 
@@ -94,7 +92,11 @@ async fn assert_invalid_params_are_rejected(client: &WireClient) -> TestResult {
         json!({"cwd": "/tmp", "mcpServers": [{"type": "sse", "name": "s", "url": "http://127.0.0.1:1/sse", "headers": []}]}),
         json!({"cwd": "/tmp", "mcpServers": [], "additionalDirectories": ["/tmp/extra"]}),
         json!({"mcpServers": []}),
+        json!({"cwd": "relative/project", "mcpServers": []}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": 42}}),
+        json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "plan"}}),
+        json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "bypassPermissions"}}),
+        json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "acceptEdits"}}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/model": true}}),
     ];
     for params in bad_cases {
@@ -141,7 +143,7 @@ async fn session_new_validates_mcp_directories_meta_and_returns_no_modes() -> Te
     assert_invalid_params_are_rejected(&client).await?;
     assert_eq!(
         driver.count(),
-        4,
+        3,
         "invalid session/new calls must not create driver sessions"
     );
     assert_failed_start_is_cleaned_up(&client, &driver).await?;
@@ -152,6 +154,11 @@ async fn session_new_validates_mcp_directories_meta_and_returns_no_modes() -> Te
 
 fn assert_timeout_is_actionable(frame: &Value, method: &str) {
     assert_eq!(error_code(frame), Some(-31000), "{method} timeout: {frame}");
+    assert_eq!(
+        frame.pointer("/error/data/kind").and_then(Value::as_str),
+        Some("startup_timeout"),
+        "{method} timeout must carry its kind: {frame}"
+    );
     let message = frame
         .pointer("/error/message")
         .and_then(Value::as_str)

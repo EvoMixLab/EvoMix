@@ -9,7 +9,8 @@ use agent_client_protocol::{Client, Error as AcpError};
 use tokio::sync::watch;
 use tokio::task::{JoinHandle, JoinSet};
 
-use crate::acp::driver::{Driver, DriverSession};
+use crate::acp::driver::{Driver, DriverError, DriverSession};
+use crate::acp::error::session_already_open;
 use crate::acp::hooks::HookReceiver;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::permission_channel::AcpPermissionChannel;
@@ -24,6 +25,25 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub(crate) struct TurnControl {
     pub cancel_tx: watch::Sender<bool>,
     pub cancel_started: AtomicBool,
+    /// Orders prompt start against cancel, so the driver only receives cancel for a prompt it was given.
+    driver_running: Mutex<bool>,
+}
+
+impl TurnControl {
+    /// Starts the driver prompt unless cancel already arrived; the prompt is created before cancel can see it running.
+    pub fn start_driver_prompt<F>(&self, start: impl FnOnce() -> F) -> Option<F> {
+        let mut running = lock(&self.driver_running);
+        if *self.cancel_tx.borrow() {
+            return None;
+        }
+        let prompt = start();
+        *running = true;
+        Some(prompt)
+    }
+
+    pub fn end_driver_prompt(&self) {
+        *lock(&self.driver_running) = false;
+    }
 }
 
 pub(crate) struct SessionEntry {
@@ -52,6 +72,7 @@ impl SessionEntry {
         let slot = Arc::new(TurnControl {
             cancel_tx,
             cancel_started: AtomicBool::new(false),
+            driver_running: Mutex::new(false),
         });
         *guard = Some(slot.clone());
         Some((slot, cancel_rx))
@@ -71,28 +92,48 @@ impl SessionEntry {
         lock(&self.turn).clone()
     }
 
-    /// Triggers cancel for one turn at most once per turn: settles permissions and calls `driver.cancel()`.
+    /// Sets the cancel flag; forwards `driver.cancel()` once, and only while the driver prompt runs.
     pub fn trigger_cancel(&self, slot: &Arc<TurnControl>) {
-        slot.cancel_tx.send_replace(true);
-        if !slot.cancel_started.swap(true, Ordering::SeqCst) {
-            self.hooks.cancel_pending_permissions();
-            // No runtime means no task for `cancel`; the driver's `Drop` must end its process group.
-            if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-                let session = self.driver_session.clone();
-                runtime.spawn(async move {
-                    let _ = session.cancel().await;
-                });
-            }
+        let driver_running = {
+            let running = lock(&slot.driver_running);
+            slot.cancel_tx.send_replace(true);
+            *running
+        };
+        if slot.cancel_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.hooks.cancel_pending_permissions();
+        if !driver_running {
+            return;
+        }
+        // No runtime means no task for `cancel`; the driver's `Drop` must end its process group.
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let session = self.driver_session.clone();
+            runtime.spawn(async move {
+                if let Err(error) = session.cancel().await {
+                    tracing::warn!(%error, "driver did not accept cancel");
+                }
+            });
         }
     }
 
-    /// Cancels only when a turn is active (never sends Esc to an idle session).
     pub fn cancel_if_turn_active(&self) {
         if self.is_closed() {
             return;
         }
         if let Some(slot) = self.active_turn() {
             self.trigger_cancel(&slot);
+        }
+    }
+
+    /// Ends a session whose driver ignored cancel: later prompts see it as gone, and the driver is closed once.
+    pub async fn close_wedged(&self, cancel_fallback: Duration) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.hooks.close();
+        if !self.close_started.swap(true, Ordering::SeqCst) {
+            log_close_outcome(
+                tokio::time::timeout(cancel_fallback, self.driver_session.close()).await,
+            );
         }
     }
 
@@ -126,7 +167,51 @@ impl Drop for SessionEntry {
 pub(crate) async fn close_driver_entry(entry: &Arc<SessionEntry>, cancel_fallback: Duration) {
     entry.close_sync();
     if !entry.close_started.swap(true, Ordering::SeqCst) {
-        let _ = tokio::time::timeout(cancel_fallback, entry.driver_session.close()).await;
+        log_close_outcome(
+            tokio::time::timeout(cancel_fallback, entry.driver_session.close()).await,
+        );
+    }
+}
+
+fn log_close_outcome(outcome: Result<Result<(), DriverError>, tokio::time::error::Elapsed>) {
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "driver close failed"),
+        Err(_elapsed) => tracing::warn!("driver close timed out"),
+    }
+}
+
+/// Holds a session id from the start of its driver until the session is published or the start fails.
+pub(crate) struct StartGuard {
+    state: Arc<ConnectionState>,
+    session_id: String,
+    armed: bool,
+}
+
+impl StartGuard {
+    /// Registers the started session and returns the entry it replaced; a close or shutdown during the start refuses it.
+    pub fn publish(
+        mut self,
+        entry: Arc<SessionEntry>,
+    ) -> Result<Option<Arc<SessionEntry>>, AcpError> {
+        self.armed = false;
+        let state = self.state.clone();
+        let mut starting = lock(&state.starting);
+        let close_requested = starting
+            .remove(&self.session_id)
+            .ok_or_else(AcpError::internal_error)?;
+        if close_requested || state.closed.load(Ordering::SeqCst) {
+            return Err(AcpError::request_cancelled());
+        }
+        Ok(state.register_session(entry))
+    }
+}
+
+impl Drop for StartGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            lock(&self.state.starting).remove(&self.session_id);
+        }
     }
 }
 
@@ -136,6 +221,8 @@ pub(crate) struct ConnectionState {
     pub initialized: AtomicBool,
     pub closed: AtomicBool,
     pub sessions: Mutex<HashMap<String, Arc<SessionEntry>>>,
+    /// Session ids whose driver is starting, with whether a close arrived meanwhile; locked before `sessions`.
+    starting: Mutex<HashMap<String, bool>>,
     connection: OnceLock<ConnectionTo<Client>>,
     permission_channel: OnceLock<Arc<dyn PermissionChannel>>,
 }
@@ -148,6 +235,7 @@ impl ConnectionState {
             initialized: AtomicBool::new(false),
             closed: AtomicBool::new(false),
             sessions: Mutex::new(HashMap::new()),
+            starting: Mutex::new(HashMap::new()),
             connection: OnceLock::new(),
             permission_channel: OnceLock::new(),
         }
@@ -182,7 +270,32 @@ impl ConnectionState {
         lock(&self.sessions).insert(entry.session_id.0.to_string(), entry)
     }
 
+    /// Holds `session_id` for a start; refused while the id is open or already starting.
+    pub fn begin_start(state: &Arc<Self>, session_id: &str) -> Result<StartGuard, AcpError> {
+        let mut starting = lock(&state.starting);
+        let open = state
+            .get_session(session_id)
+            .is_some_and(|entry| !entry.is_closed());
+        if open || starting.contains_key(session_id) {
+            return Err(session_already_open(session_id));
+        }
+        starting.insert(session_id.to_owned(), false);
+        Ok(StartGuard {
+            state: state.clone(),
+            session_id: session_id.to_owned(),
+            armed: true,
+        })
+    }
+
+    /// A session that is still starting is marked for close, and its start then refuses itself.
     pub async fn close_session(&self, session_id: &str) {
+        {
+            let mut starting = lock(&self.starting);
+            if let Some(close_requested) = starting.get_mut(session_id) {
+                *close_requested = true;
+                return;
+            }
+        }
         let removed = lock(&self.sessions).remove(session_id);
         if let Some(entry) = removed {
             close_driver_entry(&entry, self.config.cancel_fallback).await;

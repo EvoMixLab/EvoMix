@@ -72,7 +72,7 @@ pub(crate) fn meta_optional_string(
     meta: &Option<Meta>,
     key: &str,
 ) -> Result<Option<String>, AcpError> {
-    let Some(value) = meta.as_ref().and_then(|m| m.get(key)) else {
+    let Some(value) = meta.as_ref().and_then(|meta_map| meta_map.get(key)) else {
         return Ok(None);
     };
     match value {
@@ -93,6 +93,16 @@ fn stdio_servers(servers: Vec<McpServer>) -> Result<Vec<McpServerStdio>, AcpErro
     Ok(out)
 }
 
+/// Only `manual` is passed to Claude Code: other modes skip PermissionRequest entirely.
+fn permission_mode(meta: &Option<Meta>) -> Result<String, AcpError> {
+    match meta_optional_string(meta, "evomix/permissionMode")?.as_deref() {
+        None | Some("manual") | Some("default") => Ok("manual".to_owned()),
+        Some(_) => Err(invalid_params(
+            "evomix/permissionMode must be manual; other modes are not supported",
+        )),
+    }
+}
+
 pub(crate) fn parse_parts(
     parts: &SessionParts,
 ) -> Result<(Vec<McpServerStdio>, Option<String>, String), AcpError> {
@@ -105,16 +115,11 @@ pub(crate) fn parse_parts(
     if parts.has_config_options {
         return Err(invalid_params("configOptions is not advertised"));
     }
+    if !parts.cwd.is_absolute() {
+        return Err(invalid_params("cwd must be an absolute path"));
+    }
     let mcp = stdio_servers(parts.mcp_servers.clone())?;
     let model = meta_optional_string(&parts.meta, "evomix/model")?;
-    let permission_mode = meta_optional_string(&parts.meta, "evomix/permissionMode")?
-        .map(|mode| {
-            if mode == "default" {
-                "manual".to_owned()
-            } else {
-                mode
-            }
-        })
-        .unwrap_or_else(|| "manual".to_owned());
+    let permission_mode = permission_mode(&parts.meta)?;
     Ok((mcp, model, permission_mode))
 }

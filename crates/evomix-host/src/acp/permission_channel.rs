@@ -28,7 +28,9 @@ impl PermissionChannel for AcpPermissionChannel {
         let (sender, receiver) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let result = sent.block_task().await;
-            let _ = sender.send(result);
+            if sender.send(result).is_err() {
+                tracing::debug!("permission response arrived after its waiter was dropped");
+            }
         });
         let response: BoxFuture<'static, Result<RequestPermissionResponse, AcpError>> =
             Box::pin(async move {
@@ -43,8 +45,14 @@ impl PermissionChannel for AcpPermissionChannel {
     }
 
     fn cancel_request(&self, request_id: &Value) {
-        if let Ok(id) = serde_json::from_value::<RequestId>(request_id.clone()) {
-            let _ = self.connection.send_cancel_request(id);
+        let Ok(id) = serde_json::from_value::<RequestId>(request_id.clone()) else {
+            tracing::warn!(
+                "permission request id could not be parsed; the request cannot be cancelled"
+            );
+            return;
+        };
+        if let Err(error) = self.connection.send_cancel_request(id) {
+            tracing::warn!(%error, "could not cancel the permission request at the client");
         }
     }
 }

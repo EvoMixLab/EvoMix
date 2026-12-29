@@ -103,6 +103,13 @@ async fn driver_errors_map_to_custom_and_auth_codes_with_structured_data() -> Te
         let data = assert_structured_error(&frame, code);
         assert_text_field(data, "kind", kind);
         assert_text_field(data, "detail", detail);
+        if code == -32000 {
+            let message = frame["error"]["message"].as_str().unwrap_or_default();
+            assert!(
+                message.contains("sign in") && message.contains("claude"),
+                "auth error tells the user what to do: {frame}"
+            );
+        }
     }
 
     let after_errors = session.prompt("again").await?;

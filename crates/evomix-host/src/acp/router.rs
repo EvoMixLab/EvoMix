@@ -103,7 +103,9 @@ async fn route_incoming(
     state.ensure_connection(&cx);
     match dispatch {
         Dispatch::Response(result, router) => {
-            let _ = router.route_with_result(result);
+            if let Err(error) = router.route_with_result(result) {
+                tracing::warn!(%error, "response could not be routed to its request");
+            }
         }
         Dispatch::Notification(notification) => {
             if notification.method() == "session/cancel"

@@ -37,30 +37,50 @@ pub(crate) fn spawn_prompt(job: PromptJob, responder: Responder<Value>, config: 
     tokio::spawn(async move {
         let response = run_turn(&job, &config).await;
         job.entry.finish_turn(&job.slot);
-        let _ = responder.respond_with_result(response);
+        if let Err(error) = responder.respond_with_result(response) {
+            tracing::debug!(%error, "turn response not sent; the client connection closed");
+        }
     });
 }
 
 async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, AcpError> {
-    let session = job.entry.driver_session.clone();
-    let mut prompt_future = Box::pin(session.prompt(job.blocks.clone()));
     let mut cancel_rx = job.cancel_rx.clone();
-
-    let phase = select_turn_phase(job, &mut cancel_rx, &mut prompt_future).await;
+    let phase = run_driver_phase(job, config, &mut cancel_rx).await;
     let client_cancelled = match &phase {
-        TurnPhase::Cancelled => {
-            let _ = tokio::time::timeout(config.cancel_fallback, &mut prompt_future).await;
-            true
-        }
+        TurnPhase::Cancelled => true,
         TurnPhase::Finished(_) => job.entry.is_closed(),
     };
 
     flush_turn_updates(job, config, client_cancelled).await;
-    let result = turn_result(phase, client_cancelled, &job.entry.session_id.0);
-    match result {
-        Ok(outcome) => encode_prompt_outcome(outcome),
-        Err(acp_error) => Err(acp_error),
+    turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
+}
+
+/// Runs the driver prompt; a driver that ignores cancel past the fallback has its session closed.
+async fn run_driver_phase(
+    job: &PromptJob,
+    config: &AcpServerConfig,
+    cancel_rx: &mut watch::Receiver<bool>,
+) -> TurnPhase {
+    let session = job.entry.driver_session.clone();
+    let Some(prompt) = job
+        .slot
+        .start_driver_prompt(|| session.prompt(job.blocks.clone()))
+    else {
+        return TurnPhase::Cancelled;
+    };
+    let mut prompt = Box::pin(prompt);
+
+    let phase = select_turn_phase(job, cancel_rx, &mut prompt).await;
+    job.slot.end_driver_prompt();
+    if matches!(phase, TurnPhase::Cancelled)
+        && tokio::time::timeout(config.cancel_fallback, &mut prompt)
+            .await
+            .is_err()
+    {
+        tracing::warn!("driver ignored cancel past the fallback; closing its session");
+        job.entry.close_wedged(config.cancel_fallback).await;
     }
+    phase
 }
 
 async fn select_turn_phase<F>(
@@ -71,10 +91,6 @@ async fn select_turn_phase<F>(
 where
     F: Future<Output = Result<TurnOutcome, DriverError>> + Unpin,
 {
-    if *cancel_rx.borrow() {
-        job.entry.trigger_cancel(&job.slot);
-        return TurnPhase::Cancelled;
-    }
     tokio::select! {
         biased;
         _ = wait_cancel_flag(cancel_rx) => {
@@ -99,8 +115,12 @@ async fn flush_turn_updates(job: &PromptJob, config: &AcpServerConfig, cancelled
         "Not completed"
     };
     job.entry.tools.sweep_open(reason).await;
-    let _ = job.entry.tools.flush().await;
-    let _ = job.entry.updates.flush().await;
+    if let Err(error) = job.entry.tools.flush().await {
+        tracing::warn!(%error, "tool updates could not be flushed at turn end");
+    }
+    if let Err(error) = job.entry.updates.flush().await {
+        tracing::warn!(%error, "session updates could not be flushed at turn end");
+    }
 }
 
 fn turn_result(

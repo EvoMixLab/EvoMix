@@ -9,6 +9,7 @@ use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
 use evomix_host::acp::{
     BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec, TurnOutcome,
 };
+use tokio::sync::watch;
 
 use crate::TestResult;
 use crate::mock_session::{MockDriverSession, PromptBehavior, lock};
@@ -27,6 +28,7 @@ pub struct MockDriver {
     pub next_prompt_error: Arc<Mutex<Option<DriverError>>>,
     behavior: Mutex<Arc<PromptBehavior>>,
     forwarder_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    startup_gate: Mutex<Option<watch::Receiver<bool>>>,
 }
 
 impl MockDriver {
@@ -58,11 +60,19 @@ impl MockDriver {
             next_prompt_error: Arc::new(Mutex::new(None)),
             behavior: Mutex::new(Arc::new(prompt)),
             forwarder_tasks: Mutex::new(Vec::new()),
+            startup_gate: Mutex::new(None),
         })
     }
 
     pub fn count(&self) -> usize {
         lock(&self.records).len()
+    }
+
+    /// Holds every later `load_session` until the returned sender sends `true`.
+    pub fn hold_startups(&self) -> watch::Sender<bool> {
+        let (release, gate) = watch::channel(false);
+        *lock(&self.startup_gate) = Some(gate);
+        release
     }
 
     pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
@@ -117,6 +127,18 @@ impl MockDriver {
     }
 }
 
+/// Waits until a test releases the start it holds; without a gate it returns at once.
+async fn pass_startup_gate(gate: Option<watch::Receiver<bool>>) {
+    let Some(mut gate) = gate else {
+        return;
+    };
+    while !*gate.borrow() {
+        if gate.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 impl Driver for MockDriver {
     fn create_session(
         &self,
@@ -150,9 +172,10 @@ impl Driver for MockDriver {
                 Err(DriverError::general("startup sleep finished"))
             });
         }
-        let built = self.build_session(spec, true, false);
+        let gate = lock(&self.startup_gate).clone();
         Box::pin(async move {
-            built
+            pass_startup_gate(gate).await;
+            self.build_session(spec, true, false)
                 .map(|(session, history)| LoadedSession {
                     session: Box::new(session) as Box<dyn DriverSession>,
                     history,

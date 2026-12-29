@@ -152,7 +152,12 @@ async fn cancel_never_blocks_dispatch_even_with_slow_driver_cancel() -> TestResu
         start.elapsed()
     );
 
-    assert_next_prompt_ends_turn(&session, "next after 401 hang").await?;
+    let next = session.prompt("next after 401 hang").await?;
+    assert_eq!(
+        error_code(&next),
+        Some(-32002),
+        "a session whose driver ignored cancel is closed, not reused: {next}"
+    );
     assert_eq!(
         session.record.cancel_count(),
         1,
@@ -214,6 +219,24 @@ async fn cancel_notification_is_silent_and_unknown_sessions_are_ignored() -> Tes
         "cancel for unknown session never touches another session"
     );
     session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn cancel_the_driver_ignores_closes_the_driver_and_next_prompt_finds_no_session() -> TestResult
+{
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_millis(200);
+    let session = WireSession::start_with(driver_ignoring_cancel(), config).await?;
+    let pending = session.start_prompt("hang on 401", 1).await?;
+    session.cancel().await?;
+
+    let reply = pending.wait_within(Duration::from_millis(1500)).await?;
+    assert_eq!(reply["result"]["stopReason"], json!("cancelled"), "{reply}");
+    eventually(|| session.record.close_count() == 1).await?;
+
+    let next = session.prompt("again").await?;
+    assert_eq!(error_code(&next), Some(-32002), "{next}");
     Ok(())
 }
 

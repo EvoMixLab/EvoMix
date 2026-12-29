@@ -216,10 +216,10 @@ pub fn decision_from_response(
         RequestPermissionOutcome::Selected(selected) => {
             let option_id = selected.option_id.0.as_ref();
             if !context.has_option(option_id) {
+                tracing::warn!("permission response named an option the request did not offer");
                 return deny_decision(INVALID_OPTION_MESSAGE, false);
             }
-            let reason = extract_refusal_reason(response.meta.as_ref())
-                .or_else(|| extract_refusal_reason(selected.meta.as_ref()));
+            let reason = extract_refusal_reason(response.meta.as_ref());
             decision_for_option(option_id, reason.as_deref(), context)
         }
         RequestPermissionOutcome::Cancelled => deny_decision(CANCELLED_MESSAGE, false),
@@ -251,10 +251,11 @@ pub fn is_unsupported_ask_user(tool_name: &str, tool_input: &Value) -> bool {
         .and_then(Value::as_array)
         .is_some_and(|options| {
             !options.is_empty()
-                && options.iter().all(|o| {
-                    o.get("label")
+                && options.iter().all(|option| {
+                    option
+                        .get("label")
                         .and_then(Value::as_str)
-                        .is_some_and(|l| !l.is_empty())
+                        .is_some_and(|label| !label.is_empty())
                 })
         });
     if !options_valid {

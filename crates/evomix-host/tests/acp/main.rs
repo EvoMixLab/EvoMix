@@ -28,6 +28,7 @@ mod resource_paths;
 mod router;
 mod session_close;
 mod session_load;
+mod session_reservation;
 mod session_startup;
 mod settings;
 mod startup_settings;

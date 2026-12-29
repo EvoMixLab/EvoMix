@@ -25,6 +25,14 @@ pub fn session_not_found(session_id: &str) -> AcpError {
         .data(Some(json!({"sessionId": session_id})))
 }
 
+pub fn session_already_open(session_id: &str) -> AcpError {
+    AcpError::new(
+        ErrorCode::INVALID_REQUEST,
+        "This session is already open. Send prompts to it, or close it before loading it again.",
+    )
+    .data(Some(json!({"sessionId": session_id})))
+}
+
 pub fn concurrent_prompt(session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::new(CONCURRENT_PROMPT_CODE),
@@ -50,7 +58,11 @@ pub(crate) fn redact_hook_urls(text: &str) -> String {
         // Include a preceding loopback base URL (`http://127.0.0.1:<port>`) if directly attached.
         let cut = if let Some(host_pos) = before.rfind("http://127.0.0.1:") {
             let host_tail = &before[host_pos + "http://127.0.0.1:".len()..];
-            if host_tail.chars().all(|c| c.is_ascii_digit()) && !host_tail.is_empty() {
+            if host_tail
+                .chars()
+                .all(|character| character.is_ascii_digit())
+                && !host_tail.is_empty()
+            {
                 host_pos
             } else {
                 pos
@@ -117,7 +129,7 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
         .data(Some(model_data(&kind_label(error, "rate_limit"), error))),
         DriverErrorKind::Authentication => AcpError::new(
             ErrorCode::AUTH_REQUIRED,
-            non_empty_message(&error.message, "Authentication required"),
+            "Authentication failed. Run `claude` in this folder, sign in, then send the message again.",
         )
         .data(Some(model_data("authentication_failed", error))),
         DriverErrorKind::General => AcpError::new(

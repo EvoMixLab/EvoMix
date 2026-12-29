@@ -21,7 +21,7 @@ fn canonical_json_sorts_object_keys_recursively_and_keeps_arrays() -> TestResult
 }
 
 #[tokio::test]
-async fn pairing_uses_fifo_per_canonical_key_and_session_scope() {
+async fn pairing_uses_fifo_per_canonical_key_and_session_scope() -> TestResult {
     let pool = PairingPool::new();
     let input_a = json!({"command": "ls", "opts": {"b": 1, "a": 2}});
     let input_a_reordered = json!({"opts": {"a": 2, "b": 1}, "command": "ls"});
@@ -37,24 +37,25 @@ async fn pairing_uses_fifo_per_canonical_key_and_session_scope() {
 
     let first = pool
         .pair_or_fallback("s1", "Bash", &input_a_reordered, Duration::from_millis(1))
-        .await;
+        .await?;
     assert_eq!(first.tool_call_id, "toolu_1");
     assert!(first.paired_pre_tool);
 
     let second = pool
         .pair_or_fallback("s1", "Bash", &input_a, Duration::from_millis(1))
-        .await;
+        .await?;
     assert_eq!(second.tool_call_id, "toolu_2");
 
     let other_session = pool
         .pair_or_fallback("s2", "Bash", &input_a, Duration::from_millis(1))
-        .await;
+        .await?;
     assert_eq!(other_session.tool_call_id, "toolu_other_session");
     assert_eq!(pool.canonical_id("toolu_1"), "toolu_1");
+    Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-async fn fallback_waits_up_to_fifty_ms_for_late_pre_tool_use() {
+async fn fallback_waits_up_to_fifty_ms_for_late_pre_tool_use() -> TestResult {
     let pool = PairingPool::new();
     let input = json!({"command": "make test"});
 
@@ -68,7 +69,7 @@ async fn fallback_waits_up_to_fifty_ms_for_late_pre_tool_use() {
     let start = Instant::now();
     let matched = pool
         .pair_or_fallback("s1", "Bash", &input, Duration::from_millis(50))
-        .await;
+        .await?;
     assert_eq!(matched.tool_call_id, "toolu_late");
     assert!(matched.paired_pre_tool);
     assert!(start.elapsed() < Duration::from_millis(45));
@@ -78,11 +79,12 @@ async fn fallback_waits_up_to_fifty_ms_for_late_pre_tool_use() {
     let start_miss = Instant::now();
     let fallback = pool
         .pair_or_fallback("s1", "Bash", &input, Duration::from_millis(50))
-        .await;
+        .await?;
     assert!(fallback.tool_call_id.starts_with("call_"));
     assert!(fallback.tool_call_id.len() > 5);
     assert!(!fallback.paired_pre_tool);
     assert_eq!(start_miss.elapsed(), Duration::from_millis(50));
+    Ok(())
 }
 
 #[test]
@@ -93,8 +95,8 @@ fn orphan_synthetic_ids_bind_once_in_fifo_to_real_ids() -> TestResult {
     let pool = PairingPool::new();
     let input = json!({"command": "echo hi"});
 
-    let first = rt.block_on(pool.pair_or_fallback("s1", "Bash", &input, Duration::ZERO));
-    let second = rt.block_on(pool.pair_or_fallback("s1", "Bash", &input, Duration::ZERO));
+    let first = rt.block_on(pool.pair_or_fallback("s1", "Bash", &input, Duration::ZERO))?;
+    let second = rt.block_on(pool.pair_or_fallback("s1", "Bash", &input, Duration::ZERO))?;
     assert!(first.tool_call_id.starts_with("call_"));
     assert!(second.tool_call_id.starts_with("call_"));
     assert_ne!(first.tool_call_id, second.tool_call_id);
@@ -108,5 +110,20 @@ fn orphan_synthetic_ids_bind_once_in_fifo_to_real_ids() -> TestResult {
 
     assert_eq!(pool.bind_orphan("Bash", &input, "toolu_real_3"), None);
     assert_eq!(pool.canonical_id("toolu_unknown"), "toolu_unknown");
+    Ok(())
+}
+
+#[test]
+fn zero_wait_still_pairs_a_pre_tool_use_that_is_already_recorded() -> TestResult {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    let pool = PairingPool::new();
+    let input = json!({"command": "pwd"});
+    assert!(pool.record_pre_tool("s1", "Bash", &input, "toolu_ready"));
+
+    let matched = rt.block_on(pool.pair_or_fallback("s1", "Bash", &input, Duration::ZERO))?;
+    assert_eq!(matched.tool_call_id, "toolu_ready");
+    assert!(matched.paired_pre_tool);
     Ok(())
 }

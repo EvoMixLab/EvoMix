@@ -156,9 +156,14 @@ fn send_update_now(
     if !is_allowed_m1_update(update) {
         return;
     }
-    if let Ok(notification) = build_session_notification(session_id, update) {
-        // A failed enqueue means the client connection already closed; its EOF handler cleans up.
-        let _ = connection.send_notification(notification);
+    match build_session_notification(session_id, update) {
+        Ok(notification) => {
+            // A failed enqueue means the client connection already closed; its EOF handler cleans up.
+            if let Err(error) = connection.send_notification(notification) {
+                tracing::debug!(%error, "session update not sent");
+            }
+        }
+        Err(error) => tracing::warn!(%error, "session update could not be encoded"),
     }
 }
 

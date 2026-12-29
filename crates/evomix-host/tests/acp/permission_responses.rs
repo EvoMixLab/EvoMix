@@ -31,7 +31,10 @@ fn permission_response_wire_nesting_and_meta_placement_are_exact() -> TestResult
         "outcome": {"outcome": "selected", "optionId": "reject-with-reason", "_meta": {"evomix/reason": "inner only"}}
     }))?;
     assert_eq!(extract_refusal_reason(inner_reason.meta.as_ref()), None);
-    for (response, message) in [(&inner_reason, "inner only"), (&outer_reason, "Use ls -l")] {
+    for (response, message) in [
+        (&inner_reason, DEFAULT_DENY_MESSAGE),
+        (&outer_reason, "Use ls -l"),
+    ] {
         assert_eq!(
             decision_from_response(response, &context)["message"],
             json!(message)
@@ -84,14 +87,14 @@ fn assert_outer_reason_survives_round_trip(context: &PermissionContext) -> TestR
 }
 
 #[test]
-fn refusal_reason_reads_wire_meta_and_supports_inner_fallback() -> TestResult {
+fn refusal_reason_comes_only_from_outer_meta() -> TestResult {
     let context = context_for("Bash", json!({"command": "rm -rf /tmp/x"}), vec![]);
     assert_outer_reason_survives_round_trip(&context)?;
 
     for (wire, message) in [
         (
             r#"{"outcome":{"outcome":"selected","optionId":"reject-with-reason","_meta":{"evomix/reason":"inner reason"}}}"#,
-            "inner reason",
+            DEFAULT_DENY_MESSAGE,
         ),
         (
             r#"{"outcome":{"outcome":"selected","optionId":"reject-with-reason","_meta":{"evomix/reason":"inner"}},"_meta":{"evomix/reason":"outer"}}"#,

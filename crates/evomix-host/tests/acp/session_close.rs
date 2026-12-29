@@ -40,13 +40,17 @@ async fn assert_session_is_gone(record: &MockSessionRecord, port: u16) {
         !record.settings_dir_exists(),
         "settings temp dir removed on session/close"
     );
-    tokio::time::sleep(Duration::from_millis(20)).await;
-    assert!(
-        tokio::net::TcpStream::connect(("127.0.0.1", port))
-            .await
-            .is_err(),
-        "hook listener stopped"
-    );
+    let stopped_by = tokio::time::Instant::now() + Duration::from_secs(2);
+    while tokio::net::TcpStream::connect(("127.0.0.1", port))
+        .await
+        .is_ok()
+    {
+        assert!(
+            tokio::time::Instant::now() < stopped_by,
+            "hook listener stopped"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 }
 
 #[tokio::test]

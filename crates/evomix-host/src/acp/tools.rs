@@ -95,7 +95,9 @@ impl ToolHandle {
         self.inner
             .pool
             .record_pre_tool(hook_session_id, tool_name, input, tool_use_id);
-        let _ = self.announce_if_new(tool_use_id, tool_name, input).await;
+        if let Err(error) = self.announce_if_new(tool_use_id, tool_name, input).await {
+            tracing::warn!(%error, "tool call from a pre-tool hook was not announced");
+        }
     }
 
     fn reserve_tool(
@@ -250,9 +252,12 @@ impl ToolHandle {
             ids
         };
         for canonical in &open {
-            let _ = self
+            if let Err(error) = self
                 .emit_status(canonical, ToolCallStatus::Failed, Some(reason), None)
-                .await;
+                .await
+            {
+                tracing::warn!(%error, "failed tool status was not emitted during sweep");
+            }
         }
         open.len()
     }
