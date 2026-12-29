@@ -1,11 +1,27 @@
 import { cleanup, keymap } from "nsh";
 
-const CARET_KEYS = ["left", "right", "up", "down", "home", "end"];
+const CARET_KEYS = [
+  "left",
+  "right",
+  "up",
+  "down",
+  "home",
+  "end",
+  "shift+left",
+  "shift+right",
+  "shift+up",
+  "shift+down",
+  "shift+home",
+  "shift+end",
+  "alt+left",
+  "alt+right",
+  "alt+up",
+  "alt+down",
+  "pageup",
+  "pagedown",
+];
 
-/**
- * A multi-line field keeps Tab and the caret keys from its key listeners, so bind them while it has
- * the focus. Passing them on marks keyboard use without taking the keys from the field.
- */
+/** Pass Tab and caret keys on while the field has focus, so they mark keyboard use without being taken. */
 export function bindFocusKeys(onFocus?: () => void, onBlur?: () => void, onKey?: () => void) {
   let remove: (() => void) | undefined;
   const focused = () => {

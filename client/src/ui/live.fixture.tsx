@@ -16,6 +16,7 @@ mount(() => (
     <View class="flex-1 gap-3 bg-background p-4">
       <AfterField />
       <Finishing />
+      <DelayedStop />
       <ManuallyStopped />
       <RepeatedStop />
       <Reloading />
@@ -63,6 +64,26 @@ function Finishing() {
         working={working()}
         onStop={() => {}}
       />
+      <Text>{sent()}</Text>
+    </View>
+  );
+}
+
+function DelayedStop() {
+  const working = signal(true);
+  const sent = signal("");
+  return (
+    <View class="gap-2">
+      <View testID="composer-delayed">
+        <Composer
+          label="Delayed stop"
+          value="keep this draft"
+          onChange={() => {}}
+          onSend={() => sent.set("delayed sent")}
+          working={working()}
+          onStop={() => setTimeout(() => working.set(false), 300)}
+        />
+      </View>
       <Text>{sent()}</Text>
     </View>
   );
