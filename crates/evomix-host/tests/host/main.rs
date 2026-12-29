@@ -4,6 +4,7 @@ mod cleanup;
 mod environment;
 mod kill;
 mod program;
+mod pty;
 #[cfg(target_os = "macos")]
 mod sandbox;
 mod scripted;

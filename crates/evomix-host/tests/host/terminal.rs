@@ -1,14 +1,18 @@
 //! Agents that run on a terminal of their own.
 
+use std::error::Error;
+use std::io::Write as _;
 use std::os::unix::process::ExitStatusExt;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-use evomix_host::Process;
-use evomix_host::claude_pty::pty::Pty;
+use evomix_host::{Process, Pty};
+use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::net::unix::OwnedWriteHalf;
 use tokio::process::Command;
 
 use crate::TestResult;
+use crate::app::app;
 use crate::cleanup::{assert_gone, is_running};
 use crate::support::in_time;
 
@@ -27,17 +31,36 @@ async fn start(script: &str) -> TestResult<(Process, Pty, OwnedWriteHalf)> {
 
 /// Reads from the terminal until `expected` has arrived, and returns what came up to its end.
 async fn read_until(master: &mut Pty, expected: &str) -> TestResult<String> {
-    let mut got = Vec::new();
-    let mut buf = [0u8; 4096];
-    loop {
-        let text = String::from_utf8_lossy(&got).into_owned();
-        if text.ends_with(expected) {
-            return Ok(text);
+    let read = async {
+        let mut got = Vec::new();
+        let mut buf = [0u8; 4096];
+        loop {
+            let text = String::from_utf8_lossy(&got).into_owned();
+            if text.ends_with(expected) {
+                return Ok::<_, std::io::Error>(text);
+            }
+            let count = master.read(&mut buf).await?;
+            assert!(count > 0, "the terminal ended before {expected:?} arrived");
+            got.extend_from_slice(&buf[..count]);
         }
-        let count = master.read(&mut buf).await?;
-        assert!(count > 0, "the terminal ended before {expected:?} arrived");
-        got.extend_from_slice(&buf[..count]);
-    }
+    };
+    Ok(in_time(read).await??)
+}
+
+/// Reads the terminal to its end.
+async fn read_to_end(master: &mut Pty) -> TestResult<Vec<u8>> {
+    let read = async {
+        let mut got = Vec::new();
+        let mut buf = [0u8; 65536];
+        loop {
+            let count = master.read(&mut buf).await?;
+            if count == 0 {
+                return Ok::<_, std::io::Error>(got);
+            }
+            got.extend_from_slice(&buf[..count]);
+        }
+    };
+    Ok(in_time(read).await??)
 }
 
 #[tokio::test]
@@ -75,6 +98,28 @@ async fn stopping_a_terminal_agent_hangs_it_up() -> TestResult {
     let end = in_time(process.stop()).await??;
     assert!(end.status.success());
     assert!(!end.by_itself);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_terminal_agent_can_still_write_a_lot_when_it_is_hung_up() -> TestResult {
+    let payload = vec![b'x'; 200_000];
+    let mut file = tempfile::NamedTempFile::new()?;
+    file.write_all(&payload)?;
+    let script = format!(
+        "stty raw -echo; trap \"cat '{}'; exit 0\" HUP; echo text ready; while :; do read line; done",
+        file.path().display()
+    );
+    let (process, mut master, stop) = start(&script).await?;
+    read_until(&mut master, "text ready\n").await?;
+
+    drop(stop);
+    let stopping = tokio::spawn(async move { process.stop().await });
+    let said = read_to_end(&mut master).await?;
+    let end = in_time(stopping).await???;
+    assert!(end.status.success());
+    assert_eq!(said.len(), payload.len());
+    assert!(said.iter().all(|&byte| byte == b'x'));
     Ok(())
 }
 
@@ -130,4 +175,54 @@ async fn a_terminal_agent_that_cannot_start_is_reported() -> TestResult {
     let result = Process::start_terminal(&command, 50, 200).await;
     assert!(result.is_err());
     Ok(())
+}
+
+/// Stands in for the app: starts a terminal agent with children and waits to be killed.
+#[tokio::test]
+#[ignore = "runs until it is killed"]
+async fn an_app_with_a_terminal_agent() -> TestResult {
+    let script = "stty raw -echo; sleep 600 & echo \"text $!\"; \
+        perl -e 'use POSIX \"setsid\"; setsid; sleep 600' & echo \"text $!\"; \
+        echo \"text $$\"; echo text ready; sleep 600";
+    let (_process, mut master, _stop) = start(script).await?;
+    let said = read_until(&mut master, "text ready\n").await?;
+    let pids: Vec<&str> = said
+        .lines()
+        .filter_map(|line| line.strip_prefix("text "))
+        .filter(|rest| *rest != "ready")
+        .collect();
+    println!("\nprocesses {}", pids.join(" "));
+    std::future::pending::<()>().await;
+    Ok(())
+}
+
+#[tokio::test]
+async fn killing_the_app_ends_a_terminal_agent_and_what_it_started() -> TestResult {
+    let test = "terminal::an_app_with_a_terminal_agent";
+    let mut app = app(&std::env::current_exe()?, test)
+        .stdout(Stdio::piped())
+        .process_group(0)
+        .spawn()?;
+    let output = app.stdout.take().ok_or("the app has no output")?;
+    let mut lines = BufReader::new(output).lines();
+    let processes = in_time(async {
+        loop {
+            let line = lines.next_line().await?.ok_or("the app has ended")?;
+            if let Some(numbers) = line.strip_prefix("processes ") {
+                let parsed: Result<Vec<u32>, _> = numbers.split(' ').map(str::parse).collect();
+                return Ok::<_, Box<dyn Error>>(parsed?);
+            }
+        }
+    })
+    .await??;
+    for process in &processes {
+        assert!(is_running(*process).await?);
+    }
+
+    // A program that kills an app often kills its whole process group.
+    let group = app.id().ok_or("the app has ended")?.to_string();
+    let mut kill = Command::new("sh");
+    kill.args(["-c", r#"kill -9 "-$0""#, &group]);
+    assert!(kill.status().await?.success());
+    assert_gone(&processes).await
 }

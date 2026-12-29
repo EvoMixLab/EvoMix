@@ -233,9 +233,11 @@ impl Watcher {
                     input.write_all_buf(&mut unread).await
                 }))
             }
-            // A terminal has no input to close: a hang-up asks the agent to go.
+            // A terminal has no input to close: a hang-up asks the agent to go, if it is still there.
             None => {
-                let _ = kill_process_group(self.agent, Signal::HUP);
+                if self.status.is_none() {
+                    let _ = kill_process_group(self.agent, Signal::HUP);
+                }
                 None
             }
         };

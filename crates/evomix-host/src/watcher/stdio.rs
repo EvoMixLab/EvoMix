@@ -10,13 +10,11 @@ use rustix::stdio::dup2_stdout;
 use tokio::io::AsyncWriteExt;
 use tokio::net::unix::pipe;
 
-/// Gives the agent the watcher's standard output as its standard input, output and error, and its
-/// input: a pipe, or the terminal itself with a session of its own.
+/// Only the agent may hold the output open: the host waits for its end.
 pub(super) fn attach(
     command: &mut std::process::Command,
     terminal: bool,
 ) -> io::Result<Option<pipe::Sender>> {
-    // The host waits for the end of the output, so only the agent may hold it open.
     let output = io::stdout().as_fd().try_clone_to_owned()?;
     dup2_stdout(File::options().write(true).open("/dev/null")?)?;
     if terminal {

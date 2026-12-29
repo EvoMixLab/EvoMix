@@ -12,8 +12,8 @@ use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
 use tokio::process::{Child, Command};
 
-use crate::claude_pty::pty::Pty;
 use crate::output::{in_time, last_errors};
+use crate::pty::Pty;
 use crate::watcher::{self, Order, Report, SOMETHING_LEFT};
 
 /// More than a pipe holds, so that the watcher does not slow down a long message.

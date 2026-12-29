@@ -6,6 +6,5 @@ mod blocks;
 mod jsonl;
 pub mod lines;
 pub mod pasted;
-pub mod pty;
 pub mod transcript;
 mod unreadable;
