@@ -82,6 +82,14 @@ pub fn ready(session: &str) -> Event {
     }
 }
 
+/// The end of a session that may have left programs behind.
+pub fn something_left() -> Event {
+    Event::Ended {
+        status: "some programs that the agent started may still be running".to_owned(),
+        errors: String::new(),
+    }
+}
+
 /// A message as a test expects it. Its identifier differs from run to run, so it is left out.
 pub fn said(text: impl Into<String>) -> Event {
     Event::Message {

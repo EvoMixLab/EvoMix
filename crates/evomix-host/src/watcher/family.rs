@@ -15,8 +15,7 @@ pub struct Running {
     pub start: u64,
 }
 
-/// Finds everything that leads back to the watcher, to the agent's process group or to a program that
-/// is known already. The oldest comes first, so that a program comes before those that it started.
+/// What leads back to the watcher, the group or a known program, with parents before their children.
 pub fn family(
     watcher: Pid,
     group: Option<Pid>,

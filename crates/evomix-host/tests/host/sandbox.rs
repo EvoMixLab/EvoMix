@@ -1,12 +1,11 @@
 //! An app in a sandbox of macOS, which takes away what a watcher needs.
 
-use evomix_host::Event;
 use tokio::process::Command;
 
 use crate::TestResult;
 use crate::app::app;
 use crate::cleanup::{ask_for_process, is_running, kill};
-use crate::support::{all_events, in_time, start};
+use crate::support::{all_events, in_time, something_left, start};
 
 /// Runs an ignored test with these rules. Returns whether it passes, and what it prints.
 async fn run_with(rules: &str, test: &str) -> TestResult<(bool, String)> {
@@ -44,13 +43,9 @@ async fn an_app_that_cannot_end_other_programs() -> TestResult {
     let session = start(None).await?;
     let child = ask_for_process(&session, "start a child").await?;
     println!("\nleft {child}");
-    let ended = Event::Ended {
-        status: "some programs that the agent started may still be running".to_owned(),
-        errors: String::new(),
-    };
 
     in_time(session.stop()).await?;
-    assert_eq!(all_events(&session).await?.last(), Some(&ended));
+    assert_eq!(all_events(&session).await?.last(), Some(&something_left()));
     Ok(())
 }
 

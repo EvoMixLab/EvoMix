@@ -1,8 +1,7 @@
-//! A watcher starts an agent, and removes it with everything that it started. That happens when the
-//! host closes their socket or dies, and when the agent ends by itself.
+//! A program of its own that starts an agent, and removes it with everything that it started.
 //!
 //! It is a copy of the app, because macOS asks for permissions in the name of the program that is
-//! responsible for an agent. The host sends it what to start, and then what the agent should read.
+//! responsible for an agent.
 
 mod ending;
 mod family;

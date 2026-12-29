@@ -6,8 +6,8 @@ use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::support::{
-    agent_events, all_events, assert_events, database, in_time, ready, said, say, start, start_in,
-    text,
+    agent_events, all_events, assert_events, database, in_time, ready, said, say, something_left,
+    start, start_in, text,
 };
 
 /// Sends a message that the agent answers with a process number.
@@ -40,6 +40,13 @@ pub async fn watcher_of(agent: u32) -> TestResult<u32> {
     let watcher = property(agent, "ppid").await?.parse()?;
     assert_ne!(watcher, std::process::id(), "it has no watcher");
     Ok(watcher)
+}
+
+/// Whether a program with this argument runs.
+pub async fn is_running_with(argument: &str) -> TestResult<bool> {
+    let list = ["-axww", "-o", "args="];
+    let output = Command::new("ps").args(list).output().await?;
+    Ok(String::from_utf8_lossy(&output.stdout).contains(argument))
 }
 
 pub async fn is_running(process: u32) -> TestResult<bool> {
@@ -125,7 +132,7 @@ async fn an_agent_may_clean_up_when_it_is_stopped() -> TestResult {
     in_time(session.stop()).await?;
     assert_eq!(
         all_events(&session).await?[3..],
-        [text("cleaned up"), Event::Stopped]
+        [text("cleaned up after 1"), Event::Stopped]
     );
     Ok(())
 }
@@ -235,14 +242,10 @@ async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
     let session = start(None).await?;
     let out_of_reach = ask_for_process(&session, "leave a program behind").await?;
     let agent = ask_for_process(&session, "hang").await?;
-    let ended = Event::Ended {
-        status: "some programs that the agent started may still be running".to_owned(),
-        errors: String::new(),
-    };
 
     kill(watcher_of(agent).await?).await?;
     // The program that is left keeps the output open, which must not hold up the end.
-    assert_eq!(agent_events(&session).await?[4..], [ended]);
+    assert_eq!(agent_events(&session).await?[4..], [something_left()]);
     assert_gone(&[agent]).await?;
     kill(out_of_reach).await
 }

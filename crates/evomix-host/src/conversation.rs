@@ -101,7 +101,11 @@ impl<A: Agent> Conversation<A> {
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
-                    Some(Request::Stop) | None => return true,
+                    Some(Request::Stop) | None => {
+                        // The stop may have been noticed before the last message was passed on.
+                        let _ = input.try_write(self.unsent.make_contiguous());
+                        return true;
+                    }
                 },
                 written = input.write_buf(&mut self.unsent), if !self.unsent.is_empty() => {
                     if written.is_err() {

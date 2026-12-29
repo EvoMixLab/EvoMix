@@ -16,7 +16,13 @@ impl Agent for Scripted {
     }
 
     fn send(&mut self, message: &str) -> Step {
-        line(message)
+        let Some(rest) = message.strip_prefix("note this and ") else {
+            return line(message);
+        };
+        Step {
+            events: vec![Event::Text("noted".to_owned())],
+            ..line(rest)
+        }
     }
 
     fn receive(&mut self, output: &str) -> Step {

@@ -8,7 +8,7 @@ use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::cleanup::{ask, ask_for_process, assert_gone, is_running, watcher_of};
-use crate::support::{agent_events, all_events, in_time, say, start};
+use crate::support::{agent_events, all_events, in_time, say, start, text};
 
 /// Sends messages until the session takes no more.
 async fn send_until_refused(session: &Session) -> TestResult {
@@ -128,12 +128,60 @@ async fn a_program_that_keeps_starting_itself_again_does_not_escape() -> TestRes
     Ok(())
 }
 
+/// Neither the host nor the watcher may drop what it has not passed on when it notices the stop.
+#[tokio::test]
+async fn a_message_just_before_the_stop_reaches_the_agent() -> TestResult {
+    // What they notice first is left to chance.
+    let round = stop_right_after_a_message;
+    tokio::try_join!(round(), round(), round(), round(), round())?;
+    Ok(())
+}
+
+async fn stop_right_after_a_message() -> TestResult {
+    let session = start(None).await?;
+    say(&session, "note this and say hello").await?;
+
+    in_time(session.stop()).await?;
+    let events = agent_events(&session).await?;
+    assert!(events.contains(&text("hello")), "{events:?}");
+    Ok(())
+}
+
+/// Without a free descriptor, it cannot list the running programs.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_watcher_that_sees_nothing_any_more_still_ends_the_agent() -> TestResult {
+    let session = start(None).await?;
+    let agent = ask_for_process(&session, "hang").await?;
+    let watcher = watcher_of(agent).await?.to_string();
+    let mut limit = Command::new("prlimit");
+    limit.args(["--pid", &watcher, "--nofile=3"]);
+    assert!(limit.status().await?.success());
+
+    in_time(session.stop()).await?;
+    let last = all_events(&session).await?.pop();
+    assert_eq!(last, Some(crate::support::something_left()));
+    assert_gone(&[agent]).await
+}
+
 /// macOS does not tell who is responsible for `top`, because it runs as root.
 #[cfg(target_os = "macos")]
 #[tokio::test]
 async fn a_program_of_another_user_is_ended() -> TestResult {
+    assert_stopping_ends_top("leave a program of another user behind").await
+}
+
+/// Once the agent has ended, nothing leads back to this one, so the watcher has to remember it.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn a_program_of_another_user_in_its_own_session_is_ended() -> TestResult {
+    assert_stopping_ends_top("start a program of another user in its own session").await
+}
+
+#[cfg(target_os = "macos")]
+async fn assert_stopping_ends_top(message: &str) -> TestResult {
     let session = start(None).await?;
-    let program = ask_for_process(&session, "leave a program of another user behind").await?;
+    let program = ask_for_process(&session, message).await?;
     while in_time(crate::cleanup::property(program, "user")).await?? != "root" {
         assert!(is_running(program).await?);
     }

@@ -44,6 +44,8 @@ while read -r message; do
     "leave a writing program behind") sh -c 'env -i /usr/bin/perl -e "$0" $$ write &' "$detached" ;;
     "leave a restless program behind") perl -e "$restless" & ;;
     "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
+    "start a program of another user in its own session")
+        perl -e "$own_session" sh -c 'exec top -l 60 >/dev/null' & ;;
     "leave its group")
         # It leads its group, so it can only join another one. Heeds neither the end of its input nor
         # SIGTERM.
@@ -58,7 +60,10 @@ while read -r message; do
     "close your input and fail soon") exec <&-; sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;
     "clean up when asked")
-        trap 'echo "text cleaned up"; exit' TERM && echo "text $$" && while :; do sleep 1; done ;;
+        # Takes a second, in which it would notice another signal.
+        exec perl -e '$| = 1; my $signals = 0; $SIG{TERM} = sub { $signals++ }; print "text $$\n";
+            select(undef, undef, undef, 0.1) until $signals; select(undef, undef, undef, 0.1) for 1 .. 10;
+            print "text cleaned up after $signals\n"' ;;
     hang) trap '' TERM && echo "text $$" && while :; do sleep 1; done ;;
     "take your time at the end") slow=1 ;;
     "close your input") exec sleep 600 <&- ;;
