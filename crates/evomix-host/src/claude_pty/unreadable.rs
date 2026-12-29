@@ -52,8 +52,8 @@ fn code_unit(text: &str) -> Option<u16> {
     u16::from_str_radix(digits, 16).ok()
 }
 
-/// What to say about a line that cannot be read. The line and its values are not quoted: they
-/// can hold command output or other text that must stay out of error messages.
+/// What to say about a line that cannot be read: its text and values are not quoted, because they
+/// can hold command output that must stay out of error messages.
 fn complaint(error: &serde_json::Error) -> String {
     if error.is_data() {
         format!(

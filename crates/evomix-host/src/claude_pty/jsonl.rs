@@ -122,7 +122,7 @@ pub(super) struct RawAssistant {
 }
 
 impl RawAssistant {
-    /// Whether Claude Code wrote the line itself rather than the model. The model can write the
+    /// Whether Claude Code wrote the line itself rather than the model: the model can write the
     /// same text, so only the model name tells them apart.
     pub(super) fn is_synthetic(&self) -> bool {
         self.message.model == "<synthetic>"
