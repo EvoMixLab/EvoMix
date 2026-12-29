@@ -39,6 +39,7 @@ async fn a_signal_that_asks_a_watcher_to_end_has_no_effect() -> TestResult {
 #[tokio::test]
 async fn an_agent_that_closes_its_input_is_stopped() -> TestResult {
     let session = start(None).await?;
+    let child = ask_for_process(&session, "start a stubborn child").await?;
     let ended = Event::Ended {
         status: "signal: 15 (SIGTERM)".to_owned(),
         errors: String::new(),
@@ -46,7 +47,10 @@ async fn an_agent_that_closes_its_input_is_stopped() -> TestResult {
 
     session.send("close your input")?;
     send_until_refused(&session).await?;
-    assert_events(&session, 1, &[ended]).await
+    // It takes seconds to end the child.
+    assert!(is_running(child).await?);
+    assert_events(&session, 3, &[ended]).await?;
+    assert_gone(&[child]).await
 }
 
 #[tokio::test]
@@ -59,6 +63,50 @@ async fn an_agent_that_has_ended_takes_no_more_messages() -> TestResult {
     // It takes seconds to end the child.
     assert!(is_running(child).await?);
     assert_gone(&[child]).await
+}
+
+/// Stops an agent right after it has failed. A child that holds its output open hides the end.
+async fn assert_failure_is_reported(messages: &[&str]) -> TestResult {
+    let session = start(None).await?;
+    let agent = ask_for_process(&session, "give your number").await?;
+    ask(&session, "start a stubborn child").await?;
+    for message in messages {
+        session.send(message)?;
+    }
+    sleep(Duration::from_millis(100)).await;
+    // These tests have one thread. While it is busy, the session cannot see that the agent ends.
+    while is_running_now(agent)? {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    in_time(session.stop()).await?;
+    let ended = Event::Ended {
+        status: "exit status: 3".to_owned(),
+        errors: "out of memory".to_owned(),
+    };
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
+    Ok(())
+}
+
+fn is_running_now(process: u32) -> TestResult<bool> {
+    let mut command = std::process::Command::new("ps");
+    let output = command
+        .args(["-o", "stat=", "-p", &process.to_string()])
+        .output()?;
+    let state = String::from_utf8(output.stdout)?;
+    Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
+}
+
+#[tokio::test]
+async fn a_failure_just_before_the_stop_is_reported() -> TestResult {
+    assert_failure_is_reported(&["fail soon"]).await
+}
+
+/// The watcher notices that nobody reads on before the agent has ended.
+#[tokio::test]
+async fn a_failure_in_the_middle_of_a_message_is_reported() -> TestResult {
+    let more_than_a_pipe_holds = format!("say {}", "x".repeat(400_000));
+    assert_failure_is_reported(&["close your input and fail soon", &more_than_a_pipe_holds]).await
 }
 
 /// On Linux, nothing can hide from a watcher.
@@ -86,6 +134,9 @@ async fn a_program_that_keeps_starting_itself_again_does_not_escape() -> TestRes
 async fn a_program_of_another_user_is_ended() -> TestResult {
     let session = start(None).await?;
     let program = ask_for_process(&session, "leave a program of another user behind").await?;
+    while in_time(crate::cleanup::property(program, "user")).await?? != "root" {
+        assert!(is_running(program).await?);
+    }
 
     in_time(session.stop()).await?;
     assert!(!is_running(program).await?);

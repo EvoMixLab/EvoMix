@@ -22,7 +22,8 @@ use std::{env, io};
 
 use rustix::io::Errno;
 use rustix::process::{
-    Pid, Signal, WaitOptions, WaitStatus, getpid, getppid, kill_process_group, wait,
+    Pid, Signal, WaitOptions, WaitStatus, getpid, getppid, kill_process_group,
+    test_kill_process_group, wait,
 };
 use rustix::stdio::dup2_stdout;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -99,9 +100,7 @@ async fn run(stage: &OsStr) -> io::Result<()> {
     };
     // A host that has died does not need the answer, but the agent still has to go.
     let _ = tell(&mut host, &Report::Started(watcher.agent.as_raw_pid())).await;
-    watcher.pass_on(&mut lifeline, &mut input).await;
-    watcher.reap();
-    if watcher.status.is_some() {
+    if watcher.pass_on(&mut lifeline, &mut input).await {
         // The host takes no more messages now, although the removal can take seconds.
         let _ = tell(&mut host, &Report::Ended).await;
     }
@@ -179,8 +178,9 @@ impl Watcher {
         Ok((watcher, input))
     }
 
-    /// Hands the agent what the host sends, until the host closes the socket or dies, or the agent ends.
-    async fn pass_on(&mut self, lifeline: &mut Lifeline, input: &mut pipe::Sender) {
+    /// Hands the agent what the host sends, until the host closes the socket or dies. Returns whether
+    /// the agent has ended or closed its input before that.
+    async fn pass_on(&mut self, lifeline: &mut Lifeline, input: &mut pipe::Sender) -> bool {
         let mut unread = Vec::new();
         while self.status.is_none() {
             tokio::select! {
@@ -190,21 +190,24 @@ impl Watcher {
                         let length = bytes.len();
                         lifeline.consume(length);
                     }
-                    _ => return,
+                    _ => break,
                 },
                 written = input.write(&unread), if !unread.is_empty() => match written {
                     Ok(length) => drop(unread.drain(..length)),
-                    Err(_) => return,
+                    Err(_) => return true,
                 },
                 _ = self.children.recv() => {
                     self.reap();
                 }
                 // The app may have started another program at a moment when it inherits the socket.
                 () = sleep(HOST_PAUSE) => if getppid() != self.host {
-                    return;
+                    break;
                 },
             }
         }
+        // The agent may have ended at the same moment.
+        self.reap();
+        self.status.is_some()
     }
 
     /// Removes everything that is left of the agent.
@@ -224,14 +227,9 @@ impl Watcher {
         let has_children = self.reap();
         self.known = family(getpid(), self.group, &self.known, system::running()?);
         // Once the group has no member, another program can get its number.
-        let group_has_members = self.group.is_some_and(|group| {
-            self.known
-                .iter()
-                .any(|program| program.group == Some(group))
-        });
-        if self.status.is_some() && !group_has_members {
-            self.group = None;
-        }
+        self.group = self
+            .group
+            .filter(|group| test_kill_process_group(*group) != Err(Errno::SRCH));
         let left: Vec<Pid> = self.known.iter().map(|program| program.id).collect();
         // The system knows of every child, even one that the list of programs has missed.
         Ok((has_children || !left.is_empty()).then_some(left))
@@ -291,7 +289,8 @@ mod tests {
 
         let mut lifeline = BufReader::new(lifeline.into_split().0);
         let passing_on = watcher.pass_on(&mut lifeline, &mut input);
-        tokio::time::timeout(Duration::from_secs(60), passing_on).await?;
+        let agent_has_ended = tokio::time::timeout(Duration::from_secs(60), passing_on).await?;
+        assert!(!agent_has_ended);
         Ok(())
     }
 }

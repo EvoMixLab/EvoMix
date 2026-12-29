@@ -8,8 +8,8 @@ use crate::app::app;
 use crate::cleanup::{ask_for_process, is_running, kill};
 use crate::session::{all_events, in_time, start};
 
-/// Runs an ignored test with these rules, and returns what it printed.
-async fn passes_with(rules: &str, test: &str) -> TestResult<String> {
+/// Runs an ignored test with these rules. Returns whether it passes, and what it prints.
+async fn run_with(rules: &str, test: &str) -> TestResult<(bool, String)> {
     let app = app(&std::env::current_exe()?, test);
     let mut sandbox = Command::new("/usr/bin/sandbox-exec");
     sandbox
@@ -18,9 +18,7 @@ async fn passes_with(rules: &str, test: &str) -> TestResult<String> {
         .args(app.as_std().get_args())
         .kill_on_drop(true);
     let output = in_time(sandbox.output()).await??;
-    let text = String::from_utf8(output.stdout)?;
-    assert!(output.status.success(), "{text}");
-    Ok(text)
+    Ok((output.status.success(), String::from_utf8(output.stdout)?))
 }
 
 #[tokio::test]
@@ -35,7 +33,8 @@ async fn an_app_that_sees_no_other_programs() -> TestResult {
 #[tokio::test]
 async fn an_agent_does_not_start_when_nothing_can_watch_it() -> TestResult {
     let rules = "(deny process-info-pidinfo) (allow process-info-pidinfo (target self))";
-    passes_with(rules, "sandbox::an_app_that_sees_no_other_programs").await?;
+    let (passed, text) = run_with(rules, "sandbox::an_app_that_sees_no_other_programs").await?;
+    assert!(passed, "{text}");
     Ok(())
 }
 
@@ -58,10 +57,12 @@ async fn an_app_that_cannot_end_other_programs() -> TestResult {
 #[tokio::test]
 async fn a_program_that_cannot_be_ended_is_reported() -> TestResult {
     let rules = "(deny signal) (allow signal (target self))";
-    let text = passes_with(rules, "sandbox::an_app_that_cannot_end_other_programs").await?;
+    let (passed, text) = run_with(rules, "sandbox::an_app_that_cannot_end_other_programs").await?;
 
     let left = text.lines().find_map(|line| line.strip_prefix("left "));
-    let left = left.ok_or("nothing was left")?.parse()?;
-    assert!(is_running(left).await?);
-    kill(left).await
+    let left = left.ok_or(text.as_str())?.parse()?;
+    let is_left = is_running(left).await?;
+    kill(left).await?;
+    assert!(passed && is_left, "{text}");
+    Ok(())
 }

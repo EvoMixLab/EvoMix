@@ -39,8 +39,9 @@ fn program(line: &str) -> Option<Running> {
     let group = number(fields.next()?);
     let threads: u32 = fields.nth(14)?.parse().ok()?;
     let start = fields.nth(1)?.parse().ok()?;
-    // A program goes on with its other threads after the first one has ended.
-    let ended = state == "X" || (state == "Z" && threads == 1);
+    // A program goes on with its other threads after the first one has ended. One that the kernel is
+    // taking apart has none.
+    let ended = threads == 0 || (threads == 1 && matches!(state, "X" | "Z"));
     (!ended).then_some(Running {
         id: number(id)?,
         parent,
@@ -92,6 +93,13 @@ mod tests {
 
     #[test]
     fn a_program_that_has_ended_does_not_count() {
-        assert_eq!(program(&line("sleep", "Z")), None);
+        let ended = line("sleep", "Z");
+        // The kernel has already taken it apart, except for its state.
+        let reaped = ended
+            .replace(" 2739 2741 2739 ", " 0 -1 -1 ")
+            .replace("20 0 1 0", "0 0 0 0");
+
+        assert_eq!(program(&ended), None);
+        assert_eq!(program(&reaped), None);
     }
 }

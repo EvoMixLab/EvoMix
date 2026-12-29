@@ -1,5 +1,5 @@
 use std::fs::File;
-use std::io;
+use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as BlockingStream;
 use std::os::unix::process::ExitStatusExt;
@@ -17,7 +17,7 @@ use crate::watcher::{self, Order, Report, SOMETHING_LEFT};
 /// How an agent ended.
 pub struct End {
     pub status: ExitStatus,
-    /// Whether it had ended before the host closed the socket.
+    /// Whether it had ended, or closed its input, before the host closed the socket.
     pub by_itself: bool,
 }
 
@@ -78,7 +78,8 @@ impl Process {
         Ok((process, streams))
     }
 
-    /// Returns when the agent has ended by itself, or when nothing watches it any more.
+    /// Returns when the agent has ended by itself or closed its input, or when nothing watches it any
+    /// more.
     pub async fn ended(&mut self) {
         let _ = self.reports.fill_buf().await;
     }
@@ -137,10 +138,13 @@ fn start_watcher(
 /// Returns nothing when the watcher has ended.
 async fn next_report(reports: &mut BufReader<OwnedReadHalf>) -> io::Result<Option<Report>> {
     let mut line = String::new();
-    if reports.read_line(&mut line).await? == 0 {
-        return Ok(None);
+    match reports.read_line(&mut line).await {
+        Ok(0) => Ok(None),
+        Ok(_) => Ok(Some(serde_json::from_str(&line)?)),
+        // Linux says this about a watcher that has left something unread.
+        Err(error) if error.kind() == ErrorKind::ConnectionReset => Ok(None),
+        Err(error) => Err(error),
     }
-    Ok(Some(serde_json::from_str(&line)?))
 }
 
 #[cfg(test)]
@@ -155,5 +159,17 @@ mod tests {
             not_watched(status, "something else\n").to_string(),
             "nothing watches it: exit status: 3\nsomething else"
         );
+    }
+
+    #[tokio::test]
+    async fn a_watcher_that_ends_before_it_has_read_its_order_has_no_answer() -> io::Result<()> {
+        let (host, watcher) = UnixStream::pair()?;
+        let (reports, mut input) = host.into_split();
+        input.write_all(b"an order\n").await?;
+        drop(watcher);
+
+        let answer = next_report(&mut BufReader::new(reports)).await?;
+        assert!(answer.is_none());
+        Ok(())
     }
 }

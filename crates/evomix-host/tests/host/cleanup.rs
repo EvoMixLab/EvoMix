@@ -26,7 +26,7 @@ pub async fn ask(session: &Session, message: &str) -> TestResult<String> {
 }
 
 /// What `ps` says about a process.
-async fn property(process: u32, name: &str) -> TestResult<String> {
+pub async fn property(process: u32, name: &str) -> TestResult<String> {
     let mut command = Command::new("ps");
     command.args(["-o", &format!("{name}="), "-p", &process.to_string()]);
     let output = String::from_utf8(command.output().await?.stdout)?;
@@ -175,6 +175,7 @@ async fn stopping_an_agent_leaves_the_others_alone() -> TestResult {
 async fn an_agent_that_leaves_its_group_is_still_stopped() -> TestResult {
     let session = start(None).await?;
     let agent = ask_for_process(&session, "leave its group").await?;
+    assert_ne!(property(agent, "pgid").await?, agent.to_string());
 
     in_time(session.stop()).await?;
     assert_eq!(session.events_after(0).await.last(), Some(&Event::Stopped));

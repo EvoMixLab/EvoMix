@@ -36,14 +36,16 @@ while read -r message; do
     "leave a restless program behind") perl -e "$restless" & ;;
     "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
     "leave its group")
-        # Heeds neither the end of its input nor SIGTERM.
-        exec perl -e 'use POSIX "setsid"; setsid; $SIG{TERM} = "IGNORE"; $| = 1;
-            print "text $$\n"; sleep 100' ;;
+        # It leads its group, so it can only join another one. Heeds neither the end of its input nor
+        # SIGTERM.
+        exec perl -e '$SIG{TERM} = "IGNORE"; $| = 1; my $child = fork; sleep 100 and exit if !$child;
+            setpgrp $child, $child; setpgrp 0, $child; print "text $$\n"; sleep 100' ;;
     "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
     "kill its group") kill 0 ;;
     "kill its group at once") kill -9 0 ;;
     fail) echo "out of memory" >&2 && exit 3 ;;
     "fail soon") sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
+    "close your input and fail soon") exec <&-; sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;
     "clean up when asked")
         trap 'echo "text cleaned up"; exit' TERM && echo "text $$" && while :; do sleep 1; done ;;

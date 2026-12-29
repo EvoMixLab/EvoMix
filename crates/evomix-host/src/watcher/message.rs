@@ -44,7 +44,8 @@ pub enum Report {
     /// The agent runs, and this is its process number.
     Started(i32),
     Failed(String),
-    /// The agent has ended by itself. What it has started is removed next.
+    /// The agent has ended by itself, or has closed its input, which counts as the same. What is left
+    /// of it is removed next.
     Ended,
     /// Nothing is left of the agent. This is how it ended.
     Removed(i32),
