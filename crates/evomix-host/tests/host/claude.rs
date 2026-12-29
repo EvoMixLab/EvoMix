@@ -1,3 +1,4 @@
+mod failures;
 mod turns;
 
 use evomix_host::{Agent, ClaudeCode, Event, PermissionMode, Setup, Step};
@@ -136,6 +137,14 @@ fn it_is_ready_when_claude_code_answers() -> TestResult {
     let session = session.to_owned();
     assert_eq!(events, [Event::Ready { session }]);
     Ok(())
+}
+
+#[test]
+fn an_answer_to_another_request_does_not_make_it_ready() {
+    let answer = json!({"type": "control_response",
+        "response": {"subtype": "success", "request_id": "another"}});
+
+    assert_eq!(read(&mut started(), answer), []);
 }
 
 #[test]

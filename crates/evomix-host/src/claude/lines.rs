@@ -49,6 +49,13 @@ pub enum System {
         #[serde(rename = "permissionMode")]
         permission_mode: String,
     },
+    /// Claude Code tells the person something.
+    Informational {
+        content: String,
+        /// Set when a hook keeps the person's message from being worked on.
+        #[serde(default)]
+        prevent_continuation: bool,
+    },
     #[serde(other)]
     Other,
 }
@@ -86,7 +93,7 @@ pub enum Delta {
 pub struct Assistant {
     pub message: Message,
     pub parent_tool_use_id: Option<String>,
-    /// Set on the text that Claude Code writes for an error, which its result repeats.
+    /// Set when the text is an error and not an answer.
     pub error: Option<String>,
 }
 
@@ -156,8 +163,11 @@ pub struct Part {
 pub struct TurnResult {
     pub subtype: String,
     pub is_error: bool,
+    /// The last text of the turn, which can be an answer even when something went wrong.
     pub result: Option<String>,
     pub errors: Option<Vec<String>>,
+    /// The only trace of a hook that ended the turn early, which does not count as an error.
+    pub terminal_reason: Option<String>,
     /// Left out when it fails before a turn. Its `usage` would leave out what subagents used.
     pub model_usage_since_last_result: Option<HashMap<String, Tokens>>,
 }

@@ -15,6 +15,9 @@ use crate::{Event, Step};
 /// Enough of a message about an unreadable line to tell which line it was. The line can be huge.
 const UNREADABLE_LIMIT: usize = 500;
 
+const ENDED_BY_HOOK: &str =
+    "A Claude Code hook ended this turn early, and Claude Code does not say which one or why";
+
 /// What is remembered from one line to the next.
 #[derive(Default)]
 pub struct Reading {
@@ -24,6 +27,8 @@ pub struct Reading {
     changing: HashMap<String, PathBuf>,
     /// Set from the start of a turn to its result.
     working: bool,
+    /// Set once this turn has reported an error, which its result repeats.
+    failed: bool,
     /// Set once the permission mode has been compared with the one that was asked for.
     mode_checked: bool,
 }
@@ -54,7 +59,11 @@ impl ClaudeCode {
             Line::Assistant(assistant) => self.whole(assistant),
             Line::User(user) => self.tool_results(user),
             Line::Result(result) => self.turn_ended(result),
-            Line::System(System::Other) | Line::StreamEvent { .. } | Line::Other => Vec::new(),
+            Line::System(System::Informational {
+                content,
+                prevent_continuation: true,
+            }) => vec![Event::Failed(content)],
+            Line::System(_) | Line::StreamEvent { .. } | Line::Other => Vec::new(),
         };
         Step {
             events,
@@ -114,13 +123,17 @@ impl ClaudeCode {
     fn whole(&mut self, line: Assistant) -> Vec<Event> {
         // A subagent's text is not an answer to the person, and streamed text has arrived already.
         let new_text = line.parent_tool_use_id.is_none()
-            && line.error.is_none()
             && self.reading.streamed.as_ref() != Some(&line.message.id);
+        let failed = line.error.is_some();
         let events = line
             .message
             .content
             .into_iter()
             .filter_map(|block| match block {
+                Block::Text { text } if new_text && failed => {
+                    self.reading.failed = true;
+                    Some(Event::Failed(text))
+                }
                 Block::Text { text } if new_text => Some(Event::Text(text)),
                 Block::ToolUse { id, name, input } => Some(self.tool_started(id, name, &input)),
                 _ => None,
@@ -170,16 +183,30 @@ impl ClaudeCode {
 
     fn turn_ended(&mut self, result: TurnResult) -> Vec<Event> {
         let mut events = Vec::new();
-        if result.is_error {
-            events.push(Event::Failed(reason(&result)));
-        }
+        events.extend(self.failure(&result).map(Event::Failed));
         events.extend(result.model_usage_since_last_result.and_then(usage));
         events.extend(self.waiting());
         events
     }
 
+    /// What went wrong in the turn, unless it has been reported.
+    fn failure(&self, result: &TurnResult) -> Option<String> {
+        if !result.is_error {
+            let reason = result.terminal_reason.as_deref();
+            let by_hook = matches!(reason, Some("hook_stopped" | "tool_deferred"));
+            return by_hook.then(|| ENDED_BY_HOOK.to_owned());
+        }
+        match (&result.errors, &result.result) {
+            (Some(errors), _) if !errors.is_empty() => Some(errors.join("\n")),
+            _ if self.reading.failed => None,
+            (_, Some(text)) if !text.is_empty() => Some(text.clone()),
+            _ => Some(result.subtype.clone()),
+        }
+    }
+
     /// There is nothing to wait for outside a turn, as when a session cannot be resumed.
     fn waiting(&mut self) -> Option<Event> {
+        self.reading.failed = false;
         std::mem::take(&mut self.reading.working).then_some(Event::Waiting)
     }
 
@@ -228,15 +255,6 @@ fn usage(models: HashMap<String, Tokens>) -> Option<Event> {
         input_tokens,
         output_tokens,
     })
-}
-
-/// What went wrong in a turn.
-fn reason(result: &TurnResult) -> String {
-    match (&result.result, &result.errors) {
-        (Some(text), _) if !text.is_empty() => text.clone(),
-        (_, Some(errors)) if !errors.is_empty() => errors.join("\n"),
-        _ => result.subtype.clone(),
-    }
 }
 
 /// Claude Code waits for an answer to every request, so it gets one that says no.

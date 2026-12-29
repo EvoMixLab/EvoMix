@@ -20,7 +20,7 @@ fn piece(text: &str) -> Value {
     stream(json!({"type": "content_block_delta", "index": 0, "delta": delta}))
 }
 
-fn assistant(id: &str, block: Value) -> Value {
+pub fn assistant(id: &str, block: Value) -> Value {
     json!({"type": "assistant", "message": {"id": id, "content": [block]},
         "parent_tool_use_id": null})
 }
@@ -45,7 +45,7 @@ fn used(input: u64, cache_creation: u64, cache_read: u64, output: u64) -> Value 
         "cacheReadInputTokens": cache_read, "outputTokens": output})
 }
 
-fn result(subtype: &str, is_error: bool, fields: Value) -> Value {
+pub fn result(subtype: &str, is_error: bool, fields: Value) -> Value {
     let mut line = json!({"type": "result", "subtype": subtype, "is_error": is_error,
     "usage": {"input_tokens": 7, "output_tokens": 7},
     "model_usage_since_last_result": {
@@ -58,7 +58,7 @@ fn result(subtype: &str, is_error: bool, fields: Value) -> Value {
     line
 }
 
-const USED: Event = Event::Usage {
+pub const USED: Event = Event::Usage {
     input_tokens: 1102,
     output_tokens: 4,
 };
@@ -176,6 +176,22 @@ fn a_tool_call_that_failed_or_was_refused_changes_no_file() {
 }
 
 #[test]
+fn a_second_result_of_a_tool_call_changes_no_file_again() {
+    let mut agent = started();
+    let input = json!({"file_path": "/work/project/a.txt"});
+    let finished = || tool_result("t1", json!("done"), false);
+
+    read(&mut agent, tool_use("t1", "Write", &input));
+    read(&mut agent, finished());
+    let events = read(&mut agent, finished());
+
+    assert!(
+        matches!(events[..], [Event::ToolFinished { .. }]),
+        "{events:?}"
+    );
+}
+
+#[test]
 fn a_tool_that_reads_a_file_does_not_change_it() {
     let mut agent = started();
     let input = json!({"file_path": "/work/project/a.txt"});
@@ -218,36 +234,6 @@ fn the_end_of_a_turn_reports_what_every_model_used_and_waits() {
 }
 
 #[test]
-fn an_error_ends_the_turn_and_not_the_session() {
-    let mut agent = started();
-    read(&mut agent, init(SESSION, "default"));
-    let mut apology = assistant("m1", json!({"type": "text", "text": "API Error: 429"}));
-    apology["error"] = json!("rate_limit");
-
-    assert_eq!(read(&mut agent, apology), []);
-    let failure = result("success", true, json!({"result": "API Error: 429"}));
-    let events = read(&mut agent, failure);
-
-    let failed = Event::Failed("API Error: 429".to_owned());
-    assert_eq!(events, [failed, USED, Event::Waiting]);
-}
-
-#[test]
-fn an_error_without_a_message_is_named() {
-    let mut agent = started();
-
-    for (fields, message) in [
-        (json!({"errors": ["too many", "turns"]}), "too many\nturns"),
-        (json!({}), "error_max_turns"),
-    ] {
-        read(&mut agent, init(SESSION, "default"));
-        let events = read(&mut agent, result("error_max_turns", true, fields));
-
-        assert_eq!(events[0], Event::Failed(message.to_owned()));
-    }
-}
-
-#[test]
 fn a_turn_without_tokens_has_no_usage() {
     let mut agent = started();
     read(&mut agent, init(SESSION, "default"));
@@ -258,22 +244,13 @@ fn a_turn_without_tokens_has_no_usage() {
 }
 
 #[test]
-fn an_unknown_session_to_resume_is_reported_without_waiting() {
-    let message = "No conversation found with session ID: 9";
-    let line = json!({"type": "result", "subtype": "error_during_execution", "is_error": true,
-        "errors": [message], "usage": {"input_tokens": 0, "output_tokens": 0}});
-
-    let events = read(&mut started(), line);
-
-    assert_eq!(events, [Event::Failed(message.to_owned())]);
-}
-
-#[test]
 fn what_it_cannot_use_is_left_out() {
     let mut agent = started();
 
     for line in [
         json!({"type": "system", "subtype": "status", "status": "requesting"}),
+        json!({"type": "system", "subtype": "informational", "content": "a notice",
+            "level": "warning"}),
         json!({"type": "conversation_reset"}),
         json!({"type": "rate_limit_event"}),
         json!({"type": "user", "message": {"role": "user", "content": "a note"}}),
