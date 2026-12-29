@@ -11,6 +11,9 @@ pub struct Order {
     arguments: Vec<OsString>,
     variables: Vec<(OsString, OsString)>,
     folder: Option<OsString>,
+    /// The agent runs on a terminal whose slave is the watcher's standard output, instead of pipes.
+    #[serde(default)]
+    pub(super) terminal: bool,
 }
 
 impl Order {
@@ -22,6 +25,15 @@ impl Order {
             arguments: command.get_args().map(Into::into).collect(),
             variables: command.get_envs().filter_map(variable).collect(),
             folder: command.get_current_dir().map(Into::into),
+            terminal: false,
+        }
+    }
+
+    /// An order for an agent that runs on a terminal: the watcher's standard output is the slave.
+    pub fn terminal(command: &Command) -> Self {
+        Self {
+            terminal: true,
+            ..Self::new(command)
         }
     }
 
@@ -56,4 +68,28 @@ pub fn line(message: &impl Serialize) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
     Ok(line)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_order_without_the_terminal_field_is_for_pipes() {
+        let command = Command::new("a");
+        let Ok(mut json) = serde_json::to_value(Order::new(&command)) else {
+            panic!("an order did not serialize");
+        };
+        let named = json
+            .as_object_mut()
+            .is_some_and(|fields| fields.remove("terminal").is_some());
+        assert!(named, "an order names its terminal");
+        let order = match serde_json::from_str::<Order>(&json.to_string()) {
+            Ok(order) => order,
+            Err(error) => panic!("an order without the terminal field did not parse: {error}"),
+        };
+        assert!(!order.terminal);
+        assert!(Order::terminal(&command).terminal);
+        assert!(!Order::new(&command).terminal);
+    }
 }

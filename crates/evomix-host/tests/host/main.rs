@@ -11,6 +11,7 @@ mod session;
 mod startup;
 mod storage;
 mod support;
+mod terminal;
 mod watcher;
 
 use std::path::PathBuf;
