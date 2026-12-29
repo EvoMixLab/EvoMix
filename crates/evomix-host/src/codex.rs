@@ -129,7 +129,7 @@ impl Codex {
         step
     }
 
-    /// Without a thread nothing can be done, so every message gets the reason.
+    /// Without a thread nothing can be done, so every message gets the reason, and then Codex waits.
     fn lose_thread(&mut self, error: &str) -> Step {
         let action = match self.resume {
             Some(_) => "resume this session",
@@ -137,14 +137,14 @@ impl Codex {
         };
         let reason = format!("Codex cannot {action}: {error}");
         let lost = Thread::Lost(reason.clone());
-        let waiting = match std::mem::replace(&mut self.thread, lost) {
-            Thread::Opening(waiting) => waiting.len(),
-            _ => 0,
-        };
-        Step {
-            events: vec![Event::Failed(reason); 1 + waiting],
-            ..Step::default()
+        let mut step = message::failed(reason.clone());
+        if let Thread::Opening(waiting) = std::mem::replace(&mut self.thread, lost) {
+            for _ in waiting {
+                step.events
+                    .extend([Event::Failed(reason.clone()), Event::Waiting]);
+            }
         }
+        step
     }
 
     /// The line that gives Codex a message. It joins the running turn, if there is one.
@@ -207,7 +207,11 @@ impl Agent for Codex {
                 waiting.push(message.to_owned());
                 return Step::default();
             }
-            Thread::Lost(reason) => return message::failed(reason.clone()),
+            Thread::Lost(reason) => {
+                let mut step = message::failed(reason.clone());
+                step.events.push(Event::Waiting);
+                return step;
+            }
             Thread::Open(thread) => thread.clone(),
         };
         Step {

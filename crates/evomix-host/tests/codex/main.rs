@@ -1,6 +1,8 @@
+mod config;
 mod protocol;
 mod real;
 mod recorded;
 mod replay;
+mod thread;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

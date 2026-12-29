@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::replay::Talk;
+use crate::thread::{delta, failed, item, notify, open, ready, start_turn, text};
 
 fn chosen(approval: Option<ApprovalMode>) -> CodexSettings {
     CodexSettings {
@@ -12,48 +13,6 @@ fn chosen(approval: Option<ApprovalMode>) -> CodexSettings {
         effort: Some("high".to_owned()),
         approval,
     }
-}
-
-/// Answers the handshake, and returns what was written for it.
-fn open(talk: &mut Talk) -> TestResult<Vec<Value>> {
-    talk.receive(r#"{"id":1,"result":{}}"#);
-    talk.receive(r#"{"id":2,"result":{"thread":{"id":"mine"}}}"#);
-    talk.take_lines()
-}
-
-/// A session that is ready, with nothing left to read.
-fn ready() -> TestResult<Talk> {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None);
-    open(&mut talk)?;
-    talk.take_events();
-    Ok(talk)
-}
-
-fn notify(talk: &mut Talk, method: &str, params: Value) {
-    talk.receive(&json!({ "method": method, "params": params }).to_string());
-}
-
-fn start_turn(talk: &mut Talk) {
-    let params = json!({"threadId": "mine", "turn": {"id": "turn-1"}});
-    notify(talk, "turn/started", params);
-}
-
-fn item(talk: &mut Talk, method: &str, item: Value) {
-    let params = json!({"threadId": "mine", "turnId": "turn-1", "item": item});
-    notify(talk, method, params);
-}
-
-fn delta(talk: &mut Talk, thread: &str, piece: &str) {
-    let params = json!({"threadId": thread, "itemId": "message-1", "delta": piece});
-    notify(talk, "item/agentMessage/delta", params);
-}
-
-fn text(piece: &str) -> Event {
-    Event::Text(piece.to_owned())
-}
-
-fn failed(message: &str) -> Event {
-    Event::Failed(message.to_owned())
 }
 
 #[test]
@@ -139,8 +98,13 @@ fn a_session_that_cannot_start_says_why() -> TestResult {
     talk.receive(r#"{"id":2,"error":{"code":-32600,"message":"the disk is full"}}"#);
 
     let message = "Codex cannot start a session: the disk is full";
-    assert_eq!(talk.take_events(), [failed(message), failed(message)]);
+    let waiting = [failed(message), failed(message), Event::Waiting];
+    assert_eq!(talk.take_events(), waiting);
     assert_eq!(talk.take_lines()?.len(), 3, "only the handshake");
+
+    talk.send("still there?");
+
+    assert_eq!(talk.take_events(), [failed(message), Event::Waiting]);
     Ok(())
 }
 
@@ -211,7 +175,12 @@ fn the_work_of_sub_agents_is_left_out_but_their_requests_are_answered() -> TestR
         r#"{"id":9,"method":"item/fileChange/requestApproval","params":{"threadId":"other"}}"#,
     );
 
-    assert_eq!(talk.take_events()[0], text("from the agent"));
+    let declined = "Codex asked to change files, which needs your approval. \
+        EvoMix cannot ask you yet, so it declined.";
+    assert_eq!(
+        talk.take_events(),
+        [text("from the agent"), failed(declined)]
+    );
     let answer = json!({"id": 9, "result": {"decision": "decline"}});
     assert_eq!(talk.take_lines()?, [answer]);
     Ok(())
@@ -225,6 +194,28 @@ fn a_whole_message_without_pieces_is_text() -> TestResult {
     item(&mut talk, "item/completed", message);
 
     assert_eq!(talk.take_events(), [text("All at once.")]);
+    Ok(())
+}
+
+#[test]
+fn what_an_mcp_tool_returns_besides_text_is_named() -> TestResult {
+    let mut talk = ready()?;
+    let image = json!({"content": [{"type": "text", "text": "a chart"}, {"type": "image"}]});
+    let structured = json!({"content": [], "structuredContent": {"temperature": 21}});
+
+    for result in [image, structured] {
+        let call = json!({"type": "mcpToolCall", "id": "call-1", "server": "echo",
+            "tool": "say", "status": "completed", "arguments": {}, "result": result});
+        item(&mut talk, "item/completed", call);
+    }
+
+    let done = |output: &str| Event::ToolFinished {
+        id: "call-1".to_owned(),
+        output: output.to_owned(),
+        failed: false,
+    };
+    let expected = [done("a chart\n[image]"), done(r#"{"temperature":21}"#)];
+    assert_eq!(talk.take_events(), expected);
     Ok(())
 }
 

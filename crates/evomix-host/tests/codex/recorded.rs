@@ -191,6 +191,7 @@ fn a_session_that_cannot_be_resumed_says_why() -> TestResult {
 
     let message = "Codex cannot resume this session: no rollout found for thread id \
         00000000-0000-7000-8000-000000000404";
-    assert_eq!(events, [failed(message), failed(message)]);
+    let answered = [failed(message), Event::Waiting];
+    assert_eq!(events, [vec![failed(message)], answered.to_vec()].concat());
     Ok(())
 }

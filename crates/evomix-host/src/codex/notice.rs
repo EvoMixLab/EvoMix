@@ -17,7 +17,7 @@ pub struct Turns {
     turn: Option<String>,
     running: bool,
     reported: Option<String>,
-    /// The messages that arrived in pieces.
+    /// The messages that arrived in pieces and are not finished yet.
     streamed: HashSet<String>,
     /// The tokens of the thread that were already reported, or that older turns used.
     counted: Option<Tokens>,
@@ -96,7 +96,7 @@ impl Turns {
             "error" => read(method, params).map(|params| self.error(params)),
             "item/started" => read(method, params).map(|ItemParams { item }| item.started()),
             "item/completed" => {
-                read(method, params).map(|ItemParams { item }| item.completed(&self.streamed))
+                read(method, params).map(|ItemParams { item }| item.completed(&mut self.streamed))
             }
             "item/agentMessage/delta" => read(method, params).map(|params| self.delta(params)),
             "thread/tokenUsage/updated" => read(method, params).map(|params| self.usage(params)),

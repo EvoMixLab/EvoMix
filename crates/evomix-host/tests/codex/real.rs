@@ -50,10 +50,24 @@ fn is_running(process: &str) -> TestResult<bool> {
 
 async fn codex(program: &Program, setup: &Setup) -> TestResult<Session> {
     let settings = CodexSettings {
+        effort: Some("low".to_owned()),
         approval: Some(ApprovalMode::Auto),
         ..CodexSettings::default()
     };
     Ok(Session::start(Codex::new(settings), program, setup).await?)
+}
+
+/// The text that answers one message, in a session of its own.
+async fn ask(program: &Program, setup: &Setup, message: &str) -> TestResult<String> {
+    let session = codex(program, setup).await?;
+    session.send(message)?;
+    let events = answer(&session).await?;
+    session.stop().await;
+    let text = events.iter().filter_map(|event| match event {
+        Event::Text(text) => Some(text.as_str()),
+        _ => None,
+    });
+    Ok(text.collect())
 }
 
 /// The tests from here on run with the Codex and the login of the person who asks for them:
@@ -86,17 +100,8 @@ async fn a_real_task_runs_and_its_session_resumes() -> TestResult {
     };
 
     setup.resume = Some(id.clone());
-    let session = codex(&program, &setup).await?;
-    session.send("Which file did you create? Answer with its name only.")?;
-    let answered: String = answer(&session)
-        .await?
-        .iter()
-        .filter_map(|event| match event {
-            Event::Text(text) => Some(text.as_str()),
-            _ => None,
-        })
-        .collect();
-    session.stop().await;
+    let question = "Which file did you create? Answer with its name only.";
+    let answered = ask(&program, &setup, question).await?;
 
     assert!(answered.contains("hello.txt"), "{answered}");
     Ok(())

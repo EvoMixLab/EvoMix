@@ -65,8 +65,11 @@ enum ChangeKind {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct McpResult {
     content: Vec<Value>,
+    #[serde(default)]
+    structured_content: Value,
 }
 
 impl Item {
@@ -89,10 +92,10 @@ impl Item {
         vec![Event::ToolStarted { id, tool, input }]
     }
 
-    /// `streamed` holds the messages whose text is already reported.
-    pub fn completed(self, streamed: &HashSet<String>) -> Vec<Event> {
+    /// `streamed` holds the unfinished messages whose text is already reported.
+    pub fn completed(self, streamed: &mut HashSet<String>) -> Vec<Event> {
         match self {
-            Self::AgentMessage { id, text } if !streamed.contains(&id) && !text.is_empty() => {
+            Self::AgentMessage { id, text } if !streamed.remove(&id) && !text.is_empty() => {
                 vec![Event::Text(text)]
             }
             Self::CommandExecution {
@@ -162,9 +165,17 @@ fn describe(changes: &[Change]) -> String {
 }
 
 impl McpResult {
+    /// What is not text is named by its kind, so that it does not look like an empty answer.
     fn text(self) -> String {
-        let texts = self.content.iter();
-        let texts = texts.filter_map(|content| content["text"].as_str());
-        texts.collect::<Vec<_>>().join("\n")
+        let parts = self.content.iter().map(|content| {
+            let kind = content["type"].as_str().unwrap_or("content");
+            let text = content["text"].as_str().map(ToOwned::to_owned);
+            text.unwrap_or_else(|| format!("[{kind}]"))
+        });
+        let text = parts.collect::<Vec<_>>().join("\n");
+        if text.is_empty() && !self.structured_content.is_null() {
+            return self.structured_content.to_string();
+        }
+        text
     }
 }
