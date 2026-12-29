@@ -1,11 +1,16 @@
 //! The Rust code that the screens can call.
 
+mod server;
+
 use evomix_protocol::ProtocolVersion;
 use nsh_core::prelude::*;
+
+use server::Server;
 
 #[native_module("evomix-native")]
 fn native(registry: &mut Registry) {
     registry.module::<Protocol>();
+    registry.module::<Server>();
 }
 
 /// The protocol that the app and the server use to talk to each other.

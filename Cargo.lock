@@ -345,6 +345,10 @@ dependencies = [
 [[package]]
 name = "evomix-protocol"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "evomix-server"
@@ -353,7 +357,6 @@ dependencies = [
  "axum",
  "deadpool-redis",
  "evomix-protocol",
- "serde",
  "sqlx",
  "tokio",
  "tracing",

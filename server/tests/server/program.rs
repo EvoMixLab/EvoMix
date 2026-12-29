@@ -2,6 +2,7 @@ use std::net::SocketAddr;
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
 
+use evomix_protocol::Health;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::process::{Child, Command};
@@ -75,11 +76,12 @@ impl Program {
         Ok(TcpStream::connect(self.address).await?)
     }
 
-    /// The status and the body of `GET /health`.
-    pub async fn health(&self) -> TestResult<(u16, String)> {
+    /// The status and the message that `GET /health` answers.
+    pub async fn health(&self) -> TestResult<(u16, Health)> {
         let mut connection = self.connect().await?;
         connection.write_all(REQUEST).await?;
-        read_response(connection).await
+        let (status, body) = read_response(connection).await?;
+        Ok((status, Health::read(body.as_bytes())?))
     }
 
     /// Asks until the server reports that everything works, as a monitor would.
