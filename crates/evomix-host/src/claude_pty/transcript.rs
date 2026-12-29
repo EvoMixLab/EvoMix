@@ -4,9 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 
-use super::jsonl::{
-    RawAssistant, RawBlock, RawLine, RawUsage, RawUser, ToolResultContent, UserContent,
-};
+use super::blocks::{assistant_block, user_blocks};
+use super::jsonl::{RawAssistant, RawLine, RawUsage, RawUser, UserContent};
 use super::pasted::unwrap_pasted;
 pub use super::unreadable::Unreadable;
 use super::unreadable::parse;
@@ -50,6 +49,7 @@ pub enum Block {
     Text(String),
     Thinking(String),
     ToolUse(ToolUse),
+    ToolResult(ToolResult),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -92,9 +92,9 @@ impl Transcript {
                 if !self.seen.insert(user.uuid.clone()) {
                     return Ok(None);
                 }
-                Ok(self.user_record(user))
+                self.user_record(user)
             }
-            RawLine::Assistant(assistant) => Ok(self.assistant_record(assistant)),
+            RawLine::Assistant(assistant) => self.assistant_record(assistant),
             RawLine::Other => Ok(None),
         }
     }
@@ -104,126 +104,63 @@ impl Transcript {
         self.usages.get(message_id).copied()
     }
 
-    fn assistant_record(&mut self, assistant: RawAssistant) -> Option<Record> {
+    fn assistant_record(&mut self, assistant: RawAssistant) -> Result<Option<Record>, Unreadable> {
         if assistant.is_sidechain == Some(true)
             || assistant.is_api_error_message == Some(true)
             || assistant.is_synthetic()
         {
-            return None;
+            return Ok(None);
         }
         if !self.seen.insert(assistant.uuid.clone()) {
-            return None;
+            return Ok(None);
         }
         let message = assistant.message;
-        let blocks: Vec<Block> = message
-            .content
-            .into_iter()
-            .filter_map(|raw| self.block(raw))
-            .collect();
+        let mut blocks = Vec::new();
+        for raw in message.content {
+            let block = assistant_block(raw, &mut self.seen_tools, &mut self.seen_results)?;
+            if let Some(block) = block {
+                blocks.push(block);
+            }
+        }
         if let Some(counts) = message.usage.map(Usage::from) {
             self.usages.insert(message.id.clone(), counts);
         }
         if blocks.is_empty() {
-            return None;
+            return Ok(None);
         }
-        Some(Record::Assistant {
+        Ok(Some(Record::Assistant {
             uuid: assistant.uuid,
             message_id: message.id,
             blocks,
-        })
+        }))
     }
 
-    fn user_record(&mut self, user: RawUser) -> Option<Record> {
+    fn user_record(&mut self, user: RawUser) -> Result<Option<Record>, Unreadable> {
         let person = user.is_person();
         let RawUser { uuid, message, .. } = user;
         let blocks = match message.content {
             UserContent::Text(text) if person => {
                 let text = unwrap_pasted(&text);
-                if text.is_empty() {
-                    return None;
-                }
-                return Some(Record::User { uuid, text });
+                return Ok((!text.is_empty()).then_some(Record::User { uuid, text }));
             }
-            UserContent::Text(_) => return None,
+            UserContent::Text(_) => return Ok(None),
             UserContent::Blocks(blocks) => blocks,
         };
-        let (texts, results) = self.user_blocks(blocks, person);
+        let (texts, results) = user_blocks(blocks, person, &mut self.seen_results)?;
         if !results.is_empty() {
-            Some(Record::ToolResults {
+            Ok(Some(Record::ToolResults {
                 uuid,
                 results,
                 text: (!texts.is_empty()).then(|| texts.join("\n")),
-            })
+            }))
         } else if !texts.is_empty() {
-            Some(Record::User {
+            Ok(Some(Record::User {
                 uuid,
                 text: texts.join("\n"),
-            })
+            }))
         } else {
-            None
+            Ok(None)
         }
-    }
-
-    fn user_blocks(
-        &mut self,
-        blocks: Vec<RawBlock>,
-        person: bool,
-    ) -> (Vec<String>, Vec<ToolResult>) {
-        let mut texts = Vec::new();
-        let mut results = Vec::new();
-        for block in blocks {
-            match block {
-                RawBlock::Text { text } if person && !text.is_empty() => {
-                    texts.push(unwrap_pasted(&text));
-                }
-                RawBlock::Image if person => texts.push("[image]".to_owned()),
-                RawBlock::ToolResult {
-                    tool_use_id,
-                    content,
-                    is_error,
-                } => {
-                    // A result written again under another line is shown once.
-                    if self.seen_results.insert(tool_use_id.clone()) {
-                        results.push(ToolResult {
-                            tool_use_id,
-                            is_error: is_error.unwrap_or(false),
-                            text: result_text(content),
-                        });
-                    }
-                }
-                _ => {}
-            }
-        }
-        (texts, results)
-    }
-
-    fn block(&mut self, raw: RawBlock) -> Option<Block> {
-        match raw {
-            RawBlock::Text { text } if !text.is_empty() => Some(Block::Text(text)),
-            // Most thinking blocks of a real transcript are empty.
-            RawBlock::Thinking { thinking } if !thinking.is_empty() => {
-                Some(Block::Thinking(thinking))
-            }
-            RawBlock::ToolUse { id, name, input } => {
-                // A call written again under another line is shown once.
-                self.seen_tools
-                    .insert(id.clone())
-                    .then_some(Block::ToolUse(ToolUse { id, name, input }))
-            }
-            _ => None,
-        }
-    }
-}
-
-fn result_text(content: Option<ToolResultContent>) -> String {
-    match content {
-        None => String::new(),
-        Some(ToolResultContent::Text(text)) => text,
-        Some(ToolResultContent::Parts(parts)) => parts
-            .into_iter()
-            .map(|part| part.text.unwrap_or_else(|| format!("[{}]", part.kind)))
-            .collect::<Vec<_>>()
-            .join("\n"),
     }
 }
 

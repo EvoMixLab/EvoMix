@@ -5,7 +5,7 @@
 //! Anthropic API's own.
 
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 /// A line of the transcript, of the kinds that matter here.
 #[derive(Deserialize)]
@@ -157,43 +157,12 @@ pub(super) struct RawUsage {
     pub(super) output_tokens: Option<u64>,
 }
 
+/// One block of a message: its type, which is kept for kinds this crate does not know, and the
+/// other fields as they are, read by kind in `blocks.rs`.
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub(super) enum RawBlock {
-    Text {
-        text: String,
-    },
-    Thinking {
-        thinking: String,
-    },
-    ToolUse {
-        id: String,
-        name: String,
-        #[serde(default)]
-        input: Value,
-    },
-    ToolResult {
-        tool_use_id: String,
-        content: Option<ToolResultContent>,
-        /// A result can carry `null` here; it is not an error then.
-        #[serde(default)]
-        is_error: Option<bool>,
-    },
-    Image,
-    #[serde(other)]
-    Other,
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-pub(super) enum ToolResultContent {
-    Text(String),
-    Parts(Vec<ResultPart>),
-}
-
-#[derive(Deserialize)]
-pub(super) struct ResultPart {
+pub(super) struct RawBlock {
     #[serde(rename = "type")]
     pub(super) kind: String,
-    pub(super) text: Option<String>,
+    #[serde(flatten)]
+    pub(super) fields: Map<String, Value>,
 }

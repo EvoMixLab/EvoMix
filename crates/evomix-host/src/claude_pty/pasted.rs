@@ -7,7 +7,8 @@ const TAG_END: &str = "\">\n";
 /// What goes before the identifier in the closing tag.
 const CLOSE: &str = "\n</pasted_content id=\"";
 /// Takes off each `<pasted_content id="xxxx">` wrapper Claude Code puts around a large pasted
-/// text wherever it stands, without scanning the pasted text itself for wrappers.
+/// text wherever it stands, for `session/load` replay only: a live prompt is matched against
+/// the text that was sent, which can hold such tags itself.
 pub fn unwrap_pasted(text: &str) -> String {
     let mut result = String::with_capacity(text.len());
     let mut rest = text;

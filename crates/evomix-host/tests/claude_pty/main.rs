@@ -1,6 +1,7 @@
 #[path = "../../src/claude_pty/mod.rs"]
 mod claude_pty;
 
+mod blocks;
 mod common;
 mod lines;
 mod pasted;
