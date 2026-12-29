@@ -1,0 +1,74 @@
+import { Text, View } from "nsh";
+import type { AutoCapitalize, JSX, KeyboardType } from "nsh";
+import { Input } from "nsh/base";
+import { bindFocusKeys } from "./focus";
+import { quick } from "./motion";
+
+const CONTROL = `rounded-md border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground ${quick} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
+
+export interface TextFieldProps {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  /** Return in a field of one line. */
+  onSubmit?: () => void;
+  placeholder?: string;
+  description?: string;
+  error?: string | null;
+  multiline?: boolean;
+  disabled?: boolean;
+  keyboardType?: KeyboardType;
+  autoCapitalize?: AutoCapitalize;
+  autoCorrect?: boolean;
+  /** What sits beside the input, such as a button. */
+  trailing?: JSX.Element;
+  /** Layout only. */
+  class?: string;
+}
+
+export function TextField(props: TextFieldProps) {
+  const { focused, blurred } = bindFocusKeys();
+  const control = () => {
+    const height = props.multiline ? "min-h-20 py-2" : "h-8";
+    const edge = props.error ? "border-destructive" : "border-input";
+    return `flex-1 ${height} ${edge} ${CONTROL}`;
+  };
+  const spoken = () => [props.error, props.description].filter(Boolean).join(" ") || undefined;
+  return (
+    <View class={`gap-1.5 ${props.class ?? ""}`}>
+      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+      <View class="flex-row gap-2">
+        <Input
+          class={control()}
+          onFocus={focused}
+          onBlur={blurred}
+          accessibilityLabel={props.label}
+          accessibilityDescription={spoken()}
+          accessibilityState={{ invalid: Boolean(props.error) }}
+          value={props.value}
+          placeholder={props.placeholder}
+          multiline={props.multiline}
+          // Return keeps the focus, so that what was sent can be corrected.
+          submitBehavior={props.multiline ? "newline" : "submit"}
+          disabled={props.disabled}
+          // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
+          readonly={props.disabled}
+          keyboardType={props.keyboardType}
+          autoCapitalize={props.autoCapitalize}
+          autoCorrect={props.autoCorrect}
+          onChange={({ value }) => props.onChange(value)}
+          onSubmit={() => props.onSubmit?.()}
+        />
+        {props.trailing}
+      </View>
+      <If when={props.description}>
+        <Text class="text-xs text-muted-foreground">{props.description}</Text>
+      </If>
+      <If when={props.error}>
+        <Text role="alert" class="text-sm text-destructive-text">
+          {props.error}
+        </Text>
+      </If>
+    </View>
+  );
+}

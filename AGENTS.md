@@ -52,9 +52,10 @@ cargo test
 LISTEN_ADDRESS=127.0.0.1:8080 cargo run -p evomix-server
 ```
 
-The app needs [nsh](https://nsh.dev/docs/installation) 0.11.1 and Rust 1.97 or later. Running it also needs macOS 14 or later. The first build compiles nsh and takes several minutes:
+The app needs [nsh](https://nsh.dev/docs/installation) 0.11.1, Rust 1.97 or later and npm. Running it also needs macOS 14 or later. Install its packages first. The first build compiles nsh and takes several minutes:
 
 ```bash
+npm ci --prefix client
 nsh check client
 nsh test client
 nsh run client
