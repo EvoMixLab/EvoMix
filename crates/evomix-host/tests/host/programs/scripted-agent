@@ -12,7 +12,8 @@ own_session='use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV'
 # This one has no variables, writes a new title over its arguments, and first waits until its parent
 # has ended. So nothing that `ps` shows leads from it to the agent.
 detached='use POSIX "setsid"; my $parent = shift; setsid;
-    select(undef, undef, undef, 0.01) while getppid == $parent; $0 = "renamed"; $| = 1; print "text $$\n"; sleep 600'
+    select(undef, undef, undef, 0.01) while getppid == $parent; $0 = "renamed"; $| = 1; print "text $$\n";
+    if (@ARGV) { 1 while print "text again\n"; exit } sleep 600'
 # Goes on in another process every few milliseconds, settles down after a while and ignores SIGTERM.
 restless='use POSIX "setsid"; $SIG{TERM} = "IGNORE";
     for (1 .. 150) { fork and exit; setsid; select(undef, undef, undef, 0.002) }
@@ -23,16 +24,24 @@ echo "ready ${1:-$greeting}"
 while read -r message; do
     case $message in
     "say "*) echo "text ${message#say }" ;;
+    "count "*)
+        i=0
+        while [ $i -lt 100 ]; do
+            i=$((i + 1))
+            echo "text ${message#count } $i"
+        done
+        ;;
     ask) echo question && read -r answer && echo "text $answer" ;;
     where) echo "text $PWD $VERSION ${HOME-without a home}" ;;
     "give your number") echo "text $$" ;;
-    "count your variables of EvoMix") echo "text $(env | grep -c EVOMIX)" ;;
+    "how many variables are from EvoMix") echo "text $(env | grep -c EVOMIX)" ;;
     "measure your longest variable") echo "text $(printf %s "$LONG" | wc -c | tr -d ' ')" ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
     "start a child") sleep 600 & echo "text $!" ;;
     "start a child in its own session") perl -e "$own_session" sleep 600 & ;;
     "leave a program behind") sh -c 'env -i /usr/bin/perl -e "$0" $$ &' "$detached" ;;
+    "leave a writing program behind") sh -c 'env -i /usr/bin/perl -e "$0" $$ write &' "$detached" ;;
     "leave a restless program behind") perl -e "$restless" & ;;
     "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
     "leave its group")
@@ -44,6 +53,7 @@ while read -r message; do
     "kill its group") kill 0 ;;
     "kill its group at once") kill -9 0 ;;
     fail) echo "out of memory" >&2 && exit 3 ;;
+    "write and leave") seq 2000 | sed 's/^/text /' && exit ;;
     "fail soon") sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     "close your input and fail soon") exec <&-; sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;

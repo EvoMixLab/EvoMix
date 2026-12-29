@@ -8,12 +8,12 @@ use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::cleanup::{ask, ask_for_process, assert_gone, is_running, watcher_of};
-use crate::session::{all_events, assert_events, in_time, start};
+use crate::support::{agent_events, all_events, in_time, say, start};
 
 /// Sends messages until the session takes no more.
 async fn send_until_refused(session: &Session) -> TestResult {
     let sending = async {
-        while session.send("say something").is_ok() {
+        while say(session, "say something").await.is_ok() {
             sleep(Duration::from_millis(20)).await;
         }
     };
@@ -45,11 +45,11 @@ async fn an_agent_that_closes_its_input_is_stopped() -> TestResult {
         errors: String::new(),
     };
 
-    session.send("close your input")?;
+    say(&session, "close your input").await?;
     send_until_refused(&session).await?;
     // It takes seconds to end the child.
     assert!(is_running(child).await?);
-    assert_events(&session, 3, &[ended]).await?;
+    assert_eq!(agent_events(&session).await?[3..], [ended]);
     assert_gone(&[child]).await
 }
 
@@ -58,7 +58,7 @@ async fn an_agent_that_has_ended_takes_no_more_messages() -> TestResult {
     let session = start(None).await?;
     let child = ask_for_process(&session, "start a stubborn child").await?;
 
-    session.send("fail")?;
+    say(&session, "fail").await?;
     send_until_refused(&session).await?;
     // It takes seconds to end the child.
     assert!(is_running(child).await?);
@@ -71,7 +71,7 @@ async fn assert_failure_is_reported(messages: &[&str]) -> TestResult {
     let agent = ask_for_process(&session, "give your number").await?;
     ask(&session, "start a stubborn child").await?;
     for message in messages {
-        session.send(message)?;
+        say(&session, message).await?;
     }
     sleep(Duration::from_millis(100)).await;
     // These tests have one thread. While it is busy, the session cannot see that the agent ends.
@@ -114,8 +114,8 @@ async fn a_failure_in_the_middle_of_a_message_is_reported() -> TestResult {
 #[tokio::test]
 async fn a_program_that_keeps_starting_itself_again_does_not_escape() -> TestResult {
     let session = start(None).await?;
-    session.send("leave a restless program behind")?;
-    assert_events(&session, 1, &[Event::Waiting]).await?;
+    let message = say(&session, "leave a restless program behind").await?;
+    in_time(session.events_after(message)).await??;
 
     in_time(session.stop()).await?;
     let events = all_events(&session).await?;

@@ -6,7 +6,7 @@ use tokio::process::Command;
 use crate::TestResult;
 use crate::app::app;
 use crate::cleanup::{ask_for_process, is_running, kill};
-use crate::session::{all_events, in_time, start};
+use crate::support::{all_events, in_time, start};
 
 /// Runs an ignored test with these rules. Returns whether it passes, and what it prints.
 async fn run_with(rules: &str, test: &str) -> TestResult<(bool, String)> {

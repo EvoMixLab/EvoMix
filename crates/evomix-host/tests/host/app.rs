@@ -7,7 +7,10 @@ use tokio::process::{Child, Command};
 
 use crate::TestResult;
 use crate::cleanup::{ask_for_process, assert_gone, is_running};
-use crate::session::{in_time, start};
+use crate::support::{database, in_time, start, start_in};
+
+/// Where the app that stands in for the desktop app keeps its database.
+const DATA: &str = "EVOMIX_TEST_DATA";
 
 /// Runs an ignored test as a program of its own, which stands in for the app.
 pub fn app(program: &Path, test: &str) -> Command {
@@ -21,12 +24,14 @@ pub fn app(program: &Path, test: &str) -> Command {
 #[tokio::test]
 #[ignore = "runs until it is killed"]
 async fn an_app_with_agents() -> TestResult {
+    let data = std::env::var_os(DATA).ok_or("there is no folder for the database")?;
+    let store = database(data.as_ref()).await?;
     let mut sessions = Vec::new();
     let mut processes = Vec::new();
     // Several of each kind, because agents that read or write notice at once that the app is gone.
     let states = ["hang", "give your number", "write forever"];
     for state in states.repeat(3) {
-        let session = start(None).await?;
+        let session = start_in(&store, None).await?;
         let children = [
             "start a child",
             "start a child in its own session",
@@ -42,8 +47,9 @@ async fn an_app_with_agents() -> TestResult {
 }
 
 /// Starts an app with agents, and waits for the numbers of all their programs.
-async fn start_app(program: &Path) -> TestResult<(Child, Vec<u32>)> {
+async fn start_app(program: &Path, data: &Path) -> TestResult<(Child, Vec<u32>)> {
     let mut app = app(program, "app::an_app_with_agents")
+        .env(DATA, data)
         .stdout(Stdio::piped())
         .process_group(0)
         .spawn()?;
@@ -60,7 +66,8 @@ async fn start_app(program: &Path) -> TestResult<(Child, Vec<u32>)> {
 
 #[tokio::test]
 async fn killing_the_app_leaves_no_agent_running() -> TestResult {
-    let (app, processes) = start_app(&std::env::current_exe()?).await?;
+    let data = tempfile::tempdir()?;
+    let (app, processes) = start_app(&std::env::current_exe()?, data.path()).await?;
     for process in &processes {
         assert!(is_running(*process).await?);
     }
@@ -81,7 +88,7 @@ async fn killing_all_programs_with_the_name_of_the_app_leaves_no_agent_running()
     let name = folder.path().file_name().and_then(OsStr::to_str);
     let name = name.ok_or("the folder has no name")?.replace('.', "");
     let program = copy_of_this_program(folder.path(), &name).await?;
-    let (_app, processes) = start_app(&program).await?;
+    let (_app, processes) = start_app(&program, folder.path()).await?;
 
     let path = program.to_str().ok_or("the path is not text")?;
     let by_path = Command::new("pkill").args(["-9", "-f", path]).status();

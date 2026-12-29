@@ -1,96 +1,41 @@
 use std::ffi::OsString;
-use std::future::Future;
 use std::os::unix::ffi::OsStringExt;
-use std::time::Duration;
 
-use evomix_host::{Environment, Event, Program, Session, Setup, StartError};
-use tokio::time::timeout;
+use evomix_host::{Event, Program, Session, Setup, StartError, StoreError};
 
 use crate::cleanup::ask;
 use crate::scripted::Scripted;
+use crate::support::{
+    all_events, assert_events, database, history, in_time, program, ready, said, say, start,
+    start_in, text,
+};
 use crate::{TestResult, programs};
-
-/// Fails a test that would otherwise wait forever.
-pub async fn in_time<T>(work: impl Future<Output = T>) -> TestResult<T> {
-    let result = timeout(Duration::from_secs(60), work).await;
-    Ok(result.map_err(|_| "no result within a minute")?)
-}
-
-async fn program() -> TestResult<Program> {
-    let path = format!("{}:/usr/bin:/bin", programs().display());
-    let environment: Environment = [("PATH", path.as_str()), ("VERSION", "2.0.0")]
-        .into_iter()
-        .collect();
-    Ok(Program::find::<Scripted>(environment).await?)
-}
-
-pub async fn start(resume: Option<&str>) -> TestResult<Session> {
-    let setup = Setup {
-        folder: programs(),
-        resume: resume.map(ToOwned::to_owned),
-    };
-    Ok(Session::start(Scripted, &program().await?, &setup).await?)
-}
-
-pub fn text(text: impl Into<String>) -> Event {
-    Event::Text(text.into())
-}
-
-/// Waits until the agent has written as many events as expected, and compares them.
-pub async fn assert_events(session: &Session, after: usize, expected: &[Event]) -> TestResult {
-    let mut events = Vec::new();
-    while events.len() < expected.len() {
-        let more = in_time(session.events_after(after + events.len())).await?;
-        if more.is_empty() {
-            break;
-        }
-        events.extend(more);
-    }
-    assert_eq!(events, expected);
-    Ok(())
-}
-
-/// All events of a session that ends.
-pub async fn all_events(session: &Session) -> TestResult<Vec<Event>> {
-    let mut events = Vec::new();
-    loop {
-        let more = in_time(session.events_after(events.len())).await?;
-        if more.is_empty() {
-            return Ok(events);
-        }
-        events.extend(more);
-    }
-}
 
 #[tokio::test]
 async fn an_agent_answers_until_it_is_stopped() -> TestResult {
     let session = start(None).await?;
-    let ready = Event::Ready {
-        session: "hello".to_owned(),
-    };
 
-    assert_events(&session, 0, &[ready]).await?;
-    session.send("say something")?;
-    assert_events(&session, 1, &[text("something"), Event::Waiting]).await?;
-    session.send("ask")?;
-    assert_events(&session, 3, &[text("the answer"), Event::Waiting]).await?;
+    assert_events(&session, 0, &[ready("hello")]).await?;
+    say(&session, "say something").await?;
+    let answer = [said("say something"), text("something"), Event::Waiting];
+    assert_events(&session, 1, &answer).await?;
+    say(&session, "ask").await?;
+    let answer = [said("ask"), text("the answer"), Event::Waiting];
+    assert_events(&session, 4, &answer).await?;
     in_time(session.stop()).await?;
     assert_eq!(
-        all_events(&session).await?[5..],
+        all_events(&session).await?[7..],
         [text("bye"), Event::Stopped]
     );
-    assert!(session.send("say something").is_err());
+    assert!(say(&session, "say something").await.is_err());
     Ok(())
 }
 
 #[tokio::test]
 async fn an_earlier_session_can_be_resumed() -> TestResult {
     let session = start(Some("earlier")).await?;
-    let ready = Event::Ready {
-        session: "earlier".to_owned(),
-    };
 
-    assert_events(&session, 0, &[ready]).await
+    assert_events(&session, 0, &[ready("earlier")]).await
 }
 
 #[tokio::test]
@@ -98,8 +43,8 @@ async fn an_agent_gets_its_folder_and_the_environment() -> TestResult {
     let session = start(None).await?;
     let answer = format!("{} 2.0.0 without a home", programs().display());
 
-    session.send("where")?;
-    assert_events(&session, 1, &[text(answer), Event::Waiting]).await
+    say(&session, "where").await?;
+    assert_events(&session, 1, &[said("where"), text(answer), Event::Waiting]).await
 }
 
 /// One that got the variables of its watcher would turn another EvoMix that it starts into a watcher.
@@ -107,12 +52,17 @@ async fn an_agent_gets_its_folder_and_the_environment() -> TestResult {
 async fn an_agent_gets_none_of_our_variables() -> TestResult {
     let session = start(None).await?;
 
-    assert_eq!(ask(&session, "count your variables of EvoMix").await?, "0");
+    assert_eq!(
+        ask(&session, "how many variables are from EvoMix").await?,
+        "0"
+    );
     Ok(())
 }
 
 #[tokio::test]
 async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
     let path = format!("{}:/usr/bin:/bin", programs().display());
     let variables = [
         ("PATH", path.into()),
@@ -124,7 +74,7 @@ async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
         folder: programs(),
         resume: None,
     };
-    let session = Session::start(Scripted, &program, &setup).await?;
+    let session = Session::start(Scripted, &program, &setup, &store).await?;
 
     let length = ask(&session, "measure your longest variable").await?;
     assert_eq!(length, "100000");
@@ -133,6 +83,8 @@ async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
 
 #[tokio::test]
 async fn a_folder_that_cannot_be_opened_is_reported() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
     for (folder, expected) in [
         ("/no/such/folder", "No such file or directory (os error 2)"),
         ("/bin/sh", "Not a directory (os error 20)"),
@@ -141,18 +93,21 @@ async fn a_folder_that_cannot_be_opened_is_reported() -> TestResult {
             folder: folder.into(),
             resume: None,
         };
-        let result = Session::start(Scripted, &program().await?, &setup).await;
+        let result = Session::start(Scripted, &program().await?, &setup, &store).await;
         let Err(StartError::Folder { path, reason }) = result else {
             panic!("{folder} is not a folder");
         };
         assert_eq!(path, setup.folder);
         assert_eq!(reason.to_string(), expected);
     }
+    assert!(store.sessions().await?.is_empty());
     Ok(())
 }
 
 #[tokio::test]
 async fn an_agent_that_was_removed_in_the_meantime_is_reported() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
     let mut program = program().await?;
     program.path = programs().join("removed-agent");
     let setup = Setup {
@@ -160,12 +115,13 @@ async fn an_agent_that_was_removed_in_the_meantime_is_reported() -> TestResult {
         resume: None,
     };
 
-    let result = Session::start(Scripted, &program, &setup).await;
+    let result = Session::start(Scripted, &program, &setup, &store).await;
     let Err(StartError::Program { path, reason }) = result else {
         panic!("there is no such program");
     };
     assert_eq!(path, program.path);
     assert_eq!(reason.to_string(), "No such file or directory (os error 2)");
+    assert!(store.sessions().await?.is_empty());
     Ok(())
 }
 
@@ -174,11 +130,22 @@ async fn everybody_reads_all_events_at_their_own_pace() -> TestResult {
     let session = start(None).await?;
     let second = session.clone();
 
-    let waiting = tokio::spawn(async move { second.events_after(2).await });
-    session.send("say one")?;
-    session.send("say two")?;
-    assert_eq!(in_time(waiting).await??.first(), Some(&Event::Waiting));
-    let expected = [text("one"), Event::Waiting, text("two"), Event::Waiting];
+    let waiting = tokio::spawn(async move { second.events_after(3).await });
+    say(&session, "say one").await?;
+    let next = in_time(waiting).await???;
+    assert_eq!(
+        next.first().map(|entry| &entry.event),
+        Some(&Event::Waiting)
+    );
+    say(&session, "say two").await?;
+    let expected = [
+        said("say one"),
+        text("one"),
+        Event::Waiting,
+        said("say two"),
+        text("two"),
+        Event::Waiting,
+    ];
     assert_events(&session, 1, &expected).await?;
     assert_events(&session.clone(), 1, &expected).await
 }
@@ -187,8 +154,9 @@ async fn everybody_reads_all_events_at_their_own_pace() -> TestResult {
 async fn text_that_is_not_valid_does_not_end_the_session() -> TestResult {
     let session = start(None).await?;
 
-    session.send("invalid text")?;
-    assert_events(&session, 1, &[text("\u{fffd}"), Event::Waiting]).await
+    say(&session, "invalid text").await?;
+    let answer = [said("invalid text"), text("\u{fffd}"), Event::Waiting];
+    assert_events(&session, 1, &answer).await
 }
 
 #[tokio::test]
@@ -196,40 +164,68 @@ async fn a_lot_of_text_in_both_directions_does_not_block() -> TestResult {
     let session = start(None).await?;
     let long_text = "x".repeat(1000);
 
-    session.send("write a lot")?;
+    say(&session, "write a lot").await?;
     for _ in 0..500 {
-        session.send(&format!("say {long_text}"))?;
+        say(&session, &format!("say {long_text}")).await?;
     }
+    let mut answers = Vec::new();
+    let mut number = 0;
     in_time(async {
-        let mut number = 0;
-        while number < 1 + 20_001 + 1000 {
-            number += session.events_after(number).await.len();
+        while answers.len() < 1 + 20_001 + 1000 {
+            for entry in session.events_after(number).await? {
+                number = entry.number;
+                if !matches!(entry.event, Event::Message { .. }) {
+                    answers.push(entry.event);
+                }
+            }
         }
+        Ok::<_, StoreError>(())
     })
-    .await?;
-    assert_events(
-        &session,
-        1 + 20_001 + 998,
-        &[text(long_text), Event::Waiting],
-    )
-    .await
+    .await??;
+    assert_eq!(number, 1 + 20_001 + 1000 + 501);
+    assert_eq!(
+        answers[1 + 20_001 + 998..],
+        [text(long_text), Event::Waiting]
+    );
+    Ok(())
 }
 
 #[tokio::test]
 async fn an_agent_that_never_stops_writing_leaves_time_for_others() -> TestResult {
     let session = start(None).await?;
-    session.send("write forever")?;
+    say(&session, "write forever").await?;
 
-    let mut number = 0;
-    for turn in 0..200 {
-        let events = in_time(session.events_after(number)).await?.len();
-        assert!(
-            turn == 0 || events < 1000,
-            "{events} events before anybody else had a turn"
-        );
-        number += events;
-    }
+    // A task of its own, as in the app, because Tokio gives the body of a test a turn less often.
+    let reader = session.clone();
+    let reads = tokio::spawn(async move {
+        let mut number = 0;
+        let mut sizes = Vec::new();
+        for _ in 0..200 {
+            let events = reader.events_after(number).await?.len();
+            number += events as u64;
+            sizes.push(events);
+        }
+        Ok::<_, StoreError>(sizes)
+    });
+    let most = in_time(reads).await???[1..].iter().copied().max();
+    assert!(
+        most.is_some_and(|events| events < 1000),
+        "{most:?} events before anybody else had a turn"
+    );
     Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_that_never_stops_writing_does_not_hold_up_another_session() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let writer = start_in(&store, None).await?;
+    say(&writer, "write forever").await?;
+
+    let other = start_in(&store, None).await?;
+    in_time(other.events_after(0)).await??;
+    say(&other, "say one").await?;
+    assert_events(&other, 1, &[said("say one"), text("one"), Event::Waiting]).await
 }
 
 #[tokio::test]
@@ -244,9 +240,9 @@ async fn an_agent_that_fails_says_why() -> TestResult {
             errors: errors.to_owned(),
         };
 
-        session.send(message)?;
-        assert_eq!(all_events(&session).await?[1..], [ended]);
-        assert!(session.send("say something").is_err());
+        say(&session, message).await?;
+        assert_eq!(all_events(&session).await?[1..], [said(message), ended]);
+        assert!(say(&session, "say something").await.is_err());
     }
     Ok(())
 }
@@ -255,22 +251,28 @@ async fn an_agent_that_fails_says_why() -> TestResult {
 async fn nothing_that_an_agent_wrote_before_it_failed_is_lost() -> TestResult {
     let session = start(None).await?;
 
-    session.send("write a lot")?;
-    session.send("fail")?;
-    assert_eq!(all_events(&session).await?.len(), 1 + 20_001 + 1);
+    say(&session, "write a lot").await?;
+    say(&session, "fail").await?;
+    assert_eq!(history(&session).await?.len(), 1 + 2 + 20_001 + 1);
     Ok(())
 }
 
 #[tokio::test]
 async fn debug_output_does_not_show_what_was_said() -> TestResult {
     let session = start(Some("secret identifier")).await?;
-    session.send("say secret words")?;
+    say(&session, "say secret words").await?;
     let ready = Event::Ready {
         session: "secret identifier".to_owned(),
     };
-    assert_events(&session, 0, &[ready, text("secret words"), Event::Waiting]).await?;
+    let events = [
+        ready,
+        said("say secret words"),
+        text("secret words"),
+        Event::Waiting,
+    ];
+    assert_events(&session, 0, &events).await?;
 
-    let shown = format!("{session:?}");
+    let shown = format!("{:?}", *session);
     assert!(!shown.contains("secret"), "{shown}");
     Ok(())
 }

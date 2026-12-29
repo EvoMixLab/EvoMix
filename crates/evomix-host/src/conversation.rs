@@ -1,24 +1,39 @@
+use std::future::poll_fn;
 use std::io;
-use std::pin::pin;
+use std::pin::{Pin, pin};
+use std::task::Poll;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
 use tokio::net::unix::{OwnedWriteHalf, pipe};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::coop::consume_budget;
-use tokio::time::timeout;
+use tokio::time::{Instant, timeout_at};
 
 use crate::output::last_errors;
 use crate::process::{End, Process, Streams};
-use crate::{Agent, Event, Setup, Step};
+use crate::session::number_of;
+use crate::store::Journal;
+use crate::{Agent, Event, MessageId, SendError, Setup, Step};
 
-/// For what is left in the pipe when the agent is gone. A program that the watcher could not find
-/// may keep the pipe open.
+/// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
+/// find may keep the pipe open.
 const REST_LIMIT: Duration = Duration::from_secs(1);
+
+/// How much of it is read at most. A pipe holds 64 KiB, so more than this comes only from a program
+/// that never stops writing.
+const REST_BYTES: usize = 256 * 1024;
+
+/// How many lines go into one transaction at most.
+const LINE_LIMIT: usize = 256;
 
 #[derive(Debug)]
 pub enum Request {
-    Send(String),
+    Send {
+        id: MessageId,
+        text: String,
+        answer: oneshot::Sender<Result<u64, SendError>>,
+    },
     Stop,
 }
 
@@ -30,16 +45,16 @@ pub struct Conversation<A> {
     agent: A,
     /// What the agent has not read yet.
     unsent: Vec<u8>,
-    events: watch::Sender<Vec<Event>>,
+    journal: Journal,
 }
 
 impl<A: Agent> Conversation<A> {
-    pub fn new(mut agent: A, setup: &Setup, events: watch::Sender<Vec<Event>>) -> Self {
+    pub fn new(mut agent: A, setup: &Setup, journal: Journal) -> Self {
         let first = agent.start(setup);
         let mut conversation = Self {
             agent,
             unsent: Vec::new(),
-            events,
+            journal,
         };
         conversation.apply(first);
         conversation
@@ -61,10 +76,11 @@ impl<A: Agent> Conversation<A> {
                     .unwrap_or_else(|error| error.to_string()),
             },
         };
-        self.events.send_modify(|events| events.push(last));
+        self.journal.end(last).await;
     }
 
-    /// Returns true when somebody stops the agent, and false when it ends by itself.
+    /// Returns true when somebody stops the agent, and false when it ends by itself or when its
+    /// events cannot be stored.
     async fn pass_on(
         &mut self,
         process: &mut Process,
@@ -72,17 +88,18 @@ impl<A: Agent> Conversation<A> {
         output: &mut Output,
         mut requests: Requests,
     ) -> bool {
-        loop {
+        // What one turn of this loop has added is stored before the next one, so that nothing
+        // reaches the agent ahead of the database.
+        while self.journal.record().await {
             tokio::select! {
-                line = next_line(output) => match line {
-                    Some(line) => self.receive(&line),
-                    None => return false,
-                },
-                request = requests.recv() => match request {
-                    Some(Request::Send(message)) => {
-                        let step = self.agent.send(&message);
-                        self.apply(step);
+                lines = next_lines(output) => {
+                    if lines.is_empty() {
+                        return false;
                     }
+                    self.receive(lines);
+                }
+                request = requests.recv() => match request {
+                    Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
                     Some(Request::Stop) | None => return true,
                 },
                 written = input.write(&self.unsent), if !self.unsent.is_empty() => match written {
@@ -92,11 +109,40 @@ impl<A: Agent> Conversation<A> {
                 () = process.ended() => return false,
             }
         }
+        false
     }
 
-    fn receive(&mut self, line: &[u8]) {
-        let step = self.agent.receive(&String::from_utf8_lossy(line));
-        self.apply(step);
+    /// Stores a message and hands it to the agent, unless both have happened before.
+    async fn send(
+        &mut self,
+        id: MessageId,
+        text: String,
+        answer: oneshot::Sender<Result<u64, SendError>>,
+    ) {
+        let accepted = self.accept(id, &text).await;
+        let new = matches!(accepted, Ok((_, true)));
+        // The caller may have stopped waiting.
+        let _ = answer.send(accepted.map(|(number, _)| number));
+        if new {
+            let step = self.agent.send(&text);
+            self.apply(step);
+        }
+    }
+
+    /// Stores a message if its identifier is new. Returns its number, and whether it is new.
+    async fn accept(&mut self, id: MessageId, text: &str) -> Result<(u64, bool), SendError> {
+        if let Some(stored) = self.journal.known(&id).await.map_err(SendError::Store)? {
+            return Ok((number_of(stored, text)?, false));
+        }
+        let number = self.journal.message(id, text.to_owned()).await;
+        Ok((number.map_err(SendError::Store)?, true))
+    }
+
+    fn receive(&mut self, lines: Vec<Vec<u8>>) {
+        for line in lines {
+            let step = self.agent.receive(&String::from_utf8_lossy(&line));
+            self.apply(step);
+        }
     }
 
     fn apply(&mut self, step: Step) {
@@ -104,32 +150,90 @@ impl<A: Agent> Conversation<A> {
             self.unsent.extend_from_slice(line.as_bytes());
             self.unsent.push(b'\n');
         }
-        if !step.events.is_empty() {
-            self.events.send_modify(|events| events.extend(step.events));
-        }
+        self.journal.add(step.events);
     }
 
-    /// Waits until the agent is gone, and reads what it still has to say.
+    /// Waits until the agent is gone, and takes in what it still has to say.
     async fn finish(&mut self, process: Process, output: &mut Output) -> io::Result<End> {
         let mut stop = pin!(process.stop());
-        let status = tokio::select! {
-            status = &mut stop => status,
-            () = self.read_rest(output) => stop.await,
+        // Only the reading may be cut short, because storing may not.
+        let status = loop {
+            tokio::select! {
+                status = &mut stop => break status,
+                lines = next_lines(output) => {
+                    if lines.is_empty() {
+                        break stop.await;
+                    }
+                    self.receive(lines);
+                    self.journal.record().await;
+                }
+            }
         };
-        let _ = timeout(REST_LIMIT, self.read_rest(output)).await;
+        // All of it is read before any of it is stored with the last event, so that a slow disk
+        // cannot cut the reading short.
+        self.receive(rest_of(output).await);
         status
-    }
-
-    async fn read_rest(&mut self, output: &mut Output) {
-        while let Some(line) = next_line(output).await {
-            self.receive(&line);
-        }
     }
 }
 
-/// Nothing is lost when the caller stops waiting, because the output keeps the part it has read.
-async fn next_line(output: &mut Output) -> Option<Vec<u8>> {
+/// Reads what an agent that is gone has left.
+async fn rest_of(output: &mut Output) -> Vec<Vec<u8>> {
+    let deadline = Instant::now() + REST_LIMIT;
+    let mut rest: Vec<Vec<u8>> = Vec::new();
+    let mut length = 0;
+    // A program that never stops writing keeps each read from waiting, which is the only time that
+    // `timeout_at` looks at the clock.
+    while length < REST_BYTES
+        && Instant::now() < deadline
+        && let Ok(lines) = timeout_at(deadline, next_lines(output)).await
+        && !lines.is_empty()
+    {
+        // The first line of all can have been half read before, however long it is.
+        let counted = lines.iter().skip(usize::from(rest.is_empty()));
+        length += counted.map(|line| line.len() + 1).sum::<usize>();
+        rest.extend(lines);
+    }
+    rest
+}
+
+/// Waits for a line, and takes those that have arrived with it. Returns none at the end of the
+/// output. Nothing is lost when the caller stops waiting, because the output keeps what it has read.
+async fn next_lines(output: &mut Output) -> Vec<Vec<u8>> {
     // Without a pause, an agent that never stops writing would hold up all other sessions.
     consume_budget().await;
-    output.next_segment().await.ok().flatten()
+    let mut lines = Vec::new();
+    poll_fn(|context| {
+        while lines.len() < LINE_LIMIT {
+            match Pin::new(&mut *output).poll_next_segment(context) {
+                Poll::Ready(Ok(Some(line))) => lines.push(line),
+                Poll::Pending if lines.is_empty() => return Poll::Pending,
+                _ => break,
+            }
+        }
+        Poll::Ready(())
+    })
+    .await;
+    lines
+}
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn a_long_line_does_not_crowd_out_the_lines_after_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let (mut sender, receiver) = pipe::pipe()?;
+        let mut output = BufReader::new(receiver).split(b'\n');
+        let written = format!("{}\n{}", "x".repeat(2 * REST_BYTES), "y\n".repeat(1000));
+        let writer = tokio::spawn(async move { sender.write_all(written.as_bytes()).await });
+
+        let rest = rest_of(&mut output).await;
+
+        writer.await??;
+        assert_eq!(rest.len(), 1001);
+        Ok(())
+    }
 }

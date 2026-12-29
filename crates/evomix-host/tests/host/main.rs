@@ -1,11 +1,16 @@
+mod abandoned;
 mod app;
 mod cleanup;
 mod environment;
+mod kill;
 mod program;
 #[cfg(target_os = "macos")]
 mod sandbox;
 mod scripted;
 mod session;
+mod startup;
+mod storage;
+mod support;
 mod watcher;
 
 use std::path::PathBuf;
