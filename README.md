@@ -11,3 +11,4 @@ EvoMix runs the agents that are installed on your computer, with your own login.
 | Agent | Versions |
 |---|---|
 | [Claude Code](https://code.claude.com/docs) | 2.1.309 or later |
+| [Codex](https://github.com/openai/codex) | 0.160.0 or later |
