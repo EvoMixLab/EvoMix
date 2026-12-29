@@ -25,7 +25,7 @@ Notes for one machine are in `CLAUDE.local.md`, which Git ignores. A separate wo
 | Plan | Break the work into small tasks with `superpowers:writing-plans`, and post the plan as a comment on the issue. |
 | Build | Branch from the latest `main` in a separate worktree, for example `feat/12-session-list`. Write the failing test first, then the code. |
 | Review | Open a pull request that starts with `Closes #12`, and have it reviewed as described below. |
-| Merge | Once the owner approves, squash and merge. Run the acceptance criteria on `main` and post the results in the issue. |
+| Merge | Once the checks pass and the owner approves, squash and merge. Run the acceptance criteria on `main` and post the results in the issue. |
 
 Work without product behavior, such as tooling, goes straight to Build. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org). Keep the project board up to date.
 
@@ -39,7 +39,7 @@ Work without product behavior, such as tooling, goes straight to Build. Commit m
 
 ## Commands
 
-Run these in the repository root.
+Run these in the repository root. GitHub runs all of them except the two `run` commands on every pull request, as set up in `.github/workflows/checks.yml`.
 
 The server and the shared code need Rust 1.85 or later:
 
