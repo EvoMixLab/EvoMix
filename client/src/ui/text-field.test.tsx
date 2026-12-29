@@ -1,0 +1,40 @@
+import { describe, expect, test } from "nsh/test";
+import { openGallery } from "../gallery/open-gallery";
+
+describe("text fields", () => {
+  test("a field is named by its label and reports what is typed and sent", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Name", "Ada");
+    expect(app.value("label:Name")).toBe("Ada");
+    await app.submit("label:Name");
+
+    expect(app.texts()).toContain("Chosen: Ada");
+  });
+
+  test("an error is read as an alert", async () => {
+    const app = await openGallery();
+
+    expect(app.texts("role:alert")).toContain("That folder does not exist.");
+  });
+
+  test("a field of several lines keeps them", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Notes", "one\ntwo");
+
+    expect(app.value("label:Notes")).toBe("one\ntwo");
+  });
+
+  test("a disabled field takes no text, and says so to screen readers", async () => {
+    const app = await openGallery();
+
+    // The headless run refuses the keys, and a real window drops them.
+    await app.type("label:Locked", "x").catch((error: unknown) => {
+      expect(String(error)).toContain("is not editable");
+    });
+
+    expect(app.value("label:Locked")).toBe("Set by your team");
+    expect(app.accessibility("label:Locked")?.disabled).toBe(true);
+  });
+});

@@ -6,7 +6,7 @@
   "server": {
     "address": "Server address",
     "save": "Save",
-    "invalidAddress": "The address has to start with http:// or https://.",
+    "invalidAddress": "Enter a valid server address, such as http://127.0.0.1:8080.",
     "storageFull": "The address was not saved. The app's storage is full.",
     "noAddress": "Enter the address of your EvoMix server.",
     "checking": "Checking the server…",
@@ -17,5 +17,108 @@
     "newer": "The server uses a newer protocol. Update this app.",
     "older": "The server uses an older protocol. Update the server.",
     "somethingElse": "This address belongs to something other than an EvoMix server."
+  },
+  "gallery": {
+    "open": "Component gallery",
+    "back": "Back",
+    "title": "Components",
+    "chosen": "Chosen: %{name}",
+    "buttons": {
+      "title": "Buttons",
+      "primary": "Primary",
+      "outline": "Outline",
+      "secondary": "Secondary",
+      "ghost": "Ghost",
+      "destructive": "Destructive",
+      "small": "Small",
+      "withIcon": "With icon",
+      "remove": "Remove",
+      "disabled": "Disabled",
+      "loading": "Saving…"
+    },
+    "fields": {
+      "title": "Text fields",
+      "name": "Name",
+      "namePlaceholder": "Ada Lovelace",
+      "folder": "Project folder",
+      "folderValue": "~/no-such-folder",
+      "folderError": "That folder does not exist.",
+      "notes": "Notes",
+      "notesHint": "Return starts a new line.",
+      "locked": "Locked",
+      "lockedValue": "Set by your team"
+    },
+    "menus": {
+      "title": "Menus",
+      "actions": "Session actions",
+      "rename": "Rename",
+      "export": "Export",
+      "remove": "Delete",
+      "model": "Model",
+      "small": "Small model",
+      "large": "Large model"
+    },
+    "dialogs": {
+      "title": "Dialogs",
+      "open": "Open dialog",
+      "newSession": "New session",
+      "description": "The agent starts in the folder you choose.",
+      "name": "Session name",
+      "cancel": "Cancel",
+      "create": "Create"
+    },
+    "tabs": {
+      "title": "Tabs",
+      "conversation": "Conversation",
+      "changes": "Changes",
+      "terminal": "Terminal",
+      "content": "Content of %{name}"
+    },
+    "lists": {
+      "title": "Lists",
+      "emptyLabel": "Empty list",
+      "empty": "No sessions yet",
+      "login": "Fix the login bug",
+      "working": "Working",
+      "darkMode": "Add dark mode",
+      "waiting": "Needs an answer",
+      "readme": "Update the README",
+      "finished": "Finished",
+      "ago": "2 h",
+      "upgrade": "Upgrade dependencies",
+      "failed": "Failed",
+      "old": "Old experiment",
+      "archived": "Archived"
+    },
+    "messages": {
+      "title": "Messages",
+      "you": "You",
+      "agent": "Agent",
+      "question": "Run the tests and tell me what fails.",
+      "answer": "All tests pass. To run them yourself:\n\n```sh\ncargo test --workspace\n```\n\nOnly the **build** step failed, on a missing file.",
+      "read": "Read files",
+      "readSummary": "src/main.rs",
+      "test": "Run tests",
+      "testSummary": "cargo test",
+      "output": "test result: ok. 12 passed",
+      "build": "Build",
+      "buildError": "error: cannot find file `app.css`"
+    },
+    "composer": {
+      "title": "Composer",
+      "message": "Message",
+      "placeholder": "Ask the agent…",
+      "working": "Message to a working agent",
+      "stopped": "Message to a stopped session",
+      "claude": "Claude Code",
+      "codex": "Codex"
+    }
+  },
+  "ui": {
+    "send": "Send",
+    "stop": "Stop",
+    "running": "Running",
+    "done": "Done",
+    "failed": "Failed"
   }
 }

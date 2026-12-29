@@ -70,6 +70,7 @@ jobs:
           restore-keys: app-rust-${{ env.RUSTUP_TOOLCHAIN }}-nsh-${{ env.NSH_VERSION }}-
       - run: cargo fmt --check --manifest-path "$MODULE/Cargo.toml"
       - run: cargo clippy --all-targets --manifest-path "$MODULE/Cargo.toml" -- -D warnings
+      - run: npm ci --prefix client
       - run: nsh check client
       - run: nsh test client
       # The agent host starts and stops programs, which every system does in its own way.

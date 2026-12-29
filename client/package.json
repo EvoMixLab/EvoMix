@@ -1,0 +1,7 @@
+{
+  "name": "evomix-client",
+  "private": true,
+  "dependencies": {
+    "lucide": "1.96.0"
+  }
+}

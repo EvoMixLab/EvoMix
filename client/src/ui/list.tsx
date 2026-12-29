@@ -1,0 +1,105 @@
+import { LoaderCircle } from "lucide";
+import type { IconNode } from "lucide";
+import { computed, Text, View } from "nsh";
+import { Tree } from "nsh/base";
+import type { TreeItem } from "nsh/base";
+import { Icon } from "./icon";
+import { quick } from "./motion";
+
+export type Tone = "neutral" | "info" | "success" | "warning" | "destructive";
+
+const TINTS: Record<Tone, string> = {
+  neutral: "tint-muted-foreground",
+  info: "tint-info",
+  success: "tint-success",
+  warning: "tint-warning",
+  destructive: "tint-destructive-text",
+};
+
+const ROW = `min-h-11 justify-center rounded-md px-2 py-1.5 ${quick} hover:bg-accent/50 selected:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
+
+export interface ListItem {
+  id: string;
+  title: string;
+  /** The line below the title. It says the state in words, so that the color is never alone. */
+  detail?: string;
+  trailing?: string;
+  icon?: IconNode;
+  tone?: Tone;
+  busy?: boolean;
+  disabled?: boolean;
+}
+
+export interface ListProps {
+  /** What screen readers call the list. */
+  label: string;
+  items: readonly ListItem[];
+  selected: string | null;
+  onSelect: (id: string) => void;
+  /** What shows while there are no items. */
+  empty: string;
+  /** Layout, which gives the list a height. */
+  class?: string;
+}
+
+/** A list of one kind of thing to select from, which makes only the rows in view. */
+export function List(props: ListProps) {
+  const byId = computed(() => new Map(props.items.map((item) => [item.id, item])));
+  const rows = () =>
+    props.items.map(
+      (item): TreeItem => ({
+        id: item.id,
+        label: item.detail ? `${item.title}, ${item.detail}` : item.title,
+        disabled: item.disabled,
+      }),
+    );
+  return (
+    <Tree
+      class={props.class}
+      accessibilityLabel={props.label}
+      // An empty tree is still a stop for Tab, one that shows no focus ring.
+      focusable={props.items.length > 0 ? undefined : false}
+      items={rows()}
+      selected={props.selected}
+      onSelectedChange={({ selected }) => props.onSelect(selected)}
+      listClass="gap-0.5 p-1"
+      itemClass={ROW}
+      empty={<Text class="p-3 text-center text-sm text-muted-foreground">{props.empty}</Text>}
+      renderItem={(entry) => <Row item={byId().get(entry.id)} />}
+    />
+  );
+}
+
+function Row(props: { item: ListItem | undefined }) {
+  return (
+    // The tree puts this in a view of its own, so the row's direction is set here.
+    <View class="flex-row items-center gap-2">
+      <View class="size-4">
+        <If
+          when={props.item?.busy}
+          else={
+            <If when={props.item?.icon}>
+              {(icon) => (
+                <Icon icon={icon()} class={`size-4 ${TINTS[props.item?.tone ?? "neutral"]}`} />
+              )}
+            </If>
+          }
+        >
+          <Icon
+            icon={LoaderCircle}
+            class="size-4 animate-spin tint-muted-foreground motion-reduce:animate-none"
+          />
+        </If>
+      </View>
+      <View class="flex-1">
+        <Text class="truncate text-sm text-foreground">{props.item?.title}</Text>
+        <If when={props.item?.detail}>
+          <Text class="truncate text-xs text-muted-foreground">{props.item?.detail}</Text>
+        </If>
+      </View>
+      <If when={props.item?.trailing}>
+        <Text class="text-xs text-muted-foreground">{props.item?.trailing}</Text>
+      </If>
+    </View>
+  );
+}
