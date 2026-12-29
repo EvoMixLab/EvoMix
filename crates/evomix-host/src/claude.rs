@@ -38,13 +38,18 @@ pub enum PermissionMode {
 impl PermissionMode {
     fn name(self) -> &'static str {
         match self {
-            Self::Default => "default",
+            // The name in its own list of modes. It reports this one as `default`.
+            Self::Default => "manual",
             Self::AcceptEdits => "acceptEdits",
             Self::Plan => "plan",
             Self::Auto => "auto",
             Self::DontAsk => "dontAsk",
             Self::BypassPermissions => "bypassPermissions",
         }
+    }
+
+    fn is_reported_as(self, reported: &str) -> bool {
+        reported == self.name() || self == Self::Default && reported == "default"
     }
 }
 

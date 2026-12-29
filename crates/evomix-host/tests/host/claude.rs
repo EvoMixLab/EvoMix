@@ -95,7 +95,7 @@ fn the_chosen_model_and_the_earlier_session_are_passed_on() {
 #[test]
 fn every_permission_mode_has_the_name_that_claude_code_knows() {
     for (mode, name) in [
-        (PermissionMode::Default, "default"),
+        (PermissionMode::Default, "manual"),
         (PermissionMode::AcceptEdits, "acceptEdits"),
         (PermissionMode::Plan, "plan"),
         (PermissionMode::Auto, "auto"),
@@ -177,6 +177,16 @@ fn another_permission_mode_than_asked_for_is_reported_once() {
 }
 
 #[test]
+fn the_default_mode_is_reported_under_either_of_its_names() {
+    for reported in ["default", "manual"] {
+        let mut agent = ClaudeCode::new(None, Some(PermissionMode::Default));
+        agent.start(&setup(Some(SESSION)));
+
+        assert_eq!(read(&mut agent, init(SESSION, reported)), [], "{reported}");
+    }
+}
+
+#[test]
 fn a_request_from_claude_code_is_refused_at_once() -> TestResult {
     let request = json!({"type": "control_request", "request_id": "7",
         "request": {"subtype": "elicitation", "message": "Which one?"}});
@@ -205,4 +215,44 @@ fn a_line_that_is_not_json_is_reported() {
     let message = "Claude Code wrote a line that is not JSON: Segmentation fault".to_owned();
     assert_eq!(events, [Event::Failed(message)]);
     assert_eq!(agent.receive("").events, []);
+}
+
+#[test]
+fn a_very_long_line_that_cannot_be_read_is_cut_short() {
+    let long = "é".repeat(100_000);
+    // One that stops in the middle, and one with a wrong value, which the error repeats.
+    for line in [
+        format!(r#"{{"type":"result","result":"{long}"#),
+        json!({"type": "result", "subtype": "success", "is_error": long}).to_string(),
+    ] {
+        let events = started().receive(&line).events;
+
+        let [Event::Failed(message)] = events.as_slice() else {
+            panic!("not one failure: {} events", events.len());
+        };
+        assert!(message.chars().count() <= 501, "{}", message.len());
+        assert!(message.ends_with('…'), "{message}");
+    }
+}
+
+#[test]
+fn a_turn_whose_first_or_last_line_cannot_be_read_still_waits() {
+    let lost_start = json!({"type": "system", "subtype": "init"});
+    let lost_end = json!({"type": "result", "is_error": "no"});
+    let end = json!({"type": "result", "subtype": "success", "is_error": false});
+    let mut agent = started();
+
+    read(&mut agent, init(SESSION, "default"));
+    let events = read(&mut agent, lost_end.clone());
+    assert!(
+        matches!(events[..], [Event::Failed(_), Event::Waiting]),
+        "{events:?}"
+    );
+
+    read(&mut agent, lost_start);
+    assert_eq!(read(&mut agent, end), [Event::Waiting]);
+
+    // Outside a turn there is nothing to wait for.
+    let events = read(&mut agent, lost_end);
+    assert!(matches!(events[..], [Event::Failed(_)]), "{events:?}");
 }

@@ -9,8 +9,11 @@ use super::lines::{
     Assistant, Block, Content, Delta, Line, Response, StreamEvent, System, Tokens, ToolOutput,
     TurnResult, User,
 };
-use super::{ClaudeCode, INITIALIZE, PermissionMode, say};
+use super::{ClaudeCode, INITIALIZE, say};
 use crate::{Event, Step};
+
+/// Enough of a message about an unreadable line to tell which line it was. The line can be huge.
+const UNREADABLE_LIMIT: usize = 500;
 
 /// What is remembered from one line to the next.
 #[derive(Default)]
@@ -32,7 +35,7 @@ impl ClaudeCode {
         }
         let line = match serde_json::from_str(line) {
             Ok(parsed) => parsed,
-            Err(error) => return unreadable(line, &error),
+            Err(error) => return self.unreadable(line, &error),
         };
         let events = match line {
             Line::ControlRequest {
@@ -75,11 +78,13 @@ impl ClaudeCode {
 
     fn turn_started(&mut self, session: String, mode: &str) -> Vec<Event> {
         let mut events = Vec::new();
-        let asked = self.permission_mode.map(PermissionMode::name);
-        if let Some(asked) = asked
+        let other = self
+            .permission_mode
+            .filter(|asked| !asked.is_reported_as(mode));
+        if let Some(asked) = other
             && !self.reading.mode_checked
-            && asked != mode
         {
+            let asked = asked.name();
             let message = format!("Claude Code runs in the permission mode {mode}, not in {asked}");
             events.push(Event::Failed(message));
         }
@@ -169,11 +174,28 @@ impl ClaudeCode {
             events.push(Event::Failed(reason(&result)));
         }
         events.extend(result.model_usage_since_last_result.and_then(usage));
-        // A session that cannot be resumed fails before its first turn, and waits for nothing.
-        if std::mem::take(&mut self.reading.working) {
-            events.push(Event::Waiting);
-        }
+        events.extend(self.waiting());
         events
+    }
+
+    /// There is nothing to wait for outside a turn, as when a session cannot be resumed.
+    fn waiting(&mut self) -> Option<Event> {
+        std::mem::take(&mut self.reading.working).then_some(Event::Waiting)
+    }
+
+    /// A turn whose first or last line cannot be read still ends with `Waiting`.
+    fn unreadable(&mut self, line: &str, error: &serde_json::Error) -> Step {
+        let mut events = vec![Event::Failed(complaint(line, error))];
+        let value: Value = serde_json::from_str(line).unwrap_or_default();
+        match (value["type"].as_str(), value["subtype"].as_str()) {
+            (Some("system"), Some("init")) => self.reading.working = true,
+            (Some("result"), _) => events.extend(self.waiting()),
+            _ => {}
+        }
+        Step {
+            events,
+            ..Step::default()
+        }
     }
 }
 
@@ -227,14 +249,16 @@ fn refuse(request_id: &str, subtype: &str) -> Step {
     step
 }
 
-fn unreadable(line: &str, error: &serde_json::Error) -> Step {
-    let message = if error.is_data() {
+/// What to say about a line that cannot be read.
+fn complaint(line: &str, error: &serde_json::Error) -> String {
+    let mut message = if error.is_data() {
         format!("EvoMix cannot read a line from Claude Code ({error}): {line}")
     } else {
         format!("Claude Code wrote a line that is not JSON: {line}")
     };
-    Step {
-        events: vec![Event::Failed(message)],
-        ..Step::default()
+    if let Some((end, _)) = message.char_indices().nth(UNREADABLE_LIMIT) {
+        message.truncate(end);
+        message.push('…');
     }
+    message
 }
