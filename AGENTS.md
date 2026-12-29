@@ -25,7 +25,7 @@ Notes for one machine are in `CLAUDE.local.md`, which Git ignores. A separate wo
 | Plan | Break the work into small tasks with `superpowers:writing-plans`, and post the plan as a comment on the issue. |
 | Build | Branch from the latest `main` in a separate worktree, for example `feat/12-session-list`. Write the failing test first, then the code. |
 | Review | Open a pull request that starts with `Closes #12`, and have it reviewed as described below. |
-| Merge | Once the review and the checks have passed and the owner approves, squash and merge. Run the acceptance criteria on `main` and post the results in the issue. |
+| Merge | Once the review and all checks on GitHub have passed and the owner approves, squash and merge. Run the acceptance criteria on `main` and post the results in the issue. |
 
 Work without product behavior, such as tooling, goes straight to Build. Commit messages follow [Conventional Commits](https://www.conventionalcommits.org). Keep the project board up to date.
 
@@ -35,7 +35,7 @@ Work without product behavior, such as tooling, goes straight to Build. Commit m
 2. It reports Critical, Important and Minor findings. Each one has a `file:line`, a way to trigger it and what goes wrong.
 3. Check every finding yourself. Fix the real Critical and Important ones, and say why you rejected the others.
 4. Post the result on the pull request, with the full commit it covers. A new commit needs a new review.
-5. Fix and review again until the newest commit has passed both its review and the checks. Until then the pull request is not merged.
+5. A review passes when no real Critical or Important finding of any round is still open. Fix and review again until the newest commit has passed both its review and all checks on GitHub. Do not merge before that.
 
 ## Commands
 
