@@ -1,0 +1,190 @@
+//! Putting the `MessageDisplay` hook batches of each assistant message in order.
+//!
+//! Claude Code sends the text of an assistant message as batches with an index, about ten times a
+//! second, and the batches can arrive out of order: a final batch may come before the one before
+//! it, and two batches may swap places. The order holds every batch that arrived before the ones
+//! before it, and gives out the text of each message in index order.
+
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, HashSet};
+
+use serde::Deserialize;
+
+/// The most batches one message may hold before the order gives it out as incomplete.
+pub const MAX_HELD: usize = 1024;
+
+/// The most messages that may wait for batches at the same time.
+pub const MAX_MESSAGES: usize = 32;
+
+/// The order is full: too many messages wait for batches. Flush it, and it takes new ones again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Full;
+
+/// One `MessageDisplay` hook call: a piece of the text of one assistant message. Other keys of the
+/// hook body, such as `cwd` and `prompt_id`, are not needed here.
+#[derive(Debug, Clone, Deserialize)]
+pub struct Batch {
+    pub session_id: String,
+    pub message_id: String,
+    pub turn_id: String,
+    pub index: u64,
+    /// The last batch of the message, named `final` in the hook body.
+    #[serde(rename = "final")]
+    pub last: bool,
+    pub delta: String,
+}
+
+/// What the order gives out for the adapter to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Chunk {
+    /// The next piece of the text of a message, in order. A batch with no text gives no chunk.
+    Text {
+        session_id: String,
+        message_id: String,
+        text: String,
+    },
+    /// The message is complete: every batch up to its final one went out.
+    Finished {
+        session_id: String,
+        message_id: String,
+    },
+    /// The message is over without its final batch: the turn ended, or the message held too many
+    /// batches.
+    Incomplete {
+        session_id: String,
+        message_id: String,
+    },
+}
+
+/// Holds the batches that arrived before the ones before them, per session and message.
+#[derive(Default)]
+pub struct DisplayOrder {
+    /// The messages that still wait for batches, by session and message, so that a flush gives
+    /// them out in that order.
+    messages: BTreeMap<(String, String), Message>,
+    /// The messages that were finished or flushed already: a late batch of theirs is ignored.
+    done: HashSet<(String, String)>,
+}
+
+#[derive(Default)]
+struct Message {
+    /// The batches that wait for the ones before them, by index.
+    held: BTreeMap<u64, String>,
+    /// The index of the next batch to give out.
+    next: u64,
+    /// The index of the final batch, once it came.
+    last: Option<u64>,
+}
+
+/// What one batch did to its message.
+enum Step {
+    Continue(Vec<Chunk>),
+    /// The message is over, with its final batch or because it held too many.
+    Done(Vec<Chunk>),
+}
+
+type Key = (String, String);
+
+impl DisplayOrder {
+    /// Takes one batch and gives out what became ready, in index order.
+    ///
+    /// A final batch ends the message once every batch before it went out, and drops the batches
+    /// above its index: they belong to no part of the message. Returns [`Full`] when a new message
+    /// would make more than [`MAX_MESSAGES`] wait.
+    pub fn push(&mut self, batch: Batch) -> Result<Vec<Chunk>, Full> {
+        let key: Key = (batch.session_id.clone(), batch.message_id.clone());
+        if self.done.contains(&key) {
+            return Ok(Vec::new());
+        }
+        if !self.messages.contains_key(&key) && self.messages.len() >= MAX_MESSAGES {
+            return Err(Full);
+        }
+        let step = match self.messages.entry(key.clone()) {
+            Entry::Occupied(mut entry) => entry.get_mut().push(&key, batch),
+            Entry::Vacant(entry) => entry.insert(Message::default()).push(&key, batch),
+        };
+        match step {
+            Step::Continue(chunks) => Ok(chunks),
+            Step::Done(chunks) => {
+                self.messages.remove(&key);
+                self.done.insert(key);
+                Ok(chunks)
+            }
+        }
+    }
+
+    /// The turn ended: gives out every batch still held, in session and message order, each
+    /// message followed by [`Chunk::Incomplete`] because its final batch never came.
+    pub fn flush(&mut self) -> Vec<Chunk> {
+        let mut chunks = Vec::new();
+        for (key, message) in std::mem::take(&mut self.messages) {
+            chunks.extend(message.give_out(&key));
+            self.done.insert(key);
+        }
+        chunks
+    }
+}
+
+impl Message {
+    fn push(&mut self, key: &Key, batch: Batch) -> Step {
+        if batch.last && batch.index < self.next {
+            // The final batch is one that went out already: the message is complete.
+            return Step::Done(vec![finished(key)]);
+        }
+        if batch.index < self.next
+            || self.held.contains_key(&batch.index)
+            || self.last.is_some_and(|last| batch.index > last)
+        {
+            return Step::Continue(Vec::new());
+        }
+        if batch.last && self.last.is_none() {
+            self.last = Some(batch.index);
+            self.held.split_off(&(batch.index + 1));
+        }
+        self.held.insert(batch.index, batch.delta);
+        if self.held.len() > MAX_HELD {
+            return Step::Done(self.give_out(key));
+        }
+        let mut chunks = Vec::new();
+        while let Some(delta) = self.held.remove(&self.next) {
+            text(&mut chunks, key, delta);
+            let index = self.next;
+            self.next += 1;
+            if self.last == Some(index) {
+                chunks.push(finished(key));
+                return Step::Done(chunks);
+            }
+        }
+        Step::Continue(chunks)
+    }
+
+    /// Gives out every held batch in index order, followed by [`Chunk::Incomplete`].
+    fn give_out(&self, key: &Key) -> Vec<Chunk> {
+        let mut chunks = Vec::new();
+        for delta in self.held.values() {
+            text(&mut chunks, key, delta.clone());
+        }
+        chunks.push(Chunk::Incomplete {
+            session_id: key.0.clone(),
+            message_id: key.1.clone(),
+        });
+        chunks
+    }
+}
+
+fn finished(key: &Key) -> Chunk {
+    Chunk::Finished {
+        session_id: key.0.clone(),
+        message_id: key.1.clone(),
+    }
+}
+
+fn text(chunks: &mut Vec<Chunk>, key: &Key, text: String) {
+    if !text.is_empty() {
+        chunks.push(Chunk::Text {
+            session_id: key.0.clone(),
+            message_id: key.1.clone(),
+            text,
+        });
+    }
+}
