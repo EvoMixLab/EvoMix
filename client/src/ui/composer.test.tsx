@@ -6,11 +6,13 @@ import { openLive } from "./open-edges";
 const SEND = "id:composer-idle >> role:button[Send]";
 
 /** Stop leaves with the focus, so wait for the composer to take it back before sending keys. */
-async function waitForStopToFinish(app: App, testID: string) {
+async function waitForStopToFinish(app: App, testID: string, expectFocus = true) {
   const box = `id:${testID} >> id:composer-box`;
-  const resting = app.viewStyle(box)?.borderColors;
+  const resting = JSON.stringify(app.viewStyle(box)?.borderColors);
   await app.waitFor(`id:${testID} >> role:button[Stop]`, { state: "gone" });
-  await app.waitUntil(() => app.viewStyle(box)?.borderColors !== resting);
+  if (expectFocus) {
+    await app.waitUntil(() => JSON.stringify(app.viewStyle(box)?.borderColors) !== resting);
+  }
 }
 
 async function finishWhileStopFocused(app: App, testID: string) {
@@ -136,7 +138,20 @@ describe("the composer", () => {
     expect(app.texts()).toContain("agent sent");
   });
 
-  for (const key of ["shift+left", "alt+left", "alt+up", "pageup", "pagedown"]) {
+  for (const key of [
+    "shift+left",
+    "shift+right",
+    "shift+up",
+    "shift+down",
+    "shift+home",
+    "shift+end",
+    "alt+left",
+    "alt+right",
+    "alt+up",
+    "alt+down",
+    "pageup",
+    "pagedown",
+  ]) {
     test(`${key} lets Return send after Stop went away`, async () => {
       const app = await openLive();
 
@@ -202,7 +217,7 @@ describe("the composer", () => {
     await app.keyboard.press("enter");
     await app.keyboard.press("tab");
     await app.keyboard.press("enter");
-    await waitForStopToFinish(app, "composer-repeated");
+    await waitForStopToFinish(app, "composer-repeated", false);
     await app.keyboard.press("enter");
 
     expect(app.texts()).not.toContain("repeated sent");
@@ -213,9 +228,10 @@ describe("the composer", () => {
     const app = await openLive();
 
     await app.press("role:button[Start repeated]");
+    await app.type("label:Stop twice", "keep this too");
     await app.press("id:composer-repeated >> role:button[Stop]");
     await app.press("id:composer-repeated >> role:button[Stop]");
-    await waitForStopToFinish(app, "composer-repeated");
+    await waitForStopToFinish(app, "composer-repeated", false);
     await app.keyboard.press("enter");
 
     expect(app.texts()).not.toContain("repeated sent");
@@ -235,6 +251,21 @@ describe("the composer", () => {
     await app.keyboard.press("enter");
 
     expect(app.texts()).toContain("repeated sent");
+  });
+
+  test("the text keeps the focus after one Stop and focus returns to Stop", async () => {
+    const app = await openLive();
+
+    await app.type("label:To the agent", "keep this draft");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("tab");
+    await waitForStopToFinish(app, "composer-finishing");
+    await app.keyboard.press("x");
+    await app.keyboard.press("enter");
+
+    expect(app.value("label:To the agent")).toBe("keep this draftx");
+    expect(app.texts()).toContain("agent sent");
   });
 
   test("Return sends after Stop was pressed by hand", async () => {

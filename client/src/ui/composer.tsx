@@ -40,7 +40,13 @@ export function Composer(props: ComposerProps) {
     return `rounded-lg border bg-background shadow-xs ${quick} ${edge} ${dimmed}`;
   };
   return (
-    <View class={box()} testID="composer-box" focusable={false} onPress={actions.clearGuard}>
+    <View
+      class={box()}
+      testID="composer-box"
+      focusable={false}
+      accessible={false}
+      onPress={actions.clearGuard}
+    >
       <Input
         ref={(element) => (input = element)}
         onFocus={actions.focused}
@@ -88,80 +94,91 @@ export function Composer(props: ComposerProps) {
   );
 }
 
-function useComposerActions(props: ComposerProps, input: () => InputRef | undefined) {
-  const typing = signal(false);
-  let focused = false;
-  let composing = false;
-  let skipReturn = false;
-  let removeReturn: (() => void) | undefined;
-  const sendable = () => !props.disabled && props.value.trim() !== "";
+interface ReturnState {
+  focused: boolean;
+  composing: boolean;
+  skipReturn: boolean;
+  remove?: () => void;
+}
+
+function bindReturn(state: ReturnState, submit: () => void) {
+  state.remove?.();
+  // The default repeat policy consumes a held Return's auto-repeats.
+  state.remove = keymap.bind("enter", submit, {
+    forFocus: true,
+    overFocused: true,
+    when: "always",
+  });
+}
+
+function endReturn(state: ReturnState) {
+  state.remove?.();
+  state.remove = undefined;
+}
+
+function useComposerReturn(send: () => void) {
+  const state: ReturnState = { focused: false, composing: false, skipReturn: false };
   const clearGuard = () => {
-    skipReturn = false;
+    state.skipReturn = false;
   };
-  const send = () => {
-    if (!sendable()) return;
-    clearGuard();
-    props.onSend();
-    input()?.focus();
+  const protect = () => {
+    state.skipReturn = true;
   };
   const submit = () => {
-    if (composing) return;
-    if (skipReturn) {
-      skipReturn = false;
+    if (state.composing) return;
+    if (state.skipReturn) {
+      clearGuard();
       return;
     }
     send();
   };
-  const bindReturn = () => {
-    removeReturn?.();
-    // The default repeat policy consumes a held Return's auto-repeats.
-    removeReturn = keymap.bind("enter", submit, {
-      forFocus: true,
-      overFocused: true,
-      when: "always",
-    });
-  };
-  const { focused: takeFocus, blurred: leaveFocus } = bindFocusKeys(
+  const controls = useReturnKeys(state, submit, clearGuard);
+  return { clearGuard, protect, submit, ...controls };
+}
+
+function useReturnKeys(state: ReturnState, submit: () => void, clearGuard: () => void) {
+  const typing = signal(false);
+  const bind = () => bindReturn(state, submit);
+  const { focused, blurred } = bindFocusKeys(
     () => {
-      focused = true;
+      state.focused = true;
       typing.set(true);
-      if (!composing) bindReturn();
+      if (!state.composing) bind();
     },
     () => {
-      focused = false;
+      state.focused = false;
       typing.set(false);
       clearGuard();
-      removeReturn?.();
-      removeReturn = undefined;
+      endReturn(state);
     },
     clearGuard,
   );
   const compositionChange = (event: { composing: boolean; text: string }) => {
-    composing = event.composing;
-    if (composing) {
-      removeReturn?.();
-      removeReturn = undefined;
-    } else if (focused) bindReturn();
+    state.composing = event.composing;
+    if (state.composing) endReturn(state);
+    else if (state.focused) bind();
   };
-  const { stop, onStopFocusChange } = useStopReturn(props, input, () => {
-    skipReturn = true;
-  });
   cleanup(() => {
     clearGuard();
-    removeReturn?.();
+    endReturn(state);
   });
-  return {
-    typing,
-    sendable,
-    clearGuard,
-    send,
-    submit,
-    stop,
-    focused: takeFocus,
-    blurred: leaveFocus,
-    compositionChange,
-    onStopFocusChange,
+  return { typing, focused, blurred, compositionChange };
+}
+
+function useComposerActions(props: ComposerProps, input: () => InputRef | undefined) {
+  const sendable = () => !props.disabled && props.value.trim() !== "";
+  const send = () => {
+    if (!sendable()) return;
+    props.onSend();
+    input()?.focus();
   };
+  const controls = useComposerReturn(send);
+  const { stop, onStopFocusChange } = useStopReturn(props, input, controls.protect);
+  const sendAndClear = () => {
+    controls.clearGuard();
+    send();
+  };
+  return { ...controls, sendable, send: sendAndClear, stop, onStopFocusChange };
 }
 
 function useStopReturn(
@@ -189,8 +206,8 @@ function useStopReturn(
     if (started) {
       stopFocused = false;
       stopPressed = false;
-    } else if (stopped && stopFocused && !stopPressed) {
-      protect();
+    } else if (stopped && stopFocused) {
+      if (!stopPressed) protect();
       input()?.focus();
     }
   });

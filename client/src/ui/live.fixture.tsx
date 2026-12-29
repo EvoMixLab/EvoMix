@@ -62,7 +62,10 @@ function Finishing() {
         }}
         onSend={() => sent.set("agent sent")}
         working={working()}
-        onStop={() => {}}
+        onStop={() => {
+          clearTimeout(finish);
+          finish = setTimeout(() => working.set(false), 1000);
+        }}
       />
       <Text>{sent()}</Text>
     </View>
@@ -111,24 +114,36 @@ function ManuallyStopped() {
 
 function RepeatedStop() {
   const working = signal(false);
+  const draft = signal("");
   const sent = signal("");
+  let stops = 0;
+  let finish: ReturnType<typeof setTimeout> | undefined;
+  const finishLater = () => {
+    clearTimeout(finish);
+    finish = setTimeout(() => working.set(false), 2000);
+  };
   return (
     <View class="gap-2">
       <Button
         label="Start repeated"
         onPress={() => {
+          stops = 0;
           working.set(true);
-          setTimeout(() => working.set(false), 2000);
+          finishLater();
         }}
       />
       <View testID="composer-repeated">
         <Composer
           label="Stop twice"
-          value="keep this too"
-          onChange={() => {}}
+          value={draft()}
+          onChange={(value) => draft.set(value)}
           onSend={() => sent.set("repeated sent")}
           working={working()}
-          onStop={() => {}}
+          onStop={() => {
+            stops += 1;
+            clearTimeout(finish);
+            if (stops === 2) finishLater();
+          }}
         />
       </View>
       <Text>{sent()}</Text>
