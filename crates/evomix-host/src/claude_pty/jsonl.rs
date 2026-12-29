@@ -31,7 +31,8 @@ pub(super) struct RawUser {
     /// Set on the mark that Claude Code writes when a turn is interrupted.
     #[serde(default, rename = "interruptedMessageId")]
     interrupted_message_id: Option<String>,
-    /// `harness` on lines that Claude Code wrote itself.
+    /// Set on lines that Claude Code wrote itself: `harness` for the marks of a turn, `local` for
+    /// the echo of a shell command the person ran with `!`.
     #[serde(default, rename = "rowSource")]
     row_source: Option<String>,
     /// Set on lines that Claude Code injects into the conversation.
@@ -52,12 +53,13 @@ pub(super) struct RawOrigin {
 }
 
 impl RawUser {
-    /// Whether the line is something the person wrote, and not a mark that Claude Code wrote
-    /// itself, such as the `[Request interrupted by user]` line of a cancelled turn or a
-    /// notification that a background task ended.
+    /// Whether the line is something the person wrote, and not a line that Claude Code put in
+    /// the conversation itself: the mark of an interrupted turn (`rowSource: "harness"`), an
+    /// injected reminder (`isMeta`), the echo of a shell command run with `!` (`rowSource:
+    /// "local"`), the summary of a compaction or a notice that a background task ended.
     pub(super) fn is_person(&self) -> bool {
         self.interrupted_message_id.is_none()
-            && self.row_source.as_deref() != Some("harness")
+            && self.row_source.is_none()
             && self.is_meta != Some(true)
             && self.is_compact_summary != Some(true)
             && self

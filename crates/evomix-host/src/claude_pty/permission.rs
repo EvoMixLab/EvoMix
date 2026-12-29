@@ -29,8 +29,17 @@ pub struct Request {
     pub tool_input: Value,
     /// The rules that Claude Code would add if the person allowed this tool for good. Its form
     /// depends on the version, so it is read as it comes.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "nullable_suggestions")]
     pub permission_suggestions: Vec<Value>,
+}
+
+/// Reads `permission_suggestions`, which Claude Code writes as `null` for some tools, as an empty
+/// list.
+fn nullable_suggestions<'de, D>(deserializer: D) -> Result<Vec<Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<Vec<Value>>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// What a person can answer to a permission request.

@@ -214,3 +214,56 @@ fn the_lines_of_one_message_each_carry_the_usage_of_the_whole_message() {
         [Some(3), Some(8), Some(12)]
     );
 }
+
+#[test]
+fn only_a_prompt_the_person_typed_becomes_user_text() {
+    let mut transcript = Transcript::default();
+    // 1. A prompt the person typed: the content is a string, without `isMeta` or `rowSource`.
+    let prompt = user("u1", json!("Fix the failing test."));
+    assert_eq!(
+        take(&mut transcript, &prompt),
+        Some(Record::User {
+            uuid: "u1".to_owned(),
+            text: "Fix the failing test.".to_owned(),
+        })
+    );
+    // 2. A tool result: the content is an array of `tool_result` blocks.
+    let result = user(
+        "u2",
+        json!([{"tool_use_id": "toolu_1", "type": "tool_result", "content": "ok"}]),
+    );
+    assert!(matches!(
+        take(&mut transcript, &result),
+        Some(Record::ToolResults { .. })
+    ));
+
+    // 3. The marks of an interrupted turn, in both wordings Claude Code 2.1.358 writes.
+    for (uuid, text) in [
+        ("u3", "[Request interrupted by user]"),
+        ("u4", "[Request interrupted by user for tool use]"),
+    ] {
+        let mut marker = user(uuid, json!([{"type": "text", "text": text}]));
+        marker["rowSource"] = json!("harness");
+        marker["interruptedMessageId"] = json!("msg_f37d461edac1");
+        marker["isSidechain"] = json!(false);
+        assert_eq!(take(&mut transcript, &marker), None, "{text}");
+    }
+
+    // 4. A reminder that Claude Code injects: `isMeta` is true.
+    let mut reminder = user(
+        "u5",
+        json!("<system-reminder>Keep the style.</system-reminder>"),
+    );
+    reminder["isMeta"] = json!(true);
+    assert_eq!(take(&mut transcript, &reminder), None);
+
+    // 5. The echo of a shell command the person ran with `!`.
+    let mut echo = user("u6", json!("!ls -la"));
+    echo["rowSource"] = json!("local");
+    assert_eq!(take(&mut transcript, &echo), None);
+
+    // 6. A line of a side agent.
+    let mut side = user("u7", json!("Sub-agent text."));
+    side["isSidechain"] = json!(true);
+    assert_eq!(take(&mut transcript, &side), None);
+}

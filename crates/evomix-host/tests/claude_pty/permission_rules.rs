@@ -179,3 +179,59 @@ fn only_a_proposed_allow_rule_offers_allow_for_the_session() {
     expected.extend(rejections);
     assert_eq!(proposed.answers(true), expected);
 }
+
+#[test]
+fn a_null_list_of_suggestions_is_an_empty_one() {
+    // `AskUserQuestion` and some other tools send `permission_suggestions: null`.
+    let null = request(Value::Null);
+
+    assert!(null.permission_suggestions.is_empty());
+    assert!(!null.answers(true).contains(&Answer::AllowSession));
+    assert!(!null.answers(true).contains(&Answer::AllowProject));
+}
+
+#[test]
+fn an_mcp_rule_without_rule_content_offers_the_session_allow() {
+    let suggestion = json!({
+        "type": "addRules",
+        "rules": [{"toolName": "mcp__probe-echo__echo_probe"}],
+        "behavior": "allow",
+        "destination": "localSettings",
+    });
+    let request = request(json!([suggestion]));
+
+    assert!(request.answers(false).contains(&Answer::AllowSession));
+    let decision = decision(&request, &selected("allow-session"), true);
+
+    // The rule is kept as it came, without a `ruleContent` that MCP rules do not have.
+    assert_eq!(
+        decision["updatedPermissions"],
+        json!([{
+            "type": "addRules",
+            "rules": [{"toolName": "mcp__probe-echo__echo_probe"}],
+            "behavior": "allow",
+            "destination": "session",
+        }])
+    );
+}
+
+#[test]
+fn every_allow_answer_returns_the_input_it_was_given() {
+    // An allow without `updatedInput` leaves ExitPlanMode waiting for a key in Claude Code.
+    let request = request(json!([suggestion("localSettings")]));
+    for option in ["allow-once", "allow-session", "allow-always-project"] {
+        let decision = decision(&request, &selected(option), true);
+        assert_eq!(decision["behavior"], "allow", "{option}");
+        assert_eq!(
+            decision["updatedInput"], request.tool_input,
+            "{option} did not return the input"
+        );
+    }
+    let empty = Request {
+        tool_name: "ExitPlanMode".to_owned(),
+        tool_input: json!({}),
+        permission_suggestions: Vec::new(),
+    };
+    let decision = decision(&empty, &selected("allow-once"), true);
+    assert_eq!(decision["updatedInput"], json!({}));
+}
