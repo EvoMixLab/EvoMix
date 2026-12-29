@@ -5,3 +5,4 @@ mod lines;
 mod pasted;
 mod transcript;
 mod transcript_lines;
+mod transcript_state;

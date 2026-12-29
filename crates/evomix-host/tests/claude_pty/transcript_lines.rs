@@ -5,7 +5,10 @@ use serde_json::{Value, json};
 use crate::claude_pty::transcript::{Block, Record, Transcript, Usage};
 
 fn take(transcript: &mut Transcript, line: &Value) -> Option<Record> {
-    transcript.take(line.to_string().as_bytes())
+    match transcript.take(line.to_string().as_bytes()) {
+        Ok(record) => record,
+        Err(error) => panic!("unreadable line: {}", error.message),
+    }
 }
 
 fn user(uuid: &str, content: Value) -> Value {
@@ -64,6 +67,7 @@ fn an_interrupt_marker_is_not_something_the_person_wrote() {
     // The line Claude Code 2.1.358 writes when a turn is interrupted.
     let marker = json!({
         "type": "user",
+        "uuid": "u-marker",
         "message": {"role": "user", "content": [{"type": "text", "text": "[Request interrupted by user]"}]},
         "rowSource": "harness",
         "interruptedMessageId": "msg_f37d461edac1",
@@ -90,14 +94,25 @@ fn an_interrupt_marker_is_not_something_the_person_wrote() {
     summary["isCompactSummary"] = json!(true);
     assert_eq!(take(&mut transcript, &summary), None);
 
-    let mut notice = user("u5", json!("Background task finished."));
-    notice["origin"] = json!({"kind": "task-notification"});
-    assert_eq!(take(&mut transcript, &notice), None);
+    for kind in [
+        "channel",
+        "peer",
+        "task-notification",
+        "coordinator",
+        "unclassified",
+        "observer",
+        "observer-activity",
+        "auto-continuation",
+    ] {
+        let mut notice = user(kind, json!("Background task finished."));
+        notice["origin"] = json!({"kind": kind});
+        assert_eq!(take(&mut transcript, &notice), None, "{kind}");
+    }
 
     let mut person = user("u6", json!("Carry on."));
     person["isSidechain"] = json!(false);
     person["rowSource"] = Value::Null;
-    person["origin"] = json!({"kind": "user"});
+    person["origin"] = json!({"kind": "human"});
     assert_eq!(
         take(&mut transcript, &person),
         Some(Record::User {
@@ -144,7 +159,7 @@ fn an_assistant_line_with_only_empty_thinking_is_left_out() {
     let line = assistant(
         "a1",
         json!([{"type": "thinking", "thinking": ""}]),
-        json!({}),
+        Value::Null,
     );
 
     assert_eq!(take(&mut transcript, &line), None);
@@ -172,46 +187,6 @@ fn a_number_written_as_null_in_usage_keeps_the_line() {
             cache_read_input_tokens: 100,
             output_tokens: 5,
         })
-    );
-}
-
-#[test]
-fn an_assistant_line_with_a_uuid_that_was_seen_is_used_once() {
-    let mut transcript = Transcript::default();
-    let line = assistant("a1", json!([{"type": "text", "text": "Done."}]), json!({}));
-
-    assert!(take(&mut transcript, &line).is_some());
-    assert_eq!(take(&mut transcript, &line), None);
-}
-
-#[test]
-fn the_lines_of_one_message_each_carry_the_usage_of_the_whole_message() {
-    let mut transcript = Transcript::default();
-    let mut lines = Vec::new();
-    for (uuid, text, output) in [("a1", "One. ", 3), ("a2", "Two. ", 8), ("a3", "Three.", 12)] {
-        let mut line = assistant(
-            uuid,
-            json!([{"type": "text", "text": text}]),
-            json!({"input_tokens": 2, "output_tokens": output}),
-        );
-        line["message"]["id"] = json!("msg_shared");
-        lines.push(line);
-    }
-
-    // Every line of a message repeats the usage so far: only the last one has the final count.
-    let usages: Vec<Option<Usage>> = lines
-        .iter()
-        .map(|line| match take(&mut transcript, line) {
-            Some(Record::Assistant { usage, .. }) => usage,
-            other => panic!("not an assistant record: {other:?}"),
-        })
-        .collect();
-    assert_eq!(
-        usages
-            .iter()
-            .map(|usage| usage.map(|u| u.output_tokens))
-            .collect::<Vec<_>>(),
-        [Some(3), Some(8), Some(12)]
     );
 }
 
@@ -288,4 +263,19 @@ fn a_pasted_text_in_a_user_line_is_unwrapped() {
             text: "line one\nline two".to_owned(),
         })
     );
+}
+
+#[test]
+fn a_tool_result_with_a_row_source_is_still_a_result() {
+    let mut transcript = Transcript::default();
+    let mut line = user(
+        "u1",
+        json!([{"tool_use_id": "toolu_1", "type": "tool_result", "content": "ok"}]),
+    );
+    line["rowSource"] = json!("harness");
+
+    assert!(matches!(
+        take(&mut transcript, &line),
+        Some(Record::ToolResults { .. })
+    ));
 }

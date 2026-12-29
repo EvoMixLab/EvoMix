@@ -6,3 +6,4 @@ mod jsonl;
 pub mod lines;
 pub mod pasted;
 pub mod transcript;
+mod unreadable;

@@ -16,7 +16,8 @@ pub(super) enum Raw {
     #[serde(rename = "assistant")]
     Assistant(RawAssistant),
     /// Everything else, such as `api-request-blob`, which repeats content in another shape, and
-    /// `attachment`, which is not part of the conversation.
+    /// `attachment` rows, which carry metadata. Prompts typed while Claude works are queued as
+    /// `queued_command` attachments and are not read yet.
     #[serde(other)]
     Other,
 }
@@ -56,7 +57,8 @@ impl RawUser {
     /// Whether the line is something the person wrote, and not a line that Claude Code put in
     /// the conversation itself: the mark of an interrupted turn (`rowSource: "harness"`), an
     /// injected reminder (`isMeta`), the echo of a shell command run with `!` (`rowSource:
-    /// "local"`), the summary of a compaction or a notice that a background task ended.
+    /// "local"`), the summary of a compaction, or a line whose `origin.kind` is anything other
+    /// than `human` (a notice from a channel, a peer, a background task or a coordinator).
     pub(super) fn is_person(&self) -> bool {
         self.interrupted_message_id.is_none()
             && self.row_source.is_none()
@@ -65,8 +67,7 @@ impl RawUser {
             && self
                 .origin
                 .as_ref()
-                .and_then(|origin| origin.kind.as_deref())
-                != Some("task-notification")
+                .is_none_or(|origin| origin.kind.as_deref() == Some("human"))
     }
 }
 
@@ -135,8 +136,9 @@ pub(super) enum RawBlock {
     ToolResult {
         tool_use_id: String,
         content: Option<ToolResultContent>,
+        /// A result can carry `null` here; it is not an error then.
         #[serde(default)]
-        is_error: bool,
+        is_error: Option<bool>,
     },
     #[serde(other)]
     Other,

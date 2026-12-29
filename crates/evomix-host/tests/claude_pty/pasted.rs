@@ -50,3 +50,24 @@ fn only_the_outer_wrapper_is_taken_off() {
 fn an_empty_paste_is_unwrapped_to_nothing() {
     assert_eq!(unwrap_pasted(&wrap("0f9e", "")), "");
 }
+
+#[test]
+fn a_wrapped_text_with_characters_outside_ascii_is_taken_off() {
+    let original = "café €5 — naïve 😀";
+    assert_eq!(unwrap_pasted(&wrap("a1b2", original)), original);
+}
+
+#[test]
+fn a_damaged_closing_tag_leaves_the_text_as_it_is() {
+    let original = "café €5 — naïve 😀";
+    let wrong_id =
+        format!("\n\n<pasted_content id=\"a1b2\">\n{original}\n</pasted_content id=\"c3d4\">\n");
+    assert_eq!(unwrap_pasted(&wrong_id), wrong_id);
+    let no_end = format!("\n\n<pasted_content id=\"a1b2\">\n{original}");
+    assert_eq!(unwrap_pasted(&no_end), no_end);
+    // The end of the text is cut inside a character: no byte offset may split it.
+    let cut = format!("\n\n<pasted_content id=\"a1b2\">\n{}", "€".repeat(16));
+    assert_eq!(unwrap_pasted(&cut), cut);
+    let cut_short = "\n\n<pasted_content id=\"a1b2\">\ncafé";
+    assert_eq!(unwrap_pasted(cut_short), cut_short);
+}

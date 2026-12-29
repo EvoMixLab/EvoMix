@@ -25,13 +25,15 @@ pub fn unwrap_pasted(text: &str) -> &str {
     let Some(inner) = rest.strip_prefix(TAG_END) else {
         return text;
     };
-    let tail_len = CLOSE.len() + id.len() + TAG_END.len();
-    if inner.len() < tail_len {
+    // Stripping from the end never cuts inside a character, unlike slicing by a byte length.
+    let Some(inner) = inner.strip_suffix(TAG_END) else {
         return text;
-    }
-    let (body, tail) = inner.split_at(inner.len() - tail_len);
-    let matches = tail.starts_with(CLOSE)
-        && &tail[CLOSE.len()..CLOSE.len() + id.len()] == id
-        && tail.ends_with(TAG_END);
-    if matches { body } else { text }
+    };
+    let Some(inner) = inner.strip_suffix(id) else {
+        return text;
+    };
+    let Some(body) = inner.strip_suffix(CLOSE) else {
+        return text;
+    };
+    body
 }
