@@ -128,23 +128,34 @@ async fn a_program_that_keeps_starting_itself_again_does_not_escape() -> TestRes
     Ok(())
 }
 
-/// Neither the host nor the watcher may drop what it has not passed on when it notices the stop.
 #[tokio::test]
-async fn a_message_just_before_the_stop_reaches_the_agent() -> TestResult {
-    // What they notice first is left to chance.
-    let round = stop_right_after_a_message;
-    tokio::try_join!(round(), round(), round(), round(), round())?;
+async fn messages_just_before_the_stop_reach_the_agent() -> TestResult {
+    let session = start(None).await?;
+    assert_eq!(ask(&session, "measure messages").await?, "measuring");
+    // The host first stores what the agent notes, and more comes than all buffers on the way hold.
+    // So the stop is noticed before everything is passed on.
+    say(
+        &session,
+        &format!("note this and {}", "x".repeat(3_000_000)),
+    )
+    .await?;
+    say(&session, "hello").await?;
+
+    in_time(session.stop()).await?;
+    let rest = [text("noted"), text("3000000"), text("5"), Event::Stopped];
+    assert_eq!(agent_events(&session).await?[2..], rest);
     Ok(())
 }
 
-async fn stop_right_after_a_message() -> TestResult {
+#[tokio::test]
+async fn an_agent_that_reads_no_further_is_stopped() -> TestResult {
     let session = start(None).await?;
-    say(&session, "note this and say hello").await?;
+    let agent = ask_for_process(&session, "hang").await?;
+    say(&session, &"x".repeat(3_000_000)).await?;
 
     in_time(session.stop()).await?;
-    let events = agent_events(&session).await?;
-    assert!(events.contains(&text("hello")), "{events:?}");
-    Ok(())
+    assert_eq!(all_events(&session).await?.last(), Some(&Event::Stopped));
+    assert_gone(&[agent]).await
 }
 
 /// Without a free descriptor, it cannot list the running programs.

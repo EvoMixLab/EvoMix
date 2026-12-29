@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
+use std::mem::take;
 use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
@@ -102,8 +103,9 @@ impl<A: Agent> Conversation<A> {
                 request = requests.recv() => match request {
                     Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
                     Some(Request::Stop) | None => {
-                        // The stop may have been noticed before the last message was passed on.
-                        let _ = input.try_write(self.unsent.make_contiguous());
+                        // The agent still gets what it has not read, but nothing waits for that.
+                        let mut unsent = take(&mut self.unsent);
+                        tokio::spawn(async move { input.write_all_buf(&mut unsent).await });
                         return true;
                     }
                 },

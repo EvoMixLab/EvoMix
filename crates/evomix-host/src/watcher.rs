@@ -13,6 +13,7 @@ mod system;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
+use std::mem::take;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as BlockingStream;
 use std::os::unix::process::CommandExt;
@@ -147,6 +148,8 @@ struct Watcher {
     children: SignalStream,
     /// What was there at the last look.
     known: Vec<Running>,
+    /// What the agent has not read yet.
+    unread: VecDeque<u8>,
 }
 
 impl Watcher {
@@ -174,6 +177,7 @@ impl Watcher {
             status: None,
             children,
             known: Vec::new(),
+            unread: VecDeque::new(),
         };
         Ok((watcher, input))
     }
@@ -181,18 +185,17 @@ impl Watcher {
     /// Hands the agent what the host sends, until the host closes the socket or dies. Returns whether
     /// the agent has ended or closed its input before that.
     async fn pass_on(&mut self, lifeline: &mut Lifeline, input: &mut pipe::Sender) -> bool {
-        let mut unread = VecDeque::new();
         while self.status.is_none() {
             tokio::select! {
                 read = lifeline.fill_buf() => match read {
                     Ok(bytes) if !bytes.is_empty() => {
-                        unread.extend(bytes);
+                        self.unread.extend(bytes);
                         let length = bytes.len();
                         lifeline.consume(length);
                     }
                     _ => break,
                 },
-                written = input.write_buf(&mut unread), if !unread.is_empty() => {
+                written = input.write_buf(&mut self.unread), if !self.unread.is_empty() => {
                     if written.is_err() {
                         return true;
                     }
@@ -206,18 +209,18 @@ impl Watcher {
                 },
             }
         }
-        // The end may have been noticed before the message that came with it was passed on.
-        let _ = input.try_write(unread.make_contiguous());
         // The agent may have ended at the same moment.
         self.reap();
         self.status.is_some()
     }
 
     /// Removes everything that is left of the agent.
-    async fn finish(mut self, input: pipe::Sender) -> Report {
+    async fn finish(mut self, mut input: pipe::Sender) -> Report {
         // The end of the input makes the agent go, and it may take with it what leads to the others.
         let _ = self.look();
-        drop(input);
+        // The agent still gets what it has not read, but nothing waits for that.
+        let mut unread = take(&mut self.unread);
+        tokio::spawn(async move { input.write_all_buf(&mut unread).await });
         let all_gone = end_all(|| self.look()).await.unwrap_or(false);
         if !all_gone && self.status.is_none() {
             let _ = kill_process_group(self.agent, Signal::KILL);
@@ -264,8 +267,6 @@ fn report_for(all_gone: bool, status: Option<i32>) -> Report {
 
 #[cfg(test)]
 mod tests {
-    use tokio::io::AsyncReadExt;
-
     use super::*;
 
     #[test]
@@ -287,6 +288,7 @@ mod tests {
             status: None,
             children: signal(SignalKind::child())?,
             known: Vec::new(),
+            unread: VecDeque::new(),
         })
     }
 
@@ -300,26 +302,6 @@ mod tests {
         let passing_on = watcher.pass_on(&mut lifeline, &mut input);
         let agent_has_ended = tokio::time::timeout(Duration::from_secs(60), passing_on).await?;
         assert!(!agent_has_ended);
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_message_that_arrives_with_the_end_still_reaches_the_agent() -> io::Result<()> {
-        // Chance decides which of the two the watcher notices first.
-        for _ in 0..20 {
-            let (mut host, lifeline) = UnixStream::pair()?;
-            host.write_all(b"a message\n").await?;
-            drop(host);
-            let (mut input, mut agent_input) = pipe::pipe()?;
-
-            let mut lifeline = BufReader::new(lifeline.into_split().0);
-            watcher(getppid())?.pass_on(&mut lifeline, &mut input).await;
-            drop(input);
-
-            let mut message = String::new();
-            agent_input.read_to_string(&mut message).await?;
-            assert_eq!(message, "a message\n");
-        }
         Ok(())
     }
 }

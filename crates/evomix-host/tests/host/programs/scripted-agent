@@ -36,6 +36,8 @@ while read -r message; do
     "give your number") echo "text $$" ;;
     "how many variables are from EvoMix") echo "text $(env | grep -c EVOMIX)" ;;
     "measure your longest variable") echo "text $(printf %s "$LONG" | wc -c | tr -d ' ')" ;;
+    "measure messages")
+        exec perl -ne 'BEGIN { $| = 1; print "text measuring\n" } print "text ", length() - 1, "\n"' ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
     "start a child") sleep 600 & echo "text $!" ;;

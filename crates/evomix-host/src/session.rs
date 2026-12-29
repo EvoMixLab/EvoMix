@@ -39,7 +39,8 @@ impl Session {
         &self.id
     }
 
-    /// Stores a message and then hands it to the agent. Returns the number of the message.
+    /// Stores a message, and then hands it to the agent if that has not ended by then. Returns the
+    /// number of the message.
     ///
     /// Sending an identifier again returns the same number, and the agent does not get the message
     /// again.
