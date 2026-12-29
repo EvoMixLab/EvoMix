@@ -59,7 +59,7 @@ describe("lists", () => {
     expect(app.accessibility(DARK_MODE)?.selected).toBe(true);
   });
 
-  // Its focus survives a reload only in a real window (`--target macos`).
+  // Only a real window (`--target macos`) catches a lost focus here.
   test("a list keeps the focus while it reloads", async () => {
     const app = await openLive();
 

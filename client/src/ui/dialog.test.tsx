@@ -70,10 +70,9 @@ describe("dialogs", () => {
     const last = app.layout(
       "role:button[Save this session and start a new one with the changes that were made]",
     )!;
-    // The card has 24 points of padding around its title.
     for (const button of [first, last]) {
-      expect(button.x).toBeGreaterThanOrEqual(title.x - 24);
-      expect(button.x + button.width).toBeLessThanOrEqual(title.x + title.width + 24);
+      expect(button.x).toBeGreaterThanOrEqual(title.x);
+      expect(button.x + button.width).toBeLessThanOrEqual(title.x + title.width);
     }
   });
 

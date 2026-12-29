@@ -16,8 +16,8 @@ mount(() => (
     <View class="flex-1 gap-3 bg-background p-4">
       <AfterField />
       <Finishing />
-      <FinishedWithDraft />
       <ManuallyStopped />
+      <RepeatedStop />
       <Reloading />
     </View>
   </Window>
@@ -46,40 +46,23 @@ function AfterField() {
 function Finishing() {
   const working = signal(true);
   const draft = signal("");
+  const sent = signal("");
+  let finish: ReturnType<typeof setTimeout> | undefined;
   return (
     <View testID="composer-finishing">
       <Composer
         label="To the agent"
         value={draft()}
-        // The agent is done a while after you start to type.
         onChange={(value) => {
           draft.set(value);
-          setTimeout(() => working.set(false), 1000);
+          // The agent finishes while the focus can still be on Stop.
+          clearTimeout(finish);
+          finish = setTimeout(() => working.set(false), 1000);
         }}
-        onSend={() => {}}
+        onSend={() => sent.set("agent sent")}
         working={working()}
         onStop={() => {}}
       />
-    </View>
-  );
-}
-
-function FinishedWithDraft() {
-  const working = signal(false);
-  const sent = signal("");
-  return (
-    <View class="gap-2">
-      <Button label="Start" onPress={() => working.set(true)} />
-      <View testID="composer-finished">
-        <Composer
-          label="Unfinished draft"
-          value="keep this draft"
-          onChange={() => {}}
-          onSend={() => sent.set("sent")}
-          working={working()}
-          onStop={() => {}}
-        />
-      </View>
       <Text>{sent()}</Text>
     </View>
   );
@@ -98,6 +81,33 @@ function ManuallyStopped() {
           onSend={() => sent.set("manual sent")}
           working={working()}
           onStop={() => working.set(false)}
+        />
+      </View>
+      <Text>{sent()}</Text>
+    </View>
+  );
+}
+
+function RepeatedStop() {
+  const working = signal(false);
+  const sent = signal("");
+  return (
+    <View class="gap-2">
+      <Button
+        label="Start repeated"
+        onPress={() => {
+          working.set(true);
+          setTimeout(() => working.set(false), 2000);
+        }}
+      />
+      <View testID="composer-repeated">
+        <Composer
+          label="Stop twice"
+          value="keep this too"
+          onChange={() => {}}
+          onSend={() => sent.set("repeated sent")}
+          working={working()}
+          onStop={() => {}}
         />
       </View>
       <Text>{sent()}</Text>

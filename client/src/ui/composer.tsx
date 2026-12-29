@@ -1,5 +1,5 @@
 import { ArrowUp, Square } from "lucide";
-import { cleanup, signal, View } from "nsh";
+import { cleanup, effect, signal, View } from "nsh";
 import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -31,30 +31,22 @@ interface ComposerBase {
 export function Composer(props: ComposerProps) {
   const sendable = () => !props.disabled && props.value.trim() !== "";
   let input: InputRef | undefined;
+  const { clearGuard, stop, submit, stopFocused } = useStopReturnGuard(props, () => input);
   // The button that was pressed loses the focus as it turns off or goes, so the text takes it.
   const send = () => {
     if (!sendable()) return;
-    skipReturn = false;
+    clearGuard();
     props.onSend();
     input?.focus();
   };
-  const stop = () => {
-    props.onStop?.();
-    input?.focus();
-  };
   const typing = signal(false);
-  let skipReturn = false;
-  const resume = (byHand: boolean) => {
-    input?.focus();
-    // The Return that was meant for Stop must not send a draft it used to stop.
-    skipReturn = !byHand;
-  };
   const { focused, blurred } = bindFocusKeys(
     () => typing.set(true),
     () => {
       typing.set(false);
-      skipReturn = false;
+      clearGuard();
     },
+    clearGuard,
   );
   // `focus-within:` would also mark the box while one of its buttons has the focus and its ring.
   const box = () => {
@@ -78,22 +70,24 @@ export function Composer(props: ComposerProps) {
         // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
         readonly={props.disabled}
         onChange={({ value }) => {
-          skipReturn = false;
+          clearGuard();
           props.onChange(value);
         }}
-        onSubmit={() => {
-          if (skipReturn) {
-            skipReturn = false;
-            return;
-          }
-          send();
+        onKeyPress={({ key }) => {
+          if (key !== "Enter") clearGuard();
         }}
+        onMouseUp={clearGuard}
+        onSubmit={() => submit(send)}
       />
       <View class="flex-row items-center gap-2 px-2 pb-2">
         {props.leading}
         <View class="flex-1" />
         <If when={props.working}>
-          <StopButton onStop={stop} onLeaveFocused={resume} />
+          <StopButton
+            working={Boolean(props.working)}
+            onStop={stop}
+            onFocusChange={stopFocused.set}
+          />
         </If>
         <Button
           label={t("ui.send")}
@@ -108,25 +102,57 @@ export function Composer(props: ComposerProps) {
   );
 }
 
-function StopButton(props: { onStop: () => void; onLeaveFocused: (byHand: boolean) => void }) {
-  let focused = false;
-  let pressed = false;
-  // It goes when the agent is done, and would take the keyboard focus along.
-  cleanup(() => {
-    if (focused) props.onLeaveFocused(pressed);
+function useStopReturnGuard(props: ComposerProps, input: () => InputRef | undefined) {
+  let guard = false;
+  const stopFocused = signal(false);
+  const clearGuard = () => {
+    guard = false;
+  };
+  const stop = () => {
+    stopFocused.set(false);
+    props.onStop?.();
+    // A stop that is still waiting keeps the Return that activated it from sending the draft.
+    guard = Boolean(props.working);
+    input()?.focus();
+  };
+  let wasWorking = Boolean(props.working);
+  // A focused Stop goes when the agent finishes; its Return must not send the draft under it.
+  effect(() => {
+    const working = Boolean(props.working);
+    const stopped = wasWorking && !working;
+    wasWorking = working;
+    if (!stopped || !stopFocused()) return;
+    stopFocused.set(false);
+    guard = true;
+    input()?.focus();
   });
+  const submit = (send: () => void) => {
+    if (!guard) send();
+  };
+  cleanup(clearGuard);
+  return { clearGuard, stop, submit, stopFocused };
+}
+
+function StopButton(props: {
+  working: boolean;
+  onStop: () => void;
+  onFocusChange: (focused: boolean) => void;
+}) {
   return (
-    <View onFocusIn={() => (focused = true)} onFocusOut={() => (focused = false)}>
+    <View
+      onFocusIn={() => props.onFocusChange(true)}
+      onFocusOut={() => {
+        // Removal reports the focus leaving after `working` has already turned false.
+        if (props.working) props.onFocusChange(false);
+      }}
+    >
       <Button
         label={t("ui.stop")}
         icon={Square}
         iconOnly
         size="small"
         variant="outline"
-        onPress={() => {
-          pressed = true;
-          props.onStop();
-        }}
+        onPress={props.onStop}
       />
     </View>
   );

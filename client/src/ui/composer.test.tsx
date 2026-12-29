@@ -79,10 +79,10 @@ describe("the composer", () => {
 
     await app.type("label:To the agent", "a");
     await app.keyboard.press("tab");
-    await app.wait(1500);
+    await app.keyboard.press("enter");
+    await app.waitFor("id:composer-finishing >> role:button[Stop]", { state: "gone" });
     await app.keyboard.press("b");
 
-    expect(app.count("id:composer-finishing >> role:button[Stop]")).toBe(0);
     expect(app.value("label:To the agent")).toBe("ab");
   });
 
@@ -102,17 +102,48 @@ describe("the composer", () => {
   test("Return held for Stop does not send the draft when the agent finishes", async () => {
     const app = await openLive();
 
-    await app.press("role:button[Start]");
-    await app.type("label:Unfinished draft", "x");
+    await app.type("label:To the agent", "keep this draft");
     await app.keyboard.press("tab");
-    await app.wait(1500);
+    await app.keyboard.press("enter");
+    await app.waitFor("id:composer-finishing >> role:button[Stop]", { state: "gone" });
+    await app.keyboard.press("enter");
     await app.keyboard.press("enter");
 
-    expect(app.texts()).not.toContain("sent");
-    expect(app.value("label:Unfinished draft")).toContain("keep this draft");
+    expect(app.texts()).not.toContain("agent sent");
+    expect(app.value("label:To the agent")).toContain("keep this draft");
 
-    await app.press("id:composer-finished >> role:button[Send]");
-    expect(app.texts()).toContain("sent");
+    await app.keyboard.press("arrowleft");
+    await app.keyboard.press("enter");
+    expect(app.texts()).toContain("agent sent");
+  });
+
+  test("moving the caret lets Return send after Stop went away", async () => {
+    const app = await openLive();
+
+    await app.type("label:To the agent", "keep this draft");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:composer-finishing >> role:button[Stop]", { state: "gone" });
+
+    await app.keyboard.press("arrowleft");
+    await app.keyboard.press("enter");
+    expect(app.texts()).toContain("agent sent");
+  });
+
+  test("Return stays protected after Stop was pressed more than once", async () => {
+    const app = await openLive();
+
+    await app.press("role:button[Start repeated]");
+    await app.type("label:Stop twice", "keep this too");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitFor("id:composer-repeated >> role:button[Stop]", { state: "gone" });
+    await app.keyboard.press("enter");
+
+    expect(app.texts()).not.toContain("repeated sent");
+    expect(app.value("label:Stop twice")).toContain("keep this too");
   });
 
   test("Return sends after Stop was pressed by hand", async () => {
