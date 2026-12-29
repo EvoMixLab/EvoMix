@@ -16,6 +16,21 @@ jobs:
     name: Server and shared code
     runs-on: ubuntu-26.04
     timeout-minutes: 10
+    services:
+      postgresql:
+        image: postgres:18
+        env:
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports: ["5432:5432"]
+        # Without --host, PostgreSQL looks ready while it is still being set up.
+        options: --health-cmd "pg_isready --host 127.0.0.1" --health-interval 1s --health-retries 30
+      redis:
+        image: redis:8
+        ports: ["6379:6379"]
+        options: --health-cmd "redis-cli ping" --health-interval 1s --health-retries 30
+    env:
+      DATABASE_URL: postgres://postgres@127.0.0.1:5432/postgres
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component clippy,rustfmt --no-self-update

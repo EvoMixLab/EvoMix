@@ -41,13 +41,15 @@ Work without product behavior, such as tooling, goes straight to Build. Commit m
 
 Run these in the repository root. GitHub runs all of them except the two `run` commands on every pull request, as set up in `.github/workflows/checks.yml`.
 
-The server and the shared code need Rust 1.85 or later:
+The server and the shared code need Rust 1.94 or later. The server and its tests also need PostgreSQL 18 and Redis 8. Each test creates a database of its own, so the PostgreSQL role must be allowed to do that. The names are the same every time, so two test runs at once need two PostgreSQL servers:
 
 ```bash
+export DATABASE_URL=postgres://user:password@127.0.0.1:5432/evomix
+export REDIS_URL=redis://127.0.0.1:6379
 cargo fmt --check
 cargo clippy --all-targets -- -D warnings
 cargo test
-cargo run -p evomix-server -- --version
+LISTEN_ADDRESS=127.0.0.1:8080 cargo run -p evomix-server
 ```
 
 The app needs [nsh](https://nsh.dev/docs/installation) 0.11.1 and Rust 1.97 or later. Running it also needs macOS 14 or later. The first build compiles nsh and takes several minutes:
