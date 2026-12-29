@@ -26,12 +26,14 @@ pub struct Transcript {
 /// One line of the transcript that matters: one that the person or the assistant wrote.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Record {
-    /// What the person wrote.
+    /// What the person wrote; `session/load` replays it, and a live turn does not echo it.
     User { uuid: String, text: String },
     /// What the assistant wrote, thought, or called in one message.
     Assistant {
+        /// The row's identifier: the join key with the streaming hooks, whose `message_id` is a
+        /// CC UUID, not the API `message.id`.
         uuid: String,
-        /// The identifier of the message, which the lines of one message share.
+        /// The API `message.id`, which the lines of one message share.
         message_id: String,
         blocks: Vec<Block>,
     },

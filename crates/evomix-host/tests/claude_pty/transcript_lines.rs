@@ -75,7 +75,11 @@ fn an_interrupt_marker_is_not_something_the_person_wrote() {
     );
     summary["isCompactSummary"] = json!(true);
     assert_eq!(take(&mut transcript, &summary), None);
+}
 
+#[test]
+fn only_a_human_origin_is_the_persons_word() {
+    let mut transcript = Transcript::default();
     for kind in [
         "channel",
         "peer",
@@ -229,8 +233,12 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
         marker["isSidechain"] = json!(false);
         assert_eq!(take(&mut transcript, &marker), None, "{text}");
     }
+}
 
-    // 4. A reminder that Claude Code injects: `isMeta` is true.
+#[test]
+fn a_reminder_an_echo_or_a_side_agent_is_not_user_text() {
+    let mut transcript = Transcript::default();
+    // A reminder that Claude Code injects: `isMeta` is true.
     let mut reminder = user(
         "u5",
         json!("<system-reminder>Keep the style.</system-reminder>"),
@@ -238,12 +246,12 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
     reminder["isMeta"] = json!(true);
     assert_eq!(take(&mut transcript, &reminder), None);
 
-    // 5. The echo of a shell command the person ran with `!`.
+    // The echo of a shell command the person ran with `!`.
     let mut echo = user("u6", json!("!ls -la"));
     echo["rowSource"] = json!("local");
     assert_eq!(take(&mut transcript, &echo), None);
 
-    // 6. A line of a side agent.
+    // A line of a side agent.
     let mut side = user("u7", json!("Sub-agent text."));
     side["isSidechain"] = json!(true);
     assert_eq!(take(&mut transcript, &side), None);

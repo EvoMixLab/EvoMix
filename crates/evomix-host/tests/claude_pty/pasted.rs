@@ -28,7 +28,7 @@ fn text_without_the_wrapper_stays_as_it_is() {
 }
 
 #[test]
-fn a_wrapper_with_another_id_or_a_strange_id_is_no_wrapper() {
+fn only_a_wrapper_with_matching_hex_ids_is_taken_off() {
     let mismatched = "\n\n<pasted_content id=\"a1b2\">\ntext\n</pasted_content id=\"c3d4\">\n";
     assert_eq!(unwrap_pasted(mismatched), mismatched);
     for id in ["", "zzzz"] {

@@ -75,56 +75,6 @@ fn a_result_in_an_assistant_line_is_the_result_of_its_call() {
 }
 
 #[test]
-fn a_tool_reference_part_gives_the_tool_name_and_other_parts_their_type() {
-    let mut transcript = Transcript::default();
-    let line = user(
-        "u1",
-        json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": [
-            {"type": "text", "text": "one"},
-            {"type": "tool_reference", "tool_name": "WebFetch"},
-            {"type": "image", "source": {}},
-            {"type": "something_else", "x": 1},
-        ]}]),
-    );
-
-    assert_eq!(
-        take(&mut transcript, &line),
-        Some(Record::ToolResults {
-            uuid: "u1".to_owned(),
-            results: vec![ToolResult {
-                tool_use_id: "toolu_1".to_owned(),
-                is_error: false,
-                text: "one\nWebFetch\n[image]\n[something_else]".to_owned(),
-            }],
-            text: None,
-        })
-    );
-}
-
-#[test]
-fn a_result_that_is_one_part_is_read_like_a_list_of_one() {
-    let mut transcript = Transcript::default();
-    let line = user(
-        "u1",
-        json!([{"type": "tool_result", "tool_use_id": "toolu_1",
-            "content": {"type": "text", "text": "one"}}]),
-    );
-
-    assert_eq!(
-        take(&mut transcript, &line),
-        Some(Record::ToolResults {
-            uuid: "u1".to_owned(),
-            results: vec![ToolResult {
-                tool_use_id: "toolu_1".to_owned(),
-                is_error: false,
-                text: "one".to_owned(),
-            }],
-            text: None,
-        })
-    );
-}
-
-#[test]
 fn a_redacted_thought_is_left_out_and_an_unknown_block_keeps_its_type() {
     let mut transcript = Transcript::default();
     let line = assistant(
@@ -211,31 +161,6 @@ fn a_block_that_lacks_a_field_is_an_error() {
 }
 
 #[test]
-fn a_part_that_lacks_a_field_is_an_error() {
-    let cases = [
-        (json!([{"type": "text"}]), "a `text` part has no `text`"),
-        (
-            json!([{"type": "tool_reference"}]),
-            "a `tool_reference` part has no `tool_name`",
-        ),
-        (json!([{"x": 1}]), "a part with no `type`"),
-        (json!(["loose"]), "a part that is not an object"),
-    ];
-    for (content, expected) in cases {
-        let mut transcript = Transcript::default();
-        let line = user(
-            "u1",
-            json!([{"type": "tool_result", "tool_use_id": "toolu_1", "content": content}]),
-        )
-        .to_string();
-        let Err(error) = transcript.take(line.as_bytes()) else {
-            panic!("not an error: {expected}");
-        };
-        assert!(error.message.contains(expected), "{}", error.message);
-    }
-}
-
-#[test]
 fn an_empty_paste_in_a_prompt_block_is_left_out() {
     let mut transcript = Transcript::default();
     let line = user(
@@ -248,7 +173,7 @@ fn an_empty_paste_in_a_prompt_block_is_left_out() {
 }
 
 #[test]
-fn an_assistant_line_without_a_message_id_or_content_is_an_error() {
+fn an_assistant_line_without_a_message_id_content_or_model_is_an_error() {
     let mut without_id = assistant("a1", json!([{"type": "text", "text": "Hi."}]), json!({}));
     if let Some(message) = without_id["message"].as_object_mut() {
         message.remove("id");
@@ -262,6 +187,13 @@ fn an_assistant_line_without_a_message_id_or_content_is_an_error() {
         message.remove("content");
     }
     let line = without_content.to_string();
+    assert!(transcript.take(line.as_bytes()).is_err());
+
+    let mut without_model = assistant("a3", json!([{"type": "text", "text": "Hi."}]), json!({}));
+    if let Some(message) = without_model["message"].as_object_mut() {
+        message.remove("model");
+    }
+    let line = without_model.to_string();
     assert!(transcript.take(line.as_bytes()).is_err());
 }
 

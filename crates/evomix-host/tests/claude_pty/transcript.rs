@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::claude_pty::transcript::{Block, Record, ToolResult, ToolUse, Transcript, Usage};
+use crate::claude_pty::transcript::{Block, Record, ToolResult, ToolUse, Transcript};
 use crate::common::{assistant, take, user};
 
 #[test]
@@ -88,15 +88,13 @@ fn an_assistant_line_gives_its_blocks_and_usage() {
             ],
         })
     );
-    assert_eq!(
-        transcript.usage_of("msg_1"),
-        Some(Usage {
-            input_tokens: 2,
-            cache_creation_input_tokens: 160,
-            cache_read_input_tokens: 18525,
-            output_tokens: 111,
-        })
-    );
+    let Some(usage) = transcript.usage_of("msg_1") else {
+        panic!("no usage");
+    };
+    assert_eq!(usage.input_tokens, 2);
+    assert_eq!(usage.cache_creation_input_tokens, 160);
+    assert_eq!(usage.cache_read_input_tokens, 18525);
+    assert_eq!(usage.output_tokens, 111);
 }
 
 #[test]

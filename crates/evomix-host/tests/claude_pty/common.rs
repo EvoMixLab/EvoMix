@@ -19,6 +19,7 @@ pub fn assistant(uuid: &str, content: Value, usage: Value) -> Value {
     json!({
         "type": "assistant",
         "uuid": uuid,
-        "message": {"id": "msg_1", "role": "assistant", "content": content, "usage": usage},
+        "message": {"id": "msg_1", "role": "assistant", "model": "claude-test",
+            "content": content, "usage": usage},
     })
 }

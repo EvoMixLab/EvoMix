@@ -133,7 +133,6 @@ impl RawAssistant {
 #[derive(Deserialize)]
 pub(super) struct RawAssistantMessage {
     pub(super) id: String,
-    #[serde(default)]
     pub(super) model: String,
     pub(super) content: Vec<RawBlock>,
     pub(super) usage: Option<RawUsage>,
