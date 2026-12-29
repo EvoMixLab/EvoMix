@@ -1,5 +1,6 @@
 mod failures;
 mod turns;
+mod unreadable;
 
 use evomix_host::{Agent, ClaudeCode, Event, PermissionMode, Setup, Step};
 use serde_json::{Value, json};
@@ -29,7 +30,8 @@ pub fn read(agent: &mut ClaudeCode, line: Value) -> Vec<Event> {
 
 /// The line that starts a turn.
 pub fn init(session: &str, mode: &str) -> Value {
-    json!({"type": "system", "subtype": "init", "session_id": session, "permissionMode": mode})
+    json!({"type": "system", "subtype": "init", "session_id": session, "permissionMode": mode,
+        "model": "claude-opus-5-6"})
 }
 
 fn only_line(step: Step) -> TestResult<Value> {
@@ -207,6 +209,35 @@ fn a_mismatch_names_the_default_mode_as_claude_code_reports_it() {
 }
 
 #[test]
+fn another_model_than_chosen_is_reported_once() {
+    let mut agent = ClaudeCode::new(Some("claude-opus-4-1".to_owned()), None);
+    agent.start(&setup(Some(SESSION)));
+
+    let events = read(&mut agent, init(SESSION, "default"));
+
+    let message = "Claude Code runs the model claude-opus-5-6, not claude-opus-4-1".to_owned();
+    assert_eq!(events, [Event::Failed(message)]);
+    assert_eq!(read(&mut agent, init(SESSION, "default")), []);
+}
+
+#[test]
+fn another_name_for_the_chosen_model_is_not_reported() {
+    for (chosen, reported) in [
+        ("claude-opus-5-6", "claude-opus-5-6"),
+        ("claude-opus-5-6[1m]", "claude-opus-5-6"),
+        ("claude-opus-5-6", "claude-opus-5-6[1m]"),
+        ("opus", "claude-opus-5-6"),
+    ] {
+        let mut agent = ClaudeCode::new(Some(chosen.to_owned()), None);
+        agent.start(&setup(Some(SESSION)));
+        let mut line = init(SESSION, "default");
+        line["model"] = json!(reported);
+
+        assert_eq!(read(&mut agent, line), [], "{chosen}");
+    }
+}
+
+#[test]
 fn a_request_from_claude_code_is_refused_at_once() -> TestResult {
     let request = json!({"type": "control_request", "request_id": "7",
         "request": {"subtype": "elicitation", "message": "Which one?"}});
@@ -224,55 +255,4 @@ fn a_request_from_claude_code_is_refused_at_once() -> TestResult {
     assert_eq!(line["response"]["request_id"], "7");
     assert!(line["response"]["error"].is_string());
     Ok(())
-}
-
-#[test]
-fn a_line_that_is_not_json_is_reported() {
-    let mut agent = started();
-
-    let events = agent.receive("Segmentation fault").events;
-
-    let message = "Claude Code wrote a line that is not JSON: Segmentation fault".to_owned();
-    assert_eq!(events, [Event::Failed(message)]);
-    assert_eq!(agent.receive("").events, []);
-}
-
-#[test]
-fn a_very_long_line_that_cannot_be_read_is_cut_short() {
-    let long = "é".repeat(100_000);
-    // One that stops in the middle, and one with a wrong value, which the error repeats.
-    for line in [
-        format!(r#"{{"type":"result","result":"{long}"#),
-        json!({"type": "result", "subtype": "success", "is_error": long}).to_string(),
-    ] {
-        let events = started().receive(&line).events;
-
-        let [Event::Failed(message)] = events.as_slice() else {
-            panic!("not one failure: {} events", events.len());
-        };
-        assert!(message.chars().count() <= 501, "{}", message.len());
-        assert!(message.ends_with('…'), "{message}");
-    }
-}
-
-#[test]
-fn a_turn_whose_first_or_last_line_cannot_be_read_still_waits() {
-    let lost_start = json!({"type": "system", "subtype": "init"});
-    let lost_end = json!({"type": "result", "is_error": "no"});
-    let end = json!({"type": "result", "subtype": "success", "is_error": false});
-    let mut agent = started();
-
-    read(&mut agent, init(SESSION, "default"));
-    let events = read(&mut agent, lost_end.clone());
-    assert!(
-        matches!(events[..], [Event::Failed(_), Event::Waiting]),
-        "{events:?}"
-    );
-
-    read(&mut agent, lost_start);
-    assert_eq!(read(&mut agent, end), [Event::Waiting]);
-
-    // Outside a turn there is nothing to wait for.
-    let events = read(&mut agent, lost_end);
-    assert!(matches!(events[..], [Event::Failed(_)]), "{events:?}");
 }

@@ -6,31 +6,34 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use super::lines::{
-    Assistant, Block, Content, Delta, Line, Response, StreamEvent, System, Tokens, ToolOutput,
-    TurnResult, User,
+    Assistant, Block, Content, Delta, Init, Line, Piece, Response, StreamEvent, System, Tokens,
+    ToolOutput, TurnResult, User,
 };
+use super::unreadable::{complaint, parse};
 use super::{ClaudeCode, INITIALIZE, say};
 use crate::{Event, Step};
 
-/// Enough of a message about an unreadable line to tell which line it was. The line can be huge.
-const UNREADABLE_LIMIT: usize = 500;
-
 const ENDED_BY_HOOK: &str =
     "A Claude Code hook ended this turn early, and Claude Code does not say which one or why";
+
+const BROKE_OFF: &str =
+    "The answer broke off. If Claude Code tries again, the text above can come twice";
 
 /// What is remembered from one line to the next.
 #[derive(Default)]
 pub struct Reading {
     /// The message that arrives piece by piece.
     streamed: Option<String>,
+    /// The last block of that message that had text.
+    text_block: Option<u64>,
     /// The file that each unfinished tool call is about to change.
     changing: HashMap<String, PathBuf>,
     /// Set from the start of a turn to its result.
     working: bool,
     /// Set once this turn has reported an error, which its result repeats.
     failed: bool,
-    /// Set once the permission mode has been compared with the one that was asked for.
-    mode_checked: bool,
+    /// Set once the model and the permission mode have been compared with those asked for.
+    compared: bool,
 }
 
 impl ClaudeCode {
@@ -38,9 +41,9 @@ impl ClaudeCode {
         if line.trim().is_empty() {
             return Step::default();
         }
-        let line = match serde_json::from_str(line) {
-            Ok(parsed) => parsed,
-            Err(error) => return self.unreadable(line, &error),
+        let line = match parse(line) {
+            Ok(line) => line,
+            Err((line, error)) => return self.unreadable(&line, &error),
         };
         let events = match line {
             Line::ControlRequest {
@@ -48,25 +51,16 @@ impl ClaudeCode {
                 request,
             } => return refuse(&request_id, &request.subtype),
             Line::ControlResponse { response } => self.initialized(response),
-            Line::System(System::Init {
-                session_id,
-                permission_mode,
-            }) => self.turn_started(session_id, &permission_mode),
-            Line::StreamEvent {
-                event,
-                parent_tool_use_id: None,
-            } => self.piece(event),
+            Line::System(System::Init(init)) => self.turn_started(init),
+            Line::StreamEvent(piece) => self.piece(piece),
             Line::Assistant(assistant) => self.whole(assistant),
             Line::User(user) => self.tool_results(user),
             Line::Result(result) => self.turn_ended(result),
-            Line::System(
-                System::ModelFallback { content }
-                | System::Informational {
-                    content,
-                    prevent_continuation: true,
-                },
-            ) => vec![Event::Failed(content)],
-            Line::System(_) | Line::StreamEvent { .. } | Line::Other => Vec::new(),
+            Line::System(System::ModelFallback { content }) => vec![Event::Failed(content)],
+            Line::System(System::Informational { content, level }) if level == "warning" => {
+                vec![Event::Failed(content)]
+            }
+            Line::System(_) | Line::Other => Vec::new(),
         };
         Step {
             events,
@@ -88,21 +82,15 @@ impl ClaudeCode {
         vec![event]
     }
 
-    fn turn_started(&mut self, session: String, mode: &str) -> Vec<Event> {
+    fn turn_started(&mut self, init: Init) -> Vec<Event> {
         let mut events = Vec::new();
-        let other = self
-            .permission_mode
-            .filter(|asked| !asked.is_reported_as(mode));
-        if let Some(asked) = other
-            && !self.reading.mode_checked
-        {
-            let asked = asked.reported_name();
-            let message = format!("Claude Code runs in the permission mode {mode}, not in {asked}");
-            events.push(Event::Failed(message));
+        if !std::mem::replace(&mut self.reading.compared, true) {
+            events.extend(self.other_mode(&init.permission_mode));
+            events.extend(self.other_model(&init.model));
         }
-        self.reading.mode_checked = true;
         self.reading.working = true;
         // `/clear` starts a new session, which is then the one to resume.
+        let session = init.session_id;
         if session != self.session {
             self.session.clone_from(&session);
             events.push(Event::Ready { session });
@@ -110,14 +98,28 @@ impl ClaudeCode {
         events
     }
 
-    fn piece(&mut self, event: StreamEvent) -> Vec<Event> {
-        match event {
-            StreamEvent::ContentBlockDelta {
-                delta: Delta::TextDelta { text },
-            } => vec![Event::Text(text)],
+    fn piece(&mut self, line: Piece) -> Vec<Event> {
+        if line.parent_tool_use_id.is_some() {
+            return Vec::new();
+        }
+        if let Some(dropped) = line.abandoned_blocks {
+            let last = self.reading.text_block;
+            let lost_text = last.is_some_and(|block| block >= dropped.from_block_index);
+            let failure = lost_text.then(|| Event::Failed(BROKE_OFF.to_owned()));
+            return failure.into_iter().collect();
+        }
+        match line.event {
             StreamEvent::MessageStart { message } => {
                 self.reading.streamed = Some(message.id);
+                self.reading.text_block = None;
                 Vec::new()
+            }
+            StreamEvent::ContentBlockDelta {
+                index,
+                delta: Delta::TextDelta { text },
+            } => {
+                self.reading.text_block = Some(index);
+                vec![Event::Text(text)]
             }
             _ => Vec::new(),
         }
@@ -127,7 +129,7 @@ impl ClaudeCode {
         // A subagent's text is not an answer to the person, and streamed text has arrived already.
         let new_text = line.parent_tool_use_id.is_none()
             && self.reading.streamed.as_ref() != Some(&line.message.id);
-        let failed = line.error.is_some();
+        let failed = line.error.is_some() || line.is_api_error_message;
         let events = line
             .message
             .content
@@ -177,7 +179,8 @@ impl ClaudeCode {
                 output: text_of(content),
                 failed: is_error,
             });
-            if let Some(path) = changed.filter(|_| !is_error) {
+            if let Some(asked) = changed.filter(|_| !is_error) {
+                let path = changed_file(&line.tool_use_result).unwrap_or(asked);
                 events.push(Event::FileChanged { path });
             }
         }
@@ -230,6 +233,14 @@ impl ClaudeCode {
     }
 }
 
+/// A hook can send a tool to another file than the one that the model asked for.
+fn changed_file(result: &Value) -> Option<PathBuf> {
+    let path = result["filePath"]
+        .as_str()
+        .or_else(|| result["notebook_path"].as_str());
+    path.map(PathBuf::from)
+}
+
 fn text_of(output: Option<ToolOutput>) -> String {
     match output {
         None => String::new(),
@@ -269,18 +280,4 @@ fn refuse(request_id: &str, subtype: &str) -> Step {
     }));
     step.events.push(Event::Failed(reason));
     step
-}
-
-/// What to say about a line that cannot be read.
-fn complaint(line: &str, error: &serde_json::Error) -> String {
-    let mut message = if error.is_data() {
-        format!("EvoMix cannot read a line from Claude Code ({error}): {line}")
-    } else {
-        format!("Claude Code wrote a line that is not JSON: {line}")
-    };
-    if let Some((end, _)) = message.char_indices().nth(UNREADABLE_LIMIT) {
-        message.truncate(end);
-        message.push('…');
-    }
-    message
 }

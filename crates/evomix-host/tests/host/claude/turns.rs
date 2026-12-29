@@ -7,15 +7,15 @@ use serde_json::{Value, json};
 
 use super::{SESSION, init, read, started};
 
-fn stream(event: Value) -> Value {
+pub fn stream(event: Value) -> Value {
     json!({"type": "stream_event", "event": event, "parent_tool_use_id": null})
 }
 
-fn message_start(id: &str) -> Value {
+pub fn message_start(id: &str) -> Value {
     stream(json!({"type": "message_start", "message": {"id": id}}))
 }
 
-fn piece(text: &str) -> Value {
+pub fn piece(text: &str) -> Value {
     let delta = json!({"type": "text_delta", "text": text});
     stream(json!({"type": "content_block_delta", "index": 0, "delta": delta}))
 }
@@ -160,6 +160,26 @@ fn a_changed_file_is_reported_after_the_tool_has_finished() {
 }
 
 #[test]
+fn the_tool_knows_best_which_file_it_changed() {
+    let mut agent = started();
+
+    for (tool, parameter, name) in [
+        ("Write", "file_path", "filePath"),
+        ("Edit", "file_path", "filePath"),
+        ("NotebookEdit", "notebook_path", "notebook_path"),
+    ] {
+        let input = json!({parameter: "/work/project/asked"});
+        read(&mut agent, tool_use(tool, tool, &input));
+        let mut line = tool_result(tool, json!("done"), false);
+        line["tool_use_result"] = json!({name: "/work/project/changed"});
+        let events = read(&mut agent, line);
+
+        let path = PathBuf::from("/work/project/changed");
+        assert_eq!(events.last(), Some(&Event::FileChanged { path }), "{tool}");
+    }
+}
+
+#[test]
 fn a_tool_call_that_failed_or_was_refused_changes_no_file() {
     let mut agent = started();
     let input = json!({"file_path": "/work/project/a.txt"});
@@ -249,8 +269,8 @@ fn what_it_cannot_use_is_left_out() {
 
     for line in [
         json!({"type": "system", "subtype": "status", "status": "requesting"}),
-        json!({"type": "system", "subtype": "informational", "content": "a notice",
-            "level": "warning"}),
+        json!({"type": "system", "subtype": "informational", "level": "notice",
+            "content": "PreToolUse:Bash says: careful"}),
         json!({"type": "conversation_reset"}),
         json!({"type": "rate_limit_event"}),
         json!({"type": "user", "message": {"role": "user", "content": "a note"}}),

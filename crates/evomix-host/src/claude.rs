@@ -2,12 +2,13 @@
 
 mod lines;
 mod reading;
+mod unreadable;
 
 use serde_json::{Value, json};
 use uuid::Uuid;
 
 use self::reading::Reading;
-use crate::{Agent, Setup, Step, Version};
+use crate::{Agent, Event, Setup, Step, Version};
 
 /// Marks the answer that says that Claude Code can work.
 const INITIALIZE: &str = "evomix-initialize";
@@ -71,6 +72,28 @@ impl ClaudeCode {
             session: Uuid::new_v4().to_string(),
             reading: Reading::default(),
         }
+    }
+
+    fn other_mode(&self, mode: &str) -> Option<Event> {
+        let asked = self
+            .permission_mode
+            .filter(|asked| !asked.is_reported_as(mode))?
+            .reported_name();
+        let message = format!("Claude Code runs in the permission mode {mode}, not in {asked}");
+        Some(Event::Failed(message))
+    }
+
+    /// Claude Code replaces a retired model without a word. Only full names can be compared,
+    /// because it reports `opus`, for example, as the full name of a model.
+    fn other_model(&self, model: &str) -> Option<Event> {
+        let asked = self.model.as_deref()?;
+        // Not every version reports the mark of the long context window.
+        let same = asked.trim_end_matches("[1m]") == model.trim_end_matches("[1m]");
+        if same || !asked.starts_with("claude-") {
+            return None;
+        }
+        let message = format!("Claude Code runs the model {model}, not {asked}");
+        Some(Event::Failed(message))
     }
 }
 

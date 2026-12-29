@@ -16,11 +16,7 @@ pub enum Line {
         response: Response,
     },
     System(System),
-    StreamEvent {
-        event: StreamEvent,
-        /// Set when a subagent wrote the line.
-        parent_tool_use_id: Option<String>,
-    },
+    StreamEvent(Piece),
     Assistant(Assistant),
     User(User),
     Result(TurnResult),
@@ -43,24 +39,45 @@ pub struct Response {
 #[derive(Deserialize)]
 #[serde(tag = "subtype", rename_all = "snake_case")]
 pub enum System {
-    /// Claude Code starts a turn.
-    Init {
-        session_id: String,
-        #[serde(rename = "permissionMode")]
-        permission_mode: String,
-    },
+    Init(Init),
     /// Claude Code tells the person something.
     Informational {
         content: String,
-        /// Set when a hook keeps the person's message from being worked on.
-        #[serde(default)]
-        prevent_continuation: bool,
+        level: String,
     },
-    /// Claude Code goes on with another model than the one that was chosen.
-    #[serde(alias = "model_refusal_fallback")]
-    ModelFallback { content: String },
+    /// Claude Code goes on with another model than the one that was chosen. Anthropic documents only
+    /// `model_refusal_fallback`.
+    #[serde(alias = "model_refusal_fallback", alias = "model_consent_fallback")]
+    ModelFallback {
+        content: String,
+    },
     #[serde(other)]
     Other,
+}
+
+/// The start of a turn.
+#[derive(Deserialize)]
+pub struct Init {
+    pub session_id: String,
+    pub model: String,
+    #[serde(rename = "permissionMode")]
+    pub permission_mode: String,
+}
+
+/// A piece of a message that is still arriving.
+#[derive(Deserialize)]
+pub struct Piece {
+    pub event: StreamEvent,
+    /// Set when a subagent wrote the line.
+    pub parent_tool_use_id: Option<String>,
+    /// Set when the message broke off. Anthropic does not document it.
+    pub abandoned_blocks: Option<Abandoned>,
+}
+
+/// The blocks of a message that Claude Code drops because the message broke off.
+#[derive(Deserialize)]
+pub struct Abandoned {
+    pub from_block_index: u64,
 }
 
 #[derive(Deserialize)]
@@ -70,6 +87,7 @@ pub enum StreamEvent {
         message: Started,
     },
     ContentBlockDelta {
+        index: u64,
         delta: Delta,
     },
     #[serde(other)]
@@ -98,6 +116,9 @@ pub struct Assistant {
     pub parent_tool_use_id: Option<String>,
     /// Set when the text is an error and not an answer.
     pub error: Option<String>,
+    /// The only mark of an error without a kind. Anthropic does not document it.
+    #[serde(default)]
+    pub is_api_error_message: bool,
 }
 
 #[derive(Deserialize)]
@@ -109,6 +130,9 @@ pub struct Message {
 #[derive(Deserialize)]
 pub struct User {
     pub message: UserMessage,
+    /// What the tool has done. Its form depends on the tool, and a subagent leaves it out.
+    #[serde(default)]
+    pub tool_use_result: Value,
 }
 
 #[derive(Deserialize)]
@@ -171,7 +195,8 @@ pub struct TurnResult {
     pub errors: Option<Vec<String>>,
     /// The only trace of a hook that ended the turn early, which does not count as an error.
     pub terminal_reason: Option<String>,
-    /// Left out when it fails before a turn. Its `usage` would leave out what subagents used.
+    /// Anthropic does not document it. It is there from 2.1.309 on, unless Claude Code fails before
+    /// a turn. The documented `usage` leaves out what subagents used.
     pub model_usage_since_last_result: Option<HashMap<String, Tokens>>,
 }
 
