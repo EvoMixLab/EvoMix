@@ -1,4 +1,5 @@
 use std::fs;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use evomix_host::{Event, Store, StoreError};
@@ -84,6 +85,32 @@ async fn a_second_host_is_refused_until_the_first_is_gone() -> TestResult {
 }
 
 #[tokio::test]
+async fn another_name_for_the_database_does_not_open_it_again() -> TestResult {
+    let (data, path) = folder()?;
+    let _store = Store::open(&path).await?;
+    let link = data.path().join("link.db");
+    symlink(&path, &link)?;
+
+    let error = refusal(&link).await?;
+
+    assert_eq!(error, StoreError::InUse { path: link });
+    Ok(())
+}
+
+#[tokio::test]
+async fn other_accounts_cannot_read_what_is_stored() -> TestResult {
+    let (data, path) = folder()?;
+    let _store = Store::open(&path).await?;
+
+    for suffix in ["", "-wal", "-shm", ".lock"] {
+        let name = format!("sessions.db{suffix}");
+        let mode = fs::metadata(data.path().join(&name))?.permissions().mode();
+        assert_eq!(mode & 0o077, 0, "{name} has the mode {mode:o}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_file_that_is_not_a_database_is_refused_and_left_alone() -> TestResult {
     let (_data, path) = folder()?;
     let notes = "notes that somebody keeps under this name\n".repeat(200);
@@ -163,6 +190,22 @@ async fn a_database_without_a_write_ahead_log_is_refused_and_left_alone() -> Tes
 }
 
 #[tokio::test]
+async fn a_long_history_comes_in_pages() -> TestResult {
+    let (_data, path) = folder()?;
+    a_database_with_events(&path).await?;
+
+    let store = Store::open(&path).await?;
+    let session = store.sessions().await?.remove(0).id;
+    for (after, expected) in [(0, 1..=1000), (1000, 1001..=2000), (1500, 1501..=2000)] {
+        let events = store.events_after(&session, after).await?;
+        let numbers = events.iter().map(|entry| entry.number);
+        assert_eq!(numbers.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+    }
+    assert!(store.events_after(&session, 2000).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_event_that_cannot_be_read_is_not_skipped() -> TestResult {
     let (_data, path) = folder()?;
     a_database_with_events(&path).await?;
@@ -179,6 +222,7 @@ async fn an_event_that_cannot_be_read_is_not_skipped() -> TestResult {
         text.contains("event 7 of session s cannot be read"),
         "{text}"
     );
-    assert_eq!(store.events_after(&session, 7).await?.len(), 1993);
+    let next = store.events_after(&session, 7).await?;
+    assert_eq!(next.first().map(|entry| entry.number), Some(8));
     Ok(())
 }

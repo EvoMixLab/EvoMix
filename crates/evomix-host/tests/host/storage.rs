@@ -1,14 +1,20 @@
+use std::future::poll_fn;
 use std::path::Path;
+use std::pin::pin;
+use std::task::Poll;
+use std::time::Duration;
 
 use evomix_host::{
     Event, MessageId, SendError, Session, SessionEvent, Setup, StartError, Store, StoreError,
 };
+use tokio::time::timeout;
 
 use crate::cleanup::{ask_for_process, assert_gone};
 use crate::scripted::Scripted;
 use crate::startup::run_sql;
 use crate::support::{
-    agent_events, compared, database, history, in_time, program, ready, said, start, start_in, text,
+    agent_events, compared, database, history, in_time, program, ready, said, say, start, start_in,
+    text,
 };
 use crate::{TestResult, programs};
 
@@ -160,6 +166,23 @@ async fn an_accepted_message_is_still_known_after_the_session() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_reader_that_looks_away_does_not_hold_up_an_agent() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let session = start_in(&store, None).await?;
+    in_time(session.events_after(0)).await??;
+    let mut read = pin!(store.events_after(session.id(), 0));
+    // One poll makes the read take a connection, and then nothing goes on with it.
+    let looked = poll_fn(|context| Poll::Ready(read.as_mut().poll(context))).await;
+    assert!(looked.is_pending());
+
+    timeout(Duration::from_secs(10), say(&session, "say hello"))
+        .await
+        .map_err(|_| "the reader held up the agent")??;
+    Ok(())
+}
+
 /// Makes the database refuse some events, as a full disk would.
 async fn refuse_events(path: &Path, condition: &str) -> TestResult {
     let trigger = format!(
@@ -212,6 +235,8 @@ async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     let store = Store::open(&path).await?;
     let session = start_in(&store, None).await?;
     let agent = ask_for_process(&session, "give your number").await?;
+    // The first answer is stored whole before the database starts to refuse.
+    in_time(session.events_after(3)).await??;
     refuse_events(
         &path,
         "NEW.body = '{\"type\":\"text\",\"data\":\"unstored\"}'",

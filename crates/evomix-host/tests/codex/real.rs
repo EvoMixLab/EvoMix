@@ -165,8 +165,14 @@ async fn stopping_ends_what_a_command_left_in_the_background() -> TestResult {
     assert!(is_running(pid)?, "{events:?}");
     session.stop().await;
 
-    let last = session.events_after(0).await?.pop();
-    assert_eq!(last.map(|entry| entry.event), Some(Event::Stopped));
+    // The last event of the session, which may be on a later page.
+    let mut last = None;
+    let mut number = 0;
+    while let Some(entry) = session.events_after(number).await?.pop() {
+        number = entry.number;
+        last = Some(entry.event);
+    }
+    assert_eq!(last, Some(Event::Stopped));
     assert!(!is_running(pid)?, "process {pid} is still running");
     Ok(())
 }

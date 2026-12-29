@@ -1,10 +1,17 @@
 use std::fs::{File, TryLockError};
+use std::io;
 use std::path::Path;
+use std::time::Duration;
 
 use sqlx::SqlitePool;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteSynchronous};
+use tokio::fs::OpenOptions;
+use tokio::time::{Instant, sleep};
 
 use super::StoreError;
+
+/// A program that a killed host was starting holds a copy of its lock until it runs.
+const LOCK_WAIT: Duration = Duration::from_secs(1);
 
 /// Keeps other hosts away from a database until it is dropped.
 #[derive(Debug)]
@@ -19,25 +26,58 @@ impl Drop for Lock {
 }
 
 /// Locks a file next to the database, so that only one host uses it. The system lets go when the
-/// host is gone, however that happens.
+/// host is gone, however that happens. A missing database is created first.
 pub(super) async fn lock(path: &Path) -> Result<Lock, StoreError> {
-    let mut name = path.as_os_str().to_owned();
+    let failed = |error| StoreError::failed(path, error);
+    create_database(path).await.map_err(failed)?;
+    // A symbolic link to the database has to find the same lock as the database itself.
+    let real = tokio::fs::canonicalize(path).await.map_err(failed)?;
+    let mut name = real.into_os_string();
     name.push(".lock");
-    let file = tokio::fs::File::options()
-        .write(true)
+    let file = private_file()
         .create(true)
         .truncate(false)
         .open(name)
         .await
-        .map_err(|error| StoreError::failed(path, error))?
+        .map_err(failed)?
         .into_std()
         .await;
-    match file.try_lock() {
-        Ok(()) => Ok(Lock(file)),
-        Err(TryLockError::WouldBlock) => Err(StoreError::InUse {
-            path: path.to_owned(),
-        }),
-        Err(TryLockError::Error(error)) => Err(StoreError::failed(path, error)),
+    take(file, path).await
+}
+
+/// Locks the file, and waits a moment if something has it.
+async fn take(file: File, path: &Path) -> Result<Lock, StoreError> {
+    let given_up = Instant::now() + LOCK_WAIT;
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(Lock(file)),
+            Err(TryLockError::WouldBlock) if Instant::now() < given_up => {
+                sleep(Duration::from_millis(10)).await;
+            }
+            Err(TryLockError::WouldBlock) => {
+                let path = path.to_owned();
+                return Err(StoreError::InUse { path });
+            }
+            Err(TryLockError::Error(error)) => return Err(StoreError::failed(path, error)),
+        }
+    }
+}
+
+/// Only this account may read the files, because the database holds what was said, which can
+/// include secrets.
+fn private_file() -> OpenOptions {
+    let mut options = OpenOptions::new();
+    options.write(true).mode(0o600);
+    options
+}
+
+/// Creates an empty database, so that SQLite does not create one that other accounts can read.
+/// SQLite gives the files next to it the same mode.
+async fn create_database(path: &Path) -> io::Result<()> {
+    // A file that is there is not opened: closing it again would release the locks of SQLite on it.
+    match private_file().create_new(true).open(path).await {
+        Err(error) if error.kind() != io::ErrorKind::AlreadyExists => Err(error),
+        _ => Ok(()),
     }
 }
 
@@ -143,6 +183,26 @@ mod tests {
         drop(held);
 
         lock(&path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_lock_that_a_killed_host_left_in_a_starting_program_is_waited_for()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let host = File::create(folder.path().join("sessions.db.lock"))?;
+        host.try_lock()?;
+        // The host is killed, so nothing unlocks. The program lets go when it runs.
+        let starting = host.try_clone()?;
+        drop(host);
+        let runs = tokio::spawn(async move {
+            sleep(Duration::from_millis(100)).await;
+            drop(starting);
+        });
+
+        lock(&folder.path().join("sessions.db")).await?;
+
+        runs.await?;
         Ok(())
     }
 

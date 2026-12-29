@@ -4,7 +4,9 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
-use evomix_host::{Environment, Event, MessageId, Program, Session, SessionEvent, Setup, Store};
+use evomix_host::{
+    Environment, Event, MessageId, Program, Session, SessionEvent, SessionId, Setup, Store,
+};
 use tempfile::TempDir;
 use tokio::time::timeout;
 
@@ -107,6 +109,19 @@ pub async fn assert_events(session: &Session, mut after: u64, expected: &[Event]
     }
     assert_eq!(events, expected);
     Ok(())
+}
+
+/// Every stored event of a session, page by page.
+pub async fn stored(store: &Store, session: &SessionId) -> TestResult<Vec<SessionEvent>> {
+    let mut events: Vec<SessionEvent> = Vec::new();
+    loop {
+        let last = events.last().map_or(0, |entry| entry.number);
+        let more = store.events_after(session, last).await?;
+        if more.is_empty() {
+            return Ok(events);
+        }
+        events.extend(more);
+    }
 }
 
 /// All stored events of a session that ends.

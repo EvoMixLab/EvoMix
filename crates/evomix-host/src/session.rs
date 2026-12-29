@@ -86,8 +86,9 @@ impl Session {
         let _ = progress.wait_for(|progress| progress.end.is_some()).await;
     }
 
-    /// Waits for events with a higher number than this. There are none after the last event. When
-    /// storing has failed, the stored events come first, and then the reason.
+    /// Waits for events with a higher number than this, and returns at most 1,000 of them. There are
+    /// none after the last event. When storing has failed, the stored events come first, and then the
+    /// reason.
     pub async fn events_after(&self, number: u64) -> Result<Vec<SessionEvent>, StoreError> {
         let mut progress = self.progress.clone();
         let _ = progress

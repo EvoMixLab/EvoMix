@@ -10,7 +10,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
 use crate::app::app;
-use crate::support::{database, in_time, start_in};
+use crate::support::{database, in_time, start_in, stored};
 
 /// Where the program that is killed keeps its database.
 const DATA: &str = "EVOMIX_TEST_DATA";
@@ -164,7 +164,7 @@ async fn check(
 ) -> TestResult {
     let sessions = store.sessions().await?;
     for (index, session) in sessions.iter().enumerate() {
-        let events = store.events_after(&session.id, 0).await?;
+        let events = stored(store, &session.id).await?;
         assert_whole(&events);
         if report.session.as_ref() == Some(&session.id) {
             assert_holds(&events, report);

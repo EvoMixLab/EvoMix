@@ -4,6 +4,7 @@ mod open;
 
 use std::ffi::OsString;
 use std::fmt;
+use std::future::Future;
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -14,6 +15,9 @@ use crate::{Event, MessageId, SessionEvent, SessionId};
 
 pub use error::StoreError;
 pub(crate) use journal::{Journal, Progress};
+
+/// How many events one read returns at most, so that it holds the connection only briefly.
+const PAGE: u32 = 1000;
 
 /// The database of sessions and their events. Clones share it, and one host at a time can have it
 /// open.
@@ -52,11 +56,11 @@ impl Store {
     }
 
     pub async fn sessions(&self) -> Result<Vec<StoredSession>, StoreError> {
-        let query = "SELECT id, agent, folder FROM session ORDER BY rowid";
-        let rows: Vec<(String, String, Vec<u8>)> = sqlx::query_as(query)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|error| self.broken(error))?;
+        let query = sqlx::query_as("SELECT id, agent, folder FROM session ORDER BY rowid");
+        let pool = self.pool.clone();
+        let rows: Vec<(String, String, Vec<u8>)> = self
+            .on_own_task(async move { query.fetch_all(&pool).await })
+            .await?;
         let session = |(id, agent, folder)| StoredSession {
             id: SessionId(id),
             agent,
@@ -65,20 +69,22 @@ impl Store {
         Ok(rows.into_iter().map(session).collect())
     }
 
-    /// The stored events with a higher number than this.
+    /// The stored events with a higher number than this, at most 1,000 of them.
     pub async fn events_after(
         &self,
         session: &SessionId,
         number: u64,
     ) -> Result<Vec<SessionEvent>, StoreError> {
         let query = "SELECT number, body FROM event WHERE session = ? AND number > ? \
-                     ORDER BY number";
-        let rows: Vec<(i64, String)> = sqlx::query_as(query)
-            .bind(&session.0)
+                     ORDER BY number LIMIT ?";
+        let query = sqlx::query_as(query)
+            .bind(session.0.clone())
             .bind(i64::try_from(number).unwrap_or(i64::MAX))
-            .fetch_all(&self.pool)
-            .await
-            .map_err(|error| self.broken(error))?;
+            .bind(PAGE);
+        let pool = self.pool.clone();
+        let rows: Vec<(i64, String)> = self
+            .on_own_task(async move { query.fetch_all(&pool).await })
+            .await?;
         rows.into_iter()
             .map(|row| self.entry(session, row))
             .collect()
@@ -91,13 +97,24 @@ impl Store {
         id: &MessageId,
     ) -> Result<Option<SessionEvent>, StoreError> {
         let query = "SELECT number, body FROM event WHERE session = ? AND message_id = ?";
-        let row: Option<(i64, String)> = sqlx::query_as(query)
-            .bind(&session.0)
-            .bind(&id.0)
-            .fetch_optional(&self.pool)
-            .await
-            .map_err(|error| self.broken(error))?;
+        let query = sqlx::query_as(query)
+            .bind(session.0.clone())
+            .bind(id.0.clone());
+        let pool = self.pool.clone();
+        let row: Option<(i64, String)> = self
+            .on_own_task(async move { query.fetch_optional(&pool).await })
+            .await?;
         row.map(|row| self.entry(session, row)).transpose()
+    }
+
+    /// Reads on a task of its own, so that a caller that stops waiting cannot keep the connection.
+    async fn on_own_task<T: Send + 'static>(
+        &self,
+        read: impl Future<Output = sqlx::Result<T>> + Send + 'static,
+    ) -> Result<T, StoreError> {
+        let finished = tokio::spawn(read).await;
+        let result = finished.map_err(|error| StoreError::failed(&self.path, error))?;
+        result.map_err(|error| self.broken(error))
     }
 
     /// An event as it is stored.
