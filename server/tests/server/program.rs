@@ -1,3 +1,4 @@
+use std::io;
 use std::net::SocketAddr;
 use std::process::{ExitStatus, Output, Stdio};
 use std::time::Duration;
@@ -9,6 +10,7 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use tokio::time::{sleep, timeout};
 
+use crate::service::STARTING;
 use crate::{Services, TestResult};
 
 const REQUEST: &[u8] = b"GET /health HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
@@ -18,6 +20,12 @@ async fn in_time<T>(work: impl Future<Output = TestResult<T>>) -> TestResult<T> 
     timeout(Duration::from_secs(10), work)
         .await
         .map_err(|_| "no result within 10 seconds")?
+}
+
+/// Starts a program while no service is stopping.
+async fn spawn(command: &mut Command) -> io::Result<Child> {
+    let _starting = STARTING.read().await;
+    command.spawn()
 }
 
 /// The server as a running program.
@@ -40,7 +48,7 @@ fn command(services: &Services) -> Command {
 
 impl Program {
     pub async fn start(services: &Services) -> TestResult<Self> {
-        let mut process = command(services).spawn()?;
+        let mut process = spawn(&mut command(services)).await?;
         let errors = process.stderr.take().ok_or("the log is not readable")?;
         let mut lines = BufReader::new(errors).lines();
         let mut log = String::new();
@@ -69,7 +77,9 @@ impl Program {
 
     /// Runs a server that is expected to stop by itself.
     pub async fn fail(services: &Services) -> TestResult<Output> {
-        in_time(async { Ok(command(services).output().await?) }).await
+        let mut command = command(services);
+        command.stdin(Stdio::null()).stdout(Stdio::piped());
+        in_time(async { Ok(spawn(&mut command).await?.wait_with_output().await?) }).await
     }
 
     pub async fn connect(&self) -> TestResult<TcpStream> {
@@ -98,8 +108,9 @@ impl Program {
     pub async fn send(&self, signal: &str) -> TestResult {
         let id = self.process.id().ok_or("the server has stopped")?;
         let mut command = Command::new("kill");
-        let status = command.args(["-s", signal, &id.to_string()]).status();
-        status.await?.success().then_some(()).ok_or("kill failed")?;
+        command.args(["-s", signal, &id.to_string()]);
+        let status = spawn(&mut command).await?.wait().await?;
+        status.success().then_some(()).ok_or("kill failed")?;
         Ok(())
     }
 

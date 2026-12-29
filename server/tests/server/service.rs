@@ -1,14 +1,20 @@
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::pin::pin;
+use std::process;
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{RwLock, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use url::Url;
 
 use crate::TestResult;
+
+/// A program that is starting holds a copy of every listener until it has loaded, so no service stops
+/// in the meantime.
+pub static STARTING: RwLock<()> = RwLock::const_new(());
 
 /// A real service behind a proxy, so that a test can take it away from the server.
 pub struct Service {
@@ -24,7 +30,7 @@ impl Service {
         let host = url.host_str().ok_or("the service address needs a host")?;
         let port = url.port().ok_or("the service address needs a port")?;
         let upstream = format!("{host}:{port}");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
+        let listener = listen().await?;
         let address = listener.local_addr()?;
         url.set_host(Some("127.0.0.1"))?;
         url.set_port(Some(address.port()))
@@ -42,6 +48,7 @@ impl Service {
 
     /// Closes every connection and refuses new ones.
     pub async fn stop(&mut self) {
+        let _no_program_is_starting = STARTING.write().await;
         self.relay.abort();
         let _ = (&mut self.relay).await;
     }
@@ -60,6 +67,22 @@ impl Service {
 
     pub fn thaw(&self) {
         self.frozen.send_replace(false);
+    }
+}
+
+/// Listens on a port that a system with default settings never gives out by itself, so that nobody
+/// takes the port of a stopped service.
+async fn listen() -> io::Result<TcpListener> {
+    static ATTEMPTS: AtomicU32 = AtomicU32::new(0);
+    let mut busy = 0;
+    loop {
+        // Another test run on the same computer starts with other ports.
+        let number = process::id() * 64 + ATTEMPTS.fetch_add(1, Ordering::Relaxed);
+        let port = 20_000 + (number % 12_000) as u16;
+        match TcpListener::bind((Ipv4Addr::LOCALHOST, port)).await {
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse && busy < 100 => busy += 1,
+            result => return result,
+        }
     }
 }
 
