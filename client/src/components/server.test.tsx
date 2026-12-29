@@ -135,6 +135,19 @@ describe("checking again", () => {
     await app.setLifecycle("active");
     expect(app.requests().length).toBe(2);
   });
+
+  test("a window that was hidden for a moment asks at once and then waits again", async () => {
+    const app = await start({ body: WORKING });
+
+    await app.clock!.runFor(3_000);
+    await app.setLifecycle("background");
+    await app.setLifecycle("active");
+    expect(app.requests().length).toBe(2);
+    await app.clock!.runFor(4_000);
+    expect(app.requests().length).toBe(2);
+    await app.clock!.runFor(1_100);
+    expect(app.requests().length).toBe(3);
+  });
 });
 
 describe("the address of the server", () => {
@@ -175,7 +188,8 @@ describe("the address of the server", () => {
   test("is refused when it is not an http address, and the old one stays", async () => {
     const app = await start({ body: WORKING });
 
-    for (const text of ["server.test:8080", "ftp://server.test", "http://", ""]) {
+    const refused = ["server.test:8080", "ftp://server.test", "http:server.test", "http:/server.test", "http://", ""];
+    for (const text of refused) {
       await enter(app, text);
       expect(app.texts("role:alert")).toEqual(["The address has to start with http:// or https://."]);
     }

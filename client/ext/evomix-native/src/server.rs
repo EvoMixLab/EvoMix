@@ -74,10 +74,11 @@ impl From<ServerState> for ServerStatus {
 }
 
 fn health_url(address: &str) -> Option<Url> {
-    let mut url = Url::parse(address).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
+    // The parser also accepts http:example.com.
+    if !address.starts_with("http://") && !address.starts_with("https://") {
         return None;
     }
+    let mut url = Url::parse(address).ok()?;
     url.path_segments_mut().ok()?.pop_if_empty().push("health");
     Some(url)
 }
