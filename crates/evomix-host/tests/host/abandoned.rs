@@ -5,10 +5,11 @@ use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
-use evomix_host::Event;
+use evomix_host::{Event, SessionId, Store};
 use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
+use crate::startup::run_sql;
 use crate::support::{database, in_time, say, start_in, stored};
 
 /// Polls once and leaves the future alone, as a `select!` loop does while another branch runs.
@@ -29,6 +30,36 @@ async fn a_reader_that_looks_away_does_not_hold_up_an_agent() -> TestResult {
     timeout(Duration::from_secs(10), say(&session, "say hello"))
         .await
         .map_err(|_| "the reader held up the agent")??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn reads_that_are_given_up_do_not_pile_up() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let path = data.path().join("sessions.db");
+    drop(database(data.path()).await?);
+    // Long events, so that one page takes a while to read.
+    let long = "INSERT INTO session (id, agent, folder, running) VALUES ('s', 'a', x'2f', 0); \
+                WITH RECURSIVE numbers(number) AS \
+                (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 1000) \
+                INSERT INTO event (session, number, body) \
+                SELECT 's', number, printf('{\"type\":\"text\",\"data\":\"%010000d\"}', number) \
+                FROM numbers;";
+    run_sql(&path, long).await?;
+    let store = Store::open(&path).await?;
+    let session = start_in(&store, None).await?;
+    in_time(session.events_after(0)).await??;
+
+    // As in a `select!` loop whose other branch is always ready first.
+    let history = SessionId("s".to_owned());
+    for _ in 0..2000 {
+        let read = pin!(store.events_after(&history, 0));
+        assert!(poll_once(read).await.is_pending());
+    }
+
+    timeout(Duration::from_secs(10), say(&session, "say hello"))
+        .await
+        .map_err(|_| "the reads that were given up held up the agent")??;
     Ok(())
 }
 

@@ -185,7 +185,7 @@ async fn an_agent_that_never_stops_writing_leaves_time_for_others() -> TestResul
     let session = start(None).await?;
     say(&session, "write forever").await?;
 
-    // A task of its own, as in the app. Tokio gives the body of a test a turn less often.
+    // A task of its own, as in the app, because Tokio gives the body of a test a turn less often.
     let reader = session.clone();
     let reads = tokio::spawn(async move {
         let mut number = 0;

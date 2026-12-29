@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use sqlx::SqlitePool;
+use tokio::task::{AbortHandle, JoinError};
 
 use crate::{Event, MessageId, SessionEvent, SessionId};
 
@@ -107,25 +108,32 @@ impl Store {
         row.map(|row| self.entry(session, row)).transpose()
     }
 
-    /// Does work on a task of its own. It goes on when the caller stops waiting, and so never keeps
-    /// the connection to the database from the others. A panic in it goes on in the caller.
+    /// Does work on a task of its own, which goes on even when the caller stops waiting.
     pub(crate) async fn on_own_task<T: Send + 'static>(
         &self,
         work: impl Future<Output = T> + Send + 'static,
     ) -> Result<T, StoreError> {
-        let finished = tokio::spawn(work).await;
-        finished.map_err(|error| match error.try_into_panic() {
-            Ok(panic) => std::panic::resume_unwind(panic),
-            Err(error) => StoreError::failed(&self.path, error),
-        })
+        self.joined(tokio::spawn(work).await)
     }
 
+    /// Reads on a task of its own, so that a reader that looks away does not keep the connection.
     async fn read<T: Send + 'static>(
         &self,
         query: impl Future<Output = sqlx::Result<T>> + Send + 'static,
     ) -> Result<T, StoreError> {
-        let result = self.on_own_task(query).await?;
+        let task = tokio::spawn(query);
+        // Otherwise the reads that a `select!` loop gives up pile up and hold up every session.
+        let _given_up = AbortOnDrop(task.abort_handle());
+        let result = self.joined(task.await)?;
         result.map_err(|error| self.broken(error))
+    }
+
+    /// What a task returned. A panic in it goes on in the caller.
+    fn joined<T>(&self, finished: Result<T, JoinError>) -> Result<T, StoreError> {
+        finished.map_err(|error| match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(error) => StoreError::failed(&self.path, error),
+        })
     }
 
     /// An event as it is stored.
@@ -146,6 +154,15 @@ impl Store {
 
     fn broken(&self, error: sqlx::Error) -> StoreError {
         StoreError::from_sqlite(&self.path, error)
+    }
+}
+
+/// Ends a task when it is dropped.
+struct AbortOnDrop(AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
     }
 }
 

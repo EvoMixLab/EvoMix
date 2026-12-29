@@ -8,6 +8,7 @@ use sqlx::{AssertSqlSafe, ConnectOptions, Connection, Executor};
 use tempfile::TempDir;
 
 use crate::TestResult;
+use crate::support::{in_time, start_in};
 
 /// A folder for a database that does not exist yet.
 fn folder() -> TestResult<(TempDir, PathBuf)> {
@@ -65,6 +66,30 @@ async fn a_session_that_was_cut_off_is_marked_once() -> TestResult {
             .collect();
         assert_eq!(found, expected);
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_last_event_is_stored_together_with_the_end_of_its_session() -> TestResult {
+    let (_data, path) = folder()?;
+    let store = Store::open(&path).await?;
+    let session = start_in(&store, None).await?;
+    in_time(session.events_after(0)).await??;
+    let refuse = "CREATE TRIGGER full BEFORE UPDATE ON session \
+                  BEGIN SELECT RAISE(FAIL, 'the disk is full'); END;";
+    run_sql(&path, refuse).await?;
+    in_time(session.stop()).await?;
+    drop((session, store));
+    run_sql(&path, "DROP TRIGGER full;").await?;
+
+    let store = Store::open(&path).await?;
+    let session = store.sessions().await?.remove(0).id;
+    let events = store.events_after(&session, 0).await?;
+
+    let stopped = events.iter().any(|entry| entry.event == Event::Stopped);
+    assert!(!stopped, "{events:?}");
+    let last = events.last().map(|entry| &entry.event);
+    assert_eq!(last, Some(&Event::Interrupted));
     Ok(())
 }
 

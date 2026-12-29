@@ -90,7 +90,7 @@ async fn killed_after(data: &Path, lines: usize, wait: Duration) -> TestResult<R
     }
     sleep(wait).await;
     program.kill().await?;
-    // What it wrote before it died is still in the pipe. Another test may hold the other end open.
+    // What it wrote before it died is still in the pipe, whose other end another test may hold open.
     while let Ok(Ok(Some(line))) = timeout(Duration::from_secs(1), output.next_line()).await {
         report.add(&line)?;
     }

@@ -170,8 +170,8 @@ impl<A: Agent> Conversation<A> {
                 }
             }
         };
-        // All of it is read before any of it is stored, so that a slow disk cannot cut the reading
-        // short. It is stored with the last event.
+        // All of it is read before any of it is stored with the last event, so that a slow disk
+        // cannot cut the reading short.
         self.receive(rest_of(output).await);
         status
     }

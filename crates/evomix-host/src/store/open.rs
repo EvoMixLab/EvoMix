@@ -43,8 +43,8 @@ pub(super) async fn lock(path: &Path) -> Result<Lock, StoreError> {
         .into_std()
         .await;
     let lock = take(file, path).await?;
-    // SQLite would open a database that only allows reading, and leave files next to it that allow no
-    // more, which then stay in the way. Closing is safe, as SQLite has no lock on the file yet.
+    // SQLite would open a read-only file and leave files next to it that stay in the way, so this is
+    // checked now, before SQLite holds a lock that closing the file would release.
     private_file().open(path).await.map_err(failed)?;
     Ok(lock)
 }
@@ -102,7 +102,7 @@ pub(super) async fn database(path: &Path) -> Result<SqlitePool, StoreError> {
 }
 
 async fn prepare(pool: &SqlitePool, path: &Path) -> Result<(), StoreError> {
-    // This reads the whole database, which takes about 0.1 s for a million events.
+    // This reads the whole database, so opening takes longer the bigger it gets.
     let problem: String = sqlx::query_scalar("PRAGMA quick_check(1)")
         .fetch_one(pool)
         .await
@@ -199,7 +199,7 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let host = File::create(folder.path().join("sessions.db.lock"))?;
         host.try_lock()?;
-        // The host is killed, so nothing unlocks. The program lets go when it runs.
+        // The host is killed without unlocking, and the program lets go when it runs.
         let starting = host.try_clone()?;
         drop(host);
         let runs = tokio::spawn(async move {
