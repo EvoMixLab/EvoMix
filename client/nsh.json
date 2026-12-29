@@ -4,6 +4,7 @@
   "version": "0.1.0",
   "build": 1,
   "nsh": "=0.11.1",
+  "theme": "src/ui/theme.json",
   "window": {
     "title": "EvoMix"
   },
