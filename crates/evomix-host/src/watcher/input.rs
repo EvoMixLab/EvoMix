@@ -3,8 +3,10 @@
 use std::collections::VecDeque;
 use std::io::{self, ErrorKind};
 
-use rustix::process::{Pid, WaitId, WaitIdOptions, waitid};
+use rustix::process::Pid;
 use tokio::net::unix::pipe::Sender;
+
+use super::system::has_ended;
 
 /// Writes some of `unread`, unless the agent has ended: then another program that has the same input
 /// would get it.
@@ -21,10 +23,4 @@ pub async fn write(input: &Sender, unread: &mut VecDeque<u8>, agent: Pid) -> io:
         Err(error) => return Err(error),
     }
     Ok(())
-}
-
-/// Does not take leave of the agent, because the system tells only once how it ended.
-fn has_ended(agent: Pid) -> bool {
-    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-    !matches!(waitid(WaitId::Pid(agent), options), Ok(None))
 }

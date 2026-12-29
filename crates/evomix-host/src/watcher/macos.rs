@@ -10,9 +10,9 @@ use std::os::unix::ffi::OsStrExt;
 use std::{env, io, ptr};
 
 use libc::{
-    _NSGetEnviron, POSIX_SPAWN_SETEXEC, PROC_PIDT_SHORTBSDINFO, PROC_PIDTBSDINFO, c_short, pid_t,
-    posix_spawn, posix_spawnattr_init, posix_spawnattr_setflags, posix_spawnattr_t, proc_bsdinfo,
-    proc_bsdshortinfo, proc_listallpids, proc_pidinfo,
+    _NSGetEnviron, ESRCH, POSIX_SPAWN_SETEXEC, PROC_PIDT_SHORTBSDINFO, PROC_PIDTBSDINFO, c_short,
+    pid_t, posix_spawn, posix_spawnattr_init, posix_spawnattr_setflags, posix_spawnattr_t,
+    proc_bsdinfo, proc_bsdshortinfo, proc_listallpids, proc_pidinfo,
 };
 use rustix::process::{Pid, getpid};
 
@@ -115,6 +115,13 @@ fn program(id: pid_t) -> Option<Running> {
         responsible: responsible_for(id),
         start,
     })
+}
+
+/// `waitid` does not help here: it also reports a program that is only stopped, and it learns of an
+/// end later than the programs that this one has left behind.
+pub fn has_ended(id: Pid) -> bool {
+    info::<proc_bsdshortinfo>(id.as_raw_pid()).is_none()
+        && io::Error::last_os_error().raw_os_error() == Some(ESRCH)
 }
 
 /// What `proc_pidinfo` writes for a kind of request.
