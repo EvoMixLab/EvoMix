@@ -1,10 +1,30 @@
-import { Text, View } from "nsh";
-import { TextView } from "nsh/base";
+import { openUrl, Text, View } from "nsh";
+import { AlertDialog, TextView } from "nsh/base";
+import { t } from "nsh/i18n";
 
 const MARKDOWN = {
   codeBlock: "rounded-md border border-border bg-background",
   code: "rounded-sm bg-muted",
 };
+// Images would reveal that a message was read, `$` would start a formula and `<div>` would vanish.
+const OPTIONS = { images: false, html: false, math: false };
+// Any program on the computer can claim a scheme, so an agent's text opens web pages and mail only.
+const OPENABLE = /^(?:https?|mailto):/i;
+
+async function openLink(url: string) {
+  const opened =
+    OPENABLE.test(url) &&
+    (await openUrl(url).then(
+      (result) => result.opened,
+      () => false,
+    ));
+  if (opened) return;
+  await AlertDialog.show({
+    title: t("ui.linkNotOpened"),
+    description: url,
+    actions: [{ id: "close", label: t("ui.close"), role: "cancel" }],
+  });
+}
 
 export interface MessageProps {
   from: "you" | "agent";
@@ -27,6 +47,8 @@ export function Message(props: MessageProps) {
               class="text-sm text-foreground"
               classes={MARKDOWN}
               markdown={props.text}
+              options={OPTIONS}
+              onLinkPress={({ url }) => void openLink(url)}
               selectable
             />
           }

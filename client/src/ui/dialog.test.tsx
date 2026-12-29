@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openEdges } from "./open-edges";
 
 describe("dialogs", () => {
   test("a dialog is named by its title and closes with its actions", async () => {
@@ -7,6 +8,9 @@ describe("dialogs", () => {
 
     await app.press("role:button[Open dialog]");
     expect(app.count("role:dialog[New session]")).toBe(1);
+    expect(app.accessibility("role:dialog[New session]")?.description).toBe(
+      "The agent starts in the folder you choose.",
+    );
     await app.press("role:button[Cancel]");
     expect(app.count("role:dialog[New session]")).toBe(0);
 
@@ -33,6 +37,26 @@ describe("dialogs", () => {
     await app.keyboard.press("enter");
 
     expect(app.count("role:dialog[New session]")).toBe(1);
+  });
+
+  test("a dialog taller than the window keeps its buttons in it", async () => {
+    const app = await openEdges({ width: 600, height: 400 });
+
+    await app.press("role:button[Show a long dialog]");
+    const close = app.layout("role:button[Close]");
+
+    expect(close!.y + close!.height).toBeLessThanOrEqual(400);
+  });
+
+  test("the keyboard reaches the content of a dialog that has to scroll", async () => {
+    const app = await openEdges({ width: 600, height: 400 });
+
+    await app.press("role:button[Show a long dialog]");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+
+    // Tab went from the only button to the content, so Return did not close the dialog.
+    expect(app.count("role:dialog[Long]")).toBe(1);
   });
 
   test("Back closes the dialog", async () => {

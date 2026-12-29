@@ -1,6 +1,6 @@
 import { ArrowUp, Square } from "lucide";
-import { View } from "nsh";
-import type { JSX } from "nsh";
+import { signal, View } from "nsh";
+import type { InputRef, JSX } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
@@ -29,14 +29,30 @@ interface ComposerBase {
 
 export function Composer(props: ComposerProps) {
   const sendable = () => !props.disabled && props.value.trim() !== "";
+  let input: InputRef | undefined;
+  // The button that was pressed loses the focus as it turns off or goes, so the text takes it.
   const send = () => {
-    if (sendable()) props.onSend();
+    if (!sendable()) return;
+    props.onSend();
+    input?.focus();
   };
-  const box = () =>
-    `rounded-lg border border-input bg-background shadow-xs ${quick} focus-within:border-ring ${props.disabled ? "opacity-60" : ""}`;
+  const stop = () => {
+    props.onStop?.();
+    input?.focus();
+  };
+  const typing = signal(false);
+  // `focus-within:` would also mark the box while one of its buttons has the focus and its ring.
+  const box = () => {
+    const edge = typing() ? "border-ring outline-2 -outline-offset-2 outline-ring" : "border-input";
+    const dimmed = props.disabled ? "opacity-60" : "";
+    return `rounded-lg border bg-background shadow-xs ${quick} ${edge} ${dimmed}`;
+  };
   return (
-    <View class={box()}>
+    <View class={box()} testID="composer-box">
       <Input
+        ref={(element) => (input = element)}
+        onFocus={() => typing.set(true)}
+        onBlur={() => typing.set(false)}
         class="max-h-40 min-h-12 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground"
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
@@ -59,7 +75,7 @@ export function Composer(props: ComposerProps) {
             iconOnly
             size="small"
             variant="outline"
-            onPress={() => props.onStop?.()}
+            onPress={stop}
           />
         </If>
         <Button

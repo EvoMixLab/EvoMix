@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openEdges } from "./open-edges";
 
 describe("tabs", () => {
   test("the selected tab shows its content and says it is selected", async () => {
@@ -24,6 +25,17 @@ describe("tabs", () => {
     await app.keyboard.press("right");
 
     expect(app.accessibility("role:tab[Conversation]")?.selected).toBe(true);
+  });
+
+  test("keep the focus when their labels change", async () => {
+    const app = await openEdges();
+
+    await app.type("label:Before tabs", "x");
+    await app.keyboard.press("tab");
+    await app.keyboard.press("right");
+    await app.keyboard.press("right");
+
+    expect(app.texts()).toContain("Picked one");
   });
 
   test("a disabled tab takes no press", async () => {

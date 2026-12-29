@@ -8,12 +8,22 @@ import { quick } from "./motion";
 export type ButtonVariant = "primary" | "outline" | "secondary" | "ghost" | "destructive";
 export type ButtonSize = "default" | "small";
 
-const BOXES: Record<ButtonVariant, string> = {
-  primary: "border-primary bg-primary hover:opacity-90 active:opacity-80",
-  outline: "border-input bg-popover shadow-xs hover:bg-accent active:bg-accent",
-  secondary: "border-transparent bg-secondary hover:opacity-90 active:opacity-80",
-  ghost: "border-transparent hover:bg-accent active:bg-accent",
-  destructive: "border-destructive bg-destructive hover:opacity-90 active:opacity-80",
+/** `feedback` is what says that the button can be pressed. */
+const BOXES: Record<ButtonVariant, { look: string; feedback: string }> = {
+  primary: { look: "border-primary bg-primary", feedback: "hover:opacity-90 active:opacity-80" },
+  outline: {
+    look: "border-input bg-popover shadow-xs",
+    feedback: "hover:bg-accent active:bg-accent",
+  },
+  secondary: {
+    look: "border-transparent bg-secondary",
+    feedback: "hover:opacity-90 active:opacity-80",
+  },
+  ghost: { look: "border-transparent", feedback: "hover:bg-accent active:bg-accent" },
+  destructive: {
+    look: "border-destructive bg-destructive",
+    feedback: "hover:opacity-90 active:opacity-80",
+  },
 };
 
 const INKS: Record<ButtonVariant, { text: string; tint: string }> = {
@@ -29,7 +39,7 @@ const SIZES: Record<ButtonSize, { labelled: string; square: string }> = {
   small: { labelled: "h-7 gap-1.5 px-2.5", square: "size-7" },
 };
 
-const BASE = `items-center justify-center rounded-md border ${quick} active:scale-[0.97] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60`;
+const BASE = `items-center justify-center rounded-md border ${quick} focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60`;
 
 export interface ButtonProps {
   /** What the button says. A button that shows only its icon still says it to screen readers. */
@@ -53,15 +63,20 @@ export function Button(props: ButtonProps) {
     const size = SIZES[props.size ?? "default"];
     const shape = props.iconOnly ? size.square : size.labelled;
     const direction = props.iconAtEnd ? "flex-row-reverse" : "flex-row";
-    return `${direction} ${BASE} ${shape} ${BOXES[props.variant ?? "primary"]} ${props.class ?? ""}`;
+    const { look, feedback } = BOXES[props.variant ?? "primary"];
+    // A disabled button loses the keyboard focus, so a loading one stays enabled.
+    const state = props.loading ? "opacity-60" : `${feedback} active:scale-[0.97]`;
+    return `${direction} ${BASE} ${look} ${state} ${shape} ${props.class ?? ""}`;
   };
   return (
     <BaseButton
       class={box()}
       accessibilityLabel={props.label}
-      disabled={Boolean(props.disabled || props.loading)}
+      disabled={props.disabled}
       busy={Boolean(props.loading)}
-      onPress={() => props.onPress?.()}
+      onPress={() => {
+        if (!props.loading) props.onPress?.();
+      }}
     >
       <If
         when={props.loading}
@@ -77,7 +92,7 @@ export function Button(props: ButtonProps) {
         />
       </If>
       <If when={!props.iconOnly}>
-        <Text class={`text-base font-medium ${ink().text}`}>{props.label}</Text>
+        <Text class={`shrink truncate text-base font-medium ${ink().text}`}>{props.label}</Text>
       </If>
     </BaseButton>
   );

@@ -44,6 +44,8 @@ export function TextField(props: TextFieldProps) {
           value={props.value}
           placeholder={props.placeholder}
           multiline={props.multiline}
+          // Return keeps the focus, so that what was sent can be corrected.
+          submitBehavior={props.multiline ? "newline" : "submit"}
           disabled={props.disabled}
           // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
           readonly={props.disabled}

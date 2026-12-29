@@ -12,6 +12,16 @@ describe("text fields", () => {
     expect(app.texts()).toContain("Chosen: Ada");
   });
 
+  test("Return in a field of one line keeps the focus in it", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Name", "Ada");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("x");
+
+    expect(app.value("label:Name")).toBe("Adax");
+  });
+
   test("an error is read as an alert", async () => {
     const app = await openGallery();
 

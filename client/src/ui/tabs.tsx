@@ -27,7 +27,7 @@ export function Tabs<Value extends string>(props: TabsProps<Value>) {
       class="flex-row gap-1 border-b border-border"
       indicatorClass="-bottom-px h-0.5 bg-primary"
     >
-      <Each of={props.tabs}>
+      <Each of={props.tabs} key={(tab) => tab.value}>
         {(tab) => (
           <Tab
             class={TAB}

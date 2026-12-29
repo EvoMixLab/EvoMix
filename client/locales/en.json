@@ -123,6 +123,8 @@
   "ui": {
     "send": "Send",
     "stop": "Stop",
+    "close": "Close",
+    "linkNotOpened": "This link was not opened",
     "running": "Running",
     "done": "Done",
     "failed": "Failed"

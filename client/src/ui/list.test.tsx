@@ -34,7 +34,7 @@ describe("lists", () => {
     });
   });
 
-  test("the gallery shows every tone", async () => {
+  test("the gallery has rows for the info tone and for no tone", async () => {
     const app = await openGallery();
 
     for (const row of ["Review the plan, Plan ready", "Write the docs, Not started"]) {
