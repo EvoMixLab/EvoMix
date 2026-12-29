@@ -20,18 +20,18 @@ pub struct StopFailure {
 }
 
 impl StopFailure {
-    /// What the person is told about the error: the error text Claude Code shows, or else what it
-    /// adds about the error.
+    /// What the person is told about the error: what Claude Code adds about it, or else the error
+    /// text it shows, as the specification's `data.detail` says.
     fn detail(&self) -> Option<String> {
-        let last = self
-            .last_assistant_message
-            .as_deref()
-            .filter(|text| !text.is_empty());
         let details = self
             .error_details
             .as_deref()
             .filter(|text| !text.is_empty());
-        last.or(details).map(str::to_owned)
+        let last = self
+            .last_assistant_message
+            .as_deref()
+            .filter(|text| !text.is_empty());
+        details.or(last).map(str::to_owned)
     }
 }
 

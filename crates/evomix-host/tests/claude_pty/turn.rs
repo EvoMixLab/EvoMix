@@ -38,11 +38,21 @@ fn the_output_token_limit_ends_the_turn_with_max_tokens() {
 fn another_failure_goes_up_with_its_kind_and_the_last_words() {
     let mut turn = Turn::default();
 
-    // In `StopFailure`, `last_assistant_message` is the error text that Claude Code shows.
+    // `detail` is what Claude Code adds about the error, or else the error text it shows.
     let both = stop_failure(json!({"error": "rate_limit",
         "error_details": "429 Too Many Requests", "last_assistant_message": "API Error: Rate limit reached"}));
     assert_eq!(
         turn.stop_failure(&both),
+        TurnEnd::Failed {
+            kind: "rate_limit".to_owned(),
+            detail: Some("429 Too Many Requests".to_owned()),
+        }
+    );
+
+    let shown = stop_failure(json!({"error": "rate_limit",
+        "last_assistant_message": "API Error: Rate limit reached"}));
+    assert_eq!(
+        turn.stop_failure(&shown),
         TurnEnd::Failed {
             kind: "rate_limit".to_owned(),
             detail: Some("API Error: Rate limit reached".to_owned()),
