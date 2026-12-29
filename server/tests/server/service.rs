@@ -6,11 +6,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use tokio::io::copy_bidirectional;
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{RwLock, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use url::Url;
 
 use crate::TestResult;
+
+/// A program that is starting holds a copy of every listener until it has loaded, so no service stops
+/// in the meantime.
+pub static STARTING: RwLock<()> = RwLock::const_new(());
 
 /// A real service behind a proxy, so that a test can take it away from the server.
 pub struct Service {
@@ -44,6 +48,7 @@ impl Service {
 
     /// Closes every connection and refuses new ones.
     pub async fn stop(&mut self) {
+        let _no_program_is_starting = STARTING.write().await;
         self.relay.abort();
         let _ = (&mut self.relay).await;
     }
