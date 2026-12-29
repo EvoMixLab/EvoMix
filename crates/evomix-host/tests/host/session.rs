@@ -2,8 +2,9 @@ use std::future::Future;
 use std::time::Duration;
 
 use evomix_host::{Environment, Event, Program, Session, Setup, StartError};
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
+use crate::cleanup::ask_for_process;
 use crate::scripted::Scripted;
 use crate::{TestResult, programs};
 
@@ -227,4 +228,47 @@ async fn nothing_that_an_agent_wrote_before_it_failed_is_lost() -> TestResult {
     session.send("fail")?;
     assert_eq!(all_events(&session).await?.len(), 1 + 20_001 + 1);
     Ok(())
+}
+
+#[tokio::test]
+async fn debug_output_does_not_show_what_was_said() -> TestResult {
+    let session = start(Some("secret identifier")).await?;
+    session.send("say secret words")?;
+    let ready = Event::Ready {
+        session: "secret identifier".to_owned(),
+    };
+    assert_events(&session, 0, &[ready, text("secret words"), Event::Waiting]).await?;
+
+    let shown = format!("{session:?}");
+    assert!(!shown.contains("secret"), "{shown}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_just_before_the_stop_is_reported() -> TestResult {
+    let session = start(None).await?;
+    let agent = ask_for_process(&session, "give your number").await?;
+    session.send("fail soon")?;
+    sleep(Duration::from_millis(100)).await;
+    // This test has one thread. While it is busy, the session cannot see that the agent ends.
+    while is_running_now(agent)? {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+
+    in_time(session.stop()).await?;
+    let ended = Event::Ended {
+        status: "exit status: 3".to_owned(),
+        errors: "out of memory".to_owned(),
+    };
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
+    Ok(())
+}
+
+fn is_running_now(process: u32) -> TestResult<bool> {
+    let mut command = std::process::Command::new("ps");
+    let output = command
+        .args(["-o", "stat=", "-p", &process.to_string()])
+        .output()?;
+    let state = String::from_utf8(output.stdout)?;
+    Ok(!state.trim().is_empty() && !state.trim().starts_with('Z'))
 }

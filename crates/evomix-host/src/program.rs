@@ -61,10 +61,12 @@ async fn find_in(folders: &OsStr, name: &str) -> Option<PathBuf> {
 async fn version_of(command: &mut Command) -> io::Result<Version> {
     let output = output_of(command).await?;
     let text = String::from_utf8_lossy(&output);
+    // Enough to show what came instead of a version.
+    let start = || text.trim().chars().take(200).collect::<String>();
     let version = text
         .split_whitespace()
         .find_map(|word| Version::parse(word).ok());
-    version.ok_or_else(|| io::Error::other(format!("it printed {:?}", text.trim())))
+    version.ok_or_else(|| io::Error::other(format!("it printed {:?}", start())))
 }
 
 #[derive(Debug)]

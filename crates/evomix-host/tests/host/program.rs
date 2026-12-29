@@ -107,3 +107,13 @@ async fn an_agent_that_hangs_is_reported() {
         Some("no answer within 10 seconds")
     );
 }
+
+#[tokio::test]
+async fn much_output_instead_of_a_version_is_quoted_briefly() {
+    let printed = "no number here ".repeat(1000);
+
+    let error = find(environment(&printed)).await.err();
+    let message = error.map(|error| error.to_string()).unwrap_or_default();
+    assert!(message.contains("it printed \"no number here"), "{message}");
+    assert!(message.len() < 600, "{} characters", message.len());
+}

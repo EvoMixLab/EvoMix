@@ -7,6 +7,11 @@ if [ "$1" = --version ]; then
     exit
 fi
 
+# Each starts a session of its own and says its number. The second first waits until its parent has ended.
+own_session='use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV'
+detached='use POSIX "setsid"; my $parent = shift; setsid;
+    select(undef, undef, undef, 0.01) while getppid == $parent; $| = 1; print "text $$\n"; exec @ARGV'
+
 read -r greeting
 echo "ready ${1:-$greeting}"
 while read -r message; do
@@ -17,12 +22,19 @@ while read -r message; do
     "give your number") echo "text $$" ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
-    "start a child") sleep 60 & echo "text $!" ;;
-    "start a child in its own session")
-        perl -e 'use POSIX "setsid"; $| = 1; setsid; print "text $$\n"; exec @ARGV' sleep 60 & ;;
+    "start a child") sleep 600 & echo "text $!" ;;
+    "start a child in its own session") perl -e "$own_session" sleep 600 & ;;
+    "start a child that drops the mark") env -i /usr/bin/perl -e "$own_session" /bin/sleep 600 & ;;
+    "leave a program behind") sh -c 'perl -e "$0" $$ sleep 600 &' "$detached" ;;
+    "leave a program out of reach") sh -c 'env -i /usr/bin/perl -e "$0" $$ /bin/sleep 600 &' "$detached" ;;
+    "leave its group")
+        # Heeds neither the end of its input nor SIGTERM, and drops the environment that marks it.
+        exec env -i /usr/bin/perl -e 'use POSIX "setsid"; setsid; $SIG{TERM} = "IGNORE"; $| = 1;
+            print "text $$\n"; sleep 100' ;;
     "start a stubborn child") (trap '' TERM && while :; do sleep 1; done) & echo "text $!" ;;
     "kill its group") kill 0 ;;
     fail) echo "out of memory" >&2 && exit 3 ;;
+    "fail soon") sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;
     "clean up when asked")
         trap 'echo "text cleaned up"; exit' TERM && echo "text $$" && while :; do sleep 1; done ;;

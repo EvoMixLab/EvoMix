@@ -57,7 +57,13 @@ pub async fn assert_gone(processes: &[u32]) -> TestResult {
 async fn assert_stopping_removes_everything(state: &str) -> TestResult {
     let session = start(None).await?;
     let mut processes = Vec::new();
-    for message in ["start a child", "start a child in its own session", state] {
+    let children = [
+        "start a child",
+        "start a child in its own session",
+        "start a child that drops the mark",
+        "leave a program behind",
+    ];
+    for message in children.into_iter().chain([state]) {
         processes.push(ask_for_process(&session, message).await?);
     }
 
@@ -102,12 +108,37 @@ async fn an_agent_stops_when_nobody_holds_its_session() -> TestResult {
 }
 
 #[tokio::test]
-async fn an_agent_that_fails_leaves_nothing_in_its_group() -> TestResult {
+async fn an_agent_that_fails_leaves_nothing_behind() -> TestResult {
     let session = start(None).await?;
     let child = ask_for_process(&session, "start a child").await?;
+    let left_behind = ask_for_process(&session, "leave a program behind").await?;
 
     session.send("fail")?;
-    assert_gone(&[child]).await
+    assert_gone(&[child, left_behind]).await
+}
+
+#[tokio::test]
+async fn stopping_an_agent_leaves_the_others_alone() -> TestResult {
+    let session = start(None).await?;
+    let other = start(None).await?;
+    let child = ask_for_process(&other, "leave a program behind").await?;
+
+    in_time(session.stop()).await?;
+    assert!(is_running(child).await?);
+    in_time(other.stop()).await?;
+    assert!(!is_running(child).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_that_leaves_its_group_is_still_stopped() -> TestResult {
+    let session = start(None).await?;
+    let agent = ask_for_process(&session, "leave its group").await?;
+
+    in_time(session.stop()).await?;
+    assert_eq!(session.events_after(0).await.last(), Some(&Event::Stopped));
+    assert!(!is_running(agent).await?);
+    Ok(())
 }
 
 #[tokio::test]
@@ -165,7 +196,7 @@ async fn an_agent_does_not_hit_its_watcher_by_name() -> TestResult {
 #[tokio::test]
 async fn a_program_out_of_reach_does_not_hold_up_the_end() -> TestResult {
     let session = start(None).await?;
-    let child = ask_for_process(&session, "start a child in its own session").await?;
+    let child = ask_for_process(&session, "leave a program out of reach").await?;
     let ended = Event::Ended {
         status: "exit status: 3".to_owned(),
         errors: "out of memory".to_owned(),

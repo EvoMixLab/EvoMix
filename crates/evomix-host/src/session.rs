@@ -16,14 +16,15 @@ pub enum Event {
     Text(String),
     /// The agent has finished and waits for the next message.
     Waiting,
-    /// Somebody stopped the agent, and nothing is left of it. This is the last event.
+    /// Somebody stopped the agent, and nothing that it started could be found afterwards. This is the
+    /// last event.
     Stopped,
     /// The agent ended by itself, or it could not be stopped cleanly. This is the last event.
     Ended { status: String, errors: String },
 }
 
 /// A running agent. It stops when somebody stops it, or when nobody holds its session any more.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct Session {
     requests: mpsc::UnboundedSender<Request>,
     events: watch::Receiver<Vec<Event>>,
@@ -78,6 +79,15 @@ impl Session {
         let _ = events.wait_for(|events| events.len() > number).await;
         let events = events.borrow();
         events.get(number..).unwrap_or_default().to_vec()
+    }
+}
+
+/// Leaves out what was said, because it can hold secrets.
+impl fmt::Debug for Session {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let events = self.events.borrow().len();
+        let mut session = formatter.debug_struct("Session");
+        session.field("events", &events).finish_non_exhaustive()
     }
 }
 

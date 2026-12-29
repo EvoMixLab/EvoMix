@@ -29,7 +29,13 @@ async fn an_app_with_agents() -> TestResult {
     let states = ["hang", "give your number", "write forever"];
     for state in states.repeat(3) {
         let session = start(None).await?;
-        for message in ["start a child", "start a child in its own session", state] {
+        let children = [
+            "start a child",
+            "start a child in its own session",
+            "start a child that drops the mark",
+            "leave a program behind",
+        ];
+        for message in children.into_iter().chain([state]) {
             processes.push(ask_for_process(&session, message).await?.to_string());
         }
         sessions.push(session);
@@ -85,7 +91,7 @@ async fn an_app_without_ps() {
 
     assert!(
         error.as_ref().is_some_and(|error| {
-            error.ends_with("cannot list the running programs with ps and awk")
+            error.ends_with("cannot list the running programs with ps, awk and grep")
         }),
         "{error:?}"
     );
@@ -101,7 +107,7 @@ async fn an_agent_does_not_start_when_nothing_can_watch_it() -> TestResult {
 #[ignore = "expects the ps from programs/other-times"]
 async fn an_app_whose_numbers_are_used_again() -> TestResult {
     let session = start(None).await?;
-    let other = ask_for_process(&session, "start a child in its own session").await?;
+    let other = ask_for_process(&session, "start a child that drops the mark").await?;
 
     in_time(session.stop()).await?;
     assert!(is_running(other).await?);

@@ -83,7 +83,8 @@ impl<A: Agent> Conversation<A> {
                         let step = self.agent.send(&message);
                         self.apply(step);
                     }
-                    Some(Request::Stop) | None => return true,
+                    // An agent that has failed in the meantime is reported as such.
+                    Some(Request::Stop) | None => return process.is_running(),
                 },
                 written = input.write(&self.unsent), if !self.unsent.is_empty() => match written {
                     Ok(length) => drop(self.unsent.drain(..length)),
