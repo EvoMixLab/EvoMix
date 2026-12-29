@@ -41,7 +41,7 @@ Work without product behavior, such as tooling, goes straight to Build. Commit m
 
 Run these in the repository root. GitHub runs all of them except the two `run` commands on every pull request, as set up in `.github/workflows/checks.yml`.
 
-The server and the shared code need Rust 1.94 or later. The server and its tests also need PostgreSQL 18 and Redis 8. The database in `DATABASE_URL` has to exist. Each test also creates one of its own, so the PostgreSQL role must be allowed to do that. The names are the same every time, so two test runs at once need two PostgreSQL servers:
+The server and the shared code need Rust 1.94 or later. `evomix-host` compiles SQLite, so it also needs a C compiler. The server and its tests also need PostgreSQL 18 and Redis 8. The database in `DATABASE_URL` has to exist. Each test also creates one of its own, so the PostgreSQL role must be allowed to do that. The names are the same every time, so two test runs at once need two PostgreSQL servers:
 
 ```bash
 export DATABASE_URL=postgres://user:password@127.0.0.1:5432/evomix

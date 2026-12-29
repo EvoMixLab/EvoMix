@@ -5,7 +5,9 @@ use tokio::process::Command;
 use tokio::time::sleep;
 
 use crate::TestResult;
-use crate::session::{all_events, assert_events, in_time, start, text};
+use crate::support::{
+    agent_events, all_events, database, in_time, ready, say, start, start_in, text,
+};
 
 /// Sends a message that the agent answers with a process number.
 pub async fn ask_for_process(session: &Session, message: &str) -> TestResult<u32> {
@@ -13,12 +15,11 @@ pub async fn ask_for_process(session: &Session, message: &str) -> TestResult<u32
 }
 
 async fn ask(session: &Session, message: &str) -> TestResult<String> {
-    let mut number = session.events_after(0).await.len();
-    session.send(message)?;
+    let mut number = say(session, message).await?;
     loop {
-        for event in in_time(session.events_after(number)).await? {
-            number += 1;
-            if let Event::Text(text) = event {
+        for entry in in_time(session.events_after(number)).await?? {
+            number = entry.number;
+            if let Event::Text(text) = entry.event {
                 return Ok(text);
             }
         }
@@ -72,7 +73,7 @@ async fn assert_stopping_removes_everything(state: &str) -> TestResult {
     }
 
     in_time(session.stop()).await?;
-    assert_eq!(session.events_after(0).await.last(), Some(&Event::Stopped));
+    assert_eq!(all_events(&session).await?.last(), Some(&Event::Stopped));
     for process in processes {
         assert!(!is_running(process).await?, "{process} is still running");
     }
@@ -96,7 +97,7 @@ async fn an_agent_may_clean_up_when_it_is_stopped() -> TestResult {
 
     in_time(session.stop()).await?;
     assert_eq!(
-        all_events(&session).await?[2..],
+        all_events(&session).await?[3..],
         [text("cleaned up"), Event::Stopped]
     );
     Ok(())
@@ -117,7 +118,7 @@ async fn an_agent_that_fails_leaves_nothing_behind() -> TestResult {
     let child = ask_for_process(&session, "start a child").await?;
     let left_behind = ask_for_process(&session, "leave a program behind").await?;
 
-    session.send("fail")?;
+    say(&session, "fail").await?;
     assert_gone(&[child, left_behind]).await
 }
 
@@ -167,21 +168,23 @@ async fn an_agent_that_leaves_its_group_is_still_stopped() -> TestResult {
     let agent = ask_for_process(&session, "leave its group").await?;
 
     in_time(session.stop()).await?;
-    assert_eq!(session.events_after(0).await.last(), Some(&Event::Stopped));
+    assert_eq!(all_events(&session).await?.last(), Some(&Event::Stopped));
     assert!(!is_running(agent).await?);
     Ok(())
 }
 
 #[tokio::test]
 async fn a_signal_to_the_whole_group_right_after_the_start_ends_only_the_agent() -> TestResult {
-    let session = start(None).await?;
+    let data = tempfile::tempdir()?;
+    let session = start_in(&database(data.path()).await?, None).await?;
     let ended = Event::Ended {
         status: "signal: 15 (SIGTERM)".to_owned(),
         errors: String::new(),
     };
 
-    session.send("kill its group")?;
-    assert_events(&session, 1, &[ended]).await
+    say(&session, "kill its group").await?;
+    assert_eq!(agent_events(&session).await?, [ready("hello"), ended]);
+    Ok(())
 }
 
 #[tokio::test]
@@ -193,8 +196,8 @@ async fn a_signal_to_the_whole_group_leaves_nothing_in_it() -> TestResult {
         errors: String::new(),
     };
 
-    session.send("kill its group")?;
-    assert_events(&session, 3, &[ended]).await?;
+    say(&session, "kill its group").await?;
+    assert_eq!(agent_events(&session).await?[3..], [ended]);
     assert_gone(&[child]).await
 }
 
@@ -209,7 +212,7 @@ async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
     };
 
     kill(watcher).await?;
-    assert_events(&session, 2, &[ended]).await?;
+    assert_eq!(agent_events(&session).await?[2..], [ended]);
     assert_gone(&[agent]).await
 }
 
@@ -233,7 +236,19 @@ async fn a_program_out_of_reach_does_not_hold_up_the_end() -> TestResult {
         errors: "out of memory".to_owned(),
     };
 
-    session.send("fail")?;
-    assert_events(&session, 3, &[ended]).await?;
+    say(&session, "fail").await?;
+    assert_eq!(agent_events(&session).await?[3..], [ended]);
     kill(child).await
+}
+
+#[tokio::test]
+async fn a_program_out_of_reach_that_never_stops_writing_does_not_hold_up_the_end() -> TestResult {
+    let session = start(None).await?;
+    let child = ask_for_process(&session, "leave a writing program out of reach").await?;
+
+    say(&session, "fail").await?;
+    // There is no number that high, so this returns when the session is over.
+    in_time(session.events_after(u64::MAX)).await??;
+    // Nobody reads its output any more, which ends it.
+    assert_gone(&[child]).await
 }
