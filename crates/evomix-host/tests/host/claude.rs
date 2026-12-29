@@ -187,6 +187,17 @@ fn the_default_mode_is_reported_under_either_of_its_names() {
 }
 
 #[test]
+fn a_mismatch_names_the_default_mode_as_claude_code_reports_it() {
+    let mut agent = ClaudeCode::new(None, Some(PermissionMode::Default));
+    agent.start(&setup(Some(SESSION)));
+
+    let events = read(&mut agent, init(SESSION, "plan"));
+
+    let message = "Claude Code runs in the permission mode plan, not in default".to_owned();
+    assert_eq!(events, [Event::Failed(message)]);
+}
+
+#[test]
 fn a_request_from_claude_code_is_refused_at_once() -> TestResult {
     let request = json!({"type": "control_request", "request_id": "7",
         "request": {"subtype": "elicitation", "message": "Which one?"}});

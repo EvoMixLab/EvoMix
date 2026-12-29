@@ -84,7 +84,7 @@ impl ClaudeCode {
         if let Some(asked) = other
             && !self.reading.mode_checked
         {
-            let asked = asked.name();
+            let asked = asked.reported_name();
             let message = format!("Claude Code runs in the permission mode {mode}, not in {asked}");
             events.push(Event::Failed(message));
         }
@@ -183,7 +183,8 @@ impl ClaudeCode {
         std::mem::take(&mut self.reading.working).then_some(Event::Waiting)
     }
 
-    /// A turn whose first or last line cannot be read still ends with `Waiting`.
+    /// A turn still ends with `Waiting` when its first or last line is JSON that cannot be read; a
+    /// cut line is the last that the agent wrote, so the last event of the session follows it.
     fn unreadable(&mut self, line: &str, error: &serde_json::Error) -> Step {
         let mut events = vec![Event::Failed(complaint(line, error))];
         let value: Value = serde_json::from_str(line).unwrap_or_default();

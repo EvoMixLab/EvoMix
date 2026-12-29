@@ -36,9 +36,9 @@ pub enum PermissionMode {
 }
 
 impl PermissionMode {
+    /// The name in Claude Code's own list of modes, which is what it is given.
     fn name(self) -> &'static str {
         match self {
-            // The name in its own list of modes. It reports this one as `default`.
             Self::Default => "manual",
             Self::AcceptEdits => "acceptEdits",
             Self::Plan => "plan",
@@ -48,8 +48,16 @@ impl PermissionMode {
         }
     }
 
+    /// Claude Code reports `manual` by its older name, `default`.
+    fn reported_name(self) -> &'static str {
+        match self {
+            Self::Default => "default",
+            _ => self.name(),
+        }
+    }
+
     fn is_reported_as(self, reported: &str) -> bool {
-        reported == self.name() || self == Self::Default && reported == "default"
+        reported == self.reported_name() || reported == self.name()
     }
 }
 
