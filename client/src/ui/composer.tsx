@@ -6,7 +6,14 @@ import { t } from "nsh/i18n";
 import { Button } from "./button";
 import { quick } from "./motion";
 
-export interface ComposerProps {
+/** While the agent is at work, Stop shows beside Send. */
+type Stoppable =
+  | { working: boolean; onStop: () => void }
+  | { working?: undefined; onStop?: undefined };
+
+export type ComposerProps = Stoppable & ComposerBase;
+
+interface ComposerBase {
   /** What screen readers call the text field. */
   label: string;
   /** The screen keeps the text, so that unsent text survives leaving it. */
@@ -14,9 +21,6 @@ export interface ComposerProps {
   onChange: (value: string) => void;
   /** Return or the Send button, with text in the field. */
   onSend: () => void;
-  /** The agent is at work, so Stop shows beside Send. */
-  working?: boolean;
-  onStop?: () => void;
   disabled?: boolean;
   placeholder?: string;
   /** What sits at the start of the row below the text, such as the menu of agents. */

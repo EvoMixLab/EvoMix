@@ -18,6 +18,24 @@ describe("text fields", () => {
     expect(app.texts("role:alert")).toContain("That folder does not exist.");
   });
 
+  test("screen readers hear a field's error and hint with the field", async () => {
+    const app = await openGallery();
+
+    expect(app.accessibility("label:Project folder")?.description).toBe(
+      "That folder does not exist.",
+    );
+    expect(app.accessibility("label:Notes")?.description).toBe("Return starts a new line.");
+  });
+
+  test("a button can sit beside a field", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Branch name", "fix-login");
+    await app.press("role:button[Create branch]");
+
+    expect(app.texts()).toContain("Chosen: fix-login");
+  });
+
   test("a field of several lines keeps them", async () => {
     const app = await openGallery();
 

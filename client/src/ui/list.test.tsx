@@ -12,7 +12,9 @@ describe("lists", () => {
     await app.keyboard.press("down");
 
     expect(app.accessibility(DARK_MODE)?.selected).toBe(false);
-    expect(app.accessibility("role:treeitem[Update the README, Finished]")?.selected).toBe(true);
+    expect(app.accessibility("role:treeitem[Update the README, Finished, 2 h]")?.selected).toBe(
+      true,
+    );
   });
 
   test("a row shows its title, detail and trailing text", async () => {
@@ -30,6 +32,14 @@ describe("lists", () => {
     await expect(app.press("role:treeitem[Old experiment, Archived]")).rejects.toMatchObject({
       code: "ERR_NSH_TEST_DISABLED",
     });
+  });
+
+  test("the gallery shows every tone", async () => {
+    const app = await openGallery();
+
+    for (const row of ["Review the plan, Plan ready", "Write the docs, Not started"]) {
+      expect(app.count(`role:treeitem[${row}]`)).toBe(1);
+    }
   });
 
   test("an empty list says so", async () => {

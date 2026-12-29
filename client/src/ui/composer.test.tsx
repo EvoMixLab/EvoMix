@@ -15,6 +15,14 @@ describe("the composer", () => {
     expect(app.value("label:Message")).toBe("");
   });
 
+  test("spaces alone are nothing to send", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Message", "   ");
+
+    await expect(app.press(SEND)).rejects.toMatchObject({ code: "ERR_NSH_TEST_DISABLED" });
+  });
+
   test("Return sends, and Shift+Return starts a new line", async () => {
     const app = await openGallery();
 

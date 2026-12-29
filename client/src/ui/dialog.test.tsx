@@ -16,6 +16,25 @@ describe("dialogs", () => {
     expect(app.count("role:dialog[New session]")).toBe(0);
   });
 
+  test("the keyboard starts in the dialog, stays there, and returns to the button", async () => {
+    const app = await openGallery();
+
+    // Tab goes from the notes past the two menus to the dialog button.
+    await app.type("label:Notes", "x");
+    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.keyboard.press("a");
+    expect(app.value("label:Session name")).toBe("a");
+    // Cancel, Create and round to the field again, not to the page behind.
+    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("tab");
+    await app.keyboard.press("b");
+    expect(app.value("label:Session name")).toContain("b");
+    await app.keyboard.press("escape");
+    await app.keyboard.press("enter");
+
+    expect(app.count("role:dialog[New session]")).toBe(1);
+  });
+
   test("Back closes the dialog", async () => {
     const app = await openGallery();
 

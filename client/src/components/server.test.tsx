@@ -160,9 +160,14 @@ describe("screen readers", () => {
     expect(said).toEqual(["The server works."]);
     answer = { error: "Connection refused" };
     await app.clock!.runFor(5_100);
+    await enter(app, "https://example.test/evomix");
+    await app.clock!.runFor(3_100);
+
     expect(said).toEqual([
       "The server works.",
       "The server cannot be reached.\nConnection refused",
+      "Checking the server…",
+      "The server works.",
     ]);
   });
 });

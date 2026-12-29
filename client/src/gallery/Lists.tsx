@@ -1,4 +1,4 @@
-import { CircleCheck, CircleHelp, CircleX } from "lucide";
+import { Circle, CircleCheck, CircleHelp, CircleX, ListChecks } from "lucide";
 import { signal, View } from "nsh";
 import { t } from "nsh/i18n";
 import { List } from "../ui/list";
@@ -36,6 +36,19 @@ function sessions(): ListItem[] {
       tone: "destructive",
     },
     {
+      id: "plan",
+      title: t("gallery.lists.plan"),
+      detail: t("gallery.lists.planReady"),
+      icon: ListChecks,
+      tone: "info",
+    },
+    {
+      id: "docs",
+      title: t("gallery.lists.docs"),
+      detail: t("gallery.lists.notStarted"),
+      icon: Circle,
+    },
+    {
       id: "old",
       title: t("gallery.lists.old"),
       detail: t("gallery.lists.archived"),
@@ -51,7 +64,7 @@ export function Lists() {
       <View class="flex-row flex-wrap gap-3">
         <View testID="gallery-list" class="w-72">
           <List
-            class="h-64 rounded-lg border border-sidebar-border bg-sidebar"
+            class="h-96 rounded-lg border border-sidebar-border bg-sidebar"
             label={t("gallery.lists.title")}
             items={sessions()}
             selected={selected()}

@@ -13,6 +13,19 @@ describe("tabs", () => {
     expect(app.texts()).toContain("Content of Changes");
   });
 
+  test("the arrows move between tabs and pass over a disabled one", async () => {
+    const app = await openGallery();
+
+    // Tab goes from the notes past the two menus and the dialog button to the selected tab.
+    await app.type("label:Notes", "x");
+    for (let stop = 0; stop < 4; stop++) await app.keyboard.press("tab");
+    await app.keyboard.press("right");
+    expect(app.accessibility("role:tab[Changes]")?.selected).toBe(true);
+    await app.keyboard.press("right");
+
+    expect(app.accessibility("role:tab[Conversation]")?.selected).toBe(true);
+  });
+
   test("a disabled tab takes no press", async () => {
     const app = await openGallery();
 

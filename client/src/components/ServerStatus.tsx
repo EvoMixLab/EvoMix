@@ -30,7 +30,7 @@ export function ServerStatus(props: { address: string | null }) {
     const why = status()?.reason;
     return why ? `\n${why}` : "";
   };
-  // nsh 0.11.1 announces no change of a text in a live region on macOS, so the app says it.
+  // nsh 0.11.1 on macOS says a changed label of a live region, not a changed text, so the app does.
   let said: string | undefined;
   effect(() => {
     const message = text() + reason();

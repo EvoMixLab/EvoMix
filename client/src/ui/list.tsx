@@ -49,7 +49,7 @@ export function List(props: ListProps) {
     props.items.map(
       (item): TreeItem => ({
         id: item.id,
-        label: item.detail ? `${item.title}, ${item.detail}` : item.title,
+        label: [item.title, item.detail, item.trailing].filter(Boolean).join(", "),
         disabled: item.disabled,
       }),
     );
@@ -65,15 +65,21 @@ export function List(props: ListProps) {
       listClass="gap-0.5 p-1"
       itemClass={ROW}
       empty={<Text class="p-3 text-center text-sm text-muted-foreground">{props.empty}</Text>}
-      renderItem={(entry) => <Row item={byId().get(entry.id)} />}
+      renderItem={(entry) => (
+        <Row item={byId().get(entry.id)} selected={entry.id === props.selected} />
+      )}
     />
   );
 }
 
-function Row(props: { item: ListItem | undefined }) {
+function Row(props: { item: ListItem | undefined; selected: boolean }) {
   return (
     // The tree puts this in a view of its own, so the row's direction is set here.
     <View class="flex-row items-center gap-2">
+      {/* The tint of a selected row is too faint to be the only sign of it. */}
+      <If when={props.selected}>
+        <View class="absolute -left-1.5 inset-y-1 w-0.5 rounded-full bg-primary" />
+      </If>
       <View class="size-4">
         <If
           when={props.item?.busy}

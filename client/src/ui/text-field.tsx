@@ -31,6 +31,7 @@ export function TextField(props: TextFieldProps) {
     const edge = props.error ? "border-destructive" : "border-input";
     return `flex-1 ${height} ${edge} ${CONTROL}`;
   };
+  const spoken = () => [props.error, props.description].filter(Boolean).join(" ") || undefined;
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <Text class="text-sm font-medium text-foreground">{props.label}</Text>
@@ -38,7 +39,8 @@ export function TextField(props: TextFieldProps) {
         <Input
           class={control()}
           accessibilityLabel={props.label}
-          accessibilityHint={props.description}
+          accessibilityDescription={spoken()}
+          accessibilityState={{ invalid: Boolean(props.error) }}
           value={props.value}
           placeholder={props.placeholder}
           multiline={props.multiline}

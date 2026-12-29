@@ -1,12 +1,14 @@
 import { signal, View } from "nsh";
 import { t } from "nsh/i18n";
+import { Button } from "../ui/button";
 import { TextField } from "../ui/text-field";
 import { Section } from "./Section";
 
 export function TextFields(props: { onChoose: (name: string) => void }) {
   const name = signal("");
   const notes = signal("");
-  const locked = signal(t("gallery.fields.lockedValue"));
+  const branch = signal("");
+  const create = () => props.onChoose(branch());
   const unchanged = () => {};
   return (
     <Section title={t("gallery.fields.title")}>
@@ -17,6 +19,15 @@ export function TextFields(props: { onChoose: (name: string) => void }) {
           placeholder={t("gallery.fields.namePlaceholder")}
           onChange={(value) => name.set(value)}
           onSubmit={() => props.onChoose(name())}
+        />
+        <TextField
+          label={t("gallery.fields.branch")}
+          value={branch()}
+          onChange={(value) => branch.set(value)}
+          onSubmit={create}
+          trailing={
+            <Button label={t("gallery.fields.createBranch")} variant="outline" onPress={create} />
+          }
         />
         <TextField
           label={t("gallery.fields.folder")}
@@ -33,8 +44,8 @@ export function TextFields(props: { onChoose: (name: string) => void }) {
         />
         <TextField
           label={t("gallery.fields.locked")}
-          value={locked()}
-          onChange={(value) => locked.set(value)}
+          value={t("gallery.fields.lockedValue")}
+          onChange={unchanged}
           disabled
         />
       </View>

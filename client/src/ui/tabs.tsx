@@ -2,7 +2,7 @@ import { Text } from "nsh";
 import { Tab, Tabs as BaseTabs } from "nsh/base";
 import { quick } from "./motion";
 
-const TAB = `group h-7 flex-row items-center justify-center rounded-sm px-3 ${quick} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
+const TAB = `group mb-1 h-7 flex-row items-center justify-center rounded-md px-2.5 ${quick} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
 
 export interface TabItem<Value extends string> {
   value: Value;
@@ -24,8 +24,8 @@ export function Tabs<Value extends string>(props: TabsProps<Value>) {
     <BaseTabs
       accessibilityLabel={props.label}
       orientation="horizontal"
-      class="flex-row self-start rounded-md bg-muted p-0.5"
-      indicatorClass="inset-y-0.5 rounded-sm bg-background shadow-xs dark:bg-input"
+      class="flex-row gap-1 border-b border-border"
+      indicatorClass="-bottom-px h-0.5 bg-primary"
     >
       <Each of={props.tabs}>
         {(tab) => (
