@@ -2,7 +2,7 @@ use std::fs::{File, TryLockError};
 use std::path::Path;
 
 use sqlx::SqlitePool;
-use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteSynchronous};
+use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions, SqliteSynchronous};
 
 use super::StoreError;
 
@@ -44,13 +44,25 @@ pub(super) async fn lock(path: &Path) -> Result<Lock, StoreError> {
 /// Opens the database, refuses it if it cannot be trusted, and brings its tables up to date. It is
 /// never replaced or deleted.
 pub(super) async fn database(path: &Path) -> Result<SqlitePool, StoreError> {
-    let broken = |error| StoreError::from_sqlite(path, error);
-    let pool = connect(path).await.map_err(broken)?;
+    let pool = connect(path)
+        .await
+        .map_err(|error| StoreError::from_sqlite(path, error))?;
+    match prepare(&pool, path).await {
+        Ok(()) => Ok(pool),
+        Err(error) => {
+            // So that nothing of a refused file is still open when the caller learns of it.
+            pool.close().await;
+            Err(error)
+        }
+    }
+}
+
+async fn prepare(pool: &SqlitePool, path: &Path) -> Result<(), StoreError> {
     // This reads the whole database, which takes about 0.1 s for a million events.
     let problem: String = sqlx::query_scalar("PRAGMA quick_check(1)")
-        .fetch_one(&pool)
+        .fetch_one(pool)
         .await
-        .map_err(broken)?;
+        .map_err(|error| StoreError::from_sqlite(path, error))?;
     if problem != "ok" {
         return Err(StoreError::Damaged {
             path: path.to_owned(),
@@ -58,17 +70,31 @@ pub(super) async fn database(path: &Path) -> Result<SqlitePool, StoreError> {
         });
     }
     sqlx::migrate!()
-        .run(&pool)
+        .run(pool)
         .await
         .map_err(|error| StoreError::from_migration(path, error))?;
-    Ok(pool)
+    // Only now, because changing the journal mode writes to the file.
+    write_ahead_log(pool, path).await
+}
+
+/// SQLite keeps the old journal mode without an error when it cannot change it.
+async fn write_ahead_log(pool: &SqlitePool, path: &Path) -> Result<(), StoreError> {
+    let mode: String = sqlx::query_scalar("PRAGMA journal_mode = WAL")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| StoreError::from_sqlite(path, error))?;
+    if mode == "wal" {
+        Ok(())
+    } else {
+        let reason = format!("it cannot use a write-ahead log, only the journal mode {mode}");
+        Err(StoreError::failed(path, reason))
+    }
 }
 
 async fn connect(path: &Path) -> sqlx::Result<SqlitePool> {
     let options = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
-        .journal_mode(SqliteJournalMode::Wal)
         .synchronous(SqliteSynchronous::Full)
         // Without this, macOS keeps the last commits in the drive's cache, where a power cut loses
         // them.
@@ -117,6 +143,27 @@ mod tests {
         drop(held);
 
         lock(&path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_database_that_cannot_use_a_write_ahead_log_is_refused()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("sessions.db");
+        // This way of locking has no shared memory, which a write-ahead log needs.
+        let options = SqliteConnectOptions::new()
+            .filename(&path)
+            .create_if_missing(true)
+            .vfs("unix-dotfile");
+        let pool = SqlitePoolOptions::new().connect_with(options).await?;
+
+        let result = write_ahead_log(&pool, &path).await;
+
+        assert!(
+            matches!(result, Err(StoreError::Failed { .. })),
+            "{result:?}"
+        );
         Ok(())
     }
 }

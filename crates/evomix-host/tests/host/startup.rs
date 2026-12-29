@@ -135,6 +135,33 @@ async fn a_database_of_a_newer_version_is_refused_and_left_alone() -> TestResult
     Ok(())
 }
 
+/// Changing the journal mode writes to the file, so it has to wait until the file has passed.
+#[tokio::test]
+async fn a_database_without_a_write_ahead_log_is_refused_and_left_alone() -> TestResult {
+    for damaged in [false, true] {
+        let (_data, path) = folder()?;
+        a_database_with_events(&path).await?;
+        // As another tool may leave a copy.
+        let later = "INSERT INTO _sqlx_migrations \
+                     (version, description, success, checksum, execution_time) \
+                     VALUES (999, 'later', TRUE, x'00', 0);";
+        let newer = if damaged { "" } else { later };
+        run_sql(&path, &format!("PRAGMA journal_mode = DELETE; {newer}")).await?;
+        let mut bytes = fs::read(&path)?;
+        if damaged {
+            bytes[10 * 4096..11 * 4096].fill(0xff);
+            fs::write(&path, &bytes)?;
+        }
+
+        refusal(&path).await?;
+        assert!(
+            fs::read(&path)? == bytes,
+            "damaged={damaged}: the file was changed"
+        );
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_event_that_cannot_be_read_is_not_skipped() -> TestResult {
     let (_data, path) = folder()?;

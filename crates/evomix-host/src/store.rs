@@ -40,9 +40,10 @@ impl Store {
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
         let lock = open::lock(path).await?;
         let pool = open::database(path).await?;
-        journal::interrupt_running(&pool)
-            .await
-            .map_err(|error| StoreError::from_sqlite(path, error))?;
+        if let Err(error) = journal::interrupt_running(&pool).await {
+            pool.close().await;
+            return Err(StoreError::from_sqlite(path, error));
+        }
         Ok(Self {
             pool,
             path: path.into(),
