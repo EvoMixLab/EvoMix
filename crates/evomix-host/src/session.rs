@@ -1,91 +1,165 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::conversation::{Conversation, Request};
-use crate::process::Process;
-use crate::{Agent, Program, Setup};
-
-/// Something that happened in a session.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Event {
-    /// The agent can work. The identifier resumes this session later.
-    Ready { session: String },
-    /// A piece of the agent's answer.
-    Text(String),
-    /// The agent has finished and waits for the next message.
-    Waiting,
-    /// Somebody stopped the agent, and nothing that it started could be found afterwards. This is the
-    /// last event.
-    Stopped,
-    /// The agent ended by itself, or it could not be stopped cleanly. This is the last event.
-    Ended { status: String, errors: String },
-}
+use crate::process::{Mark, Process, Streams};
+use crate::store::{Journal, Progress};
+use crate::{Agent, Event, MessageId, Program, SessionEvent, SessionId, Setup, Store, StoreError};
 
 /// A running agent. It stops when somebody stops it, or when nobody holds its session any more.
 #[derive(Clone)]
 pub struct Session {
+    id: SessionId,
+    store: Store,
     requests: mpsc::UnboundedSender<Request>,
-    events: watch::Receiver<Vec<Event>>,
+    progress: watch::Receiver<Progress>,
 }
 
 impl Session {
-    /// Starts an agent in the current tokio runtime, which then runs the session.
+    /// Starts an agent in the current tokio runtime, which then runs the session. The store keeps
+    /// its events.
     pub async fn start<A: Agent>(
         agent: A,
         program: &Program,
         setup: &Setup,
+        store: &Store,
     ) -> Result<Self, StartError> {
-        // The system would report a wrong folder as if the program was missing.
-        if let Err(reason) = tokio::fs::read_dir(&setup.folder).await {
-            let path = setup.folder.clone();
-            return Err(StartError::Folder { path, reason });
-        }
-        let mut command = program.command();
-        command
-            .args(agent.arguments(setup))
-            .current_dir(&setup.folder);
-        let (process, streams) = Process::start(command).await.map_err(|reason| {
-            let path = program.path.clone();
-            StartError::Program { path, reason }
-        })?;
-        let (requests, request_queue) = mpsc::unbounded_channel();
-        let (events, event_list) = watch::channel(Vec::new());
-        let conversation = Conversation::new(agent, setup, events);
-        tokio::spawn(conversation.run(process, streams, request_queue));
-        Ok(Self {
-            requests,
-            events: event_list,
-        })
+        let folder = absolute_folder(&setup.folder).await?;
+        let launched = launch(&agent, program, setup).await?;
+        // On a task of its own, so that a caller that stops waiting neither keeps the database from
+        // the others nor leaves a session that nothing runs.
+        let run = record_and_run(agent, setup.clone(), folder, launched, store.clone());
+        store.on_own_task(run).await.map_err(StartError::Store)?
     }
 
-    /// Hands a message over. The events tell what the agent does with it.
-    pub fn send(&self, message: &str) -> Result<(), SessionOver> {
-        let request = Request::Send(message.to_owned());
-        self.requests.send(request).map_err(|_| SessionOver)
+    /// The name of this session in the store.
+    pub fn id(&self) -> &SessionId {
+        &self.id
+    }
+
+    /// Stores a message and then hands it to the agent. Returns the number of the message.
+    ///
+    /// Sending an identifier again returns the same number, and the agent does not get the message
+    /// again.
+    pub async fn send(&self, id: MessageId, text: &str) -> Result<u64, SendError> {
+        let (answer, number) = oneshot::channel();
+        let request = Request::Send {
+            id: id.clone(),
+            text: text.to_owned(),
+            answer,
+        };
+        if self.requests.send(request).is_ok()
+            && let Ok(number) = number.await
+        {
+            return number;
+        }
+        // The session is over, but it still knows what it has accepted.
+        let stored = self.store.message(&self.id, &id).await;
+        match stored.map_err(SendError::Store)? {
+            Some(stored) => number_of(stored, text),
+            None => Err(SendError::Over),
+        }
     }
 
     /// Returns after the last event.
     pub async fn stop(&self) {
         let _ = self.requests.send(Request::Stop);
-        let mut events = self.events.clone();
-        while events.changed().await.is_ok() {}
+        let mut progress = self.progress.clone();
+        let _ = progress.wait_for(|progress| progress.end.is_some()).await;
     }
 
-    /// Waits for events with a higher number than this. There are none after the last event.
-    pub async fn events_after(&self, number: usize) -> Vec<Event> {
-        let mut events = self.events.clone();
-        let _ = events.wait_for(|events| events.len() > number).await;
-        let events = events.borrow();
-        events.get(number..).unwrap_or_default().to_vec()
+    /// Waits for events with a higher number than this, and returns at most 1,000 of them. There are
+    /// none after the last event. When storing has failed, the stored events come first, and then the
+    /// reason.
+    pub async fn events_after(&self, number: u64) -> Result<Vec<SessionEvent>, StoreError> {
+        let mut progress = self.progress.clone();
+        let _ = progress
+            .wait_for(|progress| progress.number > number || progress.end.is_some())
+            .await;
+        let events = self.store.events_after(&self.id, number).await?;
+        match &progress.borrow().end {
+            Some(Err(failure)) if events.is_empty() => Err(failure.clone()),
+            _ => Ok(events),
+        }
+    }
+}
+
+/// Records the session of a launched agent, and runs it from then on.
+async fn record_and_run<A: Agent>(
+    agent: A,
+    setup: Setup,
+    folder: PathBuf,
+    (process, streams): (Process, Streams),
+    store: Store,
+) -> Result<Session, StartError> {
+    let recorded = Journal::create(&store, A::PROGRAM, &folder).await;
+    let (journal, progress) = match recorded {
+        Ok(recorded) => recorded,
+        Err(failure) => {
+            // Without its input the agent can leave, and only `stop` is sure to reach the watcher.
+            drop(streams);
+            let _ = process.stop().await;
+            return Err(StartError::Store(failure));
+        }
+    };
+    let id = journal.session().clone();
+    let (requests, request_queue) = mpsc::unbounded_channel();
+    let conversation = Conversation::new(agent, &setup, journal);
+    tokio::spawn(conversation.run(process, streams, request_queue));
+    Ok(Session {
+        id,
+        store,
+        requests,
+        progress,
+    })
+}
+
+/// Starts the agent's program, with a mark that leads the host to everything that it starts.
+async fn launch<A: Agent>(
+    agent: &A,
+    program: &Program,
+    setup: &Setup,
+) -> Result<(Process, Streams), StartError> {
+    let mark = Mark::unique();
+    let mut command = program.command();
+    command
+        .args(agent.arguments(setup))
+        .args(agent.arguments_to_pass_on(&mark.variables()))
+        .current_dir(&setup.folder);
+    Process::start(command, &mark).await.map_err(|reason| {
+        let path = program.path.clone();
+        StartError::Program { path, reason }
+    })
+}
+
+/// The absolute path of a folder that can be opened.
+async fn absolute_folder(folder: &Path) -> Result<PathBuf, StartError> {
+    let failed = |reason| StartError::Folder {
+        path: folder.to_owned(),
+        reason,
+    };
+    // The system would report a wrong folder as if the program was missing.
+    let listing = tokio::fs::read_dir(folder).await;
+    listing.map(drop).map_err(failed)?;
+    std::path::absolute(folder).map_err(failed)
+}
+
+/// The number of a stored message, if it is the one that is being sent.
+pub(crate) fn number_of(stored: SessionEvent, text: &str) -> Result<u64, SendError> {
+    match stored.event {
+        Event::Message { text: known, .. } if known == text => Ok(stored.number),
+        _ => Err(SendError::Reused {
+            number: stored.number,
+        }),
     }
 }
 
 /// Leaves out what was said, because it can hold secrets.
 impl fmt::Debug for Session {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let events = self.events.borrow().len();
+        let events = self.progress.borrow().number;
         let mut session = formatter.debug_struct("Session");
         session.field("events", &events).finish_non_exhaustive()
     }
@@ -103,6 +177,8 @@ pub enum StartError {
         path: PathBuf,
         reason: io::Error,
     },
+    /// The session cannot be recorded.
+    Store(StoreError),
 }
 
 impl fmt::Display for StartError {
@@ -110,6 +186,7 @@ impl fmt::Display for StartError {
         let (action, path, reason) = match self {
             Self::Folder { path, reason } => ("open the folder", path, reason),
             Self::Program { path, reason } => ("start", path, reason),
+            Self::Store(failure) => return failure.fmt(formatter),
         };
         write!(formatter, "cannot {action} {}: {reason}", path.display())
     }
@@ -117,14 +194,28 @@ impl fmt::Display for StartError {
 
 impl std::error::Error for StartError {}
 
-/// The agent has stopped, so nobody reads the message.
+/// Why a message was not accepted.
 #[derive(Debug)]
-pub struct SessionOver;
+pub enum SendError {
+    /// The session is over, so the message is not stored and nobody reads it.
+    Over,
+    /// The identifier already names another message, which has this number.
+    Reused {
+        number: u64,
+    },
+    Store(StoreError),
+}
 
-impl fmt::Display for SessionOver {
+impl fmt::Display for SendError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("the session is over")
+        match self {
+            Self::Over => formatter.write_str("the session is over"),
+            Self::Reused { number } => {
+                write!(formatter, "message {number} already has this identifier")
+            }
+            Self::Store(failure) => failure.fmt(formatter),
+        }
     }
 }
 
-impl std::error::Error for SessionOver {}
+impl std::error::Error for SendError {}

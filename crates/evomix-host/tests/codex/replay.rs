@@ -1,0 +1,77 @@
+use std::collections::VecDeque;
+
+use evomix_host::{Agent, Codex, Event, Setup, Step};
+use serde_json::Value;
+
+use crate::TestResult;
+
+/// A `Codex` with everything that it has written and reported.
+pub struct Talk {
+    codex: Codex,
+    lines: VecDeque<String>,
+    events: Vec<Event>,
+}
+
+impl Talk {
+    pub fn start(mut codex: Codex, resume: Option<&str>) -> Self {
+        let setup = Setup {
+            folder: "/work".into(),
+            resume: resume.map(ToOwned::to_owned),
+        };
+        let first = codex.start(&setup);
+        let mut talk = Self {
+            codex,
+            lines: VecDeque::new(),
+            events: Vec::new(),
+        };
+        talk.apply(first);
+        talk
+    }
+
+    pub fn send(&mut self, message: &str) {
+        let step = self.codex.send(message);
+        self.apply(step);
+    }
+
+    pub fn receive(&mut self, line: &str) {
+        let step = self.codex.receive(line);
+        self.apply(step);
+    }
+
+    fn apply(&mut self, step: Step) {
+        self.lines.extend(step.lines);
+        self.events.extend(step.events);
+    }
+
+    /// The lines that Codex has not read yet.
+    pub fn take_lines(&mut self) -> TestResult<Vec<Value>> {
+        let lines = self.lines.drain(..);
+        Ok(lines
+            .map(|line| serde_json::from_str(&line))
+            .collect::<Result<_, _>>()?)
+    }
+
+    pub fn take_events(&mut self) -> Vec<Event> {
+        std::mem::take(&mut self.events)
+    }
+
+    /// Plays a recorded session back. `! send` is a message of a person, `<` a line of Codex, and `>`
+    /// a line that has to be written to Codex at this point.
+    pub fn replay(&mut self, recording: &str) -> TestResult<Vec<Event>> {
+        let recording = recording.replace("{version}", env!("CARGO_PKG_VERSION"));
+        for (number, line) in (1..).zip(recording.lines()) {
+            if let Some(message) = line.strip_prefix("! send ") {
+                self.send(message);
+            } else if let Some(line) = line.strip_prefix("< ") {
+                self.receive(line);
+            } else if let Some(expected) = line.strip_prefix("> ") {
+                let written = self.lines.pop_front().unwrap_or_else(|| "null".into());
+                let expected: Value = serde_json::from_str(expected)?;
+                let written: Value = serde_json::from_str(&written)?;
+                assert_eq!(written, expected, "line {number} of the recording");
+            }
+        }
+        assert_eq!(self.take_lines()?, Vec::<Value>::new(), "not recorded");
+        Ok(self.take_events())
+    }
+}

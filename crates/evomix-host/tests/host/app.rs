@@ -8,11 +8,14 @@ use tokio::process::Command;
 use evomix_host::Event;
 
 use crate::cleanup::{ask_for_process, assert_gone, is_running, kill};
-use crate::session::{all_events, in_time, start};
+use crate::support::{all_events, database, in_time, start, start_in};
 use crate::{TestResult, programs};
 
+/// Where the app that stands in for the desktop app keeps its database.
+const DATA: &str = "EVOMIX_TEST_DATA";
+
 /// Runs an ignored test as a program of its own, which stands in for the app.
-fn app(test: &str) -> io::Result<Command> {
+pub fn app(test: &str) -> io::Result<Command> {
     let mut command = Command::new(std::env::current_exe()?);
     command
         .args([test, "--exact", "--ignored", "--nocapture"])
@@ -23,12 +26,14 @@ fn app(test: &str) -> io::Result<Command> {
 #[tokio::test]
 #[ignore = "runs until it is killed"]
 async fn an_app_with_agents() -> TestResult {
+    let data = std::env::var_os(DATA).ok_or("there is no folder for the database")?;
+    let store = database(data.as_ref()).await?;
     let mut sessions = Vec::new();
     let mut processes = Vec::new();
     // Several of each kind, because agents that read or write notice at once that the app is gone.
     let states = ["hang", "give your number", "write forever"];
     for state in states.repeat(3) {
-        let session = start(None).await?;
+        let session = start_in(&store, None).await?;
         let children = [
             "start a child",
             "start a child in its own session",
@@ -46,7 +51,9 @@ async fn an_app_with_agents() -> TestResult {
 
 #[tokio::test]
 async fn killing_the_app_leaves_no_agent_running() -> TestResult {
+    let data = tempfile::tempdir()?;
     let mut app = app("app::an_app_with_agents")?
+        .env(DATA, data.path())
         .stdout(Stdio::piped())
         .spawn()?;
     let output = app.stdout.take().ok_or("the app has no output")?;
