@@ -7,10 +7,12 @@ const WORKING = { protocol: PROTOCOL, unreachable: [] };
 
 type Answer = StubResponse | (() => StubResponse);
 
-function start(health: Answer, address: string | null = ADDRESS) {
+function start(health: Answer, address: string | null = ADDRESS, said?: string[]) {
   return open("../../App.tsx", {
     platform: "macos",
     clock: {},
+    // Only a headless run can stand in for a module, so only the test that listens asks for it.
+    modules: said && { nsh: { announce: (message: string) => said.push(message) } },
     storage: address === null ? {} : { "server.address": address },
     network: {
       [`GET ${ADDRESS}/health`]: health,
@@ -19,7 +21,7 @@ function start(health: Answer, address: string | null = ADDRESS) {
   });
 }
 
-/** The lines that say how the server is. */
+/** The text that says how the server is. */
 function status(app: App) {
   return app.texts("id:server-status >> text:/./");
 }
@@ -51,14 +53,12 @@ describe("the state of the server", () => {
     [
       "unreachable",
       { error: "Connection refused" },
-      "The server cannot be reached.",
-      "Connection refused",
+      "The server cannot be reached.\nConnection refused",
     ],
     [
       "unreachable for the proxy in front of it",
       { status: 502, body: "<html></html>" },
-      "The server cannot be reached.",
-      "HTTP 502",
+      "The server cannot be reached.\nHTTP 502",
     ],
     [
       "newer",
@@ -109,7 +109,7 @@ describe("checking again", () => {
 
     answer = { error: "Connection refused" };
     await app.clock!.runFor(5_100);
-    expect(status(app)).toEqual(["The server cannot be reached.", "Connection refused"]);
+    expect(status(app)).toEqual(["The server cannot be reached.\nConnection refused"]);
     answer = { body: WORKING };
     await app.clock!.runFor(5_100);
     expect(status(app)).toEqual(["The server works."]);
@@ -150,6 +150,28 @@ describe("checking again", () => {
   });
 });
 
+describe("screen readers", () => {
+  test("hear each change of the state, and only the changes", async () => {
+    const said: string[] = [];
+    let answer: StubResponse = { body: WORKING };
+    const app = await start(() => answer, ADDRESS, said);
+
+    await app.clock!.runFor(5_100);
+    expect(said).toEqual(["The server works."]);
+    answer = { error: "Connection refused" };
+    await app.clock!.runFor(5_100);
+    await enter(app, "https://example.test/evomix");
+    await app.clock!.runFor(3_100);
+
+    expect(said).toEqual([
+      "The server works.",
+      "The server cannot be reached.\nConnection refused",
+      "Checking the server…",
+      "The server works.",
+    ]);
+  });
+});
+
 describe("the address of the server", () => {
   test("is asked for when there is none", async () => {
     const app = await start({ body: WORKING }, null);
@@ -185,13 +207,23 @@ describe("the address of the server", () => {
     expect(status(app)).toEqual(["The server works."]);
   });
 
-  test("is refused when it is not an http address, and the old one stays", async () => {
+  test("is refused when it is not a valid http address, and the old one stays", async () => {
     const app = await start({ body: WORKING });
 
-    const refused = ["server.test:8080", "ftp://server.test", "http:server.test", "http:/server.test", "http://", ""];
+    const refused = [
+      "server.test:8080",
+      "ftp://server.test",
+      "http:server.test",
+      "http:/server.test",
+      "http://",
+      "",
+      "http://server.test:99999",
+    ];
     for (const text of refused) {
       await enter(app, text);
-      expect(app.texts("role:alert")).toEqual(["The address has to start with http:// or https://."]);
+      expect(app.texts("role:alert")).toEqual([
+        "Enter a valid server address, such as http://127.0.0.1:8080.",
+      ]);
     }
     expect(app.storage()).toEqual({ "server.address": ADDRESS });
     await enter(app, ADDRESS);
@@ -202,7 +234,9 @@ describe("the address of the server", () => {
     const app = await open("../../App.tsx", { storage: { other: "x".repeat(5 * 1024 * 1024) } });
 
     await enter(app, ADDRESS);
-    expect(app.texts("role:alert")).toEqual(["The address was not saved. The app's storage is full."]);
+    expect(app.texts("role:alert")).toEqual([
+      "The address was not saved. The app's storage is full.",
+    ]);
     expect(status(app)).toEqual(["Enter the address of your EvoMix server."]);
   });
 });
