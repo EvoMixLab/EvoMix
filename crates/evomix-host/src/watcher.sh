@@ -48,8 +48,14 @@ find_marked() {
     if [ -r /proc/self/environ ]; then
         grep -lszx "$MARK" /proc/[0-9]*/environ | awk -F/ '{ print $3 }'
     else
-        # ps writes a line break in a variable as \012, so that each process has one line.
-        ps -x -E -ww -o pid=,command= | awk 'index($0 " ", " " ENVIRON["MARK"] " ") { print $1 }'
+        # ps prints the variables after the arguments, which may name the mark as well. It writes a line
+        # break in either as \012, so that each process has one line.
+        { ps -x -ww -o pid=,command=; echo; ps -x -E -ww -o pid=,command=; } | awk '
+            !NF { with_variables = 1; next }
+            { id = $1; sub(/^ *[0-9]+ /, "") }
+            !with_variables { arguments[id] = $0; next }
+            id in arguments && index($0, arguments[id]) == 1 &&
+                index(substr($0, length(arguments[id]) + 1) " ", " " ENVIRON["MARK"] " ") { print id }'
     fi
 }
 

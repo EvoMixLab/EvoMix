@@ -9,13 +9,17 @@ use crate::session::{all_events, assert_events, in_time, start, text};
 
 /// Sends a message that the agent answers with a process number.
 pub async fn ask_for_process(session: &Session, message: &str) -> TestResult<u32> {
+    Ok(ask(session, message).await?.parse()?)
+}
+
+async fn ask(session: &Session, message: &str) -> TestResult<String> {
     let mut number = session.events_after(0).await.len();
     session.send(message)?;
     loop {
         for event in in_time(session.events_after(number)).await? {
             number += 1;
             if let Event::Text(text) = event {
-                return Ok(text.parse()?);
+                return Ok(text);
             }
         }
     }
@@ -115,6 +119,21 @@ async fn an_agent_that_fails_leaves_nothing_behind() -> TestResult {
 
     session.send("fail")?;
     assert_gone(&[child, left_behind]).await
+}
+
+#[tokio::test]
+async fn a_program_that_only_names_the_mark_is_left_alone() -> TestResult {
+    let session = start(None).await?;
+    let mark = ask(&session, "give your mark").await?;
+    // Such as a `grep` for the mark. It is not a part of the session.
+    let mut bystander = Command::new("perl")
+        .args(["-e", "sleep 60", "--", &mark])
+        .kill_on_drop(true)
+        .spawn()?;
+
+    in_time(session.stop()).await?;
+    assert!(bystander.try_wait()?.is_none(), "it was ended");
+    Ok(())
 }
 
 #[tokio::test]

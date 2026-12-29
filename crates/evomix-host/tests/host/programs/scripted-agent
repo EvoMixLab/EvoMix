@@ -20,6 +20,7 @@ while read -r message; do
     ask) echo question && read -r answer && echo "text $answer" ;;
     where) echo "text $PWD $VERSION ${HOME-without a home}" ;;
     "give your number") echo "text $$" ;;
+    "give your mark") echo "text EVOMIX_SESSION=$EVOMIX_SESSION" ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
     "start a child") sleep 600 & echo "text $!" ;;
