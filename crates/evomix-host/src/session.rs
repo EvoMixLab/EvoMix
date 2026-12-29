@@ -4,7 +4,7 @@ use std::{fmt, io};
 use tokio::sync::{mpsc, watch};
 
 use crate::conversation::{Conversation, Request};
-use crate::process::Process;
+use crate::process::{Mark, Process};
 use crate::{Agent, Program, Setup};
 
 /// Something that happened in a session.
@@ -63,11 +63,14 @@ impl Session {
             let path = setup.folder.clone();
             return Err(StartError::Folder { path, reason });
         }
+        let mark = Mark::unique();
         let mut command = program.command();
         command
             .args(agent.arguments(setup))
+            .args(agent.arguments_to_pass_on(&mark.variables()))
             .current_dir(&setup.folder);
-        let (process, streams) = Process::start(command).await.map_err(|reason| {
+        let started = Process::start(command, &mark).await;
+        let (process, streams) = started.map_err(|reason| {
             let path = program.path.clone();
             StartError::Program { path, reason }
         })?;

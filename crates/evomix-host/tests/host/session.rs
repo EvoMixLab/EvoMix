@@ -5,7 +5,7 @@ use evomix_host::{Environment, Event, Program, Session, Setup, StartError};
 use tokio::time::{sleep, timeout};
 
 use crate::cleanup::ask_for_process;
-use crate::scripted::Scripted;
+use crate::scripted::{Scripted, Told};
 use crate::{TestResult, programs};
 
 /// Fails a test that would otherwise wait forever.
@@ -78,6 +78,29 @@ async fn an_agent_answers_until_it_is_stopped() -> TestResult {
         [text("bye"), Event::Stopped]
     );
     assert!(session.send("say something").is_err());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_is_told_the_variables_that_mark_its_session() -> TestResult {
+    let setup = Setup {
+        folder: programs(),
+        resume: None,
+    };
+    let session = Session::start(Told, &program().await?, &setup).await?;
+
+    session.send("give your mark")?;
+    let mut events = Vec::new();
+    while events.len() < 3 {
+        events.extend(in_time(session.events_after(events.len())).await?);
+    }
+
+    let Event::Text(mark) = &events[1] else {
+        return Err(format!("no mark: {events:?}").into());
+    };
+    let value = mark.strip_prefix("EVOMIX_SESSION=").ok_or("no mark")?;
+    let told = format!("EVOMIX_SESSION={value} EVOMIX_SESSION_CHECK={value}");
+    assert_eq!(events[0], Event::Ready { session: told });
     Ok(())
 }
 

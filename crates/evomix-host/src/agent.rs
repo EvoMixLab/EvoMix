@@ -12,6 +12,12 @@ pub trait Agent: Send + 'static {
 
     fn arguments(&self, setup: &Setup) -> Vec<String>;
 
+    /// Arguments that make the agent pass these variables on to everything that it starts, for an
+    /// agent that does not always do that by itself. The host finds the programs of a session by them.
+    fn arguments_to_pass_on(&self, _variables: &[(&str, &str)]) -> Vec<String> {
+        Vec::new()
+    }
+
     /// What to say first.
     fn start(&mut self, setup: &Setup) -> Step;
 
