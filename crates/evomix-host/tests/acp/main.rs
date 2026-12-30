@@ -1,5 +1,7 @@
 mod cancel;
 mod claude_fake;
+mod claude_prompt;
+mod claude_session;
 mod claude_startup;
 mod client_sdk;
 mod client_sdk_cancel;

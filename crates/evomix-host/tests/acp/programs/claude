@@ -2,8 +2,9 @@
 # Stands in for Claude Code's interactive program on a terminal.
 #
 # It records how it was started, sends SessionStart through the command hook that the settings
-# file holds, switches the terminal to raw mode, and then reads its input until it is hung up.
-# FAKE_CLAUDE_MODE changes that:
+# file holds, switches the terminal to raw mode, and then answers each pasted prompt with the
+# hooks and transcript rows Claude Code would send for that prompt.
+# FAKE_CLAUDE_MODE changes the start:
 #   no-session-start   stays alive without sending SessionStart
 #   stay-line-mode     sends SessionStart and stays in line mode
 #   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
@@ -11,6 +12,11 @@ use strict;
 use warnings;
 use Cwd qw(getcwd);
 use JSON::PP qw(decode_json encode_json);
+
+my $PASTE_START = "\x1b[200~";
+my $PASTE_END = "\x1b[201~";
+my $TRUE = JSON::PP::true;
+my $FALSE = JSON::PP::false;
 
 my @argv = @ARGV;
 my $version = $ENV{FAKE_CLAUDE_VERSION} // "2.1.335 (Claude Code)";
@@ -46,7 +52,7 @@ sub record {
 
 my $transcript_dir = $ENV{FAKE_CLAUDE_TRANSCRIPT_DIR};
 my $transcript = defined $transcript_dir ? "$transcript_dir/$session.jsonl" : "";
-my %environment = map { $_ => (exists $ENV{$_} ? JSON::PP::true : JSON::PP::false) } qw(
+my %environment = map { $_ => (exists $ENV{$_} ? $TRUE : $FALSE) } qw(
     DISABLE_AUTOUPDATER
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
     CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
@@ -62,14 +68,16 @@ if ($mode eq "exit-early") {
     exit 1;
 }
 
+my $settings;
 if ($mode ne "no-session-start") {
     open(my $settings_file, "<", $option{settings}) or die "settings: $!\n";
     local $/;
-    my $settings = decode_json(<$settings_file>);
+    $settings = decode_json(<$settings_file>);
     close $settings_file;
     my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
     my %payload = (
-        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
+        transcript_path => $transcript, cwd => $cwd,
         hook_event_name => "SessionStart", source => $source,
     );
     $payload{model} = $option{model} if defined $option{model} && $source eq "startup";
@@ -86,8 +94,181 @@ unless ($mode eq "stay-line-mode") {
 }
 record({ event => "ready" });
 
+my $buffer = "";
 while (1) {
-    my $read = sysread(STDIN, my $buffer, 4096);
+    my $read = sysread(STDIN, my $chunk, 4096);
     last unless $read;
+    $buffer .= $chunk;
+    while (defined(my $prompt = take_prompt(\$buffer))) {
+        answer($prompt);
+    }
 }
 exit 0;
+
+# Takes one bracketed paste and its Enter out of the input, or returns undef until both are there.
+sub take_prompt {
+    my ($input) = @_;
+    my $start = index($$input, $PASTE_START);
+    return undef if $start < 0;
+    my $end = index($$input, $PASTE_END, $start + length($PASTE_START));
+    return undef if $end < 0;
+    my $after = $end + length($PASTE_END);
+    return undef if $after >= length($$input);
+    my $enter = substr($$input, $after, 1);
+    my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
+    record({ event => "prompt", text => $text, enter => ($enter eq "\r" ? "cr" : sprintf("%02x", ord($enter))) });
+    substr($$input, 0, $after + 1, "");
+    return $text;
+}
+
+# Posts one HTTP hook the way Claude Code does, through the URL in the session's settings file.
+sub hook {
+    my ($event, $payload) = @_;
+    my $url = $settings->{hooks}{$event}[0]{hooks}[0]{url} or die "no hook $event in settings\n";
+    my $curl = open(my $pipe, "|-", "curl", "-sS", "-m", "10", "-X", "POST",
+        "-H", "Content-Type: application/json", "--data-binary", '@-', $url);
+    die "curl: $!\n" unless defined $curl;
+    print {$pipe} encode_json($payload);
+    close $pipe;
+    record({ event => "hook", name => $event, status => $? });
+}
+
+sub message_display {
+    my ($prompt_id, $turn_id, $message_id, $index, $delta, $final) = @_;
+    hook("MessageDisplay", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, turn_id => $turn_id, message_id => $message_id,
+        index => $index, delta => $delta, "final" => ($final ? $TRUE : $FALSE),
+        hook_event_name => "MessageDisplay",
+    });
+}
+
+sub stop {
+    my ($prompt_id, $last) = @_;
+    hook("Stop", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, hook_event_name => "Stop", stop_hook_active => $FALSE,
+        permission_mode => "default", last_assistant_message => $last,
+    });
+}
+
+# Appends one row to the session's transcript file.
+sub transcript {
+    my ($row) = @_;
+    $row->{sessionId} = $session;
+    open(my $fh, ">>", $transcript) or die "transcript: $!\n";
+    print {$fh} encode_json($row), "\n";
+    close $fh;
+}
+
+sub assistant_row {
+    my ($uuid, $message_id, $content) = @_;
+    transcript({
+        type => "assistant", uuid => $uuid,
+        message => {
+            id => $message_id, model => "claude-fake", content => $content,
+            usage => { input_tokens => 10, cache_creation_input_tokens => 0,
+                       cache_read_input_tokens => 0, output_tokens => 5 },
+        },
+    });
+}
+
+sub user_result_row {
+    my ($uuid, $tool_use_id, $is_error, $content) = @_;
+    transcript({
+        type => "user", uuid => $uuid,
+        message => { content => [{
+            type => "tool_result", tool_use_id => $tool_use_id,
+            is_error => ($is_error ? $TRUE : $FALSE), content => $content,
+        }] },
+    });
+}
+
+my $prompts = 0;
+
+# Display ids, transcript row uuids and message ids all differ, as they do in real transcripts.
+sub answer {
+    my ($text) = @_;
+    $prompts++;
+    my $prompt_id = "prompt-$prompts";
+    my $turn_id = "turn-$prompts";
+    if ($text eq "out of order") {
+        message_display($prompt_id, $turn_id, "display-order-1", 1, "second", 1);
+        message_display($prompt_id, $turn_id, "display-order-1", 0, "first ", 0);
+        assistant_row("row-order-1", "msg_order_1", [{ type => "text", text => "first second" }]);
+        stop($prompt_id, "first second");
+    } elsif ($text eq "slowly") {
+        message_display($prompt_id, $turn_id, "display-slow-1", 0, "Part one. ", 0);
+        select(undef, undef, undef, 1.5);
+        message_display($prompt_id, $turn_id, "display-slow-1", 1, "Part two.", 1);
+        assistant_row("row-slow-1", "msg_slow_1", [{ type => "text", text => "Part one. Part two." }]);
+        stop($prompt_id, "Part one. Part two.");
+    } elsif ($text eq "think") {
+        assistant_row("row-think-1", "msg_think_1", [{ type => "thinking", thinking => "Let me think." }]);
+        message_display($prompt_id, $turn_id, "display-think-2", 0, "The answer is 42.", 1);
+        assistant_row("row-think-2", "msg_think_1", [{ type => "text", text => "The answer is 42." }]);
+        stop($prompt_id, "The answer is 42.");
+    } elsif ($text eq "lose a batch") {
+        message_display($prompt_id, $turn_id, "display-lose-1", 0, "Kept ", 0);
+        message_display($prompt_id, $turn_id, "display-lose-1", 2, "", 1);
+        assistant_row("row-lose-1", "msg_lose_1", [{ type => "text", text => "Kept lost text." }]);
+        stop($prompt_id, "Kept lost text.");
+    } elsif ($text eq "use a tool") {
+        assistant_row("row-tool-1", "msg_tool_1", [{
+            type => "tool_use", id => "toolu_1", name => "Read",
+            input => { file_path => "/tmp/read-me.txt" },
+        }]);
+        hook("PreToolUse", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            prompt_id => $prompt_id, permission_mode => "default",
+            tool_name => "Read", tool_input => { file_path => "/tmp/read-me.txt" },
+            tool_use_id => "toolu_1", hook_event_name => "PreToolUse",
+        });
+        hook("PostToolUse", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            prompt_id => $prompt_id, tool_name => "Read",
+            tool_input => { file_path => "/tmp/read-me.txt" }, tool_use_id => "toolu_1",
+            tool_response => "the file text", duration_ms => 3,
+            hook_event_name => "PostToolUse",
+        });
+        user_result_row("row-tool-2", "toolu_1", 0, "the file text");
+        message_display($prompt_id, $turn_id, "display-tool-3", 0, "Done.", 1);
+        assistant_row("row-tool-3", "msg_tool_2", [{ type => "text", text => "Done." }]);
+        stop($prompt_id, "Done.");
+    } elsif ($text eq "use a server tool") {
+        assistant_row("row-srv-1", "msg_srv_1", [{
+            type => "server_tool_use", id => "srvu_1", name => "web_search",
+            input => { query => "x" },
+        }]);
+        user_result_row("row-srv-2", "srvu_1", 0, "result text");
+        stop($prompt_id, undef);
+    } elsif ($text eq "rate limit") {
+        hook("StopFailure", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            prompt_id => $prompt_id, hook_event_name => "StopFailure",
+            error => "rate_limit", error_details => "API Error: Rate limit reached",
+            last_assistant_message => undef,
+        });
+    } elsif ($text eq "auth failure") {
+        hook("StopFailure", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            prompt_id => $prompt_id, hook_event_name => "StopFailure",
+            error => "authentication_failed", error_details => "OAuth token expired",
+            last_assistant_message => undef,
+        });
+    } elsif ($text eq "max tokens") {
+        message_display($prompt_id, $turn_id, "display-max-1", 0, "Partial", 1);
+        assistant_row("row-max-1", "msg_max_1", [{ type => "text", text => "Partial answer" }]);
+        hook("StopFailure", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            prompt_id => $prompt_id, hook_event_name => "StopFailure",
+            error => "max_output_tokens", error_details => undef,
+            last_assistant_message => "Partial answer",
+        });
+    } else {
+        message_display($prompt_id, $turn_id, "display-hello-1", 0, "Hello ", 0);
+        message_display($prompt_id, $turn_id, "display-hello-1", 1, "from the fake.", 1);
+        assistant_row("row-hello-1", "msg_hello_1", [{ type => "text", text => "Hello from the fake." }]);
+        stop($prompt_id, "Hello from the fake.");
+    }
+}

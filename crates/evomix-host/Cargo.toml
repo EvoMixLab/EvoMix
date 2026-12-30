@@ -9,7 +9,7 @@ agent-client-protocol = { version = "=5.10.0", default-features = false }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 evomix-protocol.workspace = true
 getrandom = "0.4.4"
-rustix = { version = "1.1.7", features = ["net", "process", "pty", "stdio", "termios", "thread"] }
+rustix = { version = "1.1.7", features = ["event", "net", "process", "pty", "stdio", "termios", "thread"] }
 semver = "1.0.28"
 tracing = "0.1.45"
 serde = { version = "1.0.228", features = ["derive"] }

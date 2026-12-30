@@ -4,9 +4,16 @@
 //! settings file, and is ready once Claude Code reports its start and leaves line mode.
 
 mod command;
+mod hooks;
+mod launch;
 mod ready;
 mod runtime;
 mod session;
+mod state;
+mod tail;
+mod transcript;
+mod turn;
+mod writer;
 
 use std::time::Duration;
 

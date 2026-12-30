@@ -7,23 +7,9 @@ use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::claude_fake::{FakeClaude, NOT_SET_BY_PRODUCT, call, config, gone_within};
+use crate::claude_session::{error_kind, error_message, new_session};
 use crate::wire_frames::error_code;
 use crate::wire_harness::WireClient;
-
-fn error_kind(reply: &Value) -> Option<&str> {
-    reply.pointer("/error/data/kind").and_then(Value::as_str)
-}
-
-fn error_message(reply: &Value) -> &str {
-    reply
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-fn new_session(cwd: &str) -> Value {
-    json!({"cwd": cwd, "mcpServers": []})
-}
 
 fn settings_path(start: &Value) -> &str {
     start["options"]["settings"].as_str().unwrap_or_default()
@@ -278,6 +264,33 @@ async fn closing_a_session_ends_claude_and_closing_again_is_accepted() -> TestRe
     assert!(
         again.get("result").is_some(),
         "closing again succeeds: {again}"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_start_for_another_session_is_not_readiness() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = fake.driver_waiting(
+        &[("FAKE_CLAUDE_HOOK_SESSION_ID", "another-session")],
+        Duration::from_secs(1),
+    );
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("startup_not_ready"), "{reply}");
+    assert_eq!(
+        fake.events("session-start")[0]["status"],
+        json!(0),
+        "the hook reached the server, but it names another session"
+    );
+    let pid = fake.pid()?;
+    assert!(
+        gone_within(pid, Duration::from_secs(10)).await?,
+        "claude is gone"
     );
     client.shutdown_and_join().await??;
     Ok(())

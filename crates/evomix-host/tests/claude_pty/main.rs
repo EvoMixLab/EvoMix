@@ -1,9 +1,10 @@
 use evomix_host::claude_pty;
 
 mod blocks;
-mod cancel;
 mod common;
 mod display;
+mod display_limits;
+mod display_turns;
 mod lines;
 mod parts;
 mod pasted;

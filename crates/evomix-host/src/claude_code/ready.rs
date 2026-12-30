@@ -17,11 +17,21 @@ const MODE_CHECK: Duration = Duration::from_millis(20);
 /// What the start of a session came to.
 pub(crate) enum Startup {
     /// The start hook arrived and the terminal left line mode.
-    Ready,
+    Ready {
+        /// Where Claude Code writes the session's transcript, as its start hook named it.
+        transcript_path: Option<String>,
+    },
     /// The process ended before it was ready.
     Exited,
     /// The process still runs, but it did not start or its terminal stayed in line mode.
     NotReady { session_started: bool },
+}
+
+/// What waiting for the terminal to leave line mode came to.
+enum RawMode {
+    Ready,
+    Exited,
+    TimedOut,
 }
 
 /// Waits until `hooks` delivers this session's start and the terminal left line mode, or until `timeout`.
@@ -37,46 +47,59 @@ pub(crate) async fn wait(
         () = process.ended() => return Startup::Exited,
         started = session_start(hooks, session_id, deadline) => started,
     };
-    if !started {
+    let Some(transcript_path) = started else {
         return Startup::NotReady {
             session_started: false,
         };
+    };
+    match wait_raw_mode(process, pty, deadline).await {
+        RawMode::Ready => Startup::Ready { transcript_path },
+        RawMode::Exited => Startup::Exited,
+        RawMode::TimedOut => Startup::NotReady {
+            session_started: true,
+        },
     }
-    wait_raw_mode(process, pty, deadline).await
 }
 
-/// Whether this session's SessionStart came before the deadline.
-async fn session_start(hooks: &mut HookEventStream, session_id: &str, deadline: Instant) -> bool {
+/// This session's SessionStart and where its transcript is, or `None` when the deadline passed.
+async fn session_start(
+    hooks: &mut HookEventStream,
+    session_id: &str,
+    deadline: Instant,
+) -> Option<Option<String>> {
     loop {
         let event = tokio::select! {
-            () = sleep_until(deadline) => return false,
-            event = hooks.recv() => match event {
-                Some(event) => event,
-                None => return false,
-            },
+            () = sleep_until(deadline) => return None,
+            event = hooks.recv() => event?,
         };
-        if is_our_start(&event, session_id) {
-            return true;
+        if let Some(transcript_path) = our_start(&event, session_id) {
+            return Some(transcript_path);
         }
     }
 }
 
-fn is_our_start(event: &HookEvent, session_id: &str) -> bool {
+/// The transcript path of this session's SessionStart, or `None` for another event or another session.
+fn our_start(event: &HookEvent, session_id: &str) -> Option<Option<String>> {
     let HookEvent::SessionStart(start) = event else {
-        return false;
+        return None;
     };
-    start.session_id == session_id && matches!(start.source.as_deref(), Some("startup" | "resume"))
+    if start.session_id != session_id
+        || !matches!(start.source.as_deref(), Some("startup" | "resume"))
+    {
+        return None;
+    }
+    Some(start.transcript_path.clone())
 }
 
 /// Waits until the terminal is out of line mode, where a long message would be lost without an error.
-async fn wait_raw_mode(process: &mut Process, pty: &Pty, deadline: Instant) -> Startup {
+async fn wait_raw_mode(process: &mut Process, pty: &Pty, deadline: Instant) -> RawMode {
     loop {
         if matches!(pty.in_line_mode(), Ok(false)) {
-            return Startup::Ready;
+            return RawMode::Ready;
         }
         tokio::select! {
-            () = process.ended() => return Startup::Exited,
-            () = sleep_until(deadline) => return Startup::NotReady { session_started: true },
+            () = process.ended() => return RawMode::Exited,
+            () = sleep_until(deadline) => return RawMode::TimedOut,
             () = sleep(MODE_CHECK) => {}
         }
     }
