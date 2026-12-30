@@ -25,6 +25,12 @@ impl LineBuffer {
         self.offset
     }
 
+    /// Where the last complete line ends: the offset minus the bytes of a line whose newline has
+    /// not arrived yet.
+    pub fn complete_offset(&self) -> u64 {
+        self.offset - self.partial.len() as u64
+    }
+
     /// Returns the lines the new bytes complete, without their newline; a growing line waits
     /// for the next call.
     pub fn push(&mut self, bytes: &[u8]) -> Vec<Vec<u8>> {

@@ -55,14 +55,23 @@ impl Watcher {
 
     fn build(folder: &Path, file: Option<&Path>) -> io::Result<Self> {
         let folder_file = File::open(folder)?;
-        let watched_file = file.and_then(|path| File::open(path).ok());
+        let watched_file = match file {
+            Some(path) => Some(File::open(path)?),
+            None => None,
+        };
         let queue = kqueue::kqueue()?;
         let mut changes = vec![vnode(&folder_file)];
         if let Some(watched) = &watched_file {
             changes.push(vnode(watched));
         }
         let mut events = [MaybeUninit::<Event>::uninit(); 4];
-        apply(&queue, &changes, &mut events)?;
+        let (arrived, _) = apply(&queue, &changes, &mut events)?;
+        for event in arrived.iter() {
+            // A change the queue refused comes back as an event that carries the error number.
+            if event.flags().contains(EventFlags::ERROR) {
+                return Err(io::Error::from_raw_os_error(event.data() as i32));
+            }
+        }
         let queue = register(queue)?;
         Ok(Self {
             folder: folder.to_path_buf(),

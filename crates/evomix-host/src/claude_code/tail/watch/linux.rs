@@ -74,7 +74,10 @@ impl Watcher {
     fn build(folder: &Path, file: Option<&Path>) -> io::Result<Self> {
         let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC)?;
         inotify::add_watch(&fd, folder, FOLDER_EVENTS)?;
-        let file_watch = file.and_then(|path| inotify::add_watch(&fd, path, FILE_EVENTS).ok());
+        let file_watch = match file {
+            Some(path) => Some(inotify::add_watch(&fd, path, FILE_EVENTS)?),
+            None => None,
+        };
         // SAFETY: the descriptor is owned by the AsyncFd and never closed while it lives.
         let queue = unsafe { AsyncFd::register(fd) }?;
         Ok(Self {

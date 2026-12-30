@@ -192,3 +192,43 @@ async fn a_file_replaced_by_a_directory_is_an_error() -> TestResult {
     assert!(arrived.is_err(), "a directory cannot be read: {arrived:?}");
     Ok(())
 }
+
+#[tokio::test]
+async fn a_line_bigger_than_one_read_is_read_whole() -> TestResult {
+    let (_dir, path) = folder()?;
+    let mut follower = Follower::new(&path, 0).await?;
+    let big = format!("{{\"pad\":\"{}\"}}", "x".repeat(200_000));
+
+    append(&path, &format!("{big}\nafter\n"))?;
+    let arrived = timeout(PATIENCE, follower.next_lines()).await??;
+    assert_eq!(arrived, lines(&[big.as_str(), "after"]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_removed_after_it_was_read_is_an_error() -> TestResult {
+    let (_dir, path) = folder()?;
+    append(&path, "one\n")?;
+    let mut follower = Follower::new(&path, 0).await?;
+    assert_eq!(follower.drain().await?, lines(&["one"]));
+
+    std::fs::remove_file(&path)?;
+
+    let arrived = timeout(PATIENCE, follower.next_lines()).await?;
+    assert!(
+        arrived.is_err(),
+        "a transcript that is gone cannot be read: {arrived:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_follower_started_past_the_end_waits_instead_of_reading_from_the_start() -> TestResult {
+    let (_dir, path) = folder()?;
+    append(&path, "old\n")?;
+    let mut follower = Follower::new(&path, 10).await?;
+
+    assert!(follower.drain().await?.is_empty());
+    assert!(timeout(QUIET, follower.next_lines()).await.is_err());
+    Ok(())
+}

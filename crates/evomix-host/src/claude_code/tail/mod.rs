@@ -23,6 +23,7 @@ pub(crate) struct Follower {
     watcher: watch::Watcher,
     open: Option<Open>,
     lines: LineBuffer,
+    start_offset: u64,
     buffer: Vec<u8>,
     read_bytes: u64,
 }
@@ -33,7 +34,7 @@ struct Open {
 }
 
 impl Follower {
-    /// Follows `path` from `offset` bytes on; a missing file is waited for, a replaced or shorter one is read from its start.
+    /// Follows `path` from `offset` bytes on; a missing file is waited for, a replaced or cut file is read from its start.
     pub(crate) async fn new(path: &Path, offset: u64) -> io::Result<Self> {
         let folder = path.parent().ok_or_else(|| {
             io::Error::new(
@@ -46,6 +47,7 @@ impl Follower {
             watcher: watch::Watcher::new(folder)?,
             open: None,
             lines: LineBuffer::starting_at(offset),
+            start_offset: offset,
             buffer: vec![0_u8; CHUNK],
             read_bytes: 0,
         };
@@ -84,37 +86,54 @@ impl Follower {
         self.read_bytes
     }
 
-    /// Opens the file when it appeared or was replaced, and lets go of it when it is gone.
+    /// Opens the file when it appeared or was replaced. A file that was read and is gone is an
+    /// error: the transcript can no longer be read.
     async fn refresh(&mut self) -> io::Result<()> {
         match tokio::fs::metadata(&self.path).await {
             Ok(meta) => {
-                let inode = meta.ino();
-                let same = self.open.as_ref().is_some_and(|open| open.inode == inode);
+                let same = self
+                    .open
+                    .as_ref()
+                    .is_some_and(|open| open.inode == meta.ino());
                 if same && meta.len() >= self.lines.offset() {
                     return Ok(());
                 }
-                let file = File::open(&self.path).await?;
-                // A replaced or cut file is read from its start; the transcript keeps what was read
-                // once. A file opened for the first time keeps the offset it was given.
-                if meta.len() < self.lines.offset() || (self.open.is_some() && !same) {
-                    self.lines = LineBuffer::starting_at(0);
-                }
-                self.open = Some(Open { file, inode });
-                if !same {
-                    self.watcher.set_file(Some(&self.path))?;
-                }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if self.open.is_some() {
+                    return Err(error);
+                }
                 // The folder stays watched, so a file that comes back wakes the follower; a new
                 // watch built here could lose the event of a file created meanwhile.
-                self.open = None;
+                return Ok(());
             }
             Err(error) => return Err(error),
         }
+        // Inode and length come from the handle that is read: the path may name another file by
+        // the time it is opened.
+        let file = File::open(&self.path).await?;
+        let meta = file.metadata().await?;
+        let inode = meta.ino();
+        let same = self.open.as_ref().is_some_and(|open| open.inode == inode);
+        if same && meta.len() >= self.lines.offset() {
+            return Ok(());
+        }
+        // A replaced file is read from its start, and so is a file that was cut below where it
+        // was read from; the transcript keeps what was read once. A follower started at an offset
+        // waits for the file to grow past it instead of reading earlier rows again.
+        let cut = meta.len() < self.lines.offset() && self.lines.offset() > self.start_offset;
+        if self.open.is_some() && (!same || cut) {
+            self.lines = LineBuffer::starting_at(0);
+        }
+        if !same {
+            self.watcher.set_file(Some(&self.path))?;
+        }
+        self.open = Some(Open { file, inode });
         Ok(())
     }
 
-    /// Reads one chunk from where the last read ended and returns the lines it completes.
+    /// Reads chunks from where the last read ended until a line is complete or the file ends, and
+    /// returns the lines that became complete.
     async fn read_once(&mut self) -> io::Result<Vec<Vec<u8>>> {
         let Self {
             open,
@@ -126,12 +145,17 @@ impl Follower {
         let Some(open) = open.as_mut() else {
             return Ok(Vec::new());
         };
-        open.file.seek(SeekFrom::Start(lines.offset())).await?;
-        let count = open.file.read(&mut buffer[..]).await?;
-        if count == 0 {
-            return Ok(Vec::new());
+        loop {
+            open.file.seek(SeekFrom::Start(lines.offset())).await?;
+            let count = open.file.read(&mut buffer[..]).await?;
+            if count == 0 {
+                return Ok(Vec::new());
+            }
+            *read_bytes += count as u64;
+            let completed = lines.push(&buffer[..count]);
+            if !completed.is_empty() {
+                return Ok(completed);
+            }
         }
-        *read_bytes += count as u64;
-        Ok(lines.push(&buffer[..count]))
     }
 }
