@@ -166,9 +166,13 @@ impl Shared {
                 // The connection is closed, so nobody is left to tell.
                 return;
             }
+            // An update the server does not pass on is never dropped; it counts as a lost event.
             self.fail(
-                "session_fault",
-                format!("a session update could not be sent: {}", error.message),
+                "hook_fault",
+                format!(
+                    "a session update could not be sent ({}), so EvoMix no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record.",
+                    error.message
+                ),
             );
         }
     }

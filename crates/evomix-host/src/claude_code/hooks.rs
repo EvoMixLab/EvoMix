@@ -18,20 +18,17 @@ pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
             event = hooks.recv() => match event {
                 Some(event) => on_event(event, &shared).await,
                 None => {
-                    shared.fail("session_fault", "Claude Code's hooks stopped".to_owned());
+                    shared.fail("hook_fault", LOST_HOOKS.to_owned());
                     break;
                 }
             },
             changed = fault.changed() => {
                 if changed.is_err() {
-                    shared.fail("session_fault", "Claude Code's hooks stopped".to_owned());
+                    shared.fail("hook_fault", LOST_HOOKS.to_owned());
                     break;
                 }
                 if let Some(reason) = fault.borrow().clone() {
-                    shared.fail(
-                        "session_fault",
-                        format!("Claude Code's hooks failed: {reason}"),
-                    );
+                    shared.fail("hook_fault", lost_event(&reason));
                     break;
                 }
             }
@@ -51,6 +48,16 @@ pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
             }
         }
     }
+}
+
+/// What the session says when the hooks of Claude Code are gone for good.
+const LOST_HOOKS: &str = "EvoMix lost the hooks of Claude Code, so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record.";
+
+/// What the session says when an event of Claude Code was lost, naming it.
+fn lost_event(reason: &str) -> String {
+    format!(
+        "EvoMix lost an event from Claude Code ({reason}), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
+    )
 }
 
 async fn on_event(event: HookEvent, shared: &Shared) {

@@ -76,7 +76,7 @@ async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
         panic!("the turn must end with the fault");
     };
     assert_eq!(reason.as_ref(), Some(&ended));
-    assert_eq!(ended.kind, "session_fault");
+    assert_eq!(ended.kind, "hook_fault");
     assert!(
         ended.message.contains("update kind not allowed"),
         "{}",
