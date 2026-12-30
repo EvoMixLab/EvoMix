@@ -1,7 +1,7 @@
 //! Made-up histories of a session, in which stops, crashes and refusals come at any time. Afterwards
-//! the agent knows every message that no hook has blocked, and it never got one again that it had begun
-//! to answer. Two reasons excuse that: the host died in the very moment of the answer, or the message
-//! was on its way when the agent dropped an earlier one.
+//! the agent knows every message that no hook has blocked. It never got one again that it had begun to
+//! answer or that a hook had blocked. Two reasons excuse that: the host died in that very moment, or the
+//! message was on its way when the agent dropped an earlier one.
 
 mod agent;
 
@@ -10,8 +10,8 @@ use std::sync::mpsc::{Receiver, Sender};
 
 use self::agent::{Adapter, Computer, Conversation, Program, Text};
 use super::{Delivery, Reaction};
-use crate::store::state::Standing;
-use crate::{Agent, Event, MessageId, SessionState, Step};
+use crate::store::state::{Standing, for_a_fresh_start};
+use crate::{Agent, Event, MessageId, SessionEvent, SessionState, Step};
 
 /// The hook of the person lets no text with these words through.
 const SECRET: &str = "my password";
@@ -20,6 +20,8 @@ struct Run<const WHILE_WORKING: bool> {
     delivery: Delivery<Adapter<WHILE_WORKING>>,
     steps: Sender<Step>,
     texts: Receiver<(u64, String)>,
+    /// The messages that the agent still has to get.
+    waiting: Vec<(u64, String)>,
     program: Program,
     /// The last message that the agent has got, or that it knew before.
     last: u64,
@@ -29,7 +31,7 @@ struct Run<const WHILE_WORKING: bool> {
 struct History<const WHILE_WORKING: bool> {
     computer: Computer<WHILE_WORKING>,
     is_installed: bool,
-    events: u64,
+    events: Vec<SessionEvent>,
     messages: Vec<(u64, String)>,
     standing: Standing,
     run: Option<Run<WHILE_WORKING>>,
@@ -41,7 +43,7 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         Self {
             computer: Computer::new(seed),
             is_installed: true,
-            events: 0,
+            events: Vec::new(),
             messages: Vec::new(),
             standing: Standing::new(SessionState::Working),
             run: None,
@@ -50,9 +52,11 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
     }
 
     fn store(&mut self, event: &Event) -> u64 {
-        self.events += 1;
+        let number = self.events.len() as u64 + 1;
         self.standing.add(event, 0);
-        self.events
+        let event = event.clone();
+        self.events.push(SessionEvent { number, event });
+        number
     }
 
     /// A person writes this, or their last message again.
@@ -63,6 +67,7 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         let number = self.store(&Event::Message { id, text: stored });
         self.messages.push((number, text.clone()));
         if let Some(mut run) = self.run.take() {
+            run.waiting.push((number, text.clone()));
             let reaction = run.delivery.message(number, text);
             self.apply(run, reaction);
         } else if self.is_installed {
@@ -77,13 +82,20 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         let resume = self.standing.resume.as_ref();
         let earlier = resume.and_then(|name| name.parse().ok());
         let last = self.standing.taken;
-        let waiting = self.messages.iter().filter(|(number, _)| *number > last);
+        let waiting = if earlier.is_some() {
+            let messages = self.messages.iter().filter(|(number, _)| *number > last);
+            messages.cloned().collect()
+        } else {
+            let events = self.events.iter().filter(|entry| entry.number > last);
+            for_a_fresh_start(events.cloned())
+        };
         let (adapter, steps, texts) = Adapter::new();
         self.runs += 1;
         self.run = Some(Run {
-            delivery: Delivery::new(adapter, waiting.cloned().collect()),
+            delivery: Delivery::new(adapter, waiting.clone()),
             steps,
             texts,
+            waiting,
             program: self.computer.start(earlier),
             last,
         });
@@ -94,9 +106,10 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
             self.store(event);
         }
         for (number, text) in run.texts.try_iter() {
-            let is_new = |(message, _): &&(u64, String)| run.last < *message && *message <= number;
-            let messages = self.messages.iter().filter(is_new);
-            let (numbers, mut parts): (Vec<_>, Vec<_>) = messages.cloned().unzip();
+            let messages = run
+                .waiting
+                .extract_if(.., |(message, _)| *message <= number);
+            let (numbers, mut parts): (Vec<_>, Vec<_>) = messages.unzip();
             parts.dedup();
             assert_eq!(text, parts.join("\n\n"));
             assert!(

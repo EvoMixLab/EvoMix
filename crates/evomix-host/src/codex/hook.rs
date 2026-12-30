@@ -2,7 +2,7 @@
 
 use serde::Deserialize;
 
-/// A hook has run.
+/// A hook has begun or is done.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HookParams {
@@ -24,26 +24,35 @@ struct Entry {
     text: String,
 }
 
+/// What a hook does with a text for Codex.
+pub enum Hook {
+    /// It begins to look at the next text of this turn.
+    Begins(String),
+    /// It is done with the text. If it has blocked it, this is what a person should know about that.
+    IsDone(Option<String>),
+}
+
 impl HookParams {
-    /// The turn in which the hook has blocked a text, and what a person should know about that.
-    pub fn blocked(self) -> Option<(String, String)> {
-        let Run {
-            event_name,
-            status,
-            entries,
-        } = self.run;
-        if event_name != "userPromptSubmit" || !["blocked", "stopped"].contains(&status.as_str()) {
+    /// None for a hook that looks at something else.
+    pub fn on_text(self) -> Option<Hook> {
+        if self.run.event_name != "userPromptSubmit" {
             return None;
         }
-        let mut reason = "A hook in your Codex settings has blocked the message.\n\
-            Change the message or the hook."
-            .to_owned();
-        let mut entries = entries.into_iter();
-        if let Some(said) =
-            entries.rfind(|entry| ["feedback", "stop"].contains(&entry.kind.as_str()))
-        {
-            reason = format!("{reason}\n{}", said.text);
+        match self.run.status.as_str() {
+            "running" => self.turn_id.map(Hook::Begins),
+            "blocked" | "stopped" => Some(Hook::IsDone(Some(explain(self.run.entries)))),
+            _ => Some(Hook::IsDone(None)),
         }
-        Some((self.turn_id?, reason))
     }
+}
+
+fn explain(entries: Vec<Entry>) -> String {
+    let reason = "A hook in your Codex settings has blocked the message.\n\
+        Change the message or the hook.";
+    let mut entries = entries.into_iter();
+    let said = entries.rfind(|entry| ["feedback", "stop"].contains(&entry.kind.as_str()));
+    said.map_or_else(
+        || reason.to_owned(),
+        |said| format!("{reason}\n{}", said.text),
+    )
 }

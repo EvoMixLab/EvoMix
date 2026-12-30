@@ -1,3 +1,6 @@
+use std::mem::replace;
+
+use super::hook::Hook;
 use crate::Event;
 
 /// The texts that Codex got, in the order in which it got them.
@@ -9,14 +12,18 @@ pub struct Given {
     over: Vec<String>,
     /// The first text that Codex has dropped.
     dropped: Option<u64>,
-    /// The turn in which a hook has blocked a text, and why. The turn leaves that text out.
-    blocked: Option<(String, String)>,
+    /// The last text that the person's hooks have looked at.
+    looked_at: u64,
+    /// Whether they have begun with it, and none of them is done yet.
+    hooks_begin: bool,
 }
 
 struct Text {
     number: u64,
     request: u64,
     turn: Option<String>,
+    /// Why a hook has blocked it. That the turn leaves it out shows only later.
+    blocked: Option<String>,
     /// `Taken` or `Blocked`, as soon as that is known.
     fate: Option<Event>,
 }
@@ -27,6 +34,7 @@ impl Given {
             number,
             request,
             turn: None,
+            blocked: None,
             fate: None,
         });
     }
@@ -39,7 +47,7 @@ impl Given {
     /// Codex says which turn a text belongs to. False if that turn is over and has dropped it.
     pub fn accepted(&mut self, request: u64, turn: String) -> bool {
         if self.over.contains(&turn) {
-            return self.leave_out(&turn, |text| text.request == request);
+            return self.leave_out(|text| text.request == request);
         }
         if let Some(text) = self.texts.iter_mut().find(|text| text.request == request) {
             text.turn = Some(turn);
@@ -47,8 +55,31 @@ impl Given {
         true
     }
 
-    pub fn blocked(&mut self, turn: String, reason: String) {
-        self.blocked = Some((turn, reason));
+    /// A turn shows its texts to the hooks one after the other. All hooks begin with a text before the
+    /// first of them is done with it.
+    pub fn hook(&mut self, hook: Hook) {
+        match hook {
+            Hook::Begins(turn) => {
+                if !replace(&mut self.hooks_begin, true) {
+                    self.look_at_next(&turn);
+                }
+            }
+            Hook::IsDone(blocked) => {
+                self.hooks_begin = false;
+                let last = self.looked_at;
+                if let Some(text) = self.texts.iter_mut().find(|text| text.number == last) {
+                    text.blocked = text.blocked.take().or(blocked);
+                }
+            }
+        }
+    }
+
+    fn look_at_next(&mut self, turn: &str) {
+        let mut texts = self.texts.iter();
+        let next = texts.find(|text| {
+            text.number > self.looked_at && text.fate.is_none() && text.may_be_in(turn)
+        });
+        self.looked_at = next.map_or(self.looked_at, |text| text.number);
     }
 
     pub fn refused(&mut self, request: u64) {
@@ -62,12 +93,12 @@ impl Given {
             return true;
         };
         text.fate = Some(Event::Taken { through: number });
-        self.leave_out(turn, |text| text.number < number && text.is_in(turn))
+        self.leave_out(|text| text.number < number && text.is_in(turn))
     }
 
     /// A turn is over. False if it has dropped one of its texts.
     pub fn ended(&mut self, turn: &str) -> bool {
-        let has_all = self.leave_out(turn, |text| text.is_in(turn));
+        let has_all = self.leave_out(|text| text.is_in(turn));
         if self.texts.iter().any(|text| text.turn.is_none()) {
             self.over.push(turn.to_owned());
         }
@@ -87,39 +118,34 @@ impl Given {
         settled.filter_map(|text| text.fate).collect()
     }
 
-    /// This turn does not note these texts any more. False if it has dropped them, and no hook has
-    /// blocked them.
-    fn leave_out(&mut self, turn: &str, is_left_out: impl Fn(&Text) -> bool) -> bool {
-        let texts = self.texts.iter_mut();
-        let mut left_out = texts
-            .filter(|text| text.fate.is_none() && is_left_out(text))
-            .peekable();
-        if left_out.peek().is_none() {
-            return true;
+    /// A turn does not note these texts any more. False if it has dropped one that no hook has blocked.
+    fn leave_out(&mut self, is_left_out: impl Fn(&Text) -> bool) -> bool {
+        let is_open = |text: &&mut Text| text.fate.is_none() && is_left_out(text);
+        for text in self.texts.iter_mut().filter(is_open) {
+            let through = text.number;
+            let blocked = text.blocked.take();
+            text.fate = blocked.map(|reason| Event::Blocked { through, reason });
         }
-        let Some((_, reason)) = self.blocked.take_if(|(blocked, _)| blocked == turn) else {
-            self.drop_all(is_left_out);
-            return false;
-        };
-        for text in left_out {
-            text.fate = Some(Event::Blocked {
-                through: text.number,
-                reason: reason.clone(),
-            });
-        }
-        true
+        self.drop_all(is_left_out)
     }
 
-    fn drop_all(&mut self, is_dropped: impl Fn(&Text) -> bool) {
+    /// False if there was a text to drop.
+    fn drop_all(&mut self, is_dropped: impl Fn(&Text) -> bool) -> bool {
         let is_dropped = |text: &mut Text| text.fate.is_none() && is_dropped(text);
         let dropped = self.texts.extract_if(.., is_dropped);
         let first = dropped.map(|text| text.number).min();
         self.dropped = self.dropped.into_iter().chain(first).min();
+        first.is_none()
     }
 }
 
 impl Text {
     fn is_in(&self, turn: &str) -> bool {
         self.turn.as_deref() == Some(turn)
+    }
+
+    /// Codex can work on a text before it says which turn it belongs to.
+    fn may_be_in(&self, turn: &str) -> bool {
+        self.turn.is_none() || self.is_in(turn)
     }
 }

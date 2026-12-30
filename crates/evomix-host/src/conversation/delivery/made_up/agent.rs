@@ -175,10 +175,7 @@ impl<const WHILE_WORKING: bool> Computer<WHILE_WORKING> {
 
     fn block(&mut self, program: &Program, text: Vec<u64>, host_dies: bool) -> Step {
         let through = text[text.len() - 1];
-        // As long as the agent has answered nothing, a new start gives it every message again.
-        let known = &self.conversations[program.conversation];
-        let comes_back = known.answered.is_empty() && !known.messages.is_empty();
-        if !(comes_back || host_dies || program.has_dropped) {
+        if !(host_dies || program.has_dropped) {
             self.gone.extend(&text);
         }
         self.blocked.extend(text);

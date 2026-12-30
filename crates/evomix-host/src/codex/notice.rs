@@ -110,7 +110,7 @@ impl Turns {
             "item/completed" => read(method, params).map(|params| self.item_completed(params)),
             "item/agentMessage/delta" => read(method, params).map(|params| self.delta(params)),
             "thread/tokenUsage/updated" => read(method, params).map(|params| self.usage(params)),
-            "hook/completed" => read(method, params).map(|params| self.hook(params)),
+            "hook/started" | "hook/completed" => read(method, params).map(|hook| self.hook(hook)),
             _ => Ok(Step::default()),
         };
         step.unwrap_or_else(failed)
@@ -193,8 +193,8 @@ impl Turns {
 
     /// Codex only tells that a hook has run. It does not say that it leaves out the message.
     fn hook(&mut self, params: HookParams) -> Step {
-        if let Some((turn, reason)) = params.blocked() {
-            self.given.blocked(turn, reason);
+        if let Some(hook) = params.on_text() {
+            self.given.hook(hook);
         }
         Step::default()
     }

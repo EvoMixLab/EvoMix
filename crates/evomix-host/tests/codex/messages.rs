@@ -178,7 +178,7 @@ fn a_turn_that_ends_before_codex_has_noted_its_message_starts_codex_again() -> T
 }
 
 #[test]
-fn a_message_that_was_accepted_for_a_turn_that_is_over_is_lost() -> TestResult {
+fn a_message_that_was_accepted_for_a_turn_that_is_over_is_dropped() -> TestResult {
     let mut talk = ready()?;
     first_message(&mut talk);
     talk.send("two");

@@ -4,8 +4,9 @@ use evomix_host::Event;
 use serde_json::json;
 
 use crate::TestResult;
+use crate::replay::Talk;
 use crate::thread::{
-    DROPPED, accept, end_turn, fail_turn, failed, first_message, hook, note, notify, ready,
+    DROPPED, accept, end_turn, fail_turn, failed, first_message, hook, hooks, note, notify, ready,
     start_turn,
 };
 
@@ -17,9 +18,20 @@ fn blocked(through: u64, said: &str) -> Event {
     Event::Blocked { through, reason }
 }
 
+/// Codex goes on with a turn that has several messages.
+fn talk_with(messages: &[&str]) -> TestResult<Talk> {
+    let mut talk = ready()?;
+    first_message(&mut talk);
+    for (request, message) in (4..).zip(messages) {
+        talk.send(message);
+        accept(&mut talk, request, "turn-1");
+    }
+    Ok(talk)
+}
+
 /// Codex skips such a message, and the hook would block it again after a new start.
 #[test]
-fn a_message_that_a_hook_blocks_does_not_come_back() -> TestResult {
+fn a_message_that_a_hook_blocks_is_reported_with_the_reason() -> TestResult {
     let warning = json!({"kind": "warning", "text": "it took long"});
     let feedback = json!({"kind": "feedback", "text": "it has a password"});
     let stop = json!({"kind": "stop", "text": "not today"});
@@ -45,12 +57,7 @@ fn a_message_that_a_hook_blocks_does_not_come_back() -> TestResult {
 
 #[test]
 fn codex_goes_on_with_the_message_after_a_blocked_one() -> TestResult {
-    let mut talk = ready()?;
-    first_message(&mut talk);
-    for (request, message) in [(4, "two"), (5, "three"), (6, "four")] {
-        talk.send(message);
-        accept(&mut talk, request, "turn-1");
-    }
+    let mut talk = talk_with(&["two", "three", "four"])?;
     let entries = json!([{"kind": "feedback", "text": "it has a password"}]);
 
     hook(&mut talk, "turn-1", "blocked", &entries);
@@ -66,8 +73,86 @@ fn codex_goes_on_with_the_message_after_a_blocked_one() -> TestResult {
     Ok(())
 }
 
+/// The turn can fail before the hook has seen the next message.
 #[test]
-fn a_blocked_message_that_was_accepted_late_does_not_come_back() -> TestResult {
+fn a_message_after_a_blocked_one_is_not_blocked_with_it() -> TestResult {
+    let mut talk = ready()?;
+    for (request, message) in [(3, "one"), (4, "two")] {
+        talk.send(message);
+        accept(&mut talk, request, "turn-1");
+    }
+    start_turn(&mut talk, "turn-1");
+    hook(&mut talk, "turn-1", "stopped", &json!([]));
+
+    fail_turn(&mut talk, "turn-1", &json!({"message": "the disk is full"}));
+
+    let expected = [blocked(1, ""), failed("the disk is full"), Event::Waiting];
+    assert_eq!(talk.take_events(), expected);
+    assert_eq!((talk.taken, talk.start_again), (0, true));
+    Ok(())
+}
+
+#[test]
+fn several_hooks_look_at_one_message_after_the_other() -> TestResult {
+    let mut talk = talk_with(&["two", "three", "four"])?;
+    let nothing = json!([]);
+    let feedback = json!([{"kind": "feedback", "text": "it has a password"}]);
+    let stop = json!([{"kind": "stop", "text": "not today"}]);
+
+    let both = [("stopped", &stop), ("blocked", &feedback)];
+    hooks(&mut talk, "turn-1", &both);
+    let neither = [("completed", &nothing), ("completed", &nothing)];
+    hooks(&mut talk, "turn-1", &neither);
+    note(&mut talk, 3, "turn-1");
+    let second = [("completed", &nothing), ("blocked", &feedback)];
+    hooks(&mut talk, "turn-1", &second);
+    end_turn(&mut talk, "turn-1");
+
+    let four = blocked(4, "\nit has a password");
+    let expected = [blocked(2, "\nnot today"), four, Event::Waiting];
+    assert_eq!(talk.take_events(), expected);
+    assert_eq!((talk.taken, talk.start_again), (3, false));
+    Ok(())
+}
+
+/// That happens when it cannot write its files.
+#[test]
+fn a_message_that_codex_loses_before_a_blocked_one_was_not_blocked() -> TestResult {
+    let mut talk = talk_with(&["two", "three"])?;
+
+    hook(&mut talk, "turn-1", "completed", &json!([]));
+    hook(&mut talk, "turn-1", "stopped", &json!([]));
+    end_turn(&mut talk, "turn-1");
+
+    assert_eq!(talk.take_events(), [failed(DROPPED), Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (1, true));
+    Ok(())
+}
+
+/// Codex can begin a turn while it still finishes the one before.
+#[test]
+fn a_hook_looks_at_the_next_message_of_its_own_turn() -> TestResult {
+    let mut talk = ready()?;
+    for (number, turn) in [(1, "turn-1"), (2, "turn-2"), (3, "turn-2")] {
+        talk.send("go on");
+        accept(&mut talk, number + 2, turn);
+    }
+    start_turn(&mut talk, "turn-1");
+    start_turn(&mut talk, "turn-2");
+    note(&mut talk, 2, "turn-2");
+
+    hook(&mut talk, "turn-2", "stopped", &json!([]));
+    note(&mut talk, 1, "turn-1");
+    end_turn(&mut talk, "turn-1");
+    end_turn(&mut talk, "turn-2");
+
+    assert_eq!(talk.take_events(), [blocked(3, ""), Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (2, false));
+    Ok(())
+}
+
+#[test]
+fn a_blocked_message_that_was_accepted_late_is_reported() -> TestResult {
     let mut talk = ready()?;
     talk.send("one");
     start_turn(&mut talk, "turn-1");
@@ -113,9 +198,11 @@ fn a_hook_explains_only_what_it_has_blocked() -> TestResult {
         accept(&mut talk, 3, "turn-1");
         start_turn(&mut talk, "turn-1");
 
-        let run = json!({"eventName": event, "status": status, "entries": entries});
-        let params = json!({"threadId": "mine", "turnId": turn, "run": run});
-        notify(&mut talk, "hook/completed", params);
+        for (method, status) in [("hook/started", "running"), ("hook/completed", status)] {
+            let run = json!({"eventName": event, "status": status, "entries": entries});
+            let params = json!({"threadId": "mine", "turnId": turn, "run": run});
+            notify(&mut talk, method, params);
+        }
         end_turn(&mut talk, "turn-1");
 
         let case = format!("{turn} {event} {status}");
