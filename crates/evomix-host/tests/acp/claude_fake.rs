@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use evomix_host::acp::AcpServerConfig;
 use evomix_host::{ClaudeCode, Environment};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::process::Command;
 use tokio::time::sleep;
@@ -25,6 +25,26 @@ pub(crate) async fn call(client: &WireClient, method: &str, params: Value) -> Te
         .await?
         .wait_within(ANSWER)
         .await
+}
+
+/// The settings file the fake `claude` was started with.
+pub(crate) fn settings_path(start: &Value) -> &str {
+    start["options"]["settings"].as_str().unwrap_or_default()
+}
+
+pub(crate) fn error_kind(reply: &Value) -> Option<&str> {
+    reply.pointer("/error/data/kind").and_then(Value::as_str)
+}
+
+pub(crate) fn error_message(reply: &Value) -> &str {
+    reply
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
+pub(crate) fn new_session(cwd: &str) -> Value {
+    json!({"cwd": cwd, "mcpServers": []})
 }
 
 /// The three variables the product must never set; a test environment leaves them out.
@@ -138,6 +158,18 @@ impl FakeClaude {
             .into_iter()
             .filter(|entry| entry["event"] == name)
             .collect()
+    }
+
+    /// Waits until the fake has recorded that it reported `state=idle`.
+    pub(crate) async fn wait_ready(&self) -> TestResult {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while self.events("ready").is_empty() {
+            if tokio::time::Instant::now() >= deadline {
+                return Err("the fake never recorded that it was ready".into());
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
     }
 
     /// The process number the fake wrote down when it started.
