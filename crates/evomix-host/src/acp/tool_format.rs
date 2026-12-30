@@ -63,16 +63,3 @@ pub(crate) fn tool_locations(input: &Value) -> Vec<ToolCallLocation> {
         None => Vec::new(),
     }
 }
-
-/// Caps inline plan text in `toolCall.content` at 64 KiB on a UTF-8 character boundary.
-pub(crate) fn truncate_plan(plan: &str) -> &str {
-    const MAX_PLAN_BYTES: usize = 64 * 1024;
-    if plan.len() <= MAX_PLAN_BYTES {
-        return plan;
-    }
-    let mut end = MAX_PLAN_BYTES;
-    while end > 0 && !plan.is_char_boundary(end) {
-        end -= 1;
-    }
-    &plan[..end]
-}

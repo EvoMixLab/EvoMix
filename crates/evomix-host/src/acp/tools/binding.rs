@@ -8,9 +8,7 @@ use serde_json::Value;
 use super::{ToolHandle, lock_states};
 use crate::acp::driver::DriverError;
 use crate::acp::pairing::PairMatch;
-use crate::acp::tool_format::{
-    text_content_blocks, tool_kind_and_title, tool_locations, truncate_plan,
-};
+use crate::acp::tool_format::{text_content_blocks, tool_kind_and_title, tool_locations};
 
 impl ToolHandle {
     /// Binds JSONL `tool_use` to an existing synthetic id (no duplicate `tool_call`) or announces it.
@@ -159,7 +157,7 @@ impl ToolHandle {
                 .and_then(Value::as_str)
                 .filter(|plan| !plan.is_empty())
         {
-            fields = fields.content(Some(text_content_blocks(truncate_plan(plan))));
+            fields = fields.content(Some(text_content_blocks(plan)));
         }
         fields
     }

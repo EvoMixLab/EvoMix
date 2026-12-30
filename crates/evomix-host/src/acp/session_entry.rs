@@ -149,10 +149,22 @@ impl SessionEntry {
     pub async fn close_wedged(&self, close_deadline: Duration) {
         self.closed.store(true, Ordering::SeqCst);
         self.hooks.close();
-        if !self.close_started.swap(true, Ordering::SeqCst) {
-            log_close_outcome(
-                tokio::time::timeout(close_deadline, self.driver_session.close()).await,
-            );
+        if let Err(error) = self.close_driver_once(close_deadline).await {
+            tracing::warn!(%error, "driver close failed");
+        }
+    }
+
+    /// Runs the driver's close at most once; a call that finds it already started has nothing to report.
+    async fn close_driver_once(&self, close_deadline: Duration) -> Result<(), DriverError> {
+        if self.close_started.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        match tokio::time::timeout(close_deadline, self.driver_session.close()).await {
+            Ok(result) => result,
+            Err(_elapsed) => Err(DriverError::general(format!(
+                "the driver did not answer the close within {} seconds, so EvoMix stopped waiting for it",
+                close_deadline.as_secs_f64()
+            ))),
         }
     }
 
@@ -174,26 +186,29 @@ impl Drop for SessionEntry {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::SeqCst);
         self.hooks.close();
-        if let Ok(slot) = self.forwarder_task.get_mut()
-            && let Some(task) = slot.take()
-        {
+        // Aborts the forwarder even when a panic poisoned its lock.
+        let slot = self
+            .forwarder_task
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(task) = slot.take() {
             task.abort();
         }
     }
 }
 
-/// Closes one session's driver runtime once, bounded by `close_deadline`.
-pub(crate) async fn close_driver_entry(entry: &Arc<SessionEntry>, close_deadline: Duration) {
+/// Closes one session's driver runtime once, bounded by `close_deadline`; a repeated close reports nothing.
+pub(crate) async fn close_driver_entry(
+    entry: &Arc<SessionEntry>,
+    close_deadline: Duration,
+) -> Result<(), DriverError> {
     entry.close_sync();
-    if !entry.close_started.swap(true, Ordering::SeqCst) {
-        log_close_outcome(tokio::time::timeout(close_deadline, entry.driver_session.close()).await);
-    }
+    entry.close_driver_once(close_deadline).await
 }
 
-fn log_close_outcome(outcome: Result<Result<(), DriverError>, tokio::time::error::Elapsed>) {
-    match outcome {
-        Ok(Ok(())) => {}
-        Ok(Err(error)) => tracing::warn!(%error, "driver close failed"),
-        Err(_elapsed) => tracing::warn!("driver close timed out"),
+/// For a close that no client awaits, so a failure can only be logged.
+pub(crate) async fn close_and_log(entry: &Arc<SessionEntry>, close_deadline: Duration) {
+    if let Err(error) = close_driver_entry(entry, close_deadline).await {
+        tracing::warn!(%error, "driver close failed");
     }
 }

@@ -60,6 +60,7 @@ impl UpdateSender {
         Self::new(ChannelUpdateSink { sender })
     }
 
+    /// Fails for an update outside the verified set or one that cannot be encoded; that update is not sent.
     pub async fn send(&self, update: SessionUpdate) -> Result<(), DriverError> {
         self.inner.send_update(update).await
     }
@@ -75,23 +76,26 @@ const UPDATE_BYTE_BUDGET: usize = 16 * 1024 * 1024;
 
 enum QueueItem {
     /// The permit is released when the forwarder has handed the update to the connection.
-    Update(Box<SessionUpdate>, OwnedSemaphorePermit),
+    Update(Box<UntypedMessage>, OwnedSemaphorePermit),
     Barrier(oneshot::Sender<()>),
 }
 
 struct ChannelQueueSink {
+    session_id: SessionId,
     sender: mpsc::Sender<QueueItem>,
     budget: Arc<Semaphore>,
 }
 
 impl UpdateSink for ChannelQueueSink {
     fn send_update(&self, update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        let session_id = self.session_id.clone();
         let sender = self.sender.clone();
         let budget = Arc::clone(&self.budget);
         Box::pin(async move {
+            let notification = encode_update(&session_id, &update)?;
             let charge = charge_update(&budget, &update).await?;
             sender
-                .send(QueueItem::Update(Box::new(update), charge))
+                .send(QueueItem::Update(Box::new(notification), charge))
                 .await
                 .map_err(|_| DriverError::cancelled("session update queue closed"))
         })
@@ -124,24 +128,27 @@ impl AcpUpdateQueue {
     ) -> (UpdateSender, JoinHandle<()>) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
         let budget = Arc::new(Semaphore::new(UPDATE_BYTE_BUDGET));
-        let handle = tokio::spawn(run_forwarder(session_id, connection, receiver, outbound));
+        let handle = tokio::spawn(run_forwarder(connection, receiver, outbound));
         (
-            UpdateSender::new(ChannelQueueSink { sender, budget }),
+            UpdateSender::new(ChannelQueueSink {
+                session_id,
+                sender,
+                budget,
+            }),
             handle,
         )
     }
 }
 
 async fn run_forwarder(
-    session_id: SessionId,
     connection: ConnectionTo<Client>,
     mut receiver: mpsc::Receiver<QueueItem>,
     outbound: OutboundBudget,
 ) {
     while let Some(item) = receiver.recv().await {
         match item {
-            QueueItem::Update(update, _charge) => {
-                if !send_update_now(&connection, &session_id, update.as_ref(), &outbound).await {
+            QueueItem::Update(notification, _charge) => {
+                if !send_notification_now(&connection, *notification, &outbound).await {
                     tracing::debug!("session update forwarder stopped: transport closed");
                     return;
                 }
@@ -182,24 +189,36 @@ fn is_allowed_m1_update(update: &SessionUpdate) -> bool {
     )
 }
 
-/// Returns `false` once the transport has closed.
-async fn send_update_now(
-    connection: &ConnectionTo<Client>,
+/// Encodes in the producer's `send`, so a refused or unencodable update is an error the caller sees.
+fn encode_update(
     session_id: &SessionId,
     update: &SessionUpdate,
+) -> Result<UntypedMessage, DriverError> {
+    if !is_allowed_m1_update(update) {
+        return Err(DriverError::general(format!(
+            "session update `{}` is not passed on: EvoMix sends only the verified update kinds",
+            update_kind(update)
+        )));
+    }
+    build_session_notification(session_id, update).map_err(|error| {
+        DriverError::general(format!("session update could not be encoded: {error}"))
+    })
+}
+
+/// The wire name of an update, such as `tool_call`, for refusal messages.
+fn update_kind(update: &SessionUpdate) -> String {
+    serde_json::to_value(update)
+        .ok()
+        .and_then(|value| value["sessionUpdate"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| "unknown".to_owned())
+}
+
+/// Returns `false` once the transport has closed.
+async fn send_notification_now(
+    connection: &ConnectionTo<Client>,
+    notification: UntypedMessage,
     outbound: &OutboundBudget,
 ) -> bool {
-    if !is_allowed_m1_update(update) {
-        tracing::warn!("session update outside the M1 set was dropped");
-        return true;
-    }
-    let notification = match build_session_notification(session_id, update) {
-        Ok(notification) => notification,
-        Err(error) => {
-            tracing::warn!(%error, "session update could not be encoded");
-            return true;
-        }
-    };
     if !outbound.wait_for_room().await {
         return false;
     }
@@ -256,75 +275,4 @@ fn fill_default_tool_fields(
 }
 
 #[cfg(test)]
-mod tests {
-    use std::time::Duration;
-
-    use agent_client_protocol::v1::schema::{AvailableCommandsUpdate, UsageUpdate};
-
-    use super::*;
-
-    fn tool_update(id: &str) -> SessionUpdate {
-        SessionUpdate::ToolCall(ToolCall::new(id.to_owned(), "Run".to_owned()))
-    }
-
-    #[tokio::test]
-    async fn a_full_channel_makes_the_next_update_wait() -> Result<(), Box<dyn std::error::Error>> {
-        let (sender, mut receiver) = mpsc::channel(1);
-        let updates = UpdateSender::from_channel(sender);
-        updates.send(tool_update("tool-1")).await?;
-
-        let blocked = tokio::time::timeout(
-            Duration::from_millis(50),
-            updates.send(tool_update("tool-2")),
-        )
-        .await;
-        assert!(blocked.is_err(), "a full channel must hold the next update");
-
-        assert!(receiver.recv().await.is_some());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_queued_update_holds_its_bytes_until_the_forwarder_takes_it()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let first = tool_update("tool-1");
-        let size = serde_json::to_vec(&first)?.len();
-        let (sender, mut queued) = mpsc::channel(8);
-        let sink = ChannelQueueSink {
-            sender,
-            budget: Arc::new(Semaphore::new(size)),
-        };
-        let updates = UpdateSender::new(sink);
-        updates.send(first).await?;
-
-        let second_updates = updates.clone();
-        let second = tokio::spawn(async move { second_updates.send(tool_update("tool-2")).await });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        assert!(
-            !second.is_finished(),
-            "the first update holds the whole budget, so the second one waits"
-        );
-
-        let taken = queued.recv().await.ok_or("the first update is queued")?;
-        drop(taken);
-        second.await??;
-        Ok(())
-    }
-
-    #[test]
-    fn only_the_verified_core_updates_are_allowed() -> Result<(), Box<dyn std::error::Error>> {
-        assert!(is_allowed_m1_update(&tool_update("tool-1")));
-        let usage = SessionUpdate::UsageUpdate(UsageUpdate::new(1, 2));
-        assert!(
-            !is_allowed_m1_update(&usage),
-            "usage_update stays off the wire until it is mapped and schema-tested"
-        );
-        let commands =
-            SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(Vec::new()));
-        assert!(
-            !is_allowed_m1_update(&commands),
-            "available_commands_update is not in the M1 update set"
-        );
-        Ok(())
-    }
-}
+mod tests;

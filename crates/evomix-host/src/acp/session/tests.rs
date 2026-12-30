@@ -277,7 +277,7 @@ async fn closing_a_session_waits_for_close_deadline_not_cancel_fallback()
     let state = ConnectionState::new(Arc::new(UnusedDriver), config);
     state.register_session(entry);
 
-    state.close_session(&session_id).await;
+    state.close_session(&session_id).await?;
 
     assert!(
         closed.load(Ordering::SeqCst),

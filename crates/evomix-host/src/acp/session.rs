@@ -1,19 +1,19 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{Client, Error as AcpError};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::acp::driver::Driver;
+use crate::acp::driver::{Driver, DriverError};
 use crate::acp::error::{session_already_open, too_many_sessions};
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::permission_channel::AcpPermissionChannel;
 use crate::acp::permissions::PermissionChannel;
 use crate::acp::router::AcpServerConfig;
-use crate::acp::session_entry::{SessionEntry, close_driver_entry, lock};
+use crate::acp::session_entry::{SessionEntry, close_and_log, close_driver_entry, lock};
 
 /// Open and starting sessions one connection may hold, since each open session keeps its driver running.
 const MAX_OPEN_SESSIONS: usize = 32;
@@ -189,20 +189,22 @@ impl ConnectionState {
         open + starting.len()
     }
 
-    /// Closes the session, or waits for the start or close that holds its id, so an answer means the id is free.
-    pub async fn close_session(&self, session_id: &str) {
+    /// Closes the session, or waits for the start or close that holds its id, so an answer means the id is free;
+    /// a failed driver close still leaves the session closed.
+    pub async fn close_session(&self, session_id: &str) -> Result<(), DriverError> {
         match self.detach_for_close(session_id) {
             Detach::Closing(entry) => {
                 let _reservation = CloseReservation {
                     starting: &self.starting,
                     session_id: session_id.to_owned(),
                 };
-                close_driver_entry(&entry, self.config.close_deadline).await;
+                close_driver_entry(&entry, self.config.close_deadline).await
             }
             Detach::Held(mut released) => {
                 let _ = released.wait_for(|done| *done).await;
+                Ok(())
             }
-            Detach::Absent => {}
+            Detach::Absent => Ok(()),
         }
     }
 
@@ -234,7 +236,7 @@ impl ConnectionState {
         }
         for entry in drained {
             let deadline = self.config.close_deadline;
-            tokio::spawn(async move { close_driver_entry(&entry, deadline).await });
+            tokio::spawn(async move { close_and_log(&entry, deadline).await });
         }
     }
 
@@ -262,7 +264,7 @@ impl ConnectionState {
         for entry in drained {
             entry.close_sync();
             let deadline = self.config.close_deadline;
-            set.spawn(async move { close_driver_entry(&entry, deadline).await });
+            set.spawn(async move { close_and_log(&entry, deadline).await });
         }
         while set.join_next().await.is_some() {}
     }
@@ -271,10 +273,12 @@ impl ConnectionState {
 impl Drop for ConnectionState {
     fn drop(&mut self) {
         self.closed.store(true, Ordering::SeqCst);
-        if let Ok(map) = self.sessions.get_mut() {
-            for (_, entry) in map.drain() {
-                entry.close_sync();
-            }
+        let map = self
+            .sessions
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        for (_, entry) in map.drain() {
+            entry.close_sync();
         }
     }
 }

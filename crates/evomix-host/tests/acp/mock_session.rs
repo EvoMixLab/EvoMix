@@ -50,6 +50,7 @@ pub struct MockSessionRecord {
     pub cancel_calls: AtomicUsize,
     pub close_calls: AtomicUsize,
     pub close_gate: Mutex<Option<watch::Receiver<bool>>>,
+    pub close_error: Mutex<Option<DriverError>>,
     pub cancel_delay: Mutex<Duration>,
     pub cancel_watch: watch::Sender<u64>,
     pub close_watch: watch::Sender<u64>,
@@ -95,6 +96,7 @@ impl MockSessionRecord {
             cancel_calls: AtomicUsize::new(0),
             close_calls: AtomicUsize::new(0),
             close_gate: Mutex::new(None),
+            close_error: Mutex::new(None),
             cancel_delay: Mutex::new(Duration::ZERO),
             cancel_watch,
             close_watch,
@@ -133,6 +135,11 @@ impl MockSessionRecord {
         let (release, gate) = watch::channel(false);
         *lock(&self.close_gate) = Some(gate);
         release
+    }
+
+    /// Makes the next close report `error` once it has finished, as a driver that failed to stop would.
+    pub fn fail_close(&self, error: DriverError) {
+        *lock(&self.close_error) = Some(error);
     }
 
     pub fn close_count(&self) -> usize {
@@ -194,6 +201,7 @@ impl DriverSession for MockDriverSession {
     fn close(&self) -> BoxFuture<'_, Result<(), DriverError>> {
         let record = self.record.clone();
         let gate = lock(&record.close_gate).clone();
+        let failure = lock(&record.close_error).clone();
         Box::pin(async move {
             record.close_calls.fetch_add(1, Ordering::SeqCst);
             record
@@ -203,7 +211,10 @@ impl DriverSession for MockDriverSession {
                 .cancel_watch
                 .send_modify(|value| *value = value.wrapping_add(1));
             crate::mock_driver::pass_gate(gate).await;
-            Ok(())
+            match failure {
+                Some(error) => Err(error),
+                None => Ok(()),
+            }
         })
     }
 }

@@ -12,14 +12,14 @@ fn default_timings_outlast_the_driver_deadlines() {
         "cancel fallback must outlast the driver's 3 s cancel deadline with margin: {:?}",
         config.cancel_fallback
     );
-    assert!(
-        config.close_deadline >= Duration::from_secs(8),
-        "close deadline must cover a driver's graceful shutdown: {:?}",
-        config.close_deadline
+    assert_eq!(
+        config.close_deadline,
+        Duration::from_secs(15),
+        "the driver waits 10 s for its supervisor before it answers, so the server waits longer"
     );
-    assert!(
-        config.session_ready_timeout > Duration::from_secs(10),
-        "readiness backstop must not fire before the driver's 10 s readiness error: {:?}",
-        config.session_ready_timeout
+    assert_eq!(
+        config.session_ready_timeout,
+        Duration::from_secs(60),
+        "the start backstop outlasts the driver's three 10 s limits: claude --version, supervisor start and readiness"
     );
 }

@@ -90,7 +90,7 @@ pub(crate) async fn hook_endpoint(
 async fn refuse_permission(state: &RouteState, reason: &str) -> Response {
     if let Err(error) = state.tools.announce_refused_permission(reason).await {
         state.hook_events.report_fault(format!(
-            "could not show a refused permission request: {error}"
+            "PermissionRequest could not be shown as a refused tool call: {error}"
         ));
     }
     let reply = permission_hook_reply(deny_decision(reason, false));

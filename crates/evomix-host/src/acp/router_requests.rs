@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 
 use crate::acp::capabilities::initialize_response;
 use crate::acp::error::{
-    concurrent_prompt, invalid_params, invalid_request, method_not_found, session_not_found,
+    close_failed, concurrent_prompt, invalid_params, invalid_request, method_not_found,
+    session_not_found,
 };
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
@@ -140,7 +141,10 @@ fn handle_close(state: &Arc<ConnectionState>, params: &Value, responder: Respond
         Ok(request) => {
             let state = state.clone();
             spawn_json_task(state.outbound.clone(), responder, async move {
-                state.close_session(&request.session_id.0).await;
+                state
+                    .close_session(&request.session_id.0)
+                    .await
+                    .map_err(|error| close_failed(&error))?;
                 serde_json::to_value(CloseSessionResponse::new())
                     .map_err(AcpError::into_internal_error)
             });

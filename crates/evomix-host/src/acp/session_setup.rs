@@ -13,7 +13,7 @@ use crate::acp::error::from_driver_error;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
 use crate::acp::session::ConnectionState;
-use crate::acp::session_entry::{SessionEntry, close_driver_entry};
+use crate::acp::session_entry::{SessionEntry, close_and_log};
 use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
 use crate::acp::tools::ToolHandle;
 use crate::acp::{hook_event_channel, token};
@@ -116,7 +116,10 @@ async fn run_driver_startup(
             env.close();
             Err(AcpError::new(
                 agent_client_protocol::ErrorCode::new(crate::acp::error::MODEL_FAILURE_CODE),
-                "Session startup timed out waiting for Claude Code SessionStart readiness; check directory trust, onboarding or API key confirmation prompts by running claude once in this directory",
+                format!(
+                    "The session did not finish starting within {} seconds, so it was stopped, please try again.",
+                    state.config.session_ready_timeout.as_secs_f64()
+                ),
             )
             .data(Some(serde_json::json!({"kind": "startup_timeout"}))))
         }
@@ -210,16 +213,18 @@ pub(crate) async fn start_session(
     match guard.publish(entry.clone()) {
         Ok(Some(old)) => {
             let deadline = state.config.close_deadline;
-            tokio::spawn(async move { close_driver_entry(&old, deadline).await });
+            tokio::spawn(async move { close_and_log(&old, deadline).await });
         }
         Ok(None) => {}
         Err(error) => {
-            close_driver_entry(&entry, state.config.close_deadline).await;
+            close_and_log(&entry, state.config.close_deadline).await;
             return Err(error);
         }
     }
     if let Err(error) = replay_history(&entry, history).await {
-        state.close_session(&session_id.0).await;
+        if let Err(close_error) = state.close_session(&session_id.0).await {
+            tracing::warn!(%close_error, "driver close failed after history replay failed");
+        }
         return Err(from_driver_error(&error, &session_id.0));
     }
     session_response(kind, session_id)

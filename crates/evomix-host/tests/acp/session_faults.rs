@@ -53,6 +53,10 @@ fn assert_hook_fault(frame: &Value, reason: &str, session_id: &str) {
         message.contains(reason),
         "the fault reason reaches the client: {frame}"
     );
+    assert!(
+        message.contains("no longer knows") && message.contains("open it again"),
+        "the fault says EvoMix lost track and how to recover: {frame}"
+    );
     assert_eq!(
         frame["error"]["data"]["kind"],
         json!("hook_fault"),

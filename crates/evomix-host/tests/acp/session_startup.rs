@@ -168,13 +168,13 @@ fn assert_timeout_is_actionable(frame: &Value, method: &str) {
         .pointer("/error/message")
         .and_then(Value::as_str)
         .unwrap_or_default();
+    for expected in ["did not finish starting", "stopped", "try again"] {
+        assert!(
+            message.contains(expected),
+            "actionable timeout message names {expected:?}: {message}"
+        );
+    }
     let lowercase = message.to_lowercase();
-    assert!(
-        ["startup", "ready", "timeout"]
-            .iter()
-            .any(|word| lowercase.contains(word)),
-        "actionable timeout message: {message}"
-    );
     assert!(
         !lowercase.contains("hook/") && !message.contains("127.0.0.1:"),
         "message must not leak hook URL/token: {message}"
