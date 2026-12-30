@@ -168,7 +168,11 @@ mod tests {
         }
 
         advance(Duration::from_secs(29)).await;
-        yield_now().await;
+        // Whatever can go on does so in this time, which is not that of the clock.
+        for _ in 0..100 {
+            std::thread::sleep(Duration::from_millis(1));
+            yield_now().await;
+        }
         assert!(!next.is_finished(), "all places are taken");
         advance(Duration::from_secs(2)).await;
 

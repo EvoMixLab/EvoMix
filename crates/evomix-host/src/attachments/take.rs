@@ -77,6 +77,7 @@ fn take_file(
             None => Err(AttachError::Name),
         };
     }
+    // Reading it only to refuse it would take long on a slow disk.
     if about.len() > LARGEST {
         return Err(AttachError::LargePicture);
     }

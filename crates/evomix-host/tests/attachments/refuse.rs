@@ -140,6 +140,19 @@ async fn a_host_that_cannot_keep_anything_does_not_open() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_copy_goes_away_if_its_record_cannot_be_written() -> TestResult {
+    let computer = Computer::new()?;
+    let host = computer.host().await?;
+    computer.sql("DROP TABLE attachment".to_owned()).await?;
+    let picture = computer.file("login.png", &png(3, 2))?;
+
+    assert_eq!(refusal(&host, Source::Path(picture)).await?, "Store");
+
+    assert!(computer.kept()?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_copy_that_cannot_be_written_is_no_attachment() -> TestResult {
     let computer = Computer::new()?;
     let host = computer.host().await?;

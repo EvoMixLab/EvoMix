@@ -35,17 +35,9 @@ impl Host {
     /// shell.
     pub async fn open(database: &Path, shell: &Path) -> Result<Self, StoreError> {
         let store = Store::open(database).await?;
-        let attachments = match Attachments::open(&store).await {
-            Ok(attachments) => attachments,
-            Err(error) => {
-                // The next try needs the database for itself.
-                store.close().await;
-                return Err(error);
-            }
-        };
         Ok(Self {
+            attachments: Attachments::open(&store).await?,
             store,
-            attachments,
             shell: shell.into(),
             found: Arc::default(),
         })

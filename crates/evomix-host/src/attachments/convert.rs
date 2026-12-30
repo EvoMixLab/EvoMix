@@ -139,7 +139,10 @@ mod tests {
             // As `sips` does when it finds no picture.
             ("exit 0", "Damaged"),
             ("exit 13", "Damaged"),
-            (r#"printf '\377\330\377' > "$made"; exit 13"#, "Damaged"),
+            (
+                r#"printf '\377\330\377 and more' > "$made"; exit 13"#,
+                "Damaged",
+            ),
             (r#"echo 'a text' > "$made""#, "Damaged"),
             (
                 r#"printf '\377\330\377' > "$made"; dd if=/dev/null of="$made" bs=1 seek=50000001"#,
