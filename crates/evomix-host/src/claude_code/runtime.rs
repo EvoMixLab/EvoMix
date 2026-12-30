@@ -1,14 +1,21 @@
 //! The terminal, the process and the tasks that keep one Claude Code session alive.
 
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use tokio::time::error::Elapsed;
 
 use crate::acp::driver::DriverError;
-use crate::process::Process;
+use crate::claude_code::failure;
+use crate::process::{End, Process};
 use crate::pty::Pty;
+
+/// How long the supervisor has to end Claude Code before a close reports that it may still run.
+const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -20,6 +27,7 @@ pub(crate) struct Runtime {
     _pty: Arc<Pty>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     teardown_started: AtomicBool,
+    outcome: Mutex<Option<Result<(), DriverError>>>,
     done: watch::Sender<bool>,
     done_watch: watch::Receiver<bool>,
 }
@@ -32,6 +40,7 @@ impl Runtime {
             _pty: pty,
             tasks: Mutex::new(tasks),
             teardown_started: AtomicBool::new(false),
+            outcome: Mutex::new(None),
             done,
             done_watch,
         }
@@ -53,25 +62,46 @@ impl Runtime {
         self.done_watch.clone()
     }
 
-    /// Ends the runtime and waits until the agent and everything it started are gone.
+    /// Ends the runtime and waits until the agent and everything it started are gone, or says why
+    /// that did not work.
     pub(crate) async fn close(self: &Arc<Self>) -> Result<(), DriverError> {
         let mut done = self.begin_teardown();
         let _ = done.wait_for(|finished| *finished).await;
-        Ok(())
+        lock(&self.outcome).clone().unwrap_or(Ok(()))
     }
 
     /// Ends the agent and everything it started, then stops the tasks.
     async fn teardown(self: Arc<Self>) {
         let process = lock(&self.process).take();
-        if let Some(process) = process
-            && let Err(error) = process.stop().await
-        {
-            tracing::warn!(%error, "claude did not end cleanly");
-        }
+        let outcome = match process {
+            Some(process) => {
+                close_outcome(tokio::time::timeout(CLOSE_TIMEOUT, process.stop()).await)
+            }
+            None => Ok(()),
+        };
+        *lock(&self.outcome) = Some(outcome);
         for task in lock(&self.tasks).drain(..) {
             task.abort();
         }
         let _ = self.done.send(true);
+    }
+}
+
+/// What the supervisor said when it ended Claude Code, as the result of a close.
+fn close_outcome(outcome: Result<io::Result<End>, Elapsed>) -> Result<(), DriverError> {
+    match outcome {
+        Ok(Ok(_end)) => Ok(()),
+        Ok(Err(error)) => Err(failure(
+            "close_failed",
+            format!("Claude Code did not end cleanly: {error}"),
+        )),
+        Err(_elapsed) => Err(failure(
+            "close_failed",
+            format!(
+                "Claude Code did not end within {} seconds; some of its programs may still be running",
+                CLOSE_TIMEOUT.as_secs()
+            ),
+        )),
     }
 }
 
@@ -86,5 +116,56 @@ impl Drop for Runtime {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::process::ExitStatusExt;
+    use std::process::ExitStatus;
+
+    use super::*;
+
+    fn ended() -> End {
+        End {
+            status: ExitStatus::from_raw(0),
+            by_itself: false,
+        }
+    }
+
+    #[test]
+    fn a_close_that_removed_claude_succeeds() {
+        assert_eq!(close_outcome(Ok(Ok(ended()))), Ok(()));
+    }
+
+    #[test]
+    fn a_close_whose_supervisor_reported_problems_names_the_reason() {
+        let error = io::Error::other("some programs that the agent started may still be running");
+        let Err(problem) = close_outcome(Ok(Err(error))) else {
+            panic!("a close the supervisor did not finish cleanly must fail");
+        };
+        assert_eq!(problem.hook_kind.as_deref(), Some("close_failed"));
+        assert!(
+            problem.message.contains("may still be running"),
+            "{problem:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_close_the_supervisor_does_not_answer_reports_that_claude_may_still_run() {
+        let elapsed = match tokio::time::timeout(Duration::ZERO, std::future::pending::<()>()).await
+        {
+            Err(elapsed) => elapsed,
+            Ok(()) => panic!("the timeout must elapse"),
+        };
+        let Err(problem) = close_outcome(Err(elapsed)) else {
+            panic!("a close the supervisor did not answer must fail");
+        };
+        assert_eq!(problem.hook_kind.as_deref(), Some("close_failed"));
+        assert!(problem.message.contains("10 seconds"), "{problem:?}");
+        assert!(
+            problem.message.contains("may still be running"),
+            "{problem:?}"
+        );
     }
 }
