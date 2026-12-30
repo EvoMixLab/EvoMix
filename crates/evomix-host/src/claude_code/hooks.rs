@@ -53,13 +53,24 @@ async fn on_event(event: HookEvent, shared: &Shared) {
                 })
                 .await;
         }
-        HookEvent::Stop(_) | HookEvent::StopFailure(_) | HookEvent::Interrupt(_) => {
-            let prompt_id = event.prompt_id().map(str::to_owned);
-            if let Some(signal) = TurnEndSignal::from_hook(&event) {
-                shared.turns().end(TurnEnd::Signal { prompt_id, signal });
+        other => {
+            if let Some(end) = turn_end(&other) {
+                shared.turns().end(end);
             }
         }
-        _ => {}
+    }
+}
+
+/// The one place that decides a turn has ended. Stop is not always the end: the person's own Stop
+/// hooks can make Claude Code go on.
+fn turn_end(event: &HookEvent) -> Option<TurnEnd> {
+    match event {
+        HookEvent::Stop(_) | HookEvent::StopFailure(_) | HookEvent::Interrupt(_) => {
+            let prompt_id = event.prompt_id().map(str::to_owned);
+            let signal = TurnEndSignal::from_hook(event)?;
+            Some(TurnEnd::Signal { prompt_id, signal })
+        }
+        _ => None,
     }
 }
 

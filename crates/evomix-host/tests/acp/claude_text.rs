@@ -83,15 +83,30 @@ async fn a_shell_command_is_refused_only_as_the_first_character() -> TestResult 
 }
 
 #[tokio::test]
-async fn control_and_invisible_characters_are_taken_out_before_the_paste() -> TestResult {
+async fn control_characters_and_direction_marks_are_taken_out_before_the_paste() -> TestResult {
     let session = open().await?;
 
-    let reply = session.prompt("a\u{200B}b\x00c\r\nd\te\u{FEFF}f").await?;
+    let reply = session.prompt("a\u{202E}b\x00c\r\nd\te\u{200F}f").await?;
 
     assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
     let prompts = session.fake.events("prompt");
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["text"], "abc\nd\tef");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn zero_width_spaces_and_the_bom_stay_in_the_text() -> TestResult {
+    let session = open().await?;
+
+    let reply = session.prompt("a\u{200B}b\u{FEFF}c").await?;
+
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(
+        session.fake.events("prompt")[0]["text"],
+        "a\u{200B}b\u{FEFF}c"
+    );
     session.client.shutdown_and_join().await??;
     Ok(())
 }

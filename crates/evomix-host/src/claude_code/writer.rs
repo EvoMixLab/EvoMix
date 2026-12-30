@@ -18,6 +18,10 @@ const PASTE_END: &[u8] = b"\x1b[201~";
 /// How long Claude Code gets to take the pasted text before Enter goes out in a write of its own.
 pub(crate) const PROMPT_SETTLE: Duration = Duration::from_millis(50);
 
+/// The keys that send the pasted text. In one place, because a message that ends in `\` or in an
+/// `@path` may need other keys to send.
+const SEND: &[u8] = b"\r";
+
 /// How many commands may wait for the writer.
 const QUEUE: usize = 16;
 
@@ -58,7 +62,7 @@ impl Writer {
         let steps = vec![
             Write::Bytes(paste(text)),
             Write::Wait(PROMPT_SETTLE),
-            Write::Bytes(b"\r".to_vec()),
+            Write::Bytes(SEND.to_vec()),
         ];
         self.run(steps).await
     }
