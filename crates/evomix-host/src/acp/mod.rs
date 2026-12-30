@@ -12,6 +12,7 @@ mod tool_format;
 pub mod tools;
 pub mod turn;
 
+mod agent_end;
 mod capabilities;
 mod error;
 mod hook_events;
@@ -37,6 +38,7 @@ mod session_parts;
 mod session_setup;
 pub mod transport;
 
+pub use agent_end::AgentEnd;
 pub use capabilities::initialize_response;
 pub use driver::{
     BoxFuture, CreatedSession, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession,

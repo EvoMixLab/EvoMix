@@ -42,6 +42,19 @@ pub fn session_still_closing(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
+/// The session has ended, so no prompt reaches the driver; `session/load` or `session/resume` goes on with the conversation.
+pub(crate) fn agent_ended(session_id: &str, detail: &str) -> AcpError {
+    AcpError::new(
+        ErrorCode::RESOURCE_NOT_FOUND,
+        "Claude Code has ended, so this session takes no more prompts. session/load or session/resume goes on with the conversation.",
+    )
+    .data(Some(json!({
+        "sessionId": session_id,
+        "kind": "agent_ended",
+        "detail": redact_hook_urls(detail),
+    })))
+}
+
 pub fn too_many_sessions(limit: usize) -> AcpError {
     AcpError::new(
         ErrorCode::INVALID_REQUEST,

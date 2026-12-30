@@ -26,6 +26,7 @@ use agent_client_protocol::v1::schema::{
     ContentBlock, McpServerStdio, Meta, SessionId, SessionUpdate,
 };
 
+use crate::acp::agent_end::AgentEnd;
 use crate::acp::hook_types::HookEventStream;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::tools::ToolHandle;
@@ -153,6 +154,8 @@ pub struct SessionSpec {
     pub tools: ToolHandle,
     /// Non-permission hook events. Permission requests never reach the driver.
     pub hook_events: HookEventStream,
+    /// Tells the server that Claude Code has ended; see [`AgentEnd::ended`].
+    pub agent_end: AgentEnd,
 }
 
 /// A session that the driver has created or resumed, with what its response says about it.

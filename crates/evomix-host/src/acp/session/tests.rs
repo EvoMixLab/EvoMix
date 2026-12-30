@@ -9,8 +9,10 @@ use agent_client_protocol::v1::schema::{
     ContentBlock, RequestPermissionRequest, RequestPermissionResponse, SessionId,
 };
 use serde_json::Value;
+use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
+use crate::acp::agent_end::EndState;
 use crate::acp::driver::{
     BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
     TurnOutcome,
@@ -125,6 +127,7 @@ async fn build_entry_with(
         close_failure: Mutex::new(None),
         close_finished: watch::channel(false).0,
         hook_faults: hook_stream.fault_watch(),
+        end: Arc::new(EndState::new(Handle::current(), Duration::ZERO)),
     }))
 }
 

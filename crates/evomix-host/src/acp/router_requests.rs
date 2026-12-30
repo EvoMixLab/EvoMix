@@ -12,13 +12,14 @@ use serde_json::{Value, json};
 
 use crate::acp::capabilities::{ClientNotices, initialize_response};
 use crate::acp::error::{
-    close_failed, concurrent_prompt, invalid_params, invalid_request, method_not_found,
-    session_not_found,
+    agent_ended, close_failed, concurrent_prompt, invalid_params, invalid_request,
+    method_not_found, session_not_found,
 };
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
 use crate::acp::prompt_rules;
 use crate::acp::session::ConnectionState;
+use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::start_session;
 use crate::acp::turn::{format_prompt_text, has_control_character};
@@ -175,6 +176,17 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
     Some(format!("prompt refused: {reason}"))
 }
 
+/// Why a prompt does not start: an ended session says so, a closed one is gone, and otherwise a prompt is running.
+fn turn_refusal(entry: &SessionEntry, session_key: &str) -> AcpError {
+    if let Some(detail) = entry.ended_detail() {
+        agent_ended(session_key, &detail)
+    } else if entry.is_closed() {
+        session_not_found(session_key)
+    } else {
+        concurrent_prompt(session_key)
+    }
+}
+
 fn handle_prompt_request(
     state: &Arc<ConnectionState>,
     params: &Value,
@@ -188,10 +200,7 @@ fn handle_prompt_request(
         return respond_error(&state.outbound, responder, invalid_params(&reason));
     }
     let session_key = request.session_id.0.to_string();
-    let Some(entry) = state
-        .get_session(&session_key)
-        .filter(|entry| !entry.is_closed())
-    else {
+    let Some(entry) = state.get_session(&session_key) else {
         return respond_error(&state.outbound, responder, session_not_found(&session_key));
     };
     match entry.start_turn() {
@@ -206,10 +215,11 @@ fn handle_prompt_request(
             };
             spawn_prompt(job, responder, state.config.clone(), state.outbound.clone());
         }
-        None if entry.is_closed() => {
-            respond_error(&state.outbound, responder, session_not_found(&session_key));
-        }
-        None => respond_error(&state.outbound, responder, concurrent_prompt(&session_key)),
+        None => respond_error(
+            &state.outbound,
+            responder,
+            turn_refusal(&entry, &session_key),
+        ),
     }
 }
 

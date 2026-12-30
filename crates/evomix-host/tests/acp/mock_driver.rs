@@ -32,6 +32,7 @@ pub struct MockDriver {
     startup_gate: Mutex<Option<watch::Receiver<bool>>>,
     close_failure: Mutex<Option<DriverError>>,
     session_meta: Mutex<Option<Meta>>,
+    start_end: Mutex<Option<String>>,
 }
 
 impl MockDriver {
@@ -66,6 +67,7 @@ impl MockDriver {
             startup_gate: Mutex::new(None),
             close_failure: Mutex::new(None),
             session_meta: Mutex::new(None),
+            start_end: Mutex::new(None),
         })
     }
 
@@ -88,6 +90,11 @@ impl MockDriver {
     /// Makes every session started from now on give `meta` to the server for its response.
     pub fn give_session_meta(&self, meta: Meta) {
         *lock(&self.session_meta) = Some(meta);
+    }
+
+    /// Makes every session started from now on say, during its start, that Claude Code has ended.
+    pub fn end_on_start(&self, detail: &str) {
+        *lock(&self.start_end) = Some(detail.to_owned());
     }
 
     pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
@@ -122,6 +129,9 @@ impl MockDriver {
             && let Some(error) = lock(&self.create_error).clone()
         {
             return Err(error);
+        }
+        if let Some(detail) = lock(&self.start_end).clone() {
+            spec.agent_end.ended(detail);
         }
         let (record, forwarder) = MockSessionRecord::start(spec);
         if let Some(error) = lock(&self.close_failure).clone() {

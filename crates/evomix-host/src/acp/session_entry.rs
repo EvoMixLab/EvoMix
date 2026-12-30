@@ -6,6 +6,7 @@ use agent_client_protocol::v1::schema::SessionId;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
+use crate::acp::agent_end::EndState;
 use crate::acp::driver::{DriverError, DriverSession};
 use crate::acp::hooks::HookReceiver;
 use crate::acp::outgoing::UpdateSender;
@@ -71,6 +72,8 @@ pub(crate) struct SessionEntry {
     pub close_finished: watch::Sender<bool>,
     /// Carries the session's first hook fault, which stays for the life of the session.
     pub hook_faults: watch::Receiver<Option<String>>,
+    /// Shared with the driver's `AgentEnd`, so an end reported before the session is published is found when it is attached.
+    pub end: Arc<EndState>,
 }
 
 impl SessionEntry {
@@ -88,9 +91,22 @@ impl SessionEntry {
         self.hook_faults.borrow().clone()
     }
 
+    /// Whether the driver has reported that Claude Code has ended.
+    pub fn is_ended(&self) -> bool {
+        self.end.detail().is_some()
+    }
+
+    pub fn ended_detail(&self) -> Option<String> {
+        self.end.detail()
+    }
+
+    pub fn close_finished(&self) -> bool {
+        *self.close_finished.borrow()
+    }
+
     pub fn start_turn(&self) -> Option<(Arc<TurnControl>, watch::Receiver<bool>)> {
         let mut guard = lock(&self.turn);
-        if self.is_closed() || guard.is_some() {
+        if self.is_ended() || self.is_closed() || guard.is_some() {
             return None;
         }
         self.hooks.begin_turn();
@@ -104,7 +120,7 @@ impl SessionEntry {
         Some((slot, cancel_rx))
     }
 
-    pub fn finish_turn(&self, slot: &Arc<TurnControl>) {
+    pub fn finish_turn(self: &Arc<Self>, slot: &Arc<TurnControl>) {
         let mut guard = lock(&self.turn);
         if guard
             .as_ref()
@@ -113,7 +129,30 @@ impl SessionEntry {
             *guard = None;
             // Under the turn lock, so the next turn cannot start before the cancel state is cleared.
             self.hooks.end_turn();
+            if self.is_ended() {
+                self.start_end_close();
+            }
         }
+    }
+
+    /// Starts the driver's close unless a prompt runs; `finish_turn` starts it when that prompt ends.
+    pub(crate) fn on_agent_end(self: &Arc<Self>) {
+        let turn = lock(&self.turn);
+        if turn.is_none() {
+            self.start_end_close();
+        }
+    }
+
+    /// The close runs in a task of its own, so that no caller which is dropped can cut it off.
+    fn start_end_close(self: &Arc<Self>) {
+        if self.is_closed() {
+            return;
+        }
+        let entry = self.clone();
+        let deadline = self.end.close_deadline();
+        self.end
+            .runtime()
+            .spawn(async move { entry.close_unawaited(deadline).await });
     }
 
     pub fn active_turn(&self) -> Option<Arc<TurnControl>> {
@@ -180,7 +219,7 @@ impl SessionEntry {
     }
 
     /// Waits until the driver's close, which another caller started, has ended.
-    async fn wait_driver_close_finished(&self) {
+    pub(crate) async fn wait_driver_close_finished(&self) {
         let mut finished = self.close_finished.subscribe();
         let _ = finished.wait_for(|done| *done).await;
     }

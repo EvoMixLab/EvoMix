@@ -6,13 +6,15 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Client, Error as AcpError, RequestCancellation};
 use serde_json::Value;
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
+use crate::acp::agent_end::{AgentEnd, EndState};
 use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSession, SessionSpec};
 use crate::acp::error::from_driver_error;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
-use crate::acp::session::ConnectionState;
+use crate::acp::session::{ConnectionState, StartGuard};
 use crate::acp::session_entry::{SessionEntry, close_and_log};
 use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
 use crate::acp::tools::ToolHandle;
@@ -153,6 +155,7 @@ fn build_entry(
     env: PreparedEnv,
     session: Box<dyn DriverSession>,
     hook_faults: watch::Receiver<Option<String>>,
+    end: Arc<EndState>,
 ) -> Arc<SessionEntry> {
     let driver_session: Arc<dyn DriverSession> = Arc::from(session);
     Arc::new(SessionEntry {
@@ -169,6 +172,7 @@ fn build_entry(
         close_failure: std::sync::Mutex::new(None),
         close_finished: watch::channel(false).0,
         hook_faults,
+        end,
     })
 }
 
@@ -213,11 +217,19 @@ pub(crate) async fn start_session(
         Some(id) => id,
         None => SessionId::new(token::random_uuid_v4().map_err(AcpError::into_internal_error)?),
     };
-    let mut guard = ConnectionState::begin_start(state, &session_id.0)?;
+    let guard = tokio::select! {
+        biased;
+        () = cancellation.cancelled() => return Err(AcpError::request_cancelled()),
+        started = ConnectionState::begin_start(state, &session_id.0) => started?,
+    };
     let mut env = prepare_env(state, &session_id, cx).await?;
     let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
     // Taken before the stream moves into the driver, which owns it from then on.
     let hook_faults = hook_events.fault_watch();
+    let end = Arc::new(EndState::new(
+        Handle::current(),
+        state.config.close_deadline,
+    ));
     let spec = SessionSpec {
         session_id: session_id.clone(),
         cwd: parts.cwd,
@@ -228,6 +240,7 @@ pub(crate) async fn start_session(
         updates: env.updates.clone(),
         tools: env.tools.clone(),
         hook_events,
+        agent_end: AgentEnd::new(end.clone()),
     };
     let startup = run_driver_startup(state, kind, spec, &env);
     let Started {
@@ -242,7 +255,23 @@ pub(crate) async fn start_session(
         }
         started = startup => started?,
     };
-    let entry = build_entry(session_id.clone(), env, session, hook_faults);
+    let entry = build_entry(session_id.clone(), env, session, hook_faults, end.clone());
+    publish_entry(state, guard, &entry, &end).await?;
+    if let Err(error) = replay_history(&entry, history).await {
+        entry.close_sync();
+        entry.close_unawaited(state.config.close_deadline).await;
+        return Err(from_driver_error(&error, &session_id.0));
+    }
+    session_response(kind, session_id, meta)
+}
+
+/// Registers the started session; a session whose end came before it is registered starts that end now.
+async fn publish_entry(
+    state: &ConnectionState,
+    mut guard: StartGuard,
+    entry: &Arc<SessionEntry>,
+    end: &EndState,
+) -> Result<(), AcpError> {
     match guard.publish(entry.clone()) {
         Ok(Some(old)) => {
             let deadline = state.config.close_deadline;
@@ -257,12 +286,10 @@ pub(crate) async fn start_session(
             return Err(error);
         }
     }
-    if let Err(error) = replay_history(&entry, history).await {
-        entry.close_sync();
-        entry.close_unawaited(state.config.close_deadline).await;
-        return Err(from_driver_error(&error, &session_id.0));
+    if end.attach(entry) {
+        entry.on_agent_end();
     }
-    session_response(kind, session_id, meta)
+    Ok(())
 }
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, AcpError> {
