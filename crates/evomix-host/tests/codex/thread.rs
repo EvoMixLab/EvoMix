@@ -38,6 +38,12 @@ pub fn end_turn(talk: &mut Talk, turn: &str) {
     notify(talk, "turn/completed", params);
 }
 
+pub fn fail_turn(talk: &mut Talk, turn: &str, error: &Value) {
+    let turn = json!({"id": turn, "status": "failed", "error": error});
+    let params = json!({"threadId": "mine", "turn": turn});
+    notify(talk, "turn/completed", params);
+}
+
 /// Codex accepts a message, and names the turn that it belongs to. The first one is request 3.
 pub fn accept(talk: &mut Talk, request: u64, turn: &str) {
     talk.receive(&json!({"id": request, "result": {"turn": {"id": turn}}}).to_string());
@@ -55,6 +61,13 @@ pub fn note(talk: &mut Talk, number: u64, turn: &str) {
     let params = json!({"threadId": "mine", "turnId": turn, "item": message});
     notify(talk, "item/started", params.clone());
     notify(talk, "item/completed", params);
+}
+
+/// A hook has looked at the next message of this turn.
+pub fn hook(talk: &mut Talk, turn: &str, status: &str, entries: &Value) {
+    let run = json!({"eventName": "userPromptSubmit", "status": status, "entries": entries});
+    let params = json!({"threadId": "mine", "turnId": turn, "run": run});
+    notify(talk, "hook/completed", params);
 }
 
 /// Codex gets its first message, which is request 3, and begins a turn with it.

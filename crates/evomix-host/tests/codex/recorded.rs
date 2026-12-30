@@ -202,9 +202,7 @@ fn a_session_that_cannot_be_resumed_says_why() -> TestResult {
     let message = "Codex cannot go on with this session.\n\
         Send the message again, or start a new session.\n\
         no rollout found for thread id 00000000-0000-7000-8000-000000000404";
-    // The message after that gets the same answer.
-    let answered = [failed(message), Event::Waiting];
-    assert_eq!(events, [answered.clone(), answered].concat());
+    assert_eq!(events, [failed(message), Event::Waiting]);
     assert_eq!((talk.taken, talk.start_again), (0, true));
     Ok(())
 }

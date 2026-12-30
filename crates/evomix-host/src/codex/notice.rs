@@ -6,6 +6,7 @@ use serde_json::Value;
 
 use super::answer::Answer;
 use super::given::Given;
+use super::hook::HookParams;
 use super::items::Item;
 use super::message::{failed, reported};
 use crate::{Event, Step};
@@ -18,12 +19,17 @@ pub struct Turns {
     /// The turn that started last.
     turn: Option<String>,
     /// Codex can begin a turn while it still finishes the one before.
-    running: Vec<String>,
-    reported: Option<String>,
+    running: Vec<Running>,
     given: Given,
     pub answer: Answer,
     /// The tokens of the thread that were already reported, or that older turns used.
     counted: Option<Tokens>,
+}
+
+struct Running {
+    turn: String,
+    /// Its error, which Codex tells again when the turn ends.
+    reported: Option<String>,
 }
 
 #[derive(Deserialize, Clone, Copy, Default, PartialEq)]
@@ -57,6 +63,7 @@ struct TurnError {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ErrorParams {
+    turn_id: String,
     error: TurnError,
     will_retry: bool,
 }
@@ -103,6 +110,7 @@ impl Turns {
             "item/completed" => read(method, params).map(|params| self.item_completed(params)),
             "item/agentMessage/delta" => read(method, params).map(|params| self.delta(params)),
             "thread/tokenUsage/updated" => read(method, params).map(|params| self.usage(params)),
+            "hook/completed" => read(method, params).map(|params| self.hook(params)),
             _ => Ok(Step::default()),
         };
         step.unwrap_or_else(failed)
@@ -122,10 +130,14 @@ impl Turns {
                 return self.start_again(reason);
             }
         };
-        if self.given.accepted(request, params.turn.id) {
-            return Step::default();
+        if !self.given.accepted(request, params.turn.id) {
+            return self.start_again(NOT_TAKEN.to_owned());
         }
-        self.start_again(NOT_TAKEN.to_owned())
+        let mut events = self.given.settled();
+        if !events.is_empty() {
+            events.extend(self.waiting());
+        }
+        reported(events)
     }
 
     pub fn refused(&mut self, request: u64, error: &str) -> Step {
@@ -149,24 +161,27 @@ impl Turns {
     }
 
     fn started(&mut self, params: TurnParams) -> Step {
-        self.running.push(params.turn.id.clone());
+        self.running.push(Running {
+            turn: params.turn.id.clone(),
+            reported: None,
+        });
         self.turn = Some(params.turn.id);
-        self.reported = None;
         Step::default()
     }
 
     fn completed(&mut self, TurnParams { turn }: TurnParams) -> Step {
-        self.running.retain(|running| *running != turn.id);
+        let ended = self.running.iter().position(|run| run.turn == turn.id);
+        let reported_before = ended.and_then(|index| self.running.remove(index).reported);
         let has_all = self.given.ended(&turn.id);
         let signed_out = turn.error.as_ref().is_some_and(TurnError::signed_out);
         let mut step = Step {
             start_again: !has_all || signed_out,
-            ..Step::default()
+            ..reported(self.given.settled())
         };
         if turn.status.as_deref() == Some("failed") {
             let reason = turn.error.map(TurnError::explain);
             let reason = reason.unwrap_or_else(|| "Codex failed and gave no reason".to_owned());
-            if self.reported.as_ref() != Some(&reason) {
+            if reported_before.as_ref() != Some(&reason) {
                 step.events.push(Event::Failed(reason));
             }
         } else if !has_all {
@@ -176,13 +191,24 @@ impl Turns {
         step
     }
 
+    /// Codex only tells that a hook has run. It does not say that it leaves out the message.
+    fn hook(&mut self, params: HookParams) -> Step {
+        if let Some((turn, reason)) = params.blocked() {
+            self.given.blocked(turn, reason);
+        }
+        Step::default()
+    }
+
     /// Errors that Codex retries on its own are not the end, so they are left out.
-    fn error(&mut self, ErrorParams { error, will_retry }: ErrorParams) -> Step {
-        if will_retry {
+    fn error(&mut self, params: ErrorParams) -> Step {
+        if params.will_retry {
             return Step::default();
         }
-        let reason = error.explain();
-        self.reported = Some(reason.clone());
+        let reason = params.error.explain();
+        let mut running = self.running.iter_mut();
+        if let Some(running) = running.find(|running| running.turn == params.turn_id) {
+            running.reported = Some(reason.clone());
+        }
         failed(reason)
     }
 
@@ -193,12 +219,12 @@ impl Turns {
         let Some(number) = client_id.and_then(|name| name.parse().ok()) else {
             return Step::default();
         };
-        let mut step = if self.given.reached(number, &turn_id) {
-            Step::default()
-        } else {
-            self.start_again(NOT_TAKEN.to_owned())
-        };
-        step.taken = self.given.noted(number);
+        let has_all = self.given.noted(number, &turn_id);
+        let mut step = reported(self.given.settled());
+        if !has_all {
+            step.events.push(Event::Failed(NOT_TAKEN.to_owned()));
+            step.start_again = true;
+        }
         step
     }
 

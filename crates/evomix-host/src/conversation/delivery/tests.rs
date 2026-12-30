@@ -1,0 +1,302 @@
+use super::*;
+use crate::Version;
+
+/// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
+/// `taken, x`.
+#[derive(Default)]
+struct Small<const WHILE_WORKING: bool> {
+    /// The texts that it has not dealt with.
+    open: VecDeque<u64>,
+}
+
+impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
+    const PROGRAM: &'static str = "small";
+    const LOWEST_VERSION: Version = Version::new(1, 0, 0);
+    const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
+    const LONGEST_TEXT: usize = 10;
+
+    fn arguments(&self, _setup: &Setup) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn start(&mut self, _setup: &Setup) -> Step {
+        step(["hello"], [])
+    }
+
+    fn send(&mut self, number: u64, text: &str) -> Step {
+        self.open.push_back(number);
+        step([text], [])
+    }
+
+    fn receive(&mut self, line: &str) -> Step {
+        let mut all = Step::default();
+        for word in line.split(", ") {
+            let mut next = || self.open.pop_front().unwrap_or_default();
+            all.events.push(match word {
+                "taken" => taken(next()),
+                "blocked" => blocked(next()),
+                "ready" => ready(),
+                "failed" => failed(),
+                "waiting" => Event::Waiting,
+                "again" => {
+                    all.start_again = true;
+                    continue;
+                }
+                piece => text(piece),
+            });
+        }
+        all
+    }
+}
+
+fn step<const LINES: usize, const EVENTS: usize>(
+    lines: [&str; LINES],
+    events: [Event; EVENTS],
+) -> Step {
+    Step {
+        lines: lines.map(ToOwned::to_owned).into(),
+        events: events.into(),
+        ..Step::default()
+    }
+}
+
+fn reaction<const LINES: usize, const EVENTS: usize>(
+    lines: [&str; LINES],
+    events: [Event; EVENTS],
+) -> Reaction {
+    let Step { lines, events, .. } = step(lines, events);
+    Reaction {
+        lines,
+        events,
+        stop: false,
+    }
+}
+
+fn ready() -> Event {
+    let session = "s1".to_owned();
+    Event::Ready { session }
+}
+
+fn failed() -> Event {
+    Event::Failed("out of credit".to_owned())
+}
+
+fn text(piece: &str) -> Event {
+    Event::Text(piece.to_owned())
+}
+
+fn taken(through: u64) -> Event {
+    Event::Taken { through }
+}
+
+fn blocked(through: u64) -> Event {
+    let reason = "it has a password".to_owned();
+    Event::Blocked { through, reason }
+}
+
+/// An agent that has not got these messages yet. They have the numbers from 1 on.
+fn begun<const WHILE_WORKING: bool>(texts: &[&str]) -> Delivery<Small<WHILE_WORKING>> {
+    let texts = texts.iter().map(|text| (*text).to_owned());
+    Delivery::new(Small::default(), (1..).zip(texts).collect())
+}
+
+/// An agent that has got this message, which is number 1.
+fn asked<const WHILE_WORKING: bool>(message: &str) -> Delivery<Small<WHILE_WORKING>> {
+    let mut delivery = begun(&[message]);
+    assert_eq!(
+        delivery.receive("ready"),
+        reaction([message], [ready()]),
+        "{message}"
+    );
+    delivery
+}
+
+#[test]
+fn messages_wait_until_the_agent_is_ready() {
+    let mut delivery = begun::<true>(&["a"]);
+    let setup = Setup {
+        folder: "/work".into(),
+        resume: None,
+        model: None,
+    };
+    assert_eq!(delivery.start(&setup), reaction(["hello"], []));
+    assert_eq!(delivery.message(2, "b".to_owned()), Reaction::default());
+
+    assert_eq!(delivery.receive("ready"), reaction(["a\n\nb"], [ready()]));
+    assert_eq!(delivery.receive("taken"), reaction([], [taken(2)]));
+}
+
+#[test]
+fn an_agent_that_takes_messages_while_it_works_gets_them_at_once() {
+    let mut delivery = asked::<true>("a");
+
+    assert_eq!(delivery.message(2, "b".to_owned()), reaction(["b"], []));
+
+    assert_eq!(delivery.receive("taken"), reaction([], [taken(1)]));
+    assert_eq!(delivery.receive("taken"), reaction([], [taken(2)]));
+    assert_eq!(
+        delivery.receive("x, waiting"),
+        reaction([], [text("x"), Event::Waiting])
+    );
+}
+
+#[test]
+fn another_agent_gets_them_at_the_end_of_its_turn() {
+    let mut delivery = asked::<false>("a");
+    assert_eq!(delivery.message(2, "b".to_owned()), Reaction::default());
+    assert_eq!(
+        delivery.receive("taken, x"),
+        reaction([], [taken(1), text("x")])
+    );
+
+    // Nobody sees that it waits, because it goes on at once.
+    assert_eq!(delivery.receive("waiting"), reaction(["b"], []));
+    assert_eq!(
+        delivery.receive("taken, waiting"),
+        reaction([], [taken(2), Event::Waiting])
+    );
+    assert_eq!(delivery.message(3, "c".to_owned()), reaction(["c"], []));
+}
+
+#[test]
+fn equal_messages_in_a_row_are_given_once() {
+    let mut delivery = begun::<true>(&["a", "a", "b", "a"]);
+
+    let given = delivery.receive("ready");
+
+    assert_eq!(given, reaction(["a\n\nb\n\na"], [ready()]));
+    assert_eq!(delivery.receive("taken"), reaction([], [taken(4)]));
+}
+
+#[test]
+fn what_is_too_long_together_goes_into_the_next_text() {
+    for (texts, lines) in [
+        (["12345678", "abc"], &["12345678", "abc"][..]),
+        (["1234567", "é"], &["1234567\n\né"]),
+        (["1234567", "éé"], &["1234567", "éé"]),
+        // The text of a message is never cut, even if the agent will refuse it.
+        (["more than 10", "a"], &["more than 10", "a"]),
+    ] {
+        let mut delivery = begun::<true>(&texts);
+        assert_eq!(delivery.receive("ready").lines, lines);
+    }
+
+    let mut delivery = begun::<false>(&["12345678", "abc"]);
+    assert_eq!(delivery.receive("ready").lines, ["12345678"]);
+    let next = delivery.receive("x, waiting");
+    assert_eq!(next, reaction(["abc"], [text("x"), taken(1)]));
+}
+
+#[test]
+fn an_agent_that_goes_on_by_itself_gets_a_message_after_that() {
+    let mut delivery = asked::<false>("a");
+    delivery.receive("taken, x, waiting");
+    delivery.receive("y");
+
+    assert_eq!(delivery.message(2, "b".to_owned()), Reaction::default());
+
+    assert_eq!(delivery.receive("waiting"), reaction(["b"], []));
+}
+
+#[test]
+fn a_turn_without_a_failure_has_taken_everything() {
+    let mut delivery = asked::<true>("a");
+    delivery.message(2, "b".to_owned());
+
+    let end = delivery.receive("x, waiting");
+    assert_eq!(end, reaction([], [text("x"), taken(2), Event::Waiting]));
+
+    // The agent has got over this error.
+    delivery.message(3, "c".to_owned());
+    let end = delivery.receive("failed, x, waiting");
+    let expected = [failed(), text("x"), taken(3), Event::Waiting];
+    assert_eq!(end, reaction([], expected));
+}
+
+#[test]
+fn an_error_counts_only_in_its_turn() {
+    let mut delivery = asked::<true>("a");
+    assert!(!delivery.receive("taken, x, failed, waiting").stop);
+    delivery.message(2, "b".to_owned());
+
+    let end = delivery.receive("waiting");
+
+    assert_eq!(end, reaction([], [taken(2), Event::Waiting]));
+}
+
+#[test]
+fn an_agent_that_has_dropped_the_second_of_two_messages_has_to_go() {
+    let mut delivery = asked::<true>("a");
+    delivery.message(2, "b".to_owned());
+
+    let end = delivery.receive("taken, x, failed, waiting");
+
+    let expected = [taken(1), text("x"), failed(), Event::Waiting];
+    assert_eq!((end.events, end.stop), (expected.into(), true));
+}
+
+#[test]
+fn an_agent_has_to_go_after_some_turns() {
+    for (before, has_to_go) in [
+        // It has never answered.
+        (&["taken", "failed"][..], true),
+        // It has not taken its message.
+        (&["x", "failed"], true),
+        // Its adapter says so, also after a good turn.
+        (&["taken", "x", "again"], true),
+        (&["taken", "x", "failed"], false),
+        (&["taken", "failed", "x"], false),
+        (&["taken", "x"], false),
+        // This is no error of the agent.
+        (&["blocked"], false),
+        (&["blocked", "failed"], true),
+    ] {
+        let mut delivery = asked::<true>("a");
+        for line in before {
+            assert!(!delivery.receive(line).stop, "{before:?}");
+        }
+
+        let end = delivery.receive("waiting");
+
+        assert_eq!(
+            (end.events, end.stop),
+            (vec![Event::Waiting], has_to_go),
+            "{before:?}"
+        );
+    }
+}
+
+#[test]
+fn an_agent_gets_the_message_after_a_blocked_one_at_once() {
+    let mut delivery = asked::<false>("a");
+    delivery.message(2, "b".to_owned());
+
+    let next = delivery.receive("blocked, waiting");
+
+    assert_eq!(next, reaction(["b"], [blocked(1)]));
+    let end = delivery.receive("taken, x, waiting");
+    assert_eq!(end, reaction([], [taken(2), text("x"), Event::Waiting]));
+}
+
+#[test]
+fn an_agent_without_a_session_has_to_go() {
+    let mut delivery = begun::<true>(&["a"]);
+
+    let lost = delivery.receive("failed, waiting");
+
+    assert_eq!(lost.events, [failed(), Event::Waiting]);
+    assert!(lost.stop);
+}
+
+#[test]
+fn an_agent_that_has_to_be_started_again_gets_nothing_more() {
+    let mut delivery = asked::<true>("a");
+    delivery.receive("failed, again");
+    assert_eq!(delivery.message(2, "b".to_owned()), Reaction::default());
+
+    let end = delivery.receive("waiting");
+
+    assert_eq!((end.lines, end.events), (vec![], vec![Event::Waiting]));
+    assert!(end.stop);
+    assert_eq!(delivery.message(3, "c".to_owned()), Reaction::default());
+}

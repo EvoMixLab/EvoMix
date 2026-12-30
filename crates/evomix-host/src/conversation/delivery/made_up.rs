@@ -1,0 +1,221 @@
+//! Made-up histories of a session, in which stops, crashes and refusals come at any time. Afterwards
+//! the agent knows every message that no hook has blocked, and it never got one again that it had begun
+//! to answer. Two reasons excuse that: the host died in the very moment of the answer, or the message
+//! was on its way when the agent dropped an earlier one.
+
+mod agent;
+
+use std::collections::HashSet;
+use std::sync::mpsc::{Receiver, Sender};
+
+use self::agent::{Adapter, Computer, Conversation, Program, Text};
+use super::{Delivery, Reaction};
+use crate::store::state::Standing;
+use crate::{Agent, Event, MessageId, SessionState, Step};
+
+/// The hook of the person lets no text with these words through.
+const SECRET: &str = "my password";
+
+struct Run<const WHILE_WORKING: bool> {
+    delivery: Delivery<Adapter<WHILE_WORKING>>,
+    steps: Sender<Step>,
+    texts: Receiver<(u64, String)>,
+    program: Program,
+    /// The last message that the agent has got, or that it knew before.
+    last: u64,
+}
+
+/// A session with everything that the host stores of it.
+struct History<const WHILE_WORKING: bool> {
+    computer: Computer<WHILE_WORKING>,
+    is_installed: bool,
+    events: u64,
+    messages: Vec<(u64, String)>,
+    standing: Standing,
+    run: Option<Run<WHILE_WORKING>>,
+    runs: usize,
+}
+
+impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
+    fn new(seed: u64) -> Self {
+        Self {
+            computer: Computer::new(seed),
+            is_installed: true,
+            events: 0,
+            messages: Vec::new(),
+            standing: Standing::new(SessionState::Working),
+            run: None,
+            runs: 0,
+        }
+    }
+
+    fn store(&mut self, event: &Event) -> u64 {
+        self.events += 1;
+        self.standing.add(event, 0);
+        self.events
+    }
+
+    /// A person writes this, or their last message again.
+    fn say(&mut self, text: Option<&str>) {
+        let last = self.messages.last().map(|(_, text)| text.clone());
+        let text = text.map(ToOwned::to_owned).or(last).unwrap_or_default();
+        let (id, stored) = (MessageId(String::new()), text.clone());
+        let number = self.store(&Event::Message { id, text: stored });
+        self.messages.push((number, text.clone()));
+        if let Some(mut run) = self.run.take() {
+            let reaction = run.delivery.message(number, text);
+            self.apply(run, reaction);
+        } else if self.is_installed {
+            self.start();
+        } else {
+            self.store(&Event::Failed("not installed".to_owned()));
+            self.store(&Event::Waiting);
+        }
+    }
+
+    fn start(&mut self) {
+        let resume = self.standing.resume.as_ref();
+        let earlier = resume.and_then(|name| name.parse().ok());
+        let last = self.standing.taken;
+        let waiting = self.messages.iter().filter(|(number, _)| *number > last);
+        let (adapter, steps, texts) = Adapter::new();
+        self.runs += 1;
+        self.run = Some(Run {
+            delivery: Delivery::new(adapter, waiting.cloned().collect()),
+            steps,
+            texts,
+            program: self.computer.start(earlier),
+            last,
+        });
+    }
+
+    fn apply(&mut self, mut run: Run<WHILE_WORKING>, reaction: Reaction) {
+        for event in &reaction.events {
+            self.store(event);
+        }
+        for (number, text) in run.texts.try_iter() {
+            let is_new = |(message, _): &&(u64, String)| run.last < *message && *message <= number;
+            let messages = self.messages.iter().filter(is_new);
+            let (numbers, mut parts): (Vec<_>, Vec<_>) = messages.cloned().unzip();
+            parts.dedup();
+            assert_eq!(text, parts.join("\n\n"));
+            assert!(
+                text.len() <= Adapter::<WHILE_WORKING>::LONGEST_TEXT,
+                "{text}"
+            );
+            let is_blocked = text.contains(SECRET);
+            let messages = numbers;
+            let text = Text {
+                messages,
+                is_blocked,
+            };
+            self.computer.give(&mut run.program, text);
+            run.last = number;
+        }
+        self.run = Some(run);
+        if reaction.stop {
+            self.end(&Event::Stopped);
+        }
+    }
+
+    fn end(&mut self, event: &Event) {
+        self.run = None;
+        self.store(event);
+    }
+
+    fn act(&mut self, host_dies: bool) {
+        let Some(mut run) = self.run.take() else {
+            return;
+        };
+        let step = self.computer.act(&mut run.program, host_dies);
+        if host_dies {
+            return self.end(&Event::Interrupted);
+        }
+        let _ = run.steps.send(step);
+        let reaction = run.delivery.receive("");
+        self.apply(run, reaction);
+    }
+}
+
+/// A person, an agent and a computer, each with a will of its own.
+fn live<const WHILE_WORKING: bool>(seed: u64) -> History<WHILE_WORKING> {
+    let mut history = History::new(seed);
+    let texts = ["go on", "fix it", "add a test", "explain the last change"];
+    history.say(Some(texts[0]));
+    for _ in 0..history.computer.random.usize(..=40) {
+        let text = history.computer.random.usize(..texts.len());
+        match history.computer.random.u8(..100) {
+            0..16 => history.say(Some(texts[text])),
+            16..19 => history.say(None),
+            19 => history.say(Some(SECRET)),
+            20..23 => history.is_installed ^= true,
+            23..26 => history.computer.is_signed_in ^= true,
+            26..29 => history.computer.is_configured ^= true,
+            29..32 => history.computer.refuses ^= true,
+            _ if history.run.is_none() => {}
+            32..36 => history.end(&Event::Stopped),
+            36..39 => {
+                let (status, errors) = ("exit status: 3".to_owned(), String::new());
+                history.end(&Event::Ended { status, errors });
+            }
+            39..42 => history.end(&Event::Interrupted),
+            42..45 => history.act(true),
+            _ => history.act(false),
+        }
+    }
+    history
+}
+
+/// Repairs everything, and lets the person write until the agent answers. Returns what it knows.
+fn assert_that_nothing_is_missing<const WHILE_WORKING: bool>(
+    history: &mut History<WHILE_WORKING>,
+) -> Conversation {
+    history.is_installed = true;
+    history.computer.is_signed_in = true;
+    history.computer.is_configured = true;
+    history.computer.refuses = false;
+    history.computer.is_calm = true;
+    for _ in 0..3 {
+        history.say(Some("the last one"));
+        for _ in 0..600 {
+            history.act(false);
+        }
+        let Some(run) = &history.run else { continue };
+        assert!(!run.program.has_work(), "the turn never ends");
+        let known = &history.computer.conversations[run.program.conversation];
+        if known.answered.contains(&run.last) {
+            let is_missing = |(number, _): &&(u64, String)| {
+                !known.messages.contains(number) && !history.computer.blocked.contains(number)
+            };
+            let missing: Vec<_> = history.messages.iter().filter(is_missing).collect();
+            assert!(missing.is_empty(), "the agent does not know {missing:?}");
+            return known.clone();
+        }
+    }
+    panic!("the agent does not answer");
+}
+
+fn assert_that_the_agent_knows_every_message<const WHILE_WORKING: bool>() {
+    let (mut refusals, mut second_runs, mut repeated, mut blocked) = (0, 0, 0, 0);
+    for seed in 0..5_000 {
+        let mut history = live::<WHILE_WORKING>(seed);
+        let known = assert_that_nothing_is_missing(&mut history);
+        let different: HashSet<_> = known.messages.iter().collect();
+        refusals += usize::from(history.computer.refusals > 0);
+        second_runs += usize::from(history.runs > 1);
+        repeated += usize::from(different.len() < known.messages.len());
+        blocked += usize::from(!history.computer.blocked.is_empty());
+    }
+    let seen = [refusals, second_runs, repeated, blocked];
+    assert!(seen.into_iter().all(|count| count > 100), "{seen:?}");
+}
+
+#[test]
+fn an_agent_that_takes_messages_while_it_works_knows_every_one() {
+    assert_that_the_agent_knows_every_message::<true>();
+}
+
+#[test]
+fn an_agent_that_takes_them_between_its_turns_knows_every_one() {
+    assert_that_the_agent_knows_every_message::<false>();
+}

@@ -18,6 +18,7 @@ tokio = { version = "1.55.1", features = ["fs", "io-util", "macros", "net", "pro
 libc = "0.2.192"
 
 [dev-dependencies]
+fastrand = "2"
 tokio = { version = "1.55.1", features = ["test-util"] }
 
 # Like the workspace, except that the watcher may allow `unsafe` where it needs it.

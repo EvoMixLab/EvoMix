@@ -1,3 +1,5 @@
+use crate::Event;
+
 /// The texts that Codex got, in the order in which it got them.
 #[derive(Default)]
 pub struct Given {
@@ -7,14 +9,16 @@ pub struct Given {
     over: Vec<String>,
     /// The first text that Codex has dropped.
     dropped: Option<u64>,
+    /// The turn in which a hook has blocked a text, and why. The turn leaves that text out.
+    blocked: Option<(String, String)>,
 }
 
 struct Text {
     number: u64,
     request: u64,
     turn: Option<String>,
-    /// Codex has added it to its conversation.
-    is_noted: bool,
+    /// `Taken` or `Blocked`, as soon as that is known.
+    fate: Option<Event>,
 }
 
 impl Given {
@@ -23,19 +27,19 @@ impl Given {
             number,
             request,
             turn: None,
-            is_noted: false,
+            fate: None,
         });
     }
 
-    /// Codex has noted or dropped every text.
+    /// Codex has dealt with every text.
     pub fn is_done(&self) -> bool {
-        self.texts.iter().all(|text| text.is_noted)
+        self.texts.iter().all(|text| text.fate.is_some())
     }
 
-    /// Codex says which turn a text belongs to. False if that turn is over and has left it out.
+    /// Codex says which turn a text belongs to. False if that turn is over and has dropped it.
     pub fn accepted(&mut self, request: u64, turn: String) -> bool {
         if self.over.contains(&turn) {
-            return !self.drop_all(|text| text.request == request);
+            return self.leave_out(&turn, |text| text.request == request);
         }
         if let Some(text) = self.texts.iter_mut().find(|text| text.request == request) {
             text.turn = Some(turn);
@@ -43,47 +47,74 @@ impl Given {
         true
     }
 
+    pub fn blocked(&mut self, turn: String, reason: String) {
+        self.blocked = Some((turn, reason));
+    }
+
     pub fn refused(&mut self, request: u64) {
         self.drop_all(|text| text.request == request);
     }
 
-    /// A turn has come to this text. False if it has left out others, because a turn goes through
-    /// its texts in order.
-    pub fn reached(&mut self, number: u64, turn: &str) -> bool {
-        let is_ours = self.texts.iter().any(|text| text.number == number);
-        !(is_ours && self.drop_all(|text| text.number < number && text.is_in(turn)))
+    /// A turn adds this text to the conversation of Codex. False if it has dropped others, because a
+    /// turn goes through its texts in order.
+    pub fn noted(&mut self, number: u64, turn: &str) -> bool {
+        let Some(text) = self.texts.iter_mut().find(|text| text.number == number) else {
+            return true;
+        };
+        text.fate = Some(Event::Taken { through: number });
+        self.leave_out(turn, |text| text.number < number && text.is_in(turn))
     }
 
-    /// Codex has added a text to its conversation. Returns how many more count as taken.
-    ///
-    /// The host only learns this number, so a text waits until those before it are noted, too. After
-    /// a dropped one it does not count at all.
-    pub fn noted(&mut self, number: u64) -> usize {
-        for text in &mut self.texts {
-            text.is_noted |= text.number == number;
-        }
-        let noted = self.texts.iter().take_while(|text| text.is_noted).count();
-        let dropped = self.dropped.unwrap_or(u64::MAX);
-        let noted = self.texts.drain(..noted);
-        noted.filter(|text| text.number < dropped).count()
-    }
-
-    /// A turn is over. False if it has left out one of its texts.
+    /// A turn is over. False if it has dropped one of its texts.
     pub fn ended(&mut self, turn: &str) -> bool {
-        let left_out = self.drop_all(|text| text.is_in(turn));
+        let has_all = self.leave_out(turn, |text| text.is_in(turn));
         if self.texts.iter().any(|text| text.turn.is_none()) {
             self.over.push(turn.to_owned());
         }
-        !left_out
+        has_all
     }
 
-    /// Codex does not note these texts any more. False if there are none.
-    fn drop_all(&mut self, is_dropped: impl Fn(&Text) -> bool) -> bool {
-        let is_dropped = |text: &mut Text| !text.is_noted && is_dropped(text);
+    /// What has become of the next texts.
+    ///
+    /// The host takes this to be true for all texts up to that number. So a text waits here until
+    /// Codex has dealt with those before it, and nothing is told after a dropped one.
+    pub fn settled(&mut self) -> Vec<Event> {
+        let texts = self.texts.iter();
+        let settled = texts.take_while(|text| text.fate.is_some()).count();
+        let settled = self.texts.drain(..settled);
+        let dropped = self.dropped.unwrap_or(u64::MAX);
+        let settled = settled.filter(|text| text.number < dropped);
+        settled.filter_map(|text| text.fate).collect()
+    }
+
+    /// This turn does not note these texts any more. False if it has dropped them, and no hook has
+    /// blocked them.
+    fn leave_out(&mut self, turn: &str, is_left_out: impl Fn(&Text) -> bool) -> bool {
+        let texts = self.texts.iter_mut();
+        let mut left_out = texts
+            .filter(|text| text.fate.is_none() && is_left_out(text))
+            .peekable();
+        if left_out.peek().is_none() {
+            return true;
+        }
+        let Some((_, reason)) = self.blocked.take_if(|(blocked, _)| blocked == turn) else {
+            self.drop_all(is_left_out);
+            return false;
+        };
+        for text in left_out {
+            text.fate = Some(Event::Blocked {
+                through: text.number,
+                reason: reason.clone(),
+            });
+        }
+        true
+    }
+
+    fn drop_all(&mut self, is_dropped: impl Fn(&Text) -> bool) {
+        let is_dropped = |text: &mut Text| text.fate.is_none() && is_dropped(text);
         let dropped = self.texts.extract_if(.., is_dropped);
         let first = dropped.map(|text| text.number).min();
         self.dropped = self.dropped.into_iter().chain(first).min();
-        first.is_some()
     }
 }
 

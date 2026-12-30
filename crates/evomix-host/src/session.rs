@@ -23,7 +23,8 @@ pub struct NewSession {
     pub text: String,
 }
 
-/// A running agent. It stops when somebody stops it, or when nobody holds its session any more.
+/// A running agent. It stops when somebody stops it, when it cannot go on, or when nobody holds its
+/// session any more.
 #[derive(Clone)]
 pub struct Session {
     id: SessionId,
@@ -61,8 +62,8 @@ impl Session {
         &self.id
     }
 
-    /// Stores a message, and then hands it to the agent if that has not ended by then. Returns the
-    /// number of the message.
+    /// Stores a message, and returns its number. The agent gets the message as soon as it can take
+    /// one, if it has not ended by then.
     ///
     /// Sending an identifier again returns the same number, and the agent does not get the message
     /// again.
@@ -127,8 +128,9 @@ async fn record_and_run<A: Agent>(
         }
     };
     let progress = journal.progress();
+    let first = (progress.borrow().number, new.text);
     let (requests, request_queue) = mpsc::unbounded_channel();
-    let conversation = Conversation::new(agent, &setup, journal, &new.text);
+    let conversation = Conversation::new(agent, &setup, journal, vec![first]);
     tokio::spawn(conversation.run(process, streams, request_queue));
     Ok(Session {
         id: new.id,

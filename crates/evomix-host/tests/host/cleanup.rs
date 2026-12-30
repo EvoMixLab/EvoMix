@@ -7,7 +7,7 @@ use tokio::time::sleep;
 use crate::TestResult;
 use crate::support::{
     STARTED, agent_events, all_events, assert_events, database, in_time, ready, said, say,
-    something_left, start, start_in, text,
+    something_left, start, start_with, text,
 };
 
 /// Sends a message that the agent answers with a process number.
@@ -197,15 +197,14 @@ async fn an_agent_that_leaves_its_group_is_still_stopped() -> TestResult {
 #[tokio::test]
 async fn a_signal_to_the_whole_group_right_after_the_start_ends_only_the_agent() -> TestResult {
     let data = tempfile::tempdir()?;
-    let session = start_in(&database(data.path()).await?, None).await?;
+    let session = start_with(&database(data.path()).await?, "kill its group").await?;
     let ended = Event::Ended {
         status: "signal: 15 (SIGTERM)".to_owned(),
         errors: String::new(),
     };
 
-    say(&session, "kill its group").await?;
-    let events = [ready("hello"), Event::Waiting, ended];
-    assert_eq!(agent_events(&session).await?, events);
+    let events = agent_events(&session).await?;
+    assert_eq!(events, [ready("hello"), ended]);
     Ok(())
 }
 
@@ -219,7 +218,7 @@ async fn a_signal_to_the_whole_group_leaves_nothing_in_it() -> TestResult {
     };
 
     say(&session, "kill its group").await?;
-    assert_eq!(agent_events(&session).await?[4..], [ended]);
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
     assert_gone(&[child]).await
 }
 
@@ -234,7 +233,7 @@ async fn an_agent_that_kills_its_whole_group_leaves_nothing_behind() -> TestResu
     };
 
     say(&session, "kill its group at once").await?;
-    assert_eq!(agent_events(&session).await?[6..], [ended]);
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
     assert_gone(&[child, left_behind]).await
 }
 
@@ -246,7 +245,7 @@ async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
 
     kill(watcher_of(agent).await?).await?;
     // The program that is left keeps the output open, which must not hold up the end.
-    assert_eq!(agent_events(&session).await?[5..], [something_left()]);
+    assert_eq!(all_events(&session).await?.last(), Some(&something_left()));
     assert_gone(&[agent]).await?;
     kill(out_of_reach).await
 }

@@ -18,7 +18,7 @@ use crate::scripted::Scripted;
 use crate::startup::run_sql;
 use crate::storage::refuse_events;
 use crate::support::{
-    STARTED, database, in_time, new_session, program, say, start_in, start_with, stored,
+    database, in_time, new_session, program, say, start_in, start_with, stored, until_waiting,
 };
 use crate::{TestResult, programs};
 
@@ -61,7 +61,8 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
     };
     let before = now()?;
 
-    let _session = Session::start(Scripted, &program().await?, &new, None, &store).await?;
+    let agent = Scripted::default();
+    let _session = Session::start(agent, &program().await?, &new, None, &store).await?;
 
     let listed = in_time(store.sessions_after(1)).await?;
     let last_message = listed[0].last_message;
@@ -95,7 +96,7 @@ async fn the_list_tells_only_what_has_changed() -> TestResult {
     assert!(nothing.is_err(), "{nothing:?}");
 
     let number = say(&first, "say hi").await?;
-    in_time(first.events_after(number + 1)).await??;
+    until_waiting(&first, number).await?;
 
     let changed = store.sessions_after(revision).await;
     let ids: Vec<_> = changed.iter().map(|summary| &summary.id).collect();
@@ -111,7 +112,7 @@ async fn the_list_is_the_same_after_a_restart() -> TestResult {
     let store = database(data.path()).await?;
     let finished = start_in(&store, None).await?;
     let agent = ask_for_process(&finished, "give your number").await?;
-    in_time(finished.events_after(STARTED + 2)).await??;
+    until_waiting(&finished, 0).await?;
     // An agent that goes while it only waits leaves a finished session.
     kill(agent).await?;
     until(&store, finished.id(), SessionState::Finished, false).await?;
@@ -124,7 +125,8 @@ async fn the_list_is_the_same_after_a_restart() -> TestResult {
         model: Some("m1".to_owned()),
         ..new_session("fail")
     };
-    let failed = Session::start(Scripted, &program().await?, &new, None, &store).await?;
+    let agent = Scripted::default();
+    let failed = Session::start(agent, &program().await?, &new, None, &store).await?;
     until(&store, failed.id(), SessionState::Failed, false).await?;
 
     let before = store.sessions_after(0).await;

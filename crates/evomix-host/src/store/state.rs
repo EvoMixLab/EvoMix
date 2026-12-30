@@ -8,7 +8,8 @@ pub(crate) struct Standing {
     /// The first line of the first message that has text.
     pub title: String,
     pub state: SessionState,
-    /// The number in the last `Taken`.
+    /// The agent does not get the messages up to this number again. It has them in the conversation
+    /// that it goes on with, or a hook has blocked them.
     pub taken: u64,
     /// The agent's own identifier of the session. None until an agent has answered, because there may
     /// be nothing to go on with.
@@ -23,8 +24,9 @@ pub(crate) struct Standing {
 struct Run {
     /// The identifier in the last `Ready`.
     ready: Option<String>,
-    /// Whether the agent has taken a message since then.
-    has_taken: bool,
+    /// The number in the last `Taken` or `Blocked` since the agent has taken the first message of this
+    /// run.
+    taken: Option<u64>,
     /// Whether there was an error that the agent has not got over yet.
     has_failed: bool,
 }
@@ -52,24 +54,31 @@ impl Standing {
         self.change_state(event);
     }
 
-    /// Remembers the conversation of the agent that the session goes on with.
+    /// Remembers the conversation of the agent that the session goes on with, and what it contains.
     fn keep_conversation(&mut self, event: &Event) {
         match event {
             Event::Ready { session } => {
                 self.run.ready = Some(session.clone());
-                self.run.has_taken = false;
+                self.run.taken = None;
             }
-            Event::Taken { through } => {
-                self.taken = *through;
-                self.run.has_taken = true;
+            // The conversation of this run may not exist yet.
+            Event::Blocked { through, .. } if self.run.taken.is_none() => self.taken = *through,
+            Event::Taken { through } | Event::Blocked { through, .. } => {
+                self.run.taken = Some(*through);
                 if self.resume.is_some() {
-                    self.resume.clone_from(&self.run.ready);
+                    self.go_on();
                 }
             }
-            Event::Text(_) | Event::ToolStarted { .. } if self.run.has_taken => {
-                self.resume.clone_from(&self.run.ready);
-            }
+            Event::Text(_) | Event::ToolStarted { .. } => self.go_on(),
             _ => {}
+        }
+    }
+
+    /// The conversation of this run is the one that the session goes on with.
+    fn go_on(&mut self) {
+        if let Some(through) = self.run.taken {
+            self.taken = through;
+            self.resume.clone_from(&self.run.ready);
         }
     }
 
@@ -83,8 +92,8 @@ impl Standing {
                 self.state = SessionState::Working;
                 self.run.has_failed = false;
             }
-            Event::Failed(_) if at_work => self.run.has_failed = true,
-            Event::Failed(_) => self.state = SessionState::Failed,
+            Event::Failed(_) | Event::Blocked { .. } if at_work => self.run.has_failed = true,
+            Event::Failed(_) | Event::Blocked { .. } => self.state = SessionState::Failed,
             Event::Waiting if at_work && !self.run.has_failed => {
                 self.state = SessionState::Finished;
             }
@@ -146,12 +155,24 @@ mod tests {
         Event::Taken { through }
     }
 
+    fn blocked(through: u64) -> Event {
+        let reason = "it has a password".to_owned();
+        Event::Blocked { through, reason }
+    }
+
     fn after(events: &[Event]) -> Standing {
         let mut standing = Standing::new(Working);
         for event in events {
             standing.add(event, 7);
         }
         standing
+    }
+
+    /// The last message that the agent does not get again, and the conversation that it goes on with.
+    /// The first one is called "a".
+    fn next_start(events: &[Event]) -> (u64, Option<String>) {
+        let standing = after(&[&[ready("a")], events].concat());
+        (standing.taken, standing.resume)
     }
 
     #[test]
@@ -172,12 +193,14 @@ mod tests {
         };
         let states = [Working, NeedsAnswer, Finished, Stopped, Failed];
         let goes_on = [Working; 5];
+        let has_error = [Working, NeedsAnswer, Failed, Failed, Failed];
         let fails = [Failed, Failed, Finished, Stopped, Failed];
         for (event, expected) in [
             (message("a"), goes_on),
             (text(), goes_on),
             (started(), goes_on),
-            (failed(), [Working, NeedsAnswer, Failed, Failed, Failed]),
+            (failed(), has_error),
+            (blocked(1), has_error),
             (
                 Event::Waiting,
                 [Finished, Finished, Finished, Stopped, Failed],
@@ -210,6 +233,7 @@ mod tests {
             (vec![failed(), Event::Waiting], Failed),
             (vec![failed(), message("go on"), Event::Waiting], Finished),
             (vec![text(), failed(), Event::Waiting], Failed),
+            (vec![text(), blocked(3), Event::Waiting], Failed),
         ] {
             assert_eq!(after(&events).state, expected, "{events:?}");
         }
@@ -217,19 +241,36 @@ mod tests {
 
     #[test]
     fn a_session_goes_on_with_the_conversation_that_has_an_answer() {
-        let answered = [ready("a"), taken(1), text()];
-        for (events, resume) in [
-            (vec![ready("a"), taken(1)], None),
-            (vec![ready("a"), text()], None),
-            (answered.to_vec(), Some("a")),
-            (vec![ready("a"), taken(1), started()], Some("a")),
-            ([&answered[..], &[ready("b")]].concat(), Some("a")),
-            ([&answered[..], &[ready("b"), text()]].concat(), Some("a")),
-            ([&answered[..], &[ready("b"), taken(5)]].concat(), Some("b")),
+        for (events, taken, resume) in [
+            (vec![taken(1)], 0, None),
+            (vec![text()], 0, None),
+            (vec![taken(1), text()], 1, Some("a")),
+            (vec![taken(1), started()], 1, Some("a")),
+            (vec![taken(1), taken(5), text()], 5, Some("a")),
+            (vec![taken(1), text(), taken(5)], 5, Some("a")),
+            (vec![taken(1), text(), ready("b"), text()], 1, Some("a")),
+            (vec![taken(1), text(), ready("b"), taken(5)], 5, Some("b")),
         ] {
-            assert_eq!(after(&events).resume.as_deref(), resume, "{events:?}");
+            let (through, name) = next_start(&events);
+            assert_eq!((through, name.as_deref()), (taken, resume), "{events:?}");
         }
-        assert_eq!(after(&[ready("a"), taken(1), taken(5)]).taken, 5);
+    }
+
+    #[test]
+    fn a_blocked_message_does_not_come_back() {
+        for (events, taken, resume) in [
+            (vec![blocked(1)], 1, None),
+            (vec![blocked(1), taken(3), text()], 3, Some("a")),
+            // Without an answer, the agent needs the first message again.
+            (vec![taken(1), blocked(3)], 0, None),
+            (vec![taken(1), blocked(3), text()], 3, Some("a")),
+            (vec![taken(1), text(), blocked(3)], 3, Some("a")),
+            // There may be nothing to go on with under the new name.
+            (vec![taken(1), text(), ready("b"), blocked(3)], 3, Some("a")),
+        ] {
+            let (through, name) = next_start(&events);
+            assert_eq!((through, name.as_deref()), (taken, resume), "{events:?}");
+        }
     }
 
     #[test]

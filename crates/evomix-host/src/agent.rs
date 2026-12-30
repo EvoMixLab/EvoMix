@@ -18,8 +18,12 @@ use crate::{Event, Version};
 ///   `Waiting` or a text that the agent has taken ends it. Within an answer, every message but the
 ///   first begins with an empty line.
 /// - Tool calls that run at the same time have different identifiers.
-/// - A text that the agent has added to its own conversation counts in [`Step::taken`]. If it drops
-///   one, it sets [`Step::start_again`].
+/// - [`Event::Taken`] has the number of a text that the agent has added to its own conversation. It
+///   comes before the first event of the answer.
+/// - [`Event::Blocked`] has the number of a text that a hook in the person's settings keeps from the
+///   agent, and a reason like that of `Failed`.
+/// - If the agent drops a text for any other reason, it sets [`Step::start_again`]. From then on, it
+///   tells nothing about the texts after that one.
 pub trait Agent: Send + 'static {
     /// What people type in a terminal to start it.
     const PROGRAM: &'static str;
@@ -58,10 +62,7 @@ pub struct Step {
     /// Lines for the agent to read.
     pub lines: Vec<String>,
     pub events: Vec<Event>,
-    /// How many more texts the agent has taken into its conversation, in the order in which it got
-    /// them. It says so with the first event of the answer at the latest. Texts after one that it
-    /// has dropped do not count.
-    pub taken: usize,
-    /// It has to be started again before it can go on.
+    /// It has to be started again before it can go on. Saying so once is enough: the host stops it as
+    /// soon as it waits.
     pub start_again: bool,
 }

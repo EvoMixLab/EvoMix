@@ -74,7 +74,7 @@ async fn an_agent_that_closes_its_input_is_stopped() -> TestResult {
     send_until_refused(&session).await?;
     // It takes seconds to end the child.
     assert!(is_running(child).await?);
-    assert_eq!(agent_events(&session).await?[4..], [ended]);
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
     assert_gone(&[child]).await
 }
 

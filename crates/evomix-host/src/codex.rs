@@ -2,6 +2,7 @@
 
 mod answer;
 mod given;
+mod hook;
 mod items;
 mod message;
 mod notice;
@@ -24,7 +25,8 @@ pub struct Codex {
     folder: PathBuf,
     resume: Option<String>,
     model: Option<String>,
-    thread: Thread,
+    /// What Codex calls a session. None until it is open.
+    thread: Option<String>,
     last_id: u64,
     turns: Turns,
 }
@@ -49,14 +51,6 @@ pub enum ApprovalMode {
     FullAccess,
 }
 
-/// The thread is what Codex calls a session.
-enum Thread {
-    /// Texts wait here with their numbers until the thread is open.
-    Opening(Vec<(u64, String)>),
-    Open(String),
-    Lost(String),
-}
-
 /// The identifiers of the two requests that open a thread. Those of turns follow them.
 const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
@@ -68,7 +62,7 @@ impl Codex {
             folder: PathBuf::new(),
             resume: None,
             model: None,
-            thread: Thread::Opening(Vec::new()),
+            thread: None,
             last_id: OPEN,
             turns: Turns::default(),
         }
@@ -82,10 +76,7 @@ impl Codex {
         match (&message.method, request) {
             (Some(method), _) if message.id.is_some() => request::refuse(method, &message),
             (Some(method), _) => {
-                let thread = match &self.thread {
-                    Thread::Open(thread) => Some(thread.as_str()),
-                    _ => None,
-                };
+                let thread = self.thread.as_deref();
                 self.turns.notice(method, message.params, thread)
             }
             (None, Some(request)) => self.response(request, message),
@@ -134,24 +125,12 @@ impl Codex {
         let Some(thread) = result["thread"]["id"].as_str() else {
             return self.lose_thread("Codex did not say which session it has opened.");
         };
-        let thread = thread.to_owned();
-        let session = thread.clone();
-        let mut step = Step {
-            events: vec![Event::Ready { session }],
-            ..Step::default()
-        };
-        if let Thread::Opening(waiting) =
-            std::mem::replace(&mut self.thread, Thread::Open(thread.clone()))
-        {
-            for (number, text) in waiting {
-                step.lines.push(self.turn(&thread, number, &text));
-            }
-        }
-        step
+        self.thread = Some(thread.to_owned());
+        let session = thread.to_owned();
+        message::reported(vec![Event::Ready { session }])
     }
 
-    /// Without a thread nothing can be done, so every later message gets the same reason.
-    fn lose_thread(&mut self, error: &str) -> Step {
+    fn lose_thread(&self, error: &str) -> Step {
         let advice = match self.resume {
             Some(_) => {
                 "Codex cannot go on with this session.\n\
@@ -161,23 +140,7 @@ impl Codex {
                 "Codex cannot start a session.\nFix the cause, and then send the message again."
             }
         };
-        let reason = format!("{advice}\n{error}");
-        self.thread = Thread::Lost(reason.clone());
-        self.turns.start_again(reason)
-    }
-
-    /// The line that gives Codex a text. It joins the running turn, if there is one. Codex names the
-    /// text by its number when it adds it to its conversation.
-    fn turn(&mut self, thread: &str, number: u64, text: &str) -> String {
-        self.last_id += 1;
-        self.turns.sent(number, self.last_id);
-        let input = json!([{ "type": "text", "text": text }]);
-        let name = number.to_string();
-        let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
-        if let Some(effort) = &self.settings.effort {
-            params["effort"] = json!(effort);
-        }
-        message::request(self.last_id, "turn/start", &params)
+        self.turns.start_again(format!("{advice}\n{error}"))
     }
 }
 
@@ -216,17 +179,23 @@ impl Agent for Codex {
         }
     }
 
+    /// The text joins the running turn, if there is one. Codex names it by its number when it adds it
+    /// to its conversation.
     fn send(&mut self, number: u64, text: &str) -> Step {
-        let thread = match &mut self.thread {
-            Thread::Opening(waiting) => {
-                waiting.push((number, text.to_owned()));
-                return Step::default();
-            }
-            Thread::Lost(reason) => return self.turns.start_again(reason.clone()),
-            Thread::Open(thread) => thread.clone(),
+        let Some(thread) = &self.thread else {
+            let reason = "Codex has not opened a session yet.\nSend the message again.";
+            return self.turns.start_again(reason.to_owned());
         };
+        self.last_id += 1;
+        self.turns.sent(number, self.last_id);
+        let input = json!([{ "type": "text", "text": text }]);
+        let name = number.to_string();
+        let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
+        if let Some(effort) = &self.settings.effort {
+            params["effort"] = json!(effort);
+        }
         Step {
-            lines: vec![self.turn(&thread, number, text)],
+            lines: vec![message::request(self.last_id, "turn/start", &params)],
             ..Step::default()
         }
     }

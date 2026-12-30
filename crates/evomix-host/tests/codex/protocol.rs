@@ -90,22 +90,17 @@ fn settings_also_apply_to_a_resumed_session() -> TestResult {
     Ok(())
 }
 
+/// The host waits until Codex is ready, so this message would be a mistake of EvoMix.
 #[test]
-fn a_session_that_cannot_start_says_why() -> TestResult {
+fn a_message_without_a_session_is_reported() -> TestResult {
     let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
+
     talk.send("too early");
 
-    talk.receive(r#"{"id":1,"result":{}}"#);
-    talk.receive(r#"{"id":2,"error":{"code":-32600,"message":"the disk is full"}}"#);
-
-    let message = "Codex cannot start a session.\n\
-        Fix the cause, and then send the message again.\nthe disk is full";
+    let message = "Codex has not opened a session yet.\nSend the message again.";
     assert_eq!(talk.take_events(), [failed(message), Event::Waiting]);
-    assert_eq!(talk.take_lines()?.len(), 3, "only the handshake");
-
-    talk.send("still there?");
-
-    assert_eq!(talk.take_events(), [failed(message), Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (0, true));
+    assert_eq!(talk.take_lines()?.len(), 1, "only the handshake");
     Ok(())
 }
 

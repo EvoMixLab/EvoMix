@@ -12,8 +12,8 @@ pub struct Talk {
     events: Vec<Event>,
     /// The number of the last message, as the host would count them.
     sent: u64,
-    /// How many messages Codex has taken so far.
-    pub taken: usize,
+    /// The last message that Codex has taken.
+    pub taken: u64,
     pub start_again: bool,
 }
 
@@ -50,9 +50,13 @@ impl Talk {
 
     fn apply(&mut self, step: Step) {
         self.lines.extend(step.lines);
-        self.events.extend(step.events);
-        self.taken += step.taken;
         self.start_again |= step.start_again;
+        for event in step.events {
+            match event {
+                Event::Taken { through } => self.taken = through,
+                event => self.events.push(event),
+            }
+        }
     }
 
     /// The lines that Codex has not read yet.
