@@ -56,7 +56,8 @@ pub(crate) async fn start(
         Startup::NotReady {
             session_started,
             asked,
-        } => Err(not_ready(launched, session_started, asked, ready_timeout).await),
+            idle,
+        } => Err(not_ready(launched, session_started, idle, asked, ready_timeout).await),
     }
 }
 
@@ -135,11 +136,12 @@ async fn exited(launched: Launched) -> DriverError {
 async fn not_ready(
     launched: Launched,
     session_started: bool,
+    idle: bool,
     asked: bool,
     ready_timeout: Duration,
 ) -> DriverError {
     let (ended, _output) = launched.end().await;
-    let mut error = ready::not_ready(session_started, asked, ready_timeout);
+    let mut error = ready::not_ready(session_started, idle, asked, ready_timeout);
     if let Err(problem) = ended {
         error.message = format!("{} {}", error.message, problem.message);
     }

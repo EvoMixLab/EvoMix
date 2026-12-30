@@ -3,6 +3,7 @@ mod cancelled_turn;
 mod claude_close;
 mod claude_environment;
 mod claude_fake;
+mod claude_hooks_unreachable;
 mod claude_startup;
 mod client_sdk;
 mod client_sdk_cancel;

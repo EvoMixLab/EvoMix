@@ -4,7 +4,8 @@
 # It records how it was started, sends SessionStart through the command hook that the settings
 # file holds, switches the terminal to raw mode, and then reads its input until it is hung up.
 # FAKE_CLAUDE_MODE changes the start:
-#   no-session-start   stays alive without sending SessionStart
+#   no-session-start   stays alive without sending SessionStart or reporting idle, as a screen does
+#   idle-no-session-start  reports state=idle but sends no SessionStart, as with hooks disabled
 #   stay-line-mode     sends SessionStart and stays in line mode
 #   no-question        sends SessionStart and stays raw, but never asks the terminal for its state
 #   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
@@ -76,7 +77,7 @@ if ($mode eq "exit-early") {
     exit 1;
 }
 
-if ($mode ne "no-session-start") {
+if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
     open(my $settings_file, "<", $option{settings}) or die "settings: $!\n";
     local $/;
     my $settings = decode_json(<$settings_file>);
@@ -128,7 +129,7 @@ if ($mode ne "no-question") {
             record({ event => "answered", text => $1 });
         }
     }
-    if (defined $answered_at) {
+    if (defined $answered_at && $mode ne "no-session-start") {
         print "\x1b]7501;state=idle:app=claude-code\x07";
         record({ event => "ready" });
     }
