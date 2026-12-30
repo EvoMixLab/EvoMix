@@ -19,11 +19,19 @@ pub struct Program {
 impl Program {
     /// Finds an agent as the user's shell would, and checks its version.
     pub async fn find<A: Agent>(environment: Environment) -> Result<Self, ProgramError> {
+        Self::find_named(A::PROGRAM, A::LOWEST_VERSION, environment).await
+    }
+
+    /// Finds a program by the name people type in a terminal, and checks its version.
+    pub(crate) async fn find_named(
+        name: &'static str,
+        lowest: Version,
+        environment: Environment,
+    ) -> Result<Self, ProgramError> {
         let folders = environment.get("PATH").unwrap_or_default();
-        let Some(path) = find_in(folders, A::PROGRAM).await else {
-            return Err(ProgramError::Missing { name: A::PROGRAM });
+        let Some(path) = find_in(folders, name).await else {
+            return Err(ProgramError::Missing { name });
         };
-        let lowest = A::LOWEST_VERSION;
         match version_of(environment.command(&path).arg("--version")).await {
             Ok(found) if found < lowest => Err(ProgramError::TooOld {
                 path,

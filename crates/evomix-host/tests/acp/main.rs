@@ -1,4 +1,6 @@
 mod cancel;
+mod claude_fake;
+mod claude_startup;
 mod client_sdk;
 mod client_sdk_cancel;
 mod denied_tool;

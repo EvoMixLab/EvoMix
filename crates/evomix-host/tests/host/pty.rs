@@ -143,7 +143,7 @@ async fn a_program_that_writes_a_lot_waits_until_the_host_reads() -> TestResult 
 
 #[tokio::test]
 async fn the_terminal_ends_when_the_slave_is_closed() -> TestResult {
-    let (mut pty, slave) = Pty::open(50, 200)?;
+    let (pty, slave) = Pty::open(50, 200)?;
     drop(slave);
     let mut buf = [0u8; 64];
     assert_eq!(pty.read(&mut buf).await?, 0);

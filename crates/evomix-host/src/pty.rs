@@ -59,7 +59,7 @@ impl Pty {
     }
 
     /// Writes at most one chunk of `bytes` and returns how many it took.
-    pub async fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    pub async fn write(&self, bytes: &[u8]) -> io::Result<usize> {
         let chunk = &bytes[..bytes.len().min(CHUNK)];
         loop {
             let mut guard = self.master.writable().await?;
@@ -75,7 +75,7 @@ impl Pty {
     }
 
     /// Writes all of `bytes`, a chunk at a time.
-    pub async fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+    pub async fn write_all(&self, mut bytes: &[u8]) -> io::Result<()> {
         while !bytes.is_empty() {
             let taken = self.write(bytes).await?;
             if taken == 0 {
@@ -87,7 +87,7 @@ impl Pty {
     }
 
     /// Reads what the agent wrote, up to `buf.len()` bytes; 0 when the terminal has ended.
-    pub async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             let mut guard = self.master.readable().await?;
             let attempt =
