@@ -4,9 +4,9 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-use evomix_host::acp::HookReceiver;
 use evomix_host::acp::permissions::{INVALID_REQUEST_MESSAGE, PERMISSION_UNREADABLE_MESSAGE};
 use evomix_host::acp::settings::{HOOK_EVENTS, build_settings_json};
+use evomix_host::acp::{HookEvent, HookReceiver};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 
@@ -338,5 +338,23 @@ async fn pre_tool_use_without_a_tool_use_id_is_refused_and_announces_nothing() -
             .is_some_and(|reason| reason.contains("PreToolUse")),
         "a refused PreToolUse is recorded as a session fault that names it"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn user_prompt_submit_is_answered_at_once_and_reaches_the_stream() -> TestResult {
+    let mut setup = ReceiverSetup::start("s-prompt", LONG_EXPIRY).await?;
+    let body = json!({
+        "session_id": "s-prompt", "hook_event_name": "UserPromptSubmit",
+        "prompt": "hello", "prompt_id": "p-1"
+    });
+    let reply = setup.post("UserPromptSubmit", &body).await?;
+    assert_eq!(reply.status, 200);
+    assert_eq!(serde_json::from_slice::<Value>(&reply.body)?, json!({}));
+    let HookEvent::UserPromptSubmit(hook) = setup.events.try_recv()? else {
+        return Err("a UserPromptSubmit event is queued".into());
+    };
+    assert_eq!(hook.prompt_id.as_deref(), Some("p-1"));
+    assert_eq!(hook.prompt.as_deref(), Some("hello"));
     Ok(())
 }

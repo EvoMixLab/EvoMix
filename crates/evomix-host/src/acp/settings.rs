@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 /// Every HTTP hook event routed on `/hook/<token>/<event>` (`SessionStart` arrives via curl POST).
-pub const HOOK_EVENTS: [&str; 11] = [
+pub const HOOK_EVENTS: [&str; 12] = [
     "SessionStart",
     "PreToolUse",
     "PermissionRequest",
@@ -19,10 +19,11 @@ pub const HOOK_EVENTS: [&str; 11] = [
     "Interrupt",
     "SubagentStart",
     "SubagentStop",
+    "UserPromptSubmit",
 ];
 
 /// Turn-time HTTP hooks (`SessionStart` uses the single command curl bridge instead).
-pub const HTTP_HOOK_EVENTS: [&str; 10] = [
+pub const HTTP_HOOK_EVENTS: [&str; 11] = [
     "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
@@ -33,6 +34,7 @@ pub const HTTP_HOOK_EVENTS: [&str; 10] = [
     "Interrupt",
     "SubagentStart",
     "SubagentStop",
+    "UserPromptSubmit",
 ];
 
 /// Default approval expiry (30 minutes) from the approved specification.

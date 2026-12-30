@@ -23,7 +23,7 @@ fn handler_for<'a>(settings: &'a Value, event: &str) -> TestResult<&'a Value> {
 }
 
 /// Every event without a timeout, an `onFailure` or a bridge of its own.
-const PLAIN_HTTP_EVENTS: [&str; 8] = [
+const PLAIN_HTTP_EVENTS: [&str; 9] = [
     "PreToolUse",
     "PostToolUse",
     "PostToolUseFailure",
@@ -32,6 +32,7 @@ const PLAIN_HTTP_EVENTS: [&str; 8] = [
     "StopFailure",
     "SubagentStart",
     "SubagentStop",
+    "UserPromptSubmit",
 ];
 
 fn assert_plain_http_hook(settings: &Value, event: &str, url: &str) -> TestResult {
@@ -99,7 +100,7 @@ fn assert_command_posts_stdin(command: &str, url: &str) {
 }
 
 #[test]
-fn settings_json_uses_ten_http_hooks_and_one_session_start_curl_bridge() -> TestResult {
+fn settings_json_uses_eleven_http_hooks_and_one_session_start_curl_bridge() -> TestResult {
     let base = "http://127.0.0.1:51234/hook/0123456789abcdef0123456789abcdef";
     let settings = build_settings_json(base, Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS))?;
     let hooks = settings
@@ -108,15 +109,13 @@ fn settings_json_uses_ten_http_hooks_and_one_session_start_curl_bridge() -> Test
         .ok_or("no hooks object")?;
     assert_eq!(
         hooks.len(),
-        11,
-        "10 http hooks + 1 SessionStart bridge, Notification and UserPromptSubmit omitted"
+        12,
+        "11 http hooks + 1 SessionStart bridge, Notification omitted"
     );
-    for omitted in ["Notification", "UserPromptSubmit"] {
-        assert!(
-            hooks.get(omitted).is_none(),
-            "{omitted} hook must not be configured"
-        );
-    }
+    assert!(
+        hooks.get("Notification").is_none(),
+        "Notification hook must not be configured"
+    );
     assert_eq!(hooks.len(), HOOK_EVENTS.len());
 
     for event in PLAIN_HTTP_EVENTS {
