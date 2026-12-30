@@ -56,14 +56,32 @@ pub(crate) fn new_session(program: &Program, spec: &SessionSpec) -> Command {
     let session_id: &str = &spec.session_id.0;
     command.arg("--session-id").arg(session_id);
     command.arg("--settings").arg(&spec.settings_path);
+    add_choices(&mut command, spec);
+    terminal_environment(&mut command);
+    command
+}
+
+/// The command that continues the conversation `spec.session_id` names, which Claude Code
+/// appends to its own record; a conversation it does not have ends with an error.
+pub(crate) fn resume(program: &Program, spec: &SessionSpec) -> Command {
+    let mut command = program.command();
+    command.current_dir(&spec.cwd);
+    let session_id: &str = &spec.session_id.0;
+    command.arg("--resume").arg(session_id);
+    command.arg("--settings").arg(&spec.settings_path);
+    add_choices(&mut command, spec);
+    terminal_environment(&mut command);
+    command
+}
+
+/// The model and permission mode, each only when the person chose one.
+fn add_choices(command: &mut Command, spec: &SessionSpec) {
     if let Some(model) = &spec.model {
         command.arg("--model").arg(model);
     }
     if let Some(mode) = &spec.permission_mode {
         command.arg("--permission-mode").arg(mode);
     }
-    terminal_environment(&mut command);
-    command
 }
 
 /// Gives the program the terminal it runs on: `TERM` and `COLORTERM`, and none of what another

@@ -75,6 +75,19 @@ impl Shared {
         }
     }
 
+    /// Lines of the transcript could not be read when the session was loaded; the history shows
+    /// what could be read.
+    pub(crate) fn loaded_unreadable(&self, count: usize) {
+        let detail = if count == 1 {
+            "1 line of Claude Code's transcript could not be read; the conversation shows what could be read.".to_owned()
+        } else {
+            format!(
+                "{count} lines of Claude Code's transcript could not be read; the conversation shows what could be read."
+            )
+        };
+        self.problem("transcript_unreadable", detail);
+    }
+
     /// The transcript file itself can no longer be read, so no turn can end at its last row.
     pub(crate) async fn transcript_unreadable(&self, reason: &str) {
         self.fail(

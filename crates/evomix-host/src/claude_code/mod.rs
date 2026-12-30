@@ -4,12 +4,14 @@
 //! settings file, and is ready once Claude Code reports its start and leaves line mode.
 
 mod command;
+mod history;
 mod hooks;
 mod launch;
 mod messages;
 mod ready;
 mod runtime;
 mod session;
+mod starting;
 mod state;
 mod status;
 mod tail;
@@ -70,25 +72,24 @@ impl Driver for ClaudeCode {
         })
     }
 
-    fn load_session(
-        &self,
-        _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<LoadedSession, DriverError>> {
-        Box::pin(async {
-            Err(DriverError::general(
-                "Loading a Claude Code session is not available yet",
-            ))
+    fn load_session(&self, spec: SessionSpec) -> BoxFuture<'_, Result<LoadedSession, DriverError>> {
+        Box::pin(async move {
+            let (session, history) =
+                session::load(&self.environment, spec, self.ready_timeout).await?;
+            Ok(LoadedSession {
+                session: Box::new(session) as Box<dyn DriverSession>,
+                history,
+            })
         })
     }
 
     fn resume_session(
         &self,
-        _spec: SessionSpec,
+        spec: SessionSpec,
     ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
-        Box::pin(async {
-            Err(DriverError::general(
-                "Resuming a Claude Code session is not available yet",
-            ))
+        Box::pin(async move {
+            let session = session::resume(&self.environment, spec, self.ready_timeout).await?;
+            Ok(Box::new(session) as Box<dyn DriverSession>)
         })
     }
 }

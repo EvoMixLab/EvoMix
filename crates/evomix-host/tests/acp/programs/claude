@@ -88,6 +88,29 @@ if ($mode eq "exit-early") {
     exit 1;
 }
 
+# A resume of a conversation Claude Code does not have ends with an error, as the real program does.
+if (exists $option{resume} && !-e $transcript) {
+    print STDERR "No conversation found with session ID: $session\n";
+    exit 1;
+}
+
+# A resumed run appends to the rows of the runs before it: its own rows must not repeat their ids.
+my $run_suffix = "";
+my $last_uuid;
+if (exists $option{resume}) {
+    open(my $existing, "<", $transcript) or die "transcript: $!\n";
+    my @lines = <$existing>;
+    close $existing;
+    $run_suffix = "-" . scalar(@lines);
+    for my $line (reverse @lines) {
+        my $row = eval { decode_json($line) };
+        if (defined $row && ref($row) eq "HASH" && defined $row->{uuid}) {
+            $last_uuid = $row->{uuid};
+            last;
+        }
+    }
+}
+
 my $settings;
 if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
     open(my $settings_file, "<", $option{settings}) or die "settings: $!\n";
@@ -105,7 +128,7 @@ if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
     die "SessionStart hook: $!\n" unless defined $hook;
     print {$pipe} encode_json(\%payload);
     close $pipe;
-    record({ event => "session-start", status => $? });
+    record({ event => "session-start", status => $?, source => $source });
 }
 
 unless ($mode eq "stay-line-mode") {
@@ -247,10 +270,18 @@ sub interrupt {
     });
 }
 
-# Appends one row to the session's transcript file.
+# Appends one row to the session's transcript file, linked to the row before it as Claude Code
+# links its rows.
 sub transcript {
     my ($row) = @_;
+    if ($run_suffix ne "") {
+        $row->{uuid} .= $run_suffix if defined $row->{uuid};
+        my $message = $row->{message};
+        $message->{id} .= $run_suffix if ref($message) eq "HASH" && defined $message->{id};
+    }
     $row->{sessionId} = $session;
+    $row->{parentUuid} = $last_uuid;
+    $last_uuid = $row->{uuid} if defined $row->{uuid};
     open(my $fh, ">>", $transcript) or die "transcript: $!\n";
     print {$fh} encode_json($row), "\n";
     close $fh;

@@ -73,3 +73,13 @@ impl Session {
 }
 
 pub(crate) use crate::claude_fake::{error_kind, error_message, new_session};
+
+/// The parameters of `session/resume` for `id` in the session's folder.
+pub(crate) fn resume_params(session: &Session, id: &str) -> TestResult<Value> {
+    Ok(json!({"sessionId": id, "cwd": session.fake.cwd()?, "mcpServers": []}))
+}
+
+/// The parameters of `session/load` for `id` in the session's folder.
+pub(crate) fn load_params(session: &Session, id: &str) -> TestResult<Value> {
+    Ok(json!({"sessionId": id, "cwd": session.fake.cwd()?, "mcpServers": []}))
+}

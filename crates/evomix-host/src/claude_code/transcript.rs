@@ -26,15 +26,17 @@ enum Command {
 
 impl Tailer {
     /// Starts following `path` from `offset` bytes on, where `inode` is the file that held those
-    /// bytes when the offset was taken, or `None` when there was no file yet.
+    /// bytes when the offset was taken, or `None` when there was no file yet, with `reader` as
+    /// what it has taken so far.
     pub(crate) fn start(
         path: PathBuf,
         offset: u64,
         inode: Option<u64>,
         shared: Arc<Shared>,
+        reader: Transcript,
     ) -> (Self, JoinHandle<()>) {
         let (commands, receiver) = mpsc::channel(QUEUE);
-        let task = tokio::spawn(run(path, offset, inode, shared, receiver));
+        let task = tokio::spawn(run(path, offset, inode, shared, receiver, reader));
         (Self { commands }, task)
     }
 
@@ -53,6 +55,7 @@ async fn run(
     inode: Option<u64>,
     shared: Arc<Shared>,
     mut commands: mpsc::Receiver<Command>,
+    mut transcript: Transcript,
 ) {
     let mut follower = match Follower::new(&path, offset, inode).await {
         Ok(follower) => follower,
@@ -62,7 +65,6 @@ async fn run(
             return;
         }
     };
-    let mut transcript = Transcript::default();
     loop {
         tokio::select! {
             lines = follower.next_lines() => match lines {
