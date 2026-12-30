@@ -116,7 +116,7 @@ fn quote_shell_path(path: &Path) -> io::Result<String> {
     }
 }
 
-/// Builds the `--settings` JSON: 10 `type: "http"` hooks plus one `SessionStart` command curl bridge.
+/// Builds the `--settings` JSON: one `type: "http"` hook per `HTTP_HOOK_EVENTS` entry plus one `SessionStart` command curl bridge.
 ///
 /// Measured: `type: "http"` `SessionStart` sends zero HTTP requests in interactive Claude Code, while
 /// a startup-only `command` hook forwarding stdin via `curl --data-binary @-` to our loopback endpoint
