@@ -123,4 +123,20 @@ describe("messages", () => {
       expect(texts).toContain(state);
     }
   });
+
+  test("text that is still arriving shows no loose Markdown", async () => {
+    const app = await openGallery();
+
+    expect(app.texts()).toContain("Only the build");
+    expect(app.texts().join("\n")).not.toContain("**");
+  });
+
+  test("a reply that is finished shows the Markdown it left open", async () => {
+    const app = await openGallery();
+
+    expect(app.texts()).toContain("Only the build");
+    await app.press("role:button[Finish the reply]");
+
+    expect(app.texts()).toContain("Only the **build");
+  });
 });

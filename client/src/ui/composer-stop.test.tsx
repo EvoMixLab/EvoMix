@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { openGallery } from "../gallery/open-gallery";
 import { finishWhileStopFocused, openLive, waitForStopToFinish } from "./open-edges";
 
 const FINISHING = "composer-finishing";
@@ -201,5 +202,30 @@ describe("the composer while Stop finishes", () => {
     await app.keyboard.press("enter");
 
     expect(app.texts()).toContain("delayed sent");
+  });
+
+  test("a stopping agent shows Stop as busy", async () => {
+    const app = await openGallery();
+
+    expect(app.accessibility("id:composer-stopping >> role:button[Stop]")?.busy).toBe(true);
+  });
+
+  test("a stopping agent ignores further presses of Stop", async () => {
+    const app = await openGallery();
+
+    await app.press("id:composer-stopping >> role:button[Stop]");
+
+    expect(app.texts()).not.toContain("Chosen: Stop");
+  });
+
+  test("a stopping agent sends nothing, and Return keeps the text", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Message to a stopping agent", "Fix it");
+    await app.submit("label:Message to a stopping agent");
+
+    expect(app.value("label:Message to a stopping agent")).toBe("Fix it");
+    expect(app.enabled("id:composer-stopping >> role:button[Send]")).toBe(false);
+    expect(app.texts()).not.toContain("Chosen: Fix it");
   });
 });

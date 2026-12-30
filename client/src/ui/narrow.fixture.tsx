@@ -4,7 +4,7 @@ import { Window } from "nsh/desktop";
 import { Button } from "./button";
 import { Dialog } from "./dialog";
 import { Message } from "./message";
-import { ToolCall } from "./tool-call";
+import { ToolCall, ToolText } from "./tool-call";
 
 const COMMAND =
   "cargo clippy --all-targets --manifest-path client/ext/native/Cargo.toml -- -D warnings";
@@ -21,7 +21,14 @@ mount(() => (
       <View class="w-90 gap-3" testID="column">
         <Message from="agent" name="Agent" text={ANSWER} />
         <Message from="you" name="You" text={"x".repeat(160)} />
-        <ToolCall name="mcp__design-systems__list_all_components_and_more" status="failed" />
+        <ToolCall
+          name="mcp__design-systems__list_all_components_and_more"
+          status="failed"
+          open={false}
+          onOpenChange={() => {}}
+        >
+          <ToolText text="No output." />
+        </ToolCall>
         <View testID="code-one">
           <Message from="agent" name="Agent" text={"```\necho ok\n```"} />
         </View>

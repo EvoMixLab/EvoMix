@@ -1,7 +1,10 @@
-import { View } from "nsh";
+import { signal, View } from "nsh";
+import type { JSX } from "nsh";
 import { t } from "nsh/i18n";
+import { Button } from "../ui/button";
 import { Message } from "../ui/message";
-import { ToolCall } from "../ui/tool-call";
+import { ToolCall, ToolText } from "../ui/tool-call";
+import type { ToolStatus } from "../ui/tool-call";
 import { Section } from "./Section";
 
 export function Messages() {
@@ -13,28 +16,75 @@ export function Messages() {
           name={t("gallery.messages.you")}
           text={t("gallery.messages.question")}
         />
-        <ToolCall
+        <ToolExample
           name={t("gallery.messages.read")}
           summary={t("gallery.messages.readSummary")}
           status="running"
-        />
-        <ToolCall
+        >
+          <ToolText text={t("gallery.messages.nothingYet")} />
+        </ToolExample>
+        <ToolExample
           name={t("gallery.messages.test")}
           summary={t("gallery.messages.testSummary")}
           status="done"
-          output={t("gallery.messages.output")}
-        />
-        <ToolCall
-          name={t("gallery.messages.build")}
-          status="failed"
-          output={t("gallery.messages.buildError")}
-        />
+        >
+          <ToolText text={t("gallery.messages.output")} />
+        </ToolExample>
+        <ToolExample name={t("gallery.messages.build")} status="failed">
+          <ToolText text={t("gallery.messages.buildError")} />
+        </ToolExample>
+        <ToolExample name={t("gallery.messages.deploy")} status="stopped">
+          <ToolText text={t("gallery.messages.deployOutput")} />
+        </ToolExample>
         <Message
           from="agent"
           name={t("gallery.messages.agent")}
           text={t("gallery.messages.answer")}
         />
+        <Reply />
       </View>
     </Section>
+  );
+}
+
+/** A reply that is still arriving, until its button says it is finished. */
+function Reply() {
+  const streaming = signal(true);
+  return (
+    <View class="gap-2">
+      <Message
+        from="agent"
+        name={t("gallery.messages.codex")}
+        text={t("gallery.messages.partial")}
+        streaming={streaming()}
+      />
+      <Button
+        label={t("gallery.messages.finish")}
+        variant="outline"
+        class="self-start"
+        onPress={() => streaming.set(false)}
+      />
+    </View>
+  );
+}
+
+/** A tool call whose open state the gallery keeps, as a screen does. */
+function ToolExample(props: {
+  name: string;
+  summary?: string;
+  status: ToolStatus;
+  children: JSX.Element;
+}) {
+  const open = signal(false);
+  return (
+    <ToolCall
+      name={props.name}
+      summary={props.summary}
+      status={props.status}
+      open={open()}
+      onOpenChange={(next) => open.set(next)}
+    >
+      {props.children}
+    </ToolCall>
   );
 }

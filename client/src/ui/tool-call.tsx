@@ -1,11 +1,12 @@
-import { Check, ChevronRight, LoaderCircle, X } from "lucide";
-import { signal, Text, View } from "nsh";
+import { Check, ChevronRight, LoaderCircle, Square, X } from "lucide";
+import { Text, View } from "nsh";
+import type { JSX } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Icon } from "./icon";
 import { quick } from "./motion";
 
-export type ToolStatus = "running" | "done" | "failed";
+export type ToolStatus = "running" | "done" | "failed" | "stopped";
 
 const STATUS = {
   running: {
@@ -14,6 +15,7 @@ const STATUS = {
   },
   done: { icon: Check, class: "size-4 tint-success" },
   failed: { icon: X, class: "size-4 tint-destructive-text" },
+  stopped: { icon: Square, class: "size-4 tint-muted-foreground" },
 };
 
 const ROW = "flex-row items-center gap-2 px-3 py-2";
@@ -23,39 +25,33 @@ export interface ToolCallProps {
   /** What it works on, such as a file or a command. */
   summary?: string;
   status: ToolStatus;
-  output?: string;
+  /** Whether `children` shows. The screen keeps it: a list reuses its rows for other calls. */
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  /** What opens below the line. */
+  children: JSX.Element;
 }
 
-/** A tool the agent used. Its output opens on a press. */
+/** A tool the agent used. Every call opens on a press, also while it runs. */
 export function ToolCall(props: ToolCallProps) {
-  const open = signal(false);
   return (
     <View class="overflow-hidden rounded-md border border-border">
-      <If
-        when={props.output}
-        else={
-          <View class={ROW}>
-            <Summary call={props} />
-          </View>
-        }
-      >
-        <Collapsible open={open()} reveal content={<Output text={props.output ?? ""} />}>
-          <BaseButton
-            class={`${ROW} ${quick} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring`}
-            accessibilityLabel={[props.name, props.summary, t(`ui.${props.status}`)]
-              .filter(Boolean)
-              .join(", ")}
-            expanded={open()}
-            onPress={() => open.set(!open())}
-          >
-            <Summary call={props} />
-            <Icon
-              icon={ChevronRight}
-              class={`size-4 tint-muted-foreground ${quick} ${open() ? "rotate-90" : ""}`}
-            />
-          </BaseButton>
-        </Collapsible>
-      </If>
+      <Collapsible open={props.open} reveal content={props.children}>
+        <BaseButton
+          class={`${ROW} ${quick} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring`}
+          accessibilityLabel={[props.name, props.summary, t(`ui.${props.status}`)]
+            .filter(Boolean)
+            .join(", ")}
+          expanded={props.open}
+          onPress={() => props.onOpenChange(!props.open)}
+        >
+          <Summary call={props} />
+          <Icon
+            icon={ChevronRight}
+            class={`size-4 tint-muted-foreground ${quick} ${props.open ? "rotate-90" : ""}`}
+          />
+        </BaseButton>
+      </Collapsible>
     </View>
   );
 }
@@ -71,7 +67,8 @@ function Summary(props: { call: ToolCallProps }) {
   );
 }
 
-function Output(props: { text: string }) {
+/** Text that a tool call shows when it opens: selectable, in a monospace font. */
+export function ToolText(props: { text: string }) {
   return (
     <View class="border-t border-border px-3 py-2">
       <Text class="select-text font-mono text-xs text-foreground">{props.text}</Text>

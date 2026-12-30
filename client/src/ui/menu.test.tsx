@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openEdges } from "./open-edges";
 
 describe("menus", () => {
   test("choosing an item reports it and closes the menu", async () => {
@@ -58,5 +59,14 @@ describe("menus", () => {
     await app.press("role:button[Session actions]");
     await app.keyboard.press("escape");
     await app.waitUntil(() => app.count("role:menuitem[Rename]") === 0);
+  });
+
+  test("an icon button that is a menu's trigger opens the menu", async () => {
+    const app = await openEdges();
+
+    await app.press("role:button[More]");
+    await app.press("role:menuitem[Show in Finder]");
+
+    expect(app.texts()).toContain("Shown in Finder");
   });
 });

@@ -44,6 +44,8 @@ export interface MessageProps {
   name: string;
   /** Plain text for your own message, Markdown for the agent's. */
   text: string;
+  /** The text is still arriving, so what it leaves open is shown as it will look closed. */
+  streaming?: boolean;
 }
 
 export function Message(props: MessageProps) {
@@ -60,7 +62,7 @@ export function Message(props: MessageProps) {
               class="text-sm text-foreground"
               classes={MARKDOWN}
               markdown={props.text}
-              options={OPTIONS}
+              options={{ ...OPTIONS, streaming: props.streaming ?? false }}
               onLinkPress={({ url }) => void openLink(url)}
               selectable
             />

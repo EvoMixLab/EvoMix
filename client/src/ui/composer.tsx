@@ -23,6 +23,12 @@ interface ComposerBase {
   /** Return or the Send button, with text in the field. */
   onSend: () => void;
   disabled?: boolean;
+  /** Off while nothing can be sent, such as before a folder is chosen. The text stays editable. */
+  canSend?: boolean;
+  /** The agent is stopping: Stop shows that it is at work, and nothing can be sent. */
+  stopping?: boolean;
+  /** The tooltip of Stop. Without it, Stop shows its label. */
+  stopHint?: string;
   placeholder?: string;
   /** What sits at the start of the row below the text, such as the menu of agents. */
   leading?: JSX.Element;
@@ -77,6 +83,8 @@ export function Composer(props: ComposerProps) {
         <If when={props.working}>
           <StopButton
             working={Boolean(props.working)}
+            stopping={Boolean(props.stopping)}
+            hint={props.stopHint}
             onStop={actions.stop}
             onFocusChange={actions.onStopFocusChange}
           />
@@ -166,7 +174,8 @@ function useReturnKeys(state: ReturnState, submit: () => void, clearGuard: () =>
 }
 
 function useComposerActions(props: ComposerProps, input: () => InputRef | undefined) {
-  const sendable = () => !props.disabled && props.value.trim() !== "";
+  const sendable = () =>
+    !props.disabled && props.canSend !== false && !props.stopping && props.value.trim() !== "";
   const send = () => {
     if (!sendable()) return;
     props.onSend();
@@ -217,6 +226,8 @@ function useStopReturn(
 
 function StopButton(props: {
   working: boolean;
+  stopping: boolean;
+  hint?: string;
   onStop: () => void;
   onFocusChange: (focused: boolean) => void;
 }) {
@@ -233,6 +244,8 @@ function StopButton(props: {
         iconOnly
         size="small"
         variant="outline"
+        loading={props.stopping}
+        tooltip={props.hint}
         onPress={props.onStop}
       />
     </View>
