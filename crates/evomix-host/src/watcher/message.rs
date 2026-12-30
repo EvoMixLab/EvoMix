@@ -96,6 +96,18 @@ pub fn report_for(
 mod tests {
     use super::*;
 
+    #[test]
+    fn an_order_without_the_terminal_field_is_refused() {
+        let command = Command::new("a");
+        let Ok(mut json) = serde_json::to_value(Order::new(&command)) else {
+            panic!("an order did not serialize");
+        };
+        if let Some(fields) = json.as_object_mut() {
+            fields.remove("terminal");
+        }
+        assert!(serde_json::from_str::<Order>(&json.to_string()).is_err());
+    }
+
     /// What the report says has gone wrong.
     fn problems(
         all_gone: io::Result<bool>,

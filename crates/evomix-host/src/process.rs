@@ -32,6 +32,8 @@ pub struct Process {
     reports: BufReader<OwnedReadHalf>,
     /// The number of the agent, and of the process group that it leads.
     agent: i32,
+    /// For an agent on a terminal: closing it asks the watcher to end the agent.
+    stop: Option<OwnedWriteHalf>,
 }
 
 /// The ends of an agent's streams that belong to the host.
@@ -47,10 +49,9 @@ pub struct Streams {
 /// The host's ends of an agent that runs on a terminal.
 pub struct Terminal {
     /// The master of the agent's terminal. The host reads and writes here, and goes on reading
-    /// while the agent stops.
+    /// while the agent stops. Keep it open until the process has stopped: closing it hangs the
+    /// agent up, which counts as the agent ending by itself.
     pub master: Pty,
-    /// Closing it asks the watcher to end the agent. The host sends nothing on it.
-    pub stop: OwnedWriteHalf,
     /// A file, so that nobody has to read it while the agent runs.
     pub errors: File,
 }
@@ -81,12 +82,9 @@ impl Process {
         let (master, slave) = Pty::open(rows, cols)?;
         let errors = tempfile::tempfile()?;
         let order = Order::terminal(command.as_std());
-        let (process, stop) = Self::spawn(&order, slave, errors.try_clone()?).await?;
-        let terminal = Terminal {
-            master,
-            stop,
-            errors,
-        };
+        let (mut process, stop) = Self::spawn(&order, slave, errors.try_clone()?).await?;
+        process.stop = Some(stop);
+        let terminal = Terminal { master, errors };
         Ok((process, terminal))
     }
 
@@ -119,6 +117,7 @@ impl Process {
             watcher,
             reports,
             agent,
+            stop: None,
         };
         Ok((process, input))
     }
@@ -129,9 +128,10 @@ impl Process {
         let _ = self.reports.fill_buf().await;
     }
 
-    /// Returns once the agent and everything that it started are gone. Without the end of its input,
-    /// that can take forever.
+    /// Returns once the agent and everything that it started are gone. For an agent on a terminal
+    /// this closes the stop half first: without that, a running agent never ends.
     pub async fn stop(mut self) -> io::Result<End> {
+        drop(self.stop.take());
         let mut by_itself = false;
         let last = loop {
             match next_report(&mut self.reports).await {

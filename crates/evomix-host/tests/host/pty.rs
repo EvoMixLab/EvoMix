@@ -29,7 +29,7 @@ async fn read_until(pty: &Pty, expected: &[u8]) -> TestResult<Vec<u8>> {
     let read = async {
         let mut got = Vec::new();
         let mut buf = [0u8; 4096];
-        while !got.ends_with(expected) {
+        while !got.windows(expected.len()).any(|window| window == expected) {
             let count = pty.read(&mut buf).await?;
             assert!(count > 0, "the terminal ended before {expected:?} arrived");
             got.extend_from_slice(&buf[..count]);
@@ -49,6 +49,33 @@ async fn the_terminal_has_the_size_it_was_opened_with() -> TestResult {
     let mut child = spawn_on(slave, "stty size").await?;
     assert_eq!(read_until(&pty, b"50 200\n").await?, b"50 200\n");
     assert!(child.wait().await?.success());
+    Ok(())
+}
+
+/// A session leader without a terminal must not get the slave as its controlling terminal.
+#[tokio::test]
+#[ignore = "runs in a session of its own"]
+async fn a_slave_opened_in_a_new_session_is_not_a_terminal_yet() -> TestResult {
+    rustix::process::setsid()?;
+    let (_pty, slave) = Pty::open(50, 200)?;
+    assert!(
+        tcgetpgrp(&slave).is_err(),
+        "the slave became the controlling terminal"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn opening_the_slave_does_not_make_it_the_controlling_terminal() -> TestResult {
+    let test = "pty::a_slave_opened_in_a_new_session_is_not_a_terminal_yet";
+    let output = crate::app::app(&std::env::current_exe()?, test)
+        .output()
+        .await?;
+    assert!(
+        output.status.success(),
+        "the session leader's test failed: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
     Ok(())
 }
 

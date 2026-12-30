@@ -23,10 +23,6 @@ pub struct Pty {
 impl Pty {
     /// Opens a terminal of `rows` by `cols`. Neither end can become this program's controlling
     /// terminal, and the master is non-blocking.
-    #[expect(
-        unsafe_code,
-        reason = "AsyncFd takes the descriptor's lifetime as a promise"
-    )]
     pub fn open(rows: u16, cols: u16) -> io::Result<(Self, OwnedFd)> {
         // macOS cannot pass CLOEXEC to openpt.
         #[cfg(target_os = "linux")]
@@ -54,8 +50,10 @@ impl Pty {
         };
         tcsetwinsize(&master, size)?;
         fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
-        // SAFETY: the descriptor is owned by the AsyncFd and never closed or replaced while it lives.
-        let master = unsafe { AsyncFd::register(master) }?;
+        // tokio 1.55 deprecates `new` in favour of the unsafe `register`, which `new` calls with
+        // the promise that the owned descriptor stays open and the same for the AsyncFd's lifetime.
+        #[allow(deprecated)]
+        let master = AsyncFd::new(master)?;
         Ok((Self { master }, slave))
     }
 
@@ -114,5 +112,20 @@ impl Pty {
                 Err(_would_block) => continue,
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rustix::io::{FdFlags, fcntl_getfd};
+
+    #[tokio::test]
+    async fn the_master_is_non_blocking_and_both_ends_are_close_on_exec() -> io::Result<()> {
+        let (pty, slave) = Pty::open(24, 80)?;
+        assert!(fcntl_getfl(pty.master.get_ref())?.contains(OFlags::NONBLOCK));
+        assert!(fcntl_getfd(pty.master.get_ref())?.contains(FdFlags::CLOEXEC));
+        assert!(fcntl_getfd(&slave)?.contains(FdFlags::CLOEXEC));
+        Ok(())
     }
 }

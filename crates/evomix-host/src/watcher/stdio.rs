@@ -10,7 +10,7 @@ use rustix::process::{Pid, Signal, kill_process_group};
 use rustix::stdio::dup2_stdout;
 use tokio::net::unix::pipe;
 
-/// Only the agent may hold the output open: the host waits for its end.
+/// The watcher must not keep the output open: the host waits for its end.
 pub(super) fn attach(
     command: &mut std::process::Command,
     terminal: bool,

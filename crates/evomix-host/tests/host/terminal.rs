@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use evomix_host::{Process, Pty};
 use tokio::io::{AsyncBufReadExt, BufReader};
-use tokio::net::unix::OwnedWriteHalf;
 use tokio::process::Command;
 use tokio::time::timeout;
 
@@ -24,10 +23,10 @@ fn agent(script: &str) -> Command {
     command
 }
 
-/// Starts a script on a terminal; dropping the stop handle asks the watcher to end it.
-async fn start(script: &str) -> TestResult<(Process, Pty, OwnedWriteHalf)> {
+/// Starts a script on a terminal.
+async fn start(script: &str) -> TestResult<(Process, Pty)> {
     let (process, terminal) = Process::start_terminal(&agent(script), 50, 200).await?;
-    Ok((process, terminal.master, terminal.stop))
+    Ok((process, terminal.master))
 }
 
 /// Reads from the terminal until `expected` has arrived, and returns what came up to its end.
@@ -37,7 +36,7 @@ async fn read_until(master: &Pty, expected: &str) -> TestResult<String> {
         let mut buf = [0u8; 4096];
         loop {
             let text = String::from_utf8_lossy(&got).into_owned();
-            if text.ends_with(expected) {
+            if text.contains(expected) {
                 return Ok::<_, std::io::Error>(text);
             }
             let count = master.read(&mut buf).await?;
@@ -68,7 +67,7 @@ async fn read_to_end(master: &Pty) -> TestResult<Vec<u8>> {
 async fn a_terminal_agent_gets_the_terminal_with_its_size_and_a_session_of_its_own() -> TestResult {
     let script = "stty raw -echo; set -- $(ps -o pid=,pgid=,tpgid= -p $$); \
         echo \"text $1 $2 $3 $(stty size)\"; sleep 30";
-    let (process, master, stop) = start(script).await?;
+    let (process, master) = start(script).await?;
     let line = read_until(&master, "\n").await?;
     let fields: Vec<&str> = line.trim().split(' ').collect();
     assert_eq!(fields.len(), 6, "{line:?}");
@@ -80,7 +79,6 @@ async fn a_terminal_agent_gets_the_terminal_with_its_size_and_a_session_of_its_o
     );
     assert_eq!(&fields[4..], ["50", "200"]);
 
-    drop(stop);
     let end = in_time(process.stop()).await??;
     assert_eq!(end.status.signal(), Some(1), "SIGHUP ends it");
     Ok(())
@@ -90,13 +88,13 @@ async fn a_terminal_agent_gets_the_terminal_with_its_size_and_a_session_of_its_o
 async fn stopping_a_terminal_agent_hangs_it_up() -> TestResult {
     let script = "stty raw -echo; trap 'echo text hup; exit 0' HUP; echo text ready; \
         while :; do sleep 0.1; done";
-    let (process, master, stop) = start(script).await?;
+    let (process, master) = start(script).await?;
     read_until(&master, "text ready\n").await?;
 
-    drop(stop);
+    let stopping = tokio::spawn(async move { process.stop().await });
     let said = read_until(&master, "text hup\n").await?;
     assert!(said.contains("text hup"));
-    let end = in_time(process.stop()).await??;
+    let end = in_time(stopping).await???;
     assert!(end.status.success());
     assert!(!end.by_itself);
     Ok(())
@@ -111,10 +109,9 @@ async fn a_terminal_agent_can_still_write_a_lot_when_it_is_hung_up() -> TestResu
         "stty raw -echo; trap \"cat '{}'; exit 0\" HUP; echo text ready; while :; do read line; done",
         file.path().display()
     );
-    let (process, master, stop) = start(&script).await?;
+    let (process, master) = start(&script).await?;
     read_until(&master, "text ready\n").await?;
 
-    drop(stop);
     let stopping = tokio::spawn(async move { process.stop().await });
     let said = read_to_end(&master).await?;
     let end = in_time(stopping).await???;
@@ -129,7 +126,7 @@ async fn stopping_a_terminal_agent_removes_what_it_started() -> TestResult {
     // The child ignores the hang-up, so only the removal can end it.
     let script = "stty raw -echo; (trap '' HUP; exec sleep 600) & echo \"text child $!\"; \
         echo text ready; sleep 600";
-    let (process, master, stop) = start(script).await?;
+    let (process, master) = start(script).await?;
     let said = read_until(&master, "text ready\n").await?;
     let child: u32 = said
         .split("text child ")
@@ -139,7 +136,6 @@ async fn stopping_a_terminal_agent_removes_what_it_started() -> TestResult {
         .parse()?;
     assert!(is_running(child).await?);
 
-    drop(stop);
     in_time(process.stop()).await??;
     assert_gone(&[child]).await
 }
@@ -157,7 +153,7 @@ async fn send_signal(signal: &str, pid: u32) -> TestResult<bool> {
 #[tokio::test]
 async fn a_paused_terminal_agent_is_not_taken_for_one_that_has_ended() -> TestResult {
     let script = "stty raw -echo; echo \"text $$\"; while :; do read line; done";
-    let (mut process, master, stop) = start(script).await?;
+    let (mut process, master) = start(script).await?;
     let said = read_until(&master, "\n").await?;
     let pid: u32 = said.trim().strip_prefix("text ").unwrap_or("").parse()?;
 
@@ -168,7 +164,6 @@ async fn a_paused_terminal_agent_is_not_taken_for_one_that_has_ended() -> TestRe
     assert!(is_running(pid).await?);
 
     assert!(send_signal("-CONT", pid).await?);
-    drop(stop);
     let end = in_time(process.stop()).await??;
     assert_eq!(end.status.signal(), Some(1));
     Ok(())
@@ -177,10 +172,11 @@ async fn a_paused_terminal_agent_is_not_taken_for_one_that_has_ended() -> TestRe
 #[tokio::test]
 async fn a_terminal_agent_that_ends_by_itself_is_reported() -> TestResult {
     let script = "stty raw -echo; echo text bye; exit 3";
-    let (process, master, _stop) = start(script).await?;
+    let (mut process, master) = start(script).await?;
     let said = read_until(&master, "text bye\n").await?;
     assert!(said.contains("text bye"));
 
+    in_time(process.ended()).await?;
     let end = in_time(process.stop()).await??;
     assert!(end.by_itself);
     assert_eq!(end.status.code(), Some(3));
@@ -190,14 +186,26 @@ async fn a_terminal_agent_that_ends_by_itself_is_reported() -> TestResult {
 #[tokio::test]
 async fn a_terminal_agent_that_heeds_neither_hangup_nor_termination_is_killed() -> TestResult {
     let script = "trap '' HUP TERM; stty raw -echo; echo text ready; while :; do sleep 1; done";
-    let (process, master, stop) = start(script).await?;
+    let (process, master) = start(script).await?;
     read_until(&master, "text ready\n").await?;
 
     let started = Instant::now();
-    drop(stop);
     let end = in_time(process.stop()).await??;
     assert_eq!(end.status.signal(), Some(9));
     assert!(started.elapsed() >= Duration::from_secs(4));
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_host_writes_to_the_agent_through_the_terminal() -> TestResult {
+    let script = "stty raw -echo; echo text ready; read -r line; echo \"text got $line\"";
+    let (process, master) = start(script).await?;
+    read_until(&master, "text ready\n").await?;
+
+    master.write_all(b"hello\n").await?;
+    let said = read_until(&master, "text got hello\n").await?;
+    assert!(said.contains("text got hello"));
+    in_time(process.stop()).await??;
     Ok(())
 }
 
@@ -220,7 +228,7 @@ async fn an_app_with_a_terminal_agent() -> TestResult {
     let script = "stty raw -echo; sleep 600 & echo \"text $!\"; \
         perl -e 'use POSIX \"setsid\"; setsid; sleep 600' & echo \"text $!\"; \
         echo \"text $$\"; echo text ready; sleep 600";
-    let (_process, master, _stop) = start(script).await?;
+    let (_process, master) = start(script).await?;
     let said = read_until(&master, "text ready\n").await?;
     let pids: Vec<&str> = said
         .lines()
