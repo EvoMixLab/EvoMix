@@ -162,10 +162,15 @@ impl FakeClaude {
 
     /// Waits until the fake has recorded that it reported `state=idle`.
     pub(crate) async fn wait_ready(&self) -> TestResult {
+        self.wait_recorded("ready").await
+    }
+
+    /// Waits until the fake has recorded an event named `name`.
+    pub(crate) async fn wait_recorded(&self, name: &str) -> TestResult {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while self.events("ready").is_empty() {
+        while self.events(name).is_empty() {
             if tokio::time::Instant::now() >= deadline {
-                return Err("the fake never recorded that it was ready".into());
+                return Err(format!("the fake never recorded {name}").into());
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }

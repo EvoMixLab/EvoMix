@@ -7,6 +7,7 @@
 #   no-session-start   stays alive without sending SessionStart
 #   stay-line-mode     sends SessionStart and stays in line mode
 #   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
+#   kill-watcher       ends the watcher that started it once it has reported idle
 use strict;
 use warnings;
 use Cwd qw(getcwd);
@@ -128,6 +129,12 @@ while (1) {
 if (defined $answered_at) {
     print "\x1b]7501;state=idle:app=claude-code\x07";
     record({ event => "ready" });
+}
+
+if ($mode eq "kill-watcher") {
+    select(undef, undef, undef, 0.2);
+    kill "KILL", getppid();
+    record({ event => "killed-watcher" });
 }
 
 my $buffer = "";

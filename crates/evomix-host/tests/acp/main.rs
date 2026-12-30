@@ -1,5 +1,6 @@
 mod cancel;
 mod cancelled_turn;
+mod claude_close;
 mod claude_environment;
 mod claude_fake;
 mod claude_startup;

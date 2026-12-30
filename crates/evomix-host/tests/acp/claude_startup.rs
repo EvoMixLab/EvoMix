@@ -243,32 +243,6 @@ async fn a_claude_that_never_reports_that_it_can_take_a_message_is_not_ready() -
 }
 
 #[tokio::test]
-async fn closing_a_session_ends_claude_and_closing_again_is_accepted() -> TestResult {
-    let fake = FakeClaude::new()?;
-    let client = WireClient::start_with(fake.driver(), config());
-    client.initialize().await?;
-    let result = call(&client, "session/new", new_session(fake.cwd()?)).await?;
-    let session_id = result["result"]["sessionId"]
-        .as_str()
-        .ok_or("sessionId missing")?;
-    let pid = fake.pid()?;
-
-    let closed = call(&client, "session/close", json!({"sessionId": session_id})).await?;
-    assert!(closed.get("result").is_some(), "closing succeeds: {closed}");
-    assert!(
-        gone_within(pid, Duration::from_secs(10)).await?,
-        "claude is gone after the session is closed"
-    );
-    let again = call(&client, "session/close", json!({"sessionId": session_id})).await?;
-    assert!(
-        again.get("result").is_some(),
-        "closing again succeeds: {again}"
-    );
-    client.shutdown_and_join().await??;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_session_start_for_another_session_is_not_readiness() -> TestResult {
     let fake = FakeClaude::new()?;
     let driver = fake.driver_waiting(
