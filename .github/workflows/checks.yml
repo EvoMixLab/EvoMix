@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# A new commit replaces the checks of the one before it. So does reopening the pull request, which asks GitHub
+# for another Mac when the App job did not get one.
+concurrency:
+  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
 env:
   RUSTUP_TOOLCHAIN: 1.101.0
 
