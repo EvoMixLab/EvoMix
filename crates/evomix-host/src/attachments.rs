@@ -35,7 +35,7 @@ const CONVERTERS: usize = 2;
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// What a person adds to a message.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub enum Source {
     /// A file or a folder.
     Path(PathBuf),
@@ -128,9 +128,11 @@ mod tests {
     use std::fs;
     use std::sync::mpsc;
 
+    use evomix_protocol::AttachmentKind;
     use tokio::task::yield_now;
-    use tokio::time::{advance, pause};
+    use tokio::time::{advance, pause, sleep};
 
+    use super::convert::Foreign;
     use super::*;
 
     #[tokio::test]
@@ -179,6 +181,40 @@ mod tests {
         while fs::read_dir(&attachments.folder)?.count() > 0 {
             yield_now().await;
         }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_picture_waits_for_the_two_before_it() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let store = Store::open(&folder.path().join("sessions.db")).await?;
+        let attachments = Attachments::open(&store).await?;
+        let two = attachments.converters.clone().acquire_many_owned(2).await?;
+        let taken = Taken {
+            attachment: Attachment {
+                id: "a".to_owned(),
+                kind: AttachmentKind::Picture,
+                name: "photo.heic".to_owned(),
+                path: None,
+                size: None,
+                modified: None,
+                copy: None,
+            },
+            folder: None,
+            foreign: Some(Foreign {
+                original: folder.path().join("nothing"),
+                made: folder.path().join("photo.jpg"),
+                format: "jpeg",
+                shrinks: false,
+            }),
+        };
+
+        let keeping = tokio::spawn(async move { attachments.keep(&taken).await });
+
+        sleep(Duration::from_millis(100)).await;
+        assert!(!keeping.is_finished());
+        drop(two);
+        assert!(keeping.await?.is_err(), "there is nothing to convert");
         Ok(())
     }
 }

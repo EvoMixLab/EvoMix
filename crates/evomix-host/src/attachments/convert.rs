@@ -82,7 +82,10 @@ async fn check(foreign: &Foreign) -> Result<(), AttachError> {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::time::Instant;
+    use std::time::Duration;
+
+    use rustix::process::{Pid, test_kill_process};
+    use tokio::time::{advance, pause, sleep};
 
     use super::*;
 
@@ -164,18 +167,27 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test(start_paused = true)]
+    #[tokio::test]
     async fn a_program_that_does_not_end_is_stopped() -> TestResult {
         let folder = tempfile::tempdir()?;
-        let began = Instant::now();
+        let foreign = foreign(&folder)?;
+        let started = folder.path().join("started");
+        let script = format!("echo $$ > '{}'; exec sleep 60", started.display());
+        let converting = tokio::spawn(async move { converted(&script, &foreign).await });
+        let program = loop {
+            let program = fs::read_to_string(&started).unwrap_or_default();
+            if let Ok(program) = program.trim().parse() {
+                break Pid::from_raw(program).ok_or("it has no identifier")?;
+            }
+            sleep(Duration::from_millis(10)).await;
+        };
 
-        let refused = converted("exec sleep 60", &foreign(&folder)?).await;
+        pause();
+        advance(PATIENCE + Duration::from_secs(1)).await;
+        let refused = converting.await?;
 
         assert!(matches!(refused, Err(AttachError::Damaged)), "{refused:?}");
-        assert!(
-            began.elapsed().as_secs() < 30,
-            "the clock of the test is fast"
-        );
+        assert!(test_kill_process(program).is_err(), "it still runs");
         Ok(())
     }
 }
