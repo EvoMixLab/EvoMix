@@ -12,8 +12,8 @@ use serde_json::{Value, json};
 
 use crate::acp::capabilities::initialize_response;
 use crate::acp::error::{
-    close_failed, concurrent_prompt, invalid_params, invalid_request, method_not_found,
-    session_not_found,
+    close_failed, concurrent_prompt, describe_decode_error, invalid_params, invalid_request,
+    method_not_found, session_not_found,
 };
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
@@ -71,8 +71,12 @@ pub(crate) fn handle_initialize(
 }
 
 fn decode_params<T: DeserializeOwned>(params: &Value, what: &str) -> Result<T, AcpError> {
-    serde_json::from_value(params.clone())
-        .map_err(|_| invalid_params(&format!("Invalid {what} parameters")))
+    serde_json::from_value(params.clone()).map_err(|error| {
+        invalid_params(&format!(
+            "Invalid {what} parameters: {}",
+            describe_decode_error(&error)
+        ))
+    })
 }
 
 /// Crate schema marks `args`/`env` non-default on missing keys although ACP v1 makes them optional.

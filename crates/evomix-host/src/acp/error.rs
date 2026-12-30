@@ -20,6 +20,53 @@ pub fn invalid_params(message: &str) -> AcpError {
     AcpError::new(ErrorCode::INVALID_PARAMS, message)
 }
 
+const SCHEMA_MISMATCH: &str = "the value does not match the schema of the method";
+/// Serde messages that name a field or count an array, so they carry no value of the request.
+const VALUE_FREE_PREFIXES: [&str; 4] = [
+    "missing field `",
+    "duplicate field `",
+    "unknown field `",
+    "invalid length ",
+];
+
+/// Values of a request can be private and long, so the reason keeps serde's wording without them.
+pub(crate) fn describe_decode_error(error: &serde_json::Error) -> String {
+    let message = error.to_string();
+    for prefix in ["invalid type: ", "invalid value: "] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return kind_and_expected(rest).map_or_else(
+                || SCHEMA_MISMATCH.to_owned(),
+                |text| format!("{prefix}{text}"),
+            );
+        }
+    }
+    if let Some(rest) = message.strip_prefix("unknown variant ") {
+        return rest.rfind(", expected ").map_or_else(
+            || SCHEMA_MISMATCH.to_owned(),
+            |index| format!("unknown variant{}", &rest[index..]),
+        );
+    }
+    if VALUE_FREE_PREFIXES
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
+        return message;
+    }
+    SCHEMA_MISMATCH.to_owned()
+}
+
+/// Serde quotes the value it found, so the kind of that value is cut before its first quote.
+fn kind_and_expected(rest: &str) -> Option<String> {
+    let index = rest.rfind(", expected ")?;
+    let (found, wanted) = rest.split_at(index);
+    let value_starts = [" `", " \""]
+        .into_iter()
+        .filter_map(|marker| found.find(marker))
+        .min()
+        .unwrap_or(found.len());
+    Some(format!("{}{wanted}", &found[..value_starts]))
+}
+
 pub fn session_not_found(session_id: &str) -> AcpError {
     AcpError::new(ErrorCode::RESOURCE_NOT_FOUND, "Session not found")
         .data(Some(json!({"sessionId": session_id})))

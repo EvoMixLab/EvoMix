@@ -3,6 +3,7 @@ mod cancelled_turn;
 mod client_sdk;
 mod client_sdk_cancel;
 mod config_defaults;
+mod decode_params;
 mod denied_tool;
 mod hook_bodies;
 mod hook_delivery;
