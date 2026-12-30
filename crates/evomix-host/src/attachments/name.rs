@@ -1,0 +1,162 @@
+use std::path::Path;
+
+use super::format::Format;
+
+/// Every file system in use takes 255 bytes.
+const LONGEST: usize = 200;
+
+/// What people see of a name. A mark for the writing direction could hide its real ending.
+pub(super) fn shown(name: &str) -> String {
+    name.chars()
+        .filter(|sign| {
+            !sign.is_control()
+                && !matches!(
+                    sign,
+                    '\u{61c}'
+                        | '\u{200e}'..='\u{200f}'
+                        | '\u{2028}'..='\u{202e}'
+                        | '\u{2066}'..='\u{2069}'
+                )
+        })
+        .collect()
+}
+
+/// The name of a copy, which every agent takes as it is.
+pub(super) fn of_copy(name: &str, format: Option<Format>) -> String {
+    let name: String = name.chars().map(harmless).collect();
+    let name = trimmed(&name);
+    let (stem, ending) = match format {
+        Some(format) => with_ending_of(name, format),
+        None => name
+            .rsplit_once('.')
+            .filter(|(_, ending)| is_ending(ending))
+            .unwrap_or((name, "")),
+    };
+    let stem = trimmed(&stem[..stem.floor_char_boundary(LONGEST - ending.len() - 1)]);
+    match (stem, ending) {
+        ("", "") => "file".to_owned(),
+        ("", _) => format!("picture.{ending}"),
+        (_, "") => stem.to_owned(),
+        _ => format!("{stem}.{ending}"),
+    }
+}
+
+/// A path as text, if it has neither a line break nor another control character.
+pub(super) fn plain(path: &Path) -> Option<&str> {
+    path.to_str()
+        .filter(|path| !path.chars().any(char::is_control))
+}
+
+fn harmless(sign: char) -> char {
+    match sign {
+        // Unicode calls these four letters, but nobody can see them.
+        '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' => '_',
+        ' ' | '.' | '-' | '_' | '(' | ')' => sign,
+        _ if sign.is_alphanumeric() => sign,
+        _ => '_',
+    }
+}
+
+/// Not everything behind a dot is one, such as the rest of a sentence.
+fn is_ending(text: &str) -> bool {
+    text.len() <= 20 && text.chars().all(char::is_alphanumeric)
+}
+
+fn trimmed(name: &str) -> &str {
+    name.trim_matches([' ', '.'])
+}
+
+/// The name without its ending, and the ending for what EvoMix keeps of the picture.
+fn with_ending_of(name: &str, format: Format) -> (&str, &str) {
+    let kept = format.ending();
+    let Some((stem, ending)) = name.rsplit_once('.') else {
+        return (name, kept);
+    };
+    match ending.to_ascii_lowercase().as_str() {
+        fitting if fitting == kept => (stem, ending),
+        "jpeg" if kept == "jpg" => (stem, ending),
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "avif" | "tif" | "tiff" => {
+            (stem, kept)
+        }
+        _ => (name, kept),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    use super::*;
+
+    #[test]
+    fn people_see_a_name_without_tricks() {
+        for (name, seen) in [
+            ("exe\u{202e}gpj.png", "exegpj.png"),
+            ("a\nb.png", "ab.png"),
+            ("a\u{1b}[31mb\u{2028}.png", "a[31mb.png"),
+            ("👨\u{200d}👩\u{200d}👧.png", "👨\u{200d}👩\u{200d}👧.png"),
+            ("نمی\u{200c}خواهم.pdf", "نمی\u{200c}خواهم.pdf"),
+            ("cafe\u{301}.png", "cafe\u{301}.png"),
+        ] {
+            assert_eq!(shown(name), seen);
+        }
+    }
+
+    #[test]
+    fn a_copy_has_a_harmless_name() {
+        for (name, format, copy) in [
+            ("a\\b.png", Some(Format::Png), "a_b.png"),
+            ("x @y.png", Some(Format::Png), "x _y.png"),
+            ("a\u{202f}b.png", Some(Format::Png), "a_b.png"),
+            (" .hidden.png ", Some(Format::Png), "hidden.png"),
+            ("\u{7167}\u{7247} (1).png", Some(Format::Png), "\u{7167}\u{7247} (1).png"),
+            ("a/b.pdf", None, "a_b.pdf"),
+            ("../../x", None, "_.._x"),
+            (".hidden", None, "hidden"),
+            ("a\u{3164}b\u{200b}.txt", None, "a_b_.txt"),
+            ("", Some(Format::Png), "picture.png"),
+            ("..", None, "file"),
+        ] {
+            assert_eq!(of_copy(name, format), copy, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn the_ending_of_a_copy_says_what_it_is() {
+        for (name, format, copy) in [
+            ("IMG_0815.HEIC", Format::Heif, "IMG_0815.jpg"),
+            ("scan.tif", Format::Tiff, "scan.png"),
+            ("Pasted picture", Format::Png, "Pasted picture.png"),
+            ("v1.2 draft", Format::Png, "v1.2 draft.png"),
+            ("UPPER.PNG", Format::Png, "UPPER.PNG"),
+            ("photo.jpeg", Format::Jpeg, "photo.jpeg"),
+            ("a.png", Format::Jpeg, "a.jpg"),
+            ("no ending.", Format::Gif, "no ending.gif"),
+        ] {
+            assert_eq!(of_copy(name, Some(format)), copy, "{name:?}");
+        }
+    }
+
+    #[test]
+    fn a_long_name_is_cut_before_its_ending() {
+        for (ending, format) in [(".png", Some(Format::Png)), (".pdf", None)] {
+            let copy = of_copy(&format!("{}{ending}", "ü".repeat(300)), format);
+
+            assert!(copy.len() <= 200 && copy.len() > 190, "{}", copy.len());
+            assert!(copy.ends_with(&format!("ü{ending}")), "{copy}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_path_goes_to_an_agent() {
+        for path in ["/a\nb", "/a\u{1b}b", "/a\tb", "/a\u{85}b"] {
+            assert_eq!(plain(Path::new(path)), None, "{path:?}");
+        }
+        assert_eq!(plain(Path::new(OsStr::from_bytes(b"/a\xffb"))), None);
+        // Claude Code gets the address of the first three, which is not decided here.
+        for path in ["/a\u{202f}b", "/a\u{ad}b", "/a\u{2028}b", "/a 😀/b "] {
+            assert_eq!(plain(Path::new(path)), Some(path));
+        }
+    }
+}

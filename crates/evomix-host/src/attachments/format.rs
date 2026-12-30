@@ -32,6 +32,16 @@ impl Format {
             _ => return None,
         })
     }
+
+    /// The ending of what EvoMix keeps of it.
+    pub fn ending(self) -> &'static str {
+        match self {
+            Self::Jpeg | Self::Heif => "jpg",
+            Self::Png | Self::Avif | Self::Tiff => "png",
+            Self::Gif => "gif",
+            Self::Webp => "webp",
+        }
+    }
 }
 
 /// The longer side of a picture that is neither damaged nor too large.
