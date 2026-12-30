@@ -253,30 +253,62 @@ async fn insert(
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use evomix_protocol::AgentKind;
 
     use super::*;
 
-    #[tokio::test]
-    async fn one_write_can_hold_many_events() -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let store = Store::open(&folder.path().join("sessions.db")).await?;
+    /// Stores a session with one message in this folder.
+    async fn created(folder: &Path) -> Result<(Store, Journal), StoreError> {
+        let store = Store::open(&folder.join("sessions.db")).await?;
         let new = NewSession {
             id: SessionId("s".to_owned()),
             agent: AgentKind::Codex,
-            folder: folder.path().to_owned(),
+            folder: folder.to_owned(),
             model: None,
             message: MessageId("m".to_owned()),
-            text: String::new(),
+            text: "Fix the login".to_owned(),
         };
-        let mut journal = Journal::create(&store, &new).await?;
+        let journal = Journal::create(&store, &new).await?;
+        Ok((store, journal))
+    }
+
+    #[tokio::test]
+    async fn one_write_can_hold_many_events() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (store, mut journal) = created(folder.path()).await?;
 
         journal.add(vec![Event::Waiting; 10_000]);
         assert!(journal.record().await);
 
         assert_eq!(journal.progress().borrow().number, 10_001);
-        let last = store.events_after(&new.id, 10_000).await?;
+        let last = store.events_after(&journal.session, 10_000).await?;
         assert_eq!(last.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn the_list_tells_only_what_it_shows() -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (store, mut journal) = created(folder.path()).await?;
+        for (event, revision) in [
+            (Event::Text("piece".to_owned()), 2),
+            (Event::Taken { through: 1 }, 2),
+            (Event::Waiting, 3),
+            (Event::Waiting, 3),
+            (Event::Text("piece".to_owned()), 4),
+        ] {
+            let case = format!("{event:?}");
+            journal.add(vec![event]);
+            assert!(journal.record().await);
+            let list = store.sessions_after(0).await;
+            assert_eq!(list[0].revision, revision, "{case}");
+        }
+
+        journal.end(vec![Event::Stopped]).await;
+        let list = store.sessions_after(0).await;
+        assert_eq!(list[0].revision, 5, "its state and its end are one change");
         Ok(())
     }
 }

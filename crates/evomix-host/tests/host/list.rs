@@ -94,13 +94,13 @@ async fn the_list_tells_only_what_has_changed() -> TestResult {
     let nothing = timeout(Duration::ZERO, store.sessions_after(revision)).await;
     assert!(nothing.is_err(), "{nothing:?}");
 
-    let number = say(&first, "count 1").await?;
-    in_time(first.events_after(number + 100)).await??;
+    let number = say(&first, "say hi").await?;
+    in_time(first.events_after(number + 1)).await??;
 
     let changed = store.sessions_after(revision).await;
     let ids: Vec<_> = changed.iter().map(|summary| &summary.id).collect();
     assert_eq!(ids, [first.id()]);
-    // The message and the end of the answer. The list shows nothing of the 100 texts in between.
+    // The message and the end of the answer. The list shows nothing of the text in between.
     assert_eq!(changed[0].revision, revision + 2);
     Ok(())
 }
@@ -128,9 +128,12 @@ async fn the_list_is_the_same_after_a_restart() -> TestResult {
     until(&store, failed.id(), SessionState::Failed, false).await?;
 
     let before = store.sessions_after(0).await;
+    let id = finished.id().clone();
+    let events = stored(&store, &id).await?;
     drop((finished, stopped, failed, store));
 
     let store = database(data.path()).await?;
+    assert_eq!(stored(&store, &id).await?, events, "it was not cut off");
     let before = before.into_iter().map(|summary| SessionSummary {
         revision: 1,
         ..summary
