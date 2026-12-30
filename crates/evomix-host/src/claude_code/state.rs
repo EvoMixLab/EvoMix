@@ -45,6 +45,8 @@ pub(crate) struct Shared {
     accepted: watch::Sender<u64>,
     /// Counts the terminal's `state=working` reports.
     working: watch::Sender<u64>,
+    /// Counts the hook events that reached EvoMix after the session was ready.
+    hooks: watch::Sender<u64>,
     /// The message a prompt has pasted and waits to be accepted, as it was sent.
     pending: Mutex<Option<CleanedText>>,
 }
@@ -60,6 +62,7 @@ impl Shared {
         let (changed, _) = watch::channel(0_u64);
         let (accepted, _) = watch::channel(0_u64);
         let (working, _) = watch::channel(0_u64);
+        let (hooks, _) = watch::channel(0_u64);
         Self {
             updates,
             tools,
@@ -75,6 +78,7 @@ impl Shared {
             end_signal,
             accepted,
             working,
+            hooks,
             pending: Mutex::new(None),
         }
     }
@@ -110,6 +114,16 @@ impl Shared {
     /// Counts the terminal's `state=working` reports so far; a prompt waits for the count to grow.
     pub(crate) fn working_reports(&self) -> watch::Receiver<u64> {
         self.working.subscribe()
+    }
+
+    /// Counts the hook events that reached EvoMix so far; a prompt waits for the count to grow.
+    pub(crate) fn hook_reports(&self) -> watch::Receiver<u64> {
+        self.hooks.subscribe()
+    }
+
+    /// A hook event of Claude Code reached EvoMix.
+    pub(crate) fn hook_arrived(&self) {
+        self.hooks.send_modify(|count| *count += 1);
     }
 
     pub(crate) fn turns(&self) -> &Arc<Turns> {

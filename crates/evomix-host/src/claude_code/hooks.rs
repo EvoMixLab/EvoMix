@@ -61,6 +61,7 @@ fn lost_event(reason: &str) -> String {
 }
 
 async fn on_event(event: HookEvent, shared: &Shared) {
+    shared.hook_arrived();
     match event {
         HookEvent::UserPromptSubmit(hook) => shared.prompt_accepted(hook.prompt.as_deref()),
         HookEvent::MessageDisplay(hook) => {

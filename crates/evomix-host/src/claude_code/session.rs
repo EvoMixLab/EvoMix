@@ -13,7 +13,7 @@ use crate::claude_code::ClaudeCode;
 use crate::claude_code::command;
 use crate::claude_code::failure;
 use crate::claude_code::history;
-use crate::claude_code::ready::{self, Startup};
+use crate::claude_code::ready::Startup;
 use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime};
 use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
@@ -31,11 +31,8 @@ pub(crate) struct ClaudeSession {
     pub(super) hooks_timeout: Duration,
 }
 
-/// How often the send key is pressed again while Claude Code has not accepted the message.
-const KEY_REPEAT: Duration = Duration::from_millis(250);
-
 /// What a prompt says once Claude Code has ended.
-const ENDED: &str = "Claude Code has ended. Resume the session to continue.";
+pub(super) const ENDED: &str = "Claude Code has ended. Resume the session to continue.";
 
 /// How a session's Claude Code starts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -195,85 +192,6 @@ impl ClaudeSession {
             return Err(error);
         }
         self.finish(turn.wait().await).await
-    }
-
-    /// Pastes the message and presses the key that sends it until Claude Code accepts it: the
-    /// first key right after the paste, then one every 250 ms. Claude Code drops the key while it
-    /// reads a picture in the message, and a key too many does nothing. A message Claude Code has
-    /// not accepted by `deadline` ends Claude Code.
-    async fn send_prompt(
-        &self,
-        text: &CleanedText,
-        deadline: tokio::time::Instant,
-    ) -> Result<(), DriverError> {
-        let mut accepted = self.shared.acceptance();
-        let seen = *accepted.borrow();
-        match tokio::time::timeout_at(deadline, self.shared.writer.paste(text)).await {
-            Ok(result) => result?,
-            Err(_) => return Err(self.not_accepted().await),
-        }
-        let mut working = self.shared.working_reports();
-        let mut hooks_deadline: Option<tokio::time::Instant> = None;
-        loop {
-            if *accepted.borrow() != seen {
-                return Ok(());
-            }
-            let now = tokio::time::Instant::now();
-            if now >= deadline {
-                return Err(self.not_accepted().await);
-            }
-            if hooks_deadline.is_some_and(|hooks| now >= hooks) {
-                return Err(self.hooks_unreachable().await);
-            }
-            match tokio::time::timeout_at(deadline, self.shared.writer.send_key()).await {
-                Ok(result) => result?,
-                Err(_) => return Err(self.not_accepted().await),
-            }
-            let next = (tokio::time::Instant::now() + KEY_REPEAT)
-                .min(deadline)
-                .min(hooks_deadline.unwrap_or(deadline));
-            tokio::select! {
-                () = tokio::time::sleep_until(next) => {}
-                changed = accepted.changed() => {
-                    if changed.is_err() {
-                        return Err(DriverError::session_not_found(ENDED));
-                    }
-                }
-                changed = working.changed() => {
-                    if changed.is_err() {
-                        return Err(DriverError::session_not_found(ENDED));
-                    }
-                    working.borrow_and_update();
-                    hooks_deadline
-                        .get_or_insert(tokio::time::Instant::now() + self.hooks_timeout);
-                }
-            }
-        }
-    }
-
-    /// Claude Code works on the message but its hooks do not reach EvoMix: the terminal reported
-    /// `state=working` and no `UserPromptSubmit` came within the wait. Claude Code is ended and the
-    /// prompt fails with `hooks_unreachable`.
-    async fn hooks_unreachable(&self) -> DriverError {
-        let waited = ready::seconds(self.hooks_timeout);
-        let detail = format!(
-            "Claude Code started working on the message, but its UserPromptSubmit hook did not reach EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then resume the session and send the message again."
-        );
-        self.shared.agent_ended(detail.clone()).await;
-        let _ = self.runtime.begin_teardown();
-        failure("hooks_unreachable", detail)
-    }
-
-    /// The message was never accepted: Claude Code is ended and the session is closed, and the
-    /// prompt fails with `message_not_accepted`.
-    async fn not_accepted(&self) -> DriverError {
-        let waited = ready::seconds(self.accept_timeout);
-        let detail = format!(
-            "Claude Code did not accept the message within {waited} and was ended. Resume the session and send the message again."
-        );
-        self.shared.agent_ended(detail.clone()).await;
-        let _ = self.runtime.begin_teardown();
-        failure("message_not_accepted", detail)
     }
 
     /// Turns the end of the running turn into the prompt's answer.

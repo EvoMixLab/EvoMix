@@ -378,6 +378,19 @@ sub answer {
     }
     my $prompt_id = "prompt-$prompts";
     my $turn_id = "turn-$prompts";
+    my $late_ms = $ENV{FAKE_CLAUDE_LATE_HOOK_MS} // 0;
+    if ($late_ms || $ENV{FAKE_CLAUDE_OTHER_HOOK}) {
+        # Claude Code reports that it works before a hook of the message reaches EvoMix.
+        print "\x1b]7501;state=working:app=claude-code\x07";
+        select(undef, undef, undef, ($late_ms || 100) / 1000);
+    }
+    if ($ENV{FAKE_CLAUDE_OTHER_HOOK}) {
+        hook("SubagentStart", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            agent_id => "agent-1", agent_type => "Explore", hook_event_name => "SubagentStart",
+        });
+        return;
+    }
     hook("UserPromptSubmit", {
         session_id => $session, transcript_path => $transcript, cwd => $cwd,
         prompt_id => $prompt_id, prompt => $text, hook_event_name => "UserPromptSubmit",
@@ -386,7 +399,7 @@ sub answer {
         done_report();
         $pending_done = 0;
     }
-    print "\x1b]7501;state=working:app=claude-code\x07";
+    print "\x1b]7501;state=working:app=claude-code\x07" unless $late_ms;
     if ($late_row) {
         # A row of the stopped turn stands before the next message's user row.
         transcript($late_row);
