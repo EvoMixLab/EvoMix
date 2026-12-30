@@ -4,14 +4,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+use tokio::sync::watch;
 
+use crate::acp::driver::DriverErrorKind;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::tools::ToolHandle;
 use crate::claude_pty::display::{Batch, Chunk, DisplayOrder};
 use crate::claude_pty::transcript::{Block, Record, ToolResult};
 
 use crate::claude_code::transcript::Tailer;
-use crate::claude_code::turn::Turns;
+use crate::claude_code::turn::{TurnEnd, Turns};
 use crate::claude_code::writer::Writer;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -73,10 +75,13 @@ pub(crate) struct Shared {
     turns: Arc<Turns>,
     tailer: Mutex<Option<Tailer>>,
     fault: Mutex<Option<String>>,
+    ended: Mutex<Option<String>>,
+    end_signal: watch::Sender<Option<String>>,
 }
 
 impl Shared {
     pub(crate) fn new(updates: UpdateSender, tools: ToolHandle, writer: Writer) -> Self {
+        let (end_signal, _) = watch::channel(None);
         Self {
             updates,
             tools,
@@ -86,6 +91,8 @@ impl Shared {
             turns: Arc::new(Turns::default()),
             tailer: Mutex::new(None),
             fault: Mutex::new(None),
+            ended: Mutex::new(None),
+            end_signal,
         }
     }
 
@@ -178,6 +185,37 @@ impl Shared {
         }
     }
 
+    /// Ends the running turn with a fault that stays for the life of the session.
+    pub(crate) fn fail(&self, reason: String) {
+        self.set_fault(reason.clone());
+        self.turns().end(TurnEnd::Fault(reason));
+    }
+
+    /// Wakes the hook consumer to end the session because Claude Code has ended.
+    pub(crate) fn announce_end(&self, detail: String) {
+        let _ = self.end_signal.send(Some(detail));
+    }
+
+    /// A watch that turns to how Claude Code ended once it has.
+    pub(crate) fn end_watch(&self) -> watch::Receiver<Option<String>> {
+        self.end_signal.subscribe()
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        lock(&self.ended).is_some()
+    }
+
+    /// Claude Code has ended: first gives out what the transcript still has, then ends the running
+    /// turn with the reason.
+    pub(crate) async fn agent_ended(&self, detail: String) {
+        self.catch_up().await;
+        let chunks = lock(&self.display).flush_all();
+        self.show(chunks).await;
+        self.reconcile().await;
+        *lock(&self.ended) = Some(detail.clone());
+        self.turns().end(TurnEnd::AgentEnded(detail));
+    }
+
     pub(crate) fn fault(&self) -> Option<String> {
         lock(&self.fault).clone()
     }
@@ -202,7 +240,14 @@ impl Shared {
 
     async fn send(&self, update: SessionUpdate) {
         if let Err(error) = self.updates.send(update).await {
-            tracing::warn!(%error, "a session update could not be sent");
+            if matches!(error.kind, DriverErrorKind::Cancelled) {
+                // The connection is closed, so nobody is left to tell.
+                return;
+            }
+            self.fail(format!(
+                "a session update could not be sent: {}",
+                error.message
+            ));
         }
     }
 }
@@ -210,3 +255,6 @@ impl Shared {
 fn chunk(text: &str) -> ContentChunk {
     ContentChunk::new(ContentBlock::Text(TextContent::new(text)))
 }
+
+#[cfg(test)]
+mod tests;

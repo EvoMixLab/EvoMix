@@ -22,6 +22,8 @@ pub(crate) enum TurnEnd {
     },
     /// The hook stream failed, so the session cannot be trusted any more.
     Fault(String),
+    /// Claude Code ended by itself; the string says how.
+    AgentEnded(String),
 }
 
 struct Slot {

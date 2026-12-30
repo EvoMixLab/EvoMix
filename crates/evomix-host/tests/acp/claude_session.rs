@@ -15,8 +15,13 @@ pub(crate) struct Session {
 }
 
 pub(crate) async fn open() -> TestResult<Session> {
+    open_with(&[]).await
+}
+
+/// Opens a session whose fake `claude` runs with `extra` variables.
+pub(crate) async fn open_with(extra: &[(&str, &str)]) -> TestResult<Session> {
     let fake = FakeClaude::new()?;
-    let client = WireClient::start_with(fake.driver(), config());
+    let client = WireClient::start_with(fake.driver_with(extra), config());
     client.initialize().await?;
     let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
     let id = reply["result"]["sessionId"]

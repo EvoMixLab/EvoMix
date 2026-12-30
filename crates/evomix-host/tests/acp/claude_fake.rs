@@ -147,14 +147,29 @@ impl FakeClaude {
 
     /// Waits until the fake has recorded that it reported `state=idle`.
     pub(crate) async fn wait_ready(&self) -> TestResult {
+        self.wait_recorded("ready").await
+    }
+
+    /// Waits until the fake has recorded an event named `name`.
+    pub(crate) async fn wait_recorded(&self, name: &str) -> TestResult {
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while self.events("ready").is_empty() {
+        while self.events(name).is_empty() {
             if tokio::time::Instant::now() >= deadline {
-                return Err("the fake never recorded that it was ready".into());
+                return Err(format!("the fake never recorded {name}").into());
             }
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         Ok(())
+    }
+
+    /// The process number of the watcher that started the fake.
+    pub(crate) fn parent_pid(&self) -> TestResult<u32> {
+        let start = self.events("start");
+        let pid = start
+            .first()
+            .and_then(|entry| entry["parent"].as_u64())
+            .ok_or("the fake claude never started")?;
+        Ok(u32::try_from(pid)?)
     }
 
     /// The process number the fake wrote down when it started.

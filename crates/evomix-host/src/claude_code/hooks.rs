@@ -13,24 +13,39 @@ use crate::claude_code::turn::TurnEnd;
 /// Reads hook events until the stream ends or fails; a failure marks the session broken.
 pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
     let mut fault = hooks.fault_watch();
+    let mut end = shared.end_watch();
     loop {
         tokio::select! {
             event = hooks.recv() => match event {
                 Some(event) => on_event(event, &shared).await,
                 None => {
-                    fail(&shared, "Claude Code's hooks stopped".to_owned());
+                    shared.fail("Claude Code's hooks stopped".to_owned());
                     break;
                 }
             },
             changed = fault.changed() => {
                 if changed.is_err() {
-                    fail(&shared, "Claude Code's hooks stopped".to_owned());
+                    shared.fail("Claude Code's hooks stopped".to_owned());
                     break;
                 }
                 if let Some(reason) = fault.borrow().clone() {
-                    fail(&shared, format!("Claude Code's hooks failed: {reason}"));
+                    shared.fail(format!("Claude Code's hooks failed: {reason}"));
                     break;
                 }
+            }
+            changed = end.changed() => {
+                if changed.is_err() {
+                    break;
+                }
+                let Some(detail) = end.borrow().clone() else {
+                    continue;
+                };
+                // Hooks queued before the end still go out before the turn ends.
+                while let Ok(event) = hooks.try_recv() {
+                    on_event(event, &shared).await;
+                }
+                shared.agent_ended(detail).await;
+                break;
             }
         }
     }
@@ -72,9 +87,4 @@ fn turn_end(event: &HookEvent) -> Option<TurnEnd> {
         }
         _ => None,
     }
-}
-
-fn fail(shared: &Shared, reason: String) {
-    shared.set_fault(reason.clone());
-    shared.turns().end(TurnEnd::Fault(reason));
 }

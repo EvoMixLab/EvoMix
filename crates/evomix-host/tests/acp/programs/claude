@@ -8,6 +8,8 @@
 #   no-session-start   stays alive without sending SessionStart
 #   stay-line-mode     sends SessionStart and stays in line mode
 #   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
+#   exit-mid-turn      ends itself with exit code 3 while answering a prompt
+#   exit-after-turn    ends itself with exit code 3 after answering a prompt
 use strict;
 use warnings;
 use Cwd qw(getcwd);
@@ -71,7 +73,7 @@ my %environment = map { $_ => (exists $ENV{$_} ? $TRUE : $FALSE) } @watched;
 my %environment_values = map { $_ => $ENV{$_} } grep { exists $ENV{$_} } qw(TERM COLORTERM);
 
 record({
-    event => "start", pid => $$, argv => \@argv, unknown => \@unknown, options => \%option,
+    event => "start", pid => $$, parent => getppid(), argv => \@argv, unknown => \@unknown, options => \%option,
     cwd => $cwd, transcript => $transcript, env => \%environment, env_values => \%environment_values,
 });
 
@@ -250,6 +252,16 @@ sub answer {
     $prompts++;
     my $prompt_id = "prompt-$prompts";
     my $turn_id = "turn-$prompts";
+    if ($mode eq "exit-mid-turn") {
+        message_display($prompt_id, $turn_id, "display-crash-1", 0, "Before the crash. ", 0);
+        assistant_row("row-crash-1", "msg_crash_1", [
+            { type => "thinking", thinking => "Half a thought." },
+            { type => "text", text => "Before the crash. After the crash." },
+        ]);
+        print "fake stopped\n";
+        record({ event => "exited" });
+        exit 3;
+    }
     print "\x1b]7501;?\x07" if $text eq "ask status again";
     if ($text eq "out of order") {
         message_display($prompt_id, $turn_id, "display-order-1", 1, "second", 1);
@@ -329,5 +341,9 @@ sub answer {
         message_display($prompt_id, $turn_id, "display-hello-1", 1, "from the fake.", 1);
         assistant_row("row-hello-1", "msg_hello_1", [{ type => "text", text => "Hello from the fake." }]);
         stop($prompt_id, "Hello from the fake.");
+    }
+    if ($mode eq "exit-after-turn") {
+        record({ event => "exited" });
+        exit 3;
     }
 }

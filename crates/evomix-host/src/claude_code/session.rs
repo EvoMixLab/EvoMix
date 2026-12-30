@@ -97,7 +97,13 @@ pub(crate) async fn start(
                 Tailer::start(PathBuf::from(transcript_path), 0, shared.clone());
             shared.attach_tailer(tailer);
             let hook_task = tokio::spawn(hooks::consume(hook_events, shared.clone()));
-            let runtime = guard.disarm(pty, vec![writer_task, tailer_task, hook_task])?;
+            let runtime = guard.disarm(launch::Running {
+                pty,
+                shared: shared.clone(),
+                output,
+                tasks: vec![writer_task, tailer_task],
+                hook_task,
+            })?;
             Ok(ClaudeSession { runtime, shared })
         }
         Startup::Exited => {
@@ -126,6 +132,11 @@ pub(crate) async fn start(
 impl DriverSession for ClaudeSession {
     fn prompt(&self, blocks: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
         Box::pin(async move {
+            if self.shared.is_ended() {
+                return Err(DriverError::session_not_found(
+                    "Claude Code has ended. Resume the session to continue.",
+                ));
+            }
             let text = CleanedText::from_blocks(&blocks)?;
             if let Some(reason) = self.shared.fault() {
                 return Err(failure("session_fault", reason));
@@ -135,6 +146,10 @@ impl DriverSession for ClaudeSession {
             self.shared.writer.prompt(&text).await?;
             match turn.wait().await {
                 TurnEnd::Fault(reason) => Err(failure("session_fault", reason)),
+                TurnEnd::AgentEnded(detail) => {
+                    let _ = self.shared.updates.flush().await;
+                    Err(failure("agent_ended", detail))
+                }
                 TurnEnd::Signal { prompt_id, signal } => {
                     self.shared
                         .end_display(prompt_id.as_deref().unwrap_or_default())

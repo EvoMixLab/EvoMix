@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
 use crate::claude_code::runtime::Runtime;
+use crate::claude_code::state::Shared;
 use crate::claude_code::status::{self, Status};
 use crate::process::Process;
 use crate::pty::Pty;
@@ -139,6 +140,15 @@ fn skip_escape(text: &[char], mut index: usize) -> usize {
     }
 }
 
+/// What a ready session hands its runtime: its terminal, its shared state and the tasks that serve it.
+pub(crate) struct Running {
+    pub(crate) pty: Arc<Pty>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) output: Arc<Mutex<OutputTail>>,
+    pub(crate) tasks: Vec<JoinHandle<()>>,
+    pub(crate) hook_task: JoinHandle<()>,
+}
+
 /// Owns the process and its reader while a start waits; ends them when dropped before it is ready.
 pub(crate) struct Guard {
     process: Option<Process>,
@@ -160,16 +170,12 @@ impl Guard {
     }
 
     /// Hands everything to the running session; nothing is cleaned up when the guard drops after this.
-    pub(crate) fn disarm(
-        mut self,
-        pty: Arc<Pty>,
-        mut tasks: Vec<JoinHandle<()>>,
-    ) -> Result<Arc<Runtime>, DriverError> {
+    pub(crate) fn disarm(mut self, mut running: Running) -> Result<Arc<Runtime>, DriverError> {
         let process = self.process.take().ok_or_else(lost_process)?;
-        self.tasks.append(&mut tasks);
         let stop = self.stop.take();
-        let tasks = std::mem::take(&mut self.tasks);
-        Ok(Arc::new(Runtime::new(process, stop, tasks, pty)))
+        let mut tasks = std::mem::take(&mut self.tasks);
+        tasks.append(&mut running.tasks);
+        Ok(Arc::new(Runtime::new(process, stop, running, tasks)))
     }
 
     /// Takes the process of a start whose process has ended; the caller ends it and reaps it.

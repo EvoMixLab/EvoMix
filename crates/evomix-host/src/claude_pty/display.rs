@@ -120,6 +120,25 @@ impl DisplayOrder {
     /// The prompt ended: gives out every waiting message as [`Chunk::Incomplete`] and ignores
     /// later batches of the prompts seen since the last flush and of `prompt_id`.
     pub fn flush(&mut self, prompt_id: &str) -> Vec<Chunk> {
+        let chunks = self.give_out_all();
+        for seen in std::mem::take(&mut self.seen_prompts) {
+            self.remember_closed(seen);
+        }
+        self.remember_closed(prompt_id.to_owned());
+        chunks
+    }
+
+    /// The session ended: gives out every waiting message as [`Chunk::Incomplete`] and ignores
+    /// all later batches.
+    pub fn flush_all(&mut self) -> Vec<Chunk> {
+        let chunks = self.give_out_all();
+        for seen in std::mem::take(&mut self.seen_prompts) {
+            self.remember_closed(seen);
+        }
+        chunks
+    }
+
+    fn give_out_all(&mut self) -> Vec<Chunk> {
         let mut chunks = Vec::new();
         while let Some(id) = self.waiting.pop_front() {
             if self.messages.remove(&id).is_some() {
@@ -127,10 +146,6 @@ impl DisplayOrder {
                 self.remember_done(id);
             }
         }
-        for seen in std::mem::take(&mut self.seen_prompts) {
-            self.remember_closed(seen);
-        }
-        self.remember_closed(prompt_id.to_owned());
         chunks
     }
 
