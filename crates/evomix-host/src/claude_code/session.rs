@@ -61,7 +61,7 @@ pub(crate) async fn start(
 }
 
 /// Refuses to start when the person's environment holds a variable that takes away what EvoMix
-/// needs from Claude Code, whatever its version.
+/// needs from Claude Code, before its version is looked up.
 fn refuse_environment(environment: &Environment) -> Result<(), DriverError> {
     if is_set(environment, "CLAUDE_CODE_SKIP_PROMPT_HISTORY") {
         return Err(failure(
