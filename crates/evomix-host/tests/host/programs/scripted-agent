@@ -37,7 +37,9 @@ while read -r message; do
     "how many variables are from EvoMix") echo "text $(env | grep -c EVOMIX)" ;;
     "measure your longest variable") echo "text $(printf %s "$LONG" | wc -c | tr -d ' ')" ;;
     "measure messages")
-        exec perl -ne 'BEGIN { $| = 1; print "text measuring\n" } print "text ", length() - 1, "\n"' ;;
+        # Reads them only when it is asked to end.
+        exec perl -ne 'BEGIN { $| = 1; my $asked; $SIG{TERM} = sub { $asked = 1 }; print "text measuring\n";
+            select(undef, undef, undef, 0.01) until $asked } print "text ", length() - 1, "\n"' ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
     "start a child") sleep 600 & echo "text $!" ;;
@@ -48,6 +50,14 @@ while read -r message; do
     "leave a program of another user behind") sh -c 'top -l 60 >/dev/null & echo "text $!"' ;;
     "start a program of another user in its own session")
         perl -e "$own_session" sh -c 'exec top -l 60 >/dev/null' & ;;
+    "leave a reader behind" | "leave a reader behind when stopped")
+        # Reads the agent's input from the moment when the agent is gone.
+        exec 3<&0
+        perl -e '$SIG{TERM} = "IGNORE"; my ($parent, $read) = (shift, 0);
+            select(undef, undef, undef, 0.001) while getppid == $parent;
+            while (my $count = sysread(STDIN, my $part, 65536)) { $read += $count } print "text $read\n"' $$ <&3 &
+        [ "$message" = "leave a reader behind" ] && sleep 0.3 && exit
+        exec sleep 600 ;;
     "leave its group")
         # It leads its group, so it can only join another one. Heeds neither the end of its input nor
         # SIGTERM.
@@ -62,9 +72,9 @@ while read -r message; do
     "close your input and fail soon") exec <&-; sleep 0.3; echo "out of memory" >&2 && exit 3 ;;
     crash) kill -9 $$ ;;
     "clean up when asked")
-        # Takes a second, in which it would notice another signal.
+        # Takes some time, in which it would notice another signal.
         exec perl -e '$| = 1; my $signals = 0; $SIG{TERM} = sub { $signals++ }; print "text $$\n";
-            select(undef, undef, undef, 0.1) until $signals; select(undef, undef, undef, 0.1) for 1 .. 10;
+            select(undef, undef, undef, 0.1) until $signals; select(undef, undef, undef, 0.1) for 1 .. 3;
             print "text cleaned up after $signals\n"' ;;
     hang) trap '' TERM && echo "text $$" && while :; do sleep 1; done ;;
     "take your time at the end") slow=1 ;;
