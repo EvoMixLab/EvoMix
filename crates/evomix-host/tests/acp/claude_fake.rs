@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use evomix_host::acp::AcpServerConfig;
 use evomix_host::{ClaudeCode, Environment};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tempfile::TempDir;
 use tokio::process::Command;
 use tokio::time::sleep;
@@ -32,6 +32,7 @@ pub(crate) fn settings_path(start: &Value) -> &str {
     start["options"]["settings"].as_str().unwrap_or_default()
 }
 
+/// The `error.data.kind` of a failed reply, if it carries one.
 pub(crate) fn error_kind(reply: &Value) -> Option<&str> {
     reply.pointer("/error/data/kind").and_then(Value::as_str)
 }
@@ -44,7 +45,7 @@ pub(crate) fn error_message(reply: &Value) -> &str {
 }
 
 pub(crate) fn new_session(cwd: &str) -> Value {
-    json!({"cwd": cwd, "mcpServers": []})
+    serde_json::json!({"cwd": cwd, "mcpServers": []})
 }
 
 /// The three variables the product must never set; a test environment leaves them out.
@@ -182,6 +183,16 @@ impl FakeClaude {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         Ok(())
+    }
+
+    /// The process number of the watcher that started the fake.
+    pub(crate) fn parent_pid(&self) -> TestResult<u32> {
+        let start = self.events("start");
+        let pid = start
+            .first()
+            .and_then(|entry| entry["parent"].as_u64())
+            .ok_or("the fake claude never started")?;
+        Ok(u32::try_from(pid)?)
     }
 
     /// The process number the fake wrote down when it started.
