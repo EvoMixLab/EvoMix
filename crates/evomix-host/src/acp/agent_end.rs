@@ -7,6 +7,10 @@ use tokio::runtime::Handle;
 
 use crate::acp::session_entry::{SessionEntry, lock};
 
+/// The detail that the server records when a driver ignores a cancel past the fallback.
+pub(crate) const IGNORED_CANCEL_DETAIL: &str =
+    "the driver ignored the cancel past the fallback, so its session was closed";
+
 /// Lets the driver say that Claude Code has ended by itself.
 #[derive(Clone)]
 pub struct AgentEnd {
@@ -58,7 +62,7 @@ impl EndState {
     }
 
     /// Records the first end; `false` for a repeated call, which changes nothing.
-    fn record(&self, detail: String) -> bool {
+    pub(crate) fn record(&self, detail: String) -> bool {
         let mut inner = lock(&self.inner);
         if inner.detail.is_some() {
             return false;

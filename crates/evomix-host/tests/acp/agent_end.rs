@@ -3,15 +3,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use evomix_host::acp::{DriverError, TurnOutcome};
+use evomix_host::acp::{AcpServerConfig, DriverError, TurnOutcome};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::TestResult;
+use crate::cancel::driver_ignoring_cancel;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
-use crate::wire_frames::error_code;
-use crate::wire_harness::WireClient;
+use crate::wire_frames::{error_code, has_method, response_index, written_frames};
+use crate::wire_harness::{WireClient, fast_config};
 use crate::wire_session::{WireSession, open_session, text_prompt};
 
 const AGENT_ENDED: i64 = -32002;
@@ -274,6 +275,94 @@ async fn a_call_after_the_client_closed_the_session_changes_nothing() -> TestRes
     assert!(
         refused["error"]["data"].get("kind").is_none(),
         "the session is gone, it has not ended: {refused}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+fn short_cancel_fallback() -> AcpServerConfig {
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_millis(200);
+    config
+}
+
+/// Opens a session for a client that asks for every notice of EvoMix.
+async fn asking_session(
+    driver: Arc<MockDriver>,
+    config: AcpServerConfig,
+) -> TestResult<WireSession> {
+    let client = WireClient::start_with(driver.clone(), config);
+    let capabilities = json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}});
+    client.initialize_with(json!(1), capabilities).await?;
+    WireSession::open_first(client, &driver).await
+}
+
+#[tokio::test]
+async fn a_driver_that_ignores_cancel_announces_its_end_before_the_answer() -> TestResult {
+    let session = asking_session(driver_ignoring_cancel(), short_cancel_fallback()).await?;
+    let pending = session.start_prompt("hang on 401", 1).await?;
+    let answer_id = pending.id();
+    session.cancel().await?;
+    let answer = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(
+        answer["result"]["stopReason"],
+        json!("cancelled"),
+        "{answer}"
+    );
+
+    let frames = written_frames(&session.client)?;
+    let notice = frames
+        .iter()
+        .position(|frame| has_method(frame, "_evomix/problem"))
+        .ok_or("no agent_ended notice was written")?;
+    let answered =
+        response_index(&frames, &answer_id).ok_or("the prompt answer was not written")?;
+    assert!(
+        notice < answered,
+        "the notice comes before the answer: {frames:?}"
+    );
+    assert_eq!(
+        frames[notice]["params"]["kind"],
+        json!("agent_ended"),
+        "{frames:?}"
+    );
+
+    let detail = frames[notice]["params"]["detail"]
+        .as_str()
+        .unwrap_or_default();
+    let refused = session.prompt("after").await?;
+    assert_agent_ended(&refused, &session.id, detail);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_driver_that_ignores_cancel_refuses_later_prompts_for_a_client_that_did_not_ask()
+-> TestResult {
+    let session =
+        WireSession::start_with(driver_ignoring_cancel(), short_cancel_fallback()).await?;
+    let pending = session.start_prompt("hang on 401", 1).await?;
+    session.cancel().await?;
+    let answer = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(
+        answer["result"]["stopReason"],
+        json!("cancelled"),
+        "{answer}"
+    );
+
+    let refused = session.prompt("after").await?;
+    assert_eq!(error_code(&refused), Some(AGENT_ENDED), "{refused}");
+    assert_eq!(
+        refused["error"]["data"]["kind"],
+        json!("agent_ended"),
+        "{refused}"
+    );
+    let frames = written_frames(&session.client)?;
+    assert!(
+        frames
+            .iter()
+            .all(|frame| !has_method(frame, "_evomix/problem")),
+        "a client that did not ask gets no notice"
     );
     session.client.shutdown_and_join().await??;
     Ok(())

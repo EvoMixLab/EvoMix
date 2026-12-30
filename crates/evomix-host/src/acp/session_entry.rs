@@ -6,7 +6,7 @@ use agent_client_protocol::v1::schema::SessionId;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::acp::agent_end::EndState;
+use crate::acp::agent_end::{EndState, IGNORED_CANCEL_DETAIL};
 use crate::acp::driver::{DriverError, DriverSession};
 use crate::acp::hooks::HookReceiver;
 use crate::acp::outgoing::UpdateSender;
@@ -211,6 +211,19 @@ impl SessionEntry {
             tracing::warn!(%error, "driver close failed");
             *lock(&self.close_failure) = Some(error);
         }
+    }
+
+    /// Ends the session because its driver ignored a cancel; the client hears of the end before the prompt answers.
+    pub(crate) async fn end_after_ignored_cancel(&self) {
+        if self.end.record(IGNORED_CANCEL_DETAIL.to_owned())
+            && let Err(error) = self
+                .updates
+                .problem("agent_ended", IGNORED_CANCEL_DETAIL)
+                .await
+        {
+            tracing::warn!(%error, "agent_ended notice not sent");
+        }
+        self.close_unawaited(self.end.close_deadline()).await;
     }
 
     /// Whether this caller is the first to start the driver's close, and so must run it.
