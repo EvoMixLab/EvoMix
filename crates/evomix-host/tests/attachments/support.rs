@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use evomix_host::{Attachment, Host};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
-use sqlx::{ConnectOptions, Connection};
+use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
 use tempfile::TempDir;
 
 use crate::TestResult;
@@ -74,6 +74,14 @@ impl Computer {
         let ids: Vec<String> = ids.fetch_all(&mut connection).await?;
         connection.close().await?;
         Ok(ids.into_iter().collect())
+    }
+
+    /// Changes the database behind the back of the host.
+    pub async fn sql(&self, statements: String) -> TestResult {
+        let mut connection = self.connect().await?;
+        let statements = sqlx::raw_sql(AssertSqlSafe(statements));
+        statements.execute(&mut connection).await?;
+        Ok(connection.close().await?)
     }
 
     async fn connect(&self) -> sqlx::Result<SqliteConnection> {

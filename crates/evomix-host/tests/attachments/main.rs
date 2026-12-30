@@ -3,6 +3,7 @@
 mod add;
 mod convert;
 mod refuse;
+mod remove;
 mod support;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

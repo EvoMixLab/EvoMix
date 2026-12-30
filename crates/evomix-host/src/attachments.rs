@@ -5,6 +5,7 @@ mod convert;
 mod error;
 mod format;
 mod name;
+mod remove;
 mod take;
 
 use std::path::{Path, PathBuf};
@@ -21,6 +22,7 @@ use tokio::time::timeout;
 use crate::{Store, StoreError};
 use convert::{SIPS, convert};
 pub use error::AttachError;
+use remove::Leftovers;
 use take::{Taken, take};
 
 /// How many files are read at a time.
@@ -46,12 +48,13 @@ pub enum Source {
 pub(crate) struct Attachments {
     store: Store,
     folder: Arc<Path>,
+    leftovers: Arc<Leftovers>,
     readers: Arc<Semaphore>,
     converters: Arc<Semaphore>,
 }
 
 impl Attachments {
-    /// Creates the folder if there is none.
+    /// Creates the folder if there is none. What earlier hosts have left in it stays for now.
     pub async fn open(store: &Store) -> Result<Self, StoreError> {
         // The database can be opened through a symbolic link, and the copies have to be the same.
         let database = canonicalize(store.path())
@@ -64,6 +67,7 @@ impl Attachments {
         created.map_err(|error| StoreError::failed(&folder, error))?;
         Ok(Self {
             store: store.clone(),
+            leftovers: Arc::new(Leftovers::find(store, &folder).await?),
             folder: folder.into(),
             readers: Arc::new(Semaphore::new(READERS)),
             converters: Arc::new(Semaphore::new(CONVERTERS)),

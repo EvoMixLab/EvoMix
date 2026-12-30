@@ -102,6 +102,22 @@ impl Host {
         self.attachments.add(source).await
     }
 
+    /// Removes something that was attached and never sent. Does nothing if it was.
+    pub async fn detach(&self, attachment: &str) -> Result<(), StoreError> {
+        self.attachments.remove(attachment).await
+    }
+
+    /// Removes what earlier hosts have left, except these attachments, which are still in drafts.
+    /// What was sent stays with its session.
+    pub async fn keep_attachments(&self, ids: &[String]) -> Result<(), StoreError> {
+        self.attachments.keep_only(ids).await
+    }
+
+    /// Removes the attachments of deleted sessions.
+    pub async fn clean_attachments(&self) -> Result<(), StoreError> {
+        self.attachments.clean().await
+    }
+
     /// Closes the database, also for all clones. Another host can open it then.
     pub async fn close(&self) {
         self.store.close().await;

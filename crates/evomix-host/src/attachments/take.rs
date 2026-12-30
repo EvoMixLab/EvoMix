@@ -145,10 +145,8 @@ fn picture(bytes: &[u8]) -> Option<Format> {
 
 /// A file with this name, of which nothing else is known yet.
 fn described(name: &str) -> Result<Attachment, AttachError> {
-    let mut id = [0; 16];
-    getrandom::fill(&mut id).map_err(|error| AttachError::Copy(io::Error::other(error)))?;
     Ok(Attachment {
-        id: format!("{:032x}", u128::from_ne_bytes(id)),
+        id: name::identifier().map_err(AttachError::Copy)?,
         kind: AttachmentKind::File,
         name: name::shown(name),
         path: None,

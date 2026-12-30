@@ -1,9 +1,24 @@
+use std::io;
 use std::path::Path;
 
 use super::format::Format;
 
 /// Every file system in use takes 255 bytes.
 const LONGEST: usize = 200;
+
+/// Names an attachment and the folder of its copy: 16 random bytes as hexadecimal digits.
+pub(super) fn identifier() -> io::Result<String> {
+    let mut bytes = [0; 16];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(format!("{:032x}", u128::from_ne_bytes(bytes)))
+}
+
+pub(super) fn is_identifier(name: &str) -> bool {
+    name.len() == 32
+        && name
+            .bytes()
+            .all(|digit| matches!(digit, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// What people see of a name. A mark for the writing direction could hide its real ending.
 pub(super) fn shown(name: &str) -> String {
