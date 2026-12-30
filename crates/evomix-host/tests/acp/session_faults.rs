@@ -89,6 +89,32 @@ async fn a_refused_hook_body_ends_the_running_prompt_with_its_reason() -> TestRe
 }
 
 #[tokio::test]
+async fn a_driver_that_ignores_the_cancel_does_not_hide_the_fault() -> TestResult {
+    let driver = MockDriver::with_prompt(|_ctx, _index, _blocks| {
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            Ok(TurnOutcome::end_turn())
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let pending = session.start_prompt("go", 1).await?;
+
+    let url = session.record.hook_url("PreToolUse")?;
+    let reply = post_url(&url, &json!("not an object")).await?;
+    assert_eq!(reply.status, 400);
+
+    // The server closes the session of such a driver, but the person has not cancelled anything.
+    let frame = pending.wait_within(Duration::from_secs(8)).await?;
+    assert_hook_fault(
+        &frame,
+        "PreToolUse hook refused: body is not a JSON object",
+        &session.id,
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_oversized_hook_body_ends_the_running_prompt_the_same_way() -> TestResult {
     let session = WireSession::start(driver_holding_first_prompt()).await?;
     let pending = session.start_prompt("go", 1).await?;

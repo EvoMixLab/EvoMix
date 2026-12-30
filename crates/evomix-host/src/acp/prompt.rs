@@ -71,7 +71,9 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
     let phase = run_driver_phase(job, config, &mut cancel_rx).await;
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
-        TurnPhase::Finished(_) | TurnPhase::Faulted(_) => job.entry.is_closed(),
+        // The fault stays the reason, even when the server had to close the session of a driver that ignored the cancel.
+        TurnPhase::Faulted(_) => false,
+        TurnPhase::Finished(_) => job.entry.is_closed(),
     };
 
     flush_turn_updates(job, client_cancelled, ends_at_start).await;
