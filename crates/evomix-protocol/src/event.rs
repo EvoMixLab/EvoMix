@@ -37,12 +37,15 @@ pub enum Event {
     Failed(String),
     /// The agent has finished and waits for the next message.
     Waiting,
+    /// The agent has taken the messages up to this number into its own conversation.
+    Taken { through: u64 },
     /// Somebody stopped the agent, and nothing that it started could be found afterwards. This is the
-    /// last event.
+    /// last event of its run.
     Stopped,
-    /// The agent ended by itself, or it could not be stopped cleanly. This is the last event.
+    /// The agent ended by itself, or it could not be stopped cleanly. This is the last event of its
+    /// run.
     Ended { status: String, errors: String },
-    /// EvoMix ended while the agent was running. This is the last event.
+    /// EvoMix ended while the agent was running. This is the last event of its run.
     Interrupted,
 }
 
@@ -88,6 +91,10 @@ mod tests {
             (ready, r#"{"type":"ready","data":{"session":"s1"}}"#),
             (Event::Text(owned("a")), r#"{"type":"text","data":"a"}"#),
             (Event::Waiting, r#"{"type":"waiting"}"#),
+            (
+                Event::Taken { through: 3 },
+                r#"{"type":"taken","data":{"through":3}}"#,
+            ),
             (Event::Stopped, r#"{"type":"stopped"}"#),
             (
                 ended,
