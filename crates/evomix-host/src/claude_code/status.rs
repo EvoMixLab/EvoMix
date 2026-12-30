@@ -70,7 +70,7 @@ impl Status {
     fn take_payload(&mut self, payload: &[u8], fed: &mut Fed) {
         if payload == b"?" {
             // Once Claude Code is ready, only the writer may write to the terminal.
-            fed.answer = !self.idle;
+            fed.answer |= !self.idle;
         } else if !self.idle && is_idle(payload) {
             self.idle = true;
             fed.idle_now = true;
@@ -217,6 +217,8 @@ mod tests {
                 .feed(b"\x1b]7501;state=idle\x07\x1b]7501;?\x07")
                 .answer
         );
+        // An earlier question in the same read is not forgotten when a later one follows idle.
+        assert!(fed(b"\x1b]7501;?\x07\x1b]7501;state=idle\x07\x1b]7501;?\x07").answer);
     }
 
     #[test]
