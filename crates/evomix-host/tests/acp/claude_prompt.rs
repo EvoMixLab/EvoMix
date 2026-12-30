@@ -101,6 +101,7 @@ async fn text_streams_before_the_turn_ends() -> TestResult {
         .iter()
         .any(|hook| hook["name"] == "Stop");
     assert!(!stopped, "the first text arrived before the turn ended");
+    session.fake.release()?;
 
     let reply = pending.wait_within(ANSWER).await?;
     assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");

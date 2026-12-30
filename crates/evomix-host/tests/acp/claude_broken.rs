@@ -167,6 +167,7 @@ async fn an_answer_only_in_the_transcript_goes_out_after_a_second_in_the_turn() 
         .iter()
         .any(|hook| hook["name"] == "Stop");
     assert!(!stopped, "the answer went out before the turn ended");
+    session.fake.release()?;
 
     let reply = pending.wait_within(ANSWER).await?;
     assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
@@ -178,13 +179,28 @@ async fn an_answer_only_in_the_transcript_goes_out_after_a_second_in_the_turn() 
 #[tokio::test]
 async fn batches_of_an_answer_already_sent_are_ignored() -> TestResult {
     let session = open().await?;
+    let pending = session
+        .client
+        .start_call("session/prompt", session.prompt_params("late display"))
+        .await?;
+    session
+        .wait_until(Duration::from_secs(10), |session| {
+            !session.texts("agent_message_chunk").is_empty()
+        })
+        .await?;
+    let first = chunks(&session);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(id_of(&first[0]), "msg_latedisplay_1");
+    session.fake.release()?;
 
-    let reply = session.prompt("late display").await?;
-
+    let reply = pending.wait_within(ANSWER).await?;
     assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
-    let chunks = chunks(&session);
-    assert_eq!(chunks.len(), 1, "{chunks:?}");
-    assert_eq!(id_of(&chunks[0]), "msg_latedisplay_1");
+    let after = chunks(&session);
+    assert_eq!(
+        after.len(),
+        1,
+        "the batch that came after the answer is ignored: {after:?}"
+    );
     assert_eq!(session.spoken(), "The answer from the transcript.");
     session.client.shutdown_and_join().await??;
     Ok(())

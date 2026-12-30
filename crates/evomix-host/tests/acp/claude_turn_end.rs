@@ -1,6 +1,8 @@
 //! When a turn is over: at its last row in the transcript, and what happens when the row does not
 //! come or cannot be read.
 
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
 use crate::TestResult;
@@ -54,9 +56,15 @@ async fn a_stopped_turn_ends_at_its_harness_row() -> TestResult {
 async fn a_turn_stopped_before_anything_was_shown_is_answered_without_its_row() -> TestResult {
     let session = open().await?;
 
+    let started = Instant::now();
     let reply = session.prompt("stop before answer").await?;
+    let elapsed = started.elapsed();
 
     assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
+    assert!(
+        elapsed < Duration::from_secs(5),
+        "answered half a second after the Interrupt, not after {elapsed:?}"
+    );
     assert!(chunks(&session).is_empty(), "{:?}", chunks(&session));
     let next = session.prompt("hello").await?;
     assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
@@ -97,10 +105,16 @@ async fn a_turn_with_an_unreadable_line_keeps_its_shown_message() -> TestResult 
 async fn a_turn_that_is_not_saved_fails_after_state_done_and_the_session_goes_on() -> TestResult {
     let session = open().await?;
 
+    let started = Instant::now();
     let reply = session.prompt("cannot save").await?;
+    let elapsed = started.elapsed();
 
     assert_eq!(error_code(&reply), Some(-31000), "{reply}");
     assert_eq!(error_kind(&reply), Some("not_saved"), "{reply}");
+    assert!(
+        elapsed >= Duration::from_secs(4) && elapsed < Duration::from_secs(12),
+        "five seconds after state=done, not after {elapsed:?}"
+    );
     let detail = reply["error"]["data"]["detail"]
         .as_str()
         .unwrap_or_default();
@@ -151,6 +165,22 @@ async fn after_an_error_a_shown_message_that_begins_with_the_answer_stays() -> T
         "{:?}",
         chunks(&session)
     );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_state_done_of_the_turn_before_does_not_count_for_the_next_turn() -> TestResult {
+    let session = open().await?;
+
+    let first = session.prompt("late done").await?;
+    assert_eq!(first["result"]["stopReason"], "end_turn", "{first}");
+
+    // The done report of the first turn arrives after the second turn began, and the second
+    // turn runs longer than five seconds: it must still end at its last row.
+    let second = session.prompt("slow answer").await?;
+    assert_eq!(second["result"]["stopReason"], "end_turn", "{second}");
+    assert_eq!(session.spoken(), "Done but late.Slow answer.");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

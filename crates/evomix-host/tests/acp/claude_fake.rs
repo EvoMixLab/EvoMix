@@ -125,6 +125,15 @@ impl FakeClaude {
             "FAKE_CLAUDE_TRANSCRIPT_DIR".into(),
             self.transcripts.to_string_lossy().into_owned().into(),
         ));
+        variables.push((
+            "FAKE_CLAUDE_RELEASE".into(),
+            self.dir
+                .path()
+                .join("release")
+                .to_string_lossy()
+                .into_owned()
+                .into(),
+        ));
         for (name, value) in extra {
             variables.push(((*name).into(), (*value).into()));
         }
@@ -166,6 +175,12 @@ impl FakeClaude {
             .into_iter()
             .filter(|entry| entry["event"] == name)
             .collect()
+    }
+
+    /// Lets the fake go on where it waits for the test, so a later step cannot race a slow machine.
+    pub(crate) fn release(&self) -> TestResult {
+        std::fs::write(self.dir.path().join("release"), b"go")?;
+        Ok(())
     }
 
     /// Waits until the fake has recorded that it reported `state=idle`.
