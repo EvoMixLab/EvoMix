@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 
 use crate::acp::agent_end::{EndState, IGNORED_CANCEL_DETAIL};
 use crate::acp::driver::{DriverError, DriverSession};
+use crate::acp::fault_notice::{FaultNotice, send_notice};
 use crate::acp::hooks::HookReceiver;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::tools::ToolHandle;
@@ -74,11 +75,21 @@ pub(crate) struct SessionEntry {
     pub hook_faults: watch::Receiver<Option<String>>,
     /// Shared with the driver's `AgentEnd`, so an end reported before the session is published is found when it is attached.
     pub end: Arc<EndState>,
+    /// Reports the session's first hook fault once no prompt is left to say it.
+    pub notice: Arc<FaultNotice>,
+    /// Turns to `true` when the session closes, which ends its fault watcher.
+    pub closing: watch::Sender<bool>,
 }
 
 impl SessionEntry {
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Marks the session closed and ends its fault watcher.
+    fn mark_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.closing.send_replace(true);
     }
 
     /// Whether the driver may still run; a failed close keeps the session's id held.
@@ -117,6 +128,7 @@ impl SessionEntry {
             driver: Mutex::new(DriverPrompt::default()),
         });
         *guard = Some(slot.clone());
+        self.notice.prompt_started();
         Some((slot, cancel_rx))
     }
 
@@ -132,6 +144,16 @@ impl SessionEntry {
             if self.is_ended() {
                 self.start_end_close();
             }
+        }
+    }
+
+    /// Reports the session's hook fault after a prompt's answer, unless the session has closed.
+    pub(crate) async fn prompt_answered(&self, said_fault: bool) {
+        let Some(detail) = self.notice.prompt_answered(said_fault) else {
+            return;
+        };
+        if !self.is_closed() {
+            send_notice(&self.updates, detail).await;
         }
     }
 
@@ -199,7 +221,7 @@ impl SessionEntry {
     ///
     /// The forwarder goes on, because a turn whose driver ignored the cancel still sends its last updates.
     pub async fn close_unawaited(&self, close_deadline: Duration) {
-        self.closed.store(true, Ordering::SeqCst);
+        self.mark_closed();
         self.hooks.close();
         if !self.claim_driver_close() {
             self.wait_driver_close_finished().await;
@@ -263,7 +285,7 @@ impl SessionEntry {
 
     /// Idempotent synchronous teardown of hooks, forwarder and turn cancellation.
     pub fn close_sync(&self) {
-        self.closed.store(true, Ordering::SeqCst);
+        self.mark_closed();
         if let Some(slot) = self.active_turn() {
             self.trigger_cancel(&slot);
         }

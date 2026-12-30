@@ -15,6 +15,7 @@ pub mod turn;
 mod agent_end;
 mod capabilities;
 mod error;
+mod fault_notice;
 mod hook_events;
 mod hook_ingress;
 mod hook_overflow;

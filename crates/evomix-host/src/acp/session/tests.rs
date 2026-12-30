@@ -17,6 +17,7 @@ use crate::acp::driver::{
     BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
     TurnOutcome,
 };
+use crate::acp::fault_notice::FaultNotice;
 use crate::acp::hook_event_channel;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::UpdateSender;
@@ -128,6 +129,8 @@ async fn build_entry_with(
         close_finished: watch::channel(false).0,
         hook_faults: hook_stream.fault_watch(),
         end: Arc::new(EndState::new(Handle::current(), Duration::ZERO)),
+        notice: Arc::new(FaultNotice::new(hook_stream.fault_watch())),
+        closing: watch::channel(false).0,
     }))
 }
 

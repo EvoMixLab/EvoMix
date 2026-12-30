@@ -12,6 +12,7 @@ use tokio::sync::watch;
 use crate::acp::agent_end::{AgentEnd, EndState};
 use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSession, SessionSpec};
 use crate::acp::error::from_driver_error;
+use crate::acp::fault_notice::{FaultNotice, watch_fault};
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
 use crate::acp::session::{ConnectionState, StartGuard};
@@ -158,6 +159,14 @@ fn build_entry(
     end: Arc<EndState>,
 ) -> Arc<SessionEntry> {
     let driver_session: Arc<dyn DriverSession> = Arc::from(session);
+    let (closing, closing_rx) = watch::channel(false);
+    let notice = Arc::new(FaultNotice::new(hook_faults.clone()));
+    tokio::spawn(watch_fault(
+        notice.clone(),
+        hook_faults.clone(),
+        closing_rx,
+        env.updates.clone(),
+    ));
     Arc::new(SessionEntry {
         session_id,
         hooks: env.hooks,
@@ -173,6 +182,8 @@ fn build_entry(
         close_finished: watch::channel(false).0,
         hook_faults,
         end,
+        notice,
+        closing,
     })
 }
 

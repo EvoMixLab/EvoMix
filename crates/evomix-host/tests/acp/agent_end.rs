@@ -13,7 +13,7 @@ use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::wire_frames::{error_code, has_method, response_index, written_frames};
 use crate::wire_harness::{WireClient, fast_config};
-use crate::wire_session::{WireSession, open_session, text_prompt};
+use crate::wire_session::{WireSession, asking_session, open_session, text_prompt};
 
 const AGENT_ENDED: i64 = -32002;
 
@@ -284,17 +284,6 @@ fn short_cancel_fallback() -> AcpServerConfig {
     let mut config = fast_config();
     config.cancel_fallback = Duration::from_millis(200);
     config
-}
-
-/// Opens a session for a client that asks for every notice of EvoMix.
-async fn asking_session(
-    driver: Arc<MockDriver>,
-    config: AcpServerConfig,
-) -> TestResult<WireSession> {
-    let client = WireClient::start_with(driver.clone(), config);
-    let capabilities = json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}});
-    client.initialize_with(json!(1), capabilities).await?;
-    WireSession::open_first(client, &driver).await
 }
 
 #[tokio::test]

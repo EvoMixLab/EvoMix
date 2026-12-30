@@ -57,18 +57,20 @@ pub(crate) fn spawn_prompt(
     outbound: OutboundBudget,
 ) {
     tokio::spawn(async move {
-        let response = run_turn(&job, &config).await;
+        let (response, said_fault) = run_turn(&job, &config).await;
         job.entry.finish_turn(&job.slot);
         respond(&outbound, responder, response);
+        job.entry.prompt_answered(said_fault).await;
     });
 }
 
-async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, AcpError> {
+async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> (Result<Value, AcpError>, bool) {
     let mut cancel_rx = job.cancel_rx.clone();
     // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
     job.entry.hooks.settle_tool_actions().await;
     let ends_at_start = job.entry.tools.turn_ends();
     let phase = run_driver_phase(job, config, &mut cancel_rx).await;
+    let said_fault = matches!(phase, TurnPhase::Faulted(_));
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
         // The fault stays the reason, even when the server had to close the session of a driver that ignored the cancel.
@@ -77,7 +79,9 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
     };
 
     flush_turn_updates(job, client_cancelled, ends_at_start).await;
-    turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
+    let response = turn_result(phase, client_cancelled, &job.entry.session_id.0)
+        .and_then(encode_prompt_outcome);
+    (response, said_fault)
 }
 
 /// Runs the driver prompt; a driver that ignores cancel past the fallback has its session closed.

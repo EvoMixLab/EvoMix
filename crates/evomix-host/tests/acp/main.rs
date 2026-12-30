@@ -7,6 +7,7 @@ mod config_defaults;
 mod denied_tool;
 mod hook_bodies;
 mod hook_delivery;
+mod hook_fault_notice;
 mod hooks_http;
 mod http_client;
 mod mock;
