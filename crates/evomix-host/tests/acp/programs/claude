@@ -1,0 +1,93 @@
+#!/usr/bin/perl
+# Stands in for Claude Code's interactive program on a terminal.
+#
+# It records how it was started, sends SessionStart through the command hook that the settings
+# file holds, switches the terminal to raw mode, and then reads its input until it is hung up.
+# FAKE_CLAUDE_MODE changes that:
+#   no-session-start   stays alive without sending SessionStart
+#   stay-line-mode     sends SessionStart and stays in line mode
+#   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
+use strict;
+use warnings;
+use Cwd qw(getcwd);
+use JSON::PP qw(decode_json encode_json);
+
+my @argv = @ARGV;
+my $version = $ENV{FAKE_CLAUDE_VERSION} // "2.1.335 (Claude Code)";
+if (grep { $_ eq "--version" } @argv) {
+    print "$version\n";
+    exit 0;
+}
+
+my %option;
+my @unknown;
+my @valued = qw(session-id resume settings model permission-mode mcp-config);
+for (my $i = 0; $i < @argv; $i++) {
+    my $arg = $argv[$i];
+    if ($arg =~ /^--([a-z-]+)$/ && grep { $_ eq $1 } @valued) {
+        $option{$1} = $argv[++$i];
+    } else {
+        push @unknown, $arg;
+    }
+}
+
+my $mode = $ENV{FAKE_CLAUDE_MODE} // "";
+my $session = $option{"session-id"} // $option{resume} // "";
+my $source = exists $option{resume} ? "resume" : "startup";
+my $cwd = getcwd();
+
+sub record {
+    my ($entry) = @_;
+    my $file = $ENV{FAKE_CLAUDE_RECORD} or return;
+    open(my $fh, ">>", $file) or die "record: $!\n";
+    print {$fh} encode_json($entry), "\n";
+    close $fh;
+}
+
+my $transcript_dir = $ENV{FAKE_CLAUDE_TRANSCRIPT_DIR};
+my $transcript = defined $transcript_dir ? "$transcript_dir/$session.jsonl" : "";
+my %environment = map { $_ => (exists $ENV{$_} ? JSON::PP::true : JSON::PP::false) } qw(
+    DISABLE_AUTOUPDATER
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+    CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
+);
+
+record({
+    event => "start", pid => $$, argv => \@argv, unknown => \@unknown, options => \%option,
+    cwd => $cwd, transcript => $transcript, env => \%environment,
+});
+
+if ($mode eq "exit-early") {
+    print STDERR ($ENV{FAKE_CLAUDE_EXIT_MESSAGE} // "claude cannot start") . "\n";
+    exit 1;
+}
+
+if ($mode ne "no-session-start") {
+    open(my $settings_file, "<", $option{settings}) or die "settings: $!\n";
+    local $/;
+    my $settings = decode_json(<$settings_file>);
+    close $settings_file;
+    my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
+    my %payload = (
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        hook_event_name => "SessionStart", source => $source,
+    );
+    $payload{model} = $option{model} if defined $option{model} && $source eq "startup";
+    my $hook = open(my $pipe, "|-", "sh", "-c", $command);
+    die "SessionStart hook: $!\n" unless defined $hook;
+    print {$pipe} encode_json(\%payload);
+    close $pipe;
+    record({ event => "session-start", status => $? });
+}
+
+unless ($mode eq "stay-line-mode") {
+    system("stty raw -echo");
+    record({ event => "raw", status => $? });
+}
+record({ event => "ready" });
+
+while (1) {
+    my $read = sysread(STDIN, my $buffer, 4096);
+    last unless $read;
+}
+exit 0;

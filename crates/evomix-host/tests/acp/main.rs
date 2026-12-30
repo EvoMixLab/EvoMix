@@ -1,5 +1,7 @@
 mod cancel;
 mod cancelled_turn;
+mod claude_fake;
+mod claude_startup;
 mod client_sdk;
 mod client_sdk_cancel;
 mod config_defaults;
