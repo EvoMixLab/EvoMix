@@ -11,7 +11,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
 use crate::startup::run_sql;
-use crate::support::{database, in_time, say, start_in, stored};
+use crate::support::{STARTED, database, in_time, say, start_in, stored};
 
 /// Polls once and leaves the future alone, as a `select!` loop does while another branch runs.
 async fn poll_once<T>(mut future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
@@ -23,7 +23,7 @@ async fn a_reader_that_looks_away_does_not_hold_up_an_agent() -> TestResult {
     let data = tempfile::tempdir()?;
     let store = database(data.path()).await?;
     let session = start_in(&store, None).await?;
-    in_time(session.events_after(0)).await??;
+    in_time(session.events_after(STARTED - 1)).await??;
     let mut read = pin!(store.events_after(session.id(), 0));
     // One poll makes the read take a connection, and then nothing goes on with it.
     assert!(poll_once(read.as_mut()).await.is_pending());
@@ -40,7 +40,7 @@ async fn reads_that_are_given_up_do_not_pile_up() -> TestResult {
     let path = data.path().join("sessions.db");
     drop(database(data.path()).await?);
     // Long events, so that one page takes a while to read.
-    let long = "INSERT INTO session (id, agent, folder, running) VALUES ('s', 'a', x'2f', 0); \
+    let long = "INSERT INTO session (id, agent, folder, running) VALUES ('s', 'codex', x'2f', 0); \
                 WITH RECURSIVE numbers(number) AS \
                 (SELECT 1 UNION ALL SELECT number + 1 FROM numbers WHERE number < 1000) \
                 INSERT INTO event (session, number, body) \
@@ -49,7 +49,7 @@ async fn reads_that_are_given_up_do_not_pile_up() -> TestResult {
     run_sql(&path, long).await?;
     let store = Store::open(&path).await?;
     let session = start_in(&store, None).await?;
-    in_time(session.events_after(0)).await??;
+    in_time(session.events_after(STARTED - 1)).await??;
 
     // As in a `select!` loop whose other branch wins before a read starts, or while it waits or runs.
     let history = SessionId("s".to_owned());
@@ -72,7 +72,7 @@ async fn a_start_that_is_left_alone_does_not_hold_up_an_agent() -> TestResult {
     let data = tempfile::tempdir()?;
     let store = database(data.path()).await?;
     let session = start_in(&store, None).await?;
-    in_time(session.events_after(0)).await??;
+    in_time(session.events_after(STARTED - 1)).await??;
     let mut starting = pin!(start_in(&store, None));
 
     while poll_once(starting.as_mut()).await.is_pending() {
@@ -91,13 +91,13 @@ async fn a_start_that_is_given_up_leaves_no_session_without_an_end() -> TestResu
         let mut starting = pin!(start_in(&store, None));
         // Given up as soon as the session is recorded.
         while poll_once(starting.as_mut()).await.is_pending()
-            && in_time(store.sessions()).await??.is_empty()
+            && store.sessions_after(0).await.is_empty()
         {
             sleep(Duration::from_millis(1)).await;
         }
     }
 
-    let session = store.sessions().await?.remove(0).id;
+    let session = store.sessions_after(0).await.remove(0).id;
     in_time(async {
         loop {
             let events = stored(&store, &session).await?;

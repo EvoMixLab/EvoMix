@@ -1,42 +1,43 @@
 mod error;
 mod journal;
+mod list;
 mod open;
+mod state;
 
-use std::ffi::OsString;
-use std::fmt;
 use std::future::Future;
-use std::os::unix::ffi::OsStringExt;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
-use sqlx::SqlitePool;
+use evomix_protocol::SessionSummary;
+use sqlx::query::QueryAs;
+use sqlx::sqlite::{Sqlite, SqliteArguments};
+use sqlx::{SqlitePool, query_as};
 use tokio::task::{AbortHandle, JoinError};
 
 use crate::{Event, MessageId, SessionEvent, SessionId};
 
 pub use error::StoreError;
 pub(crate) use journal::{Journal, Progress};
+use list::List;
 
 /// How many events one read returns at most, so that it holds the connection only briefly.
 const PAGE: u32 = 1000;
+
+/// The event with which a page of earlier events reaches this length is the last on it.
+const PAGE_BYTES: u32 = 4 * 1024 * 1024;
+
+/// A query for events. Each row has the number and the body of one.
+type Events = QueryAs<'static, Sqlite, (u64, String), SqliteArguments>;
 
 /// The database of sessions and their events. Clones share it, and one host at a time can have it
 /// open.
 #[derive(Debug, Clone)]
 pub struct Store {
     pool: SqlitePool,
+    list: List,
     path: Arc<Path>,
     /// Keeps other hosts away until the last clone is gone.
     _lock: Arc<open::Lock>,
-}
-
-/// A session as the database records it.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct StoredSession {
-    pub id: SessionId,
-    /// The name of the agent's program.
-    pub agent: String,
-    pub folder: PathBuf,
 }
 
 impl Store {
@@ -45,29 +46,27 @@ impl Store {
     pub async fn open(path: &Path) -> Result<Self, StoreError> {
         let lock = open::lock(path).await?;
         let pool = open::database(path).await?;
-        if let Err(error) = journal::interrupt_running(&pool).await {
-            pool.close().await;
-            return Err(StoreError::from_sqlite(path, error));
+        match sessions(&pool).await {
+            Ok(list) => Ok(Self {
+                pool,
+                list,
+                path: path.into(),
+                _lock: Arc::new(lock),
+            }),
+            Err(error) => {
+                pool.close().await;
+                Err(StoreError::from_sqlite(path, error))
+            }
         }
-        Ok(Self {
-            pool,
-            path: path.into(),
-            _lock: Arc::new(lock),
-        })
     }
 
-    pub async fn sessions(&self) -> Result<Vec<StoredSession>, StoreError> {
-        let query = sqlx::query_as("SELECT id, agent, folder FROM session ORDER BY rowid");
-        let pool = self.pool.clone();
-        let rows: Vec<(String, String, Vec<u8>)> = self
-            .read(async move { query.fetch_all(&pool).await })
-            .await?;
-        let session = |(id, agent, folder)| StoredSession {
-            id: SessionId(id),
-            agent,
-            folder: OsString::from_vec(folder).into(),
-        };
-        Ok(rows.into_iter().map(session).collect())
+    /// Waits for sessions with a higher revision than this, and returns them.
+    ///
+    /// The sessions that are there at the start have the revision 1, and each change gets the next
+    /// number. So 0 returns all of them at once, also when there are none, and 1 then waits for the
+    /// first change.
+    pub async fn sessions_after(&self, revision: u64) -> Vec<SessionSummary> {
+        self.list.after(revision).await
     }
 
     /// The stored events with a higher number than this, at most 1,000 of them.
@@ -78,17 +77,50 @@ impl Store {
     ) -> Result<Vec<SessionEvent>, StoreError> {
         let query = "SELECT number, body FROM event WHERE session = ? AND number > ? \
                      ORDER BY number LIMIT ?";
-        let query = sqlx::query_as(query)
+        let query = query_as(query)
             .bind(session.0.clone())
-            .bind(i64::try_from(number).unwrap_or(i64::MAX))
+            .bind(integer(number))
             .bind(PAGE);
-        let pool = self.pool.clone();
-        let rows: Vec<(i64, String)> = self
-            .read(async move { query.fetch_all(&pool).await })
-            .await?;
-        rows.into_iter()
-            .map(|row| self.entry(session, row))
-            .collect()
+        self.events(session, query).await
+    }
+
+    /// The last stored events with a lower number than this, the oldest first. There are at most
+    /// 1,000 of them, and fewer if they are longer than 4 MiB together.
+    pub async fn events_before(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<Vec<SessionEvent>, StoreError> {
+        // The lengths come first, so that events that do not fit are never held in memory.
+        let query = "WITH page AS ( \
+                         SELECT number, octet_length(body) AS length FROM event \
+                         WHERE session = ?1 AND number < ?2 ORDER BY number DESC LIMIT ?3 \
+                     ), newer AS ( \
+                         SELECT number, SUM(length) OVER (ORDER BY number DESC) - length AS length \
+                         FROM page \
+                     ) \
+                     SELECT number, body FROM event WHERE session = ?1 AND number < ?2 \
+                     AND number >= (SELECT MIN(number) FROM newer WHERE length < ?4) \
+                     ORDER BY number";
+        let query = query_as(query)
+            .bind(session.0.clone())
+            .bind(integer(number))
+            .bind(PAGE)
+            .bind(PAGE_BYTES);
+        self.events(session, query).await
+    }
+
+    /// The event with this number, if the session has one.
+    pub async fn event(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<Option<SessionEvent>, StoreError> {
+        let query = "SELECT number, body FROM event WHERE session = ? AND number = ?";
+        let query = query_as(query)
+            .bind(session.0.clone())
+            .bind(integer(number));
+        Ok(self.events(session, query).await?.pop())
     }
 
     /// The message with this identifier, if the session has one.
@@ -98,14 +130,19 @@ impl Store {
         id: &MessageId,
     ) -> Result<Option<SessionEvent>, StoreError> {
         let query = "SELECT number, body FROM event WHERE session = ? AND message_id = ?";
-        let query = sqlx::query_as(query)
-            .bind(session.0.clone())
-            .bind(id.0.clone());
+        let query = query_as(query).bind(session.0.clone()).bind(id.0.clone());
+        Ok(self.events(session, query).await?.pop())
+    }
+
+    async fn events(
+        &self,
+        session: &SessionId,
+        query: Events,
+    ) -> Result<Vec<SessionEvent>, StoreError> {
         let pool = self.pool.clone();
-        let row: Option<(i64, String)> = self
-            .read(async move { query.fetch_optional(&pool).await })
-            .await?;
-        row.map(|row| self.entry(session, row)).transpose()
+        let rows = self.read(async move { query.fetch_all(&pool).await });
+        let rows = rows.await?.into_iter();
+        rows.map(|row| self.entry(session, row)).collect()
     }
 
     /// Does work on a task of its own, which goes on even when the caller stops waiting.
@@ -140,21 +177,30 @@ impl Store {
     fn entry(
         &self,
         session: &SessionId,
-        (number, body): (i64, String),
+        (number, body): (u64, String),
     ) -> Result<SessionEvent, StoreError> {
-        let unreadable = |reason: &dyn fmt::Display| {
+        let event: Event = serde_json::from_str(&body).map_err(|error| {
             let session = &session.0;
-            let reason = format!("event {number} of session {session} cannot be read: {reason}");
+            let reason = format!("event {number} of session {session} cannot be read: {error}");
             StoreError::failed(&self.path, reason)
-        };
-        let event: Event = serde_json::from_str(&body).map_err(|error| unreadable(&error))?;
-        let number = u64::try_from(number).map_err(|error| unreadable(&error))?;
+        })?;
         Ok(SessionEvent { number, event })
     }
 
     fn broken(&self, error: sqlx::Error) -> StoreError {
         StoreError::from_sqlite(&self.path, error)
     }
+}
+
+/// The sessions of a database that has just been opened. Nothing runs in them any more.
+async fn sessions(pool: &SqlitePool) -> sqlx::Result<List> {
+    journal::interrupt_running(pool).await?;
+    List::read(pool).await
+}
+
+/// SQLite has no larger numbers.
+fn integer(number: u64) -> i64 {
+    i64::try_from(number).unwrap_or(i64::MAX)
 }
 
 /// Ends a task when it is dropped.

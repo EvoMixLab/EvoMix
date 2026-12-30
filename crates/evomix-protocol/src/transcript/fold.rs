@@ -90,6 +90,7 @@ impl Fold {
     fn text(&mut self, number: u64, piece: String) {
         self.is_at_work = true;
         match self.next_text {
+            NextText::BeginsRow if piece.is_empty() => {}
             NextText::BeginsRow => {
                 self.next_text = NextText::GoesOnIn(self.news.rows.len());
                 self.push(number, Content::Answer(piece));

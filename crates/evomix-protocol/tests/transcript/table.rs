@@ -41,6 +41,19 @@ fn a_message_in_between_stands_below_the_whole_answer() {
 }
 
 #[test]
+fn an_empty_text_begins_no_answer() {
+    let events = [message("a"), text(""), text(""), text("1"), text("")];
+    let shown = Transcript::default().earlier(numbered(1, &events));
+    let answers = shown.iter().filter(|row| row.content == answer("1"));
+    assert_eq!(answers.map(|row| row.number).collect::<Vec<_>>(), [4]);
+    assert_eq!(shown.len(), 2);
+
+    // An agent that sends one is at work all the same.
+    let shown = rows(&[Event::Waiting, text(""), Event::Stopped]);
+    assert_eq!(shown, [Content::Stopped]);
+}
+
+#[test]
 fn a_row_has_the_number_of_its_first_event() {
     let events = [
         message("a"),
@@ -93,7 +106,7 @@ fn an_agent_that_only_waited_is_not_missed() {
         let shown = rows(&[message("a"), text("1"), Event::Waiting, event.clone()]);
         assert_eq!(shown, [said("a", false), answer("1")]);
 
-        // An agent that nobody has asked anything has nothing to do either.
+        // The second one ends an agent that nobody has asked anything.
         let shown = rows(&[message("a"), Event::Stopped, event]);
         assert_eq!(shown, [said("a", false), Content::Stopped]);
     }

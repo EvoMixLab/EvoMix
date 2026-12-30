@@ -10,7 +10,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
 use crate::app::app;
-use crate::support::{database, in_time, start_in, stored};
+use crate::support::{compared, database, in_time, said, start_in, stored};
 
 /// Where the program that is killed keeps its database.
 const DATA: &str = "EVOMIX_TEST_DATA";
@@ -106,16 +106,18 @@ fn answers() -> impl Iterator<Item = Event> {
         let pieces = (1..=PIECES).map(move |piece| Event::Text(format!("{message} {piece}")));
         pieces.chain([Event::Waiting])
     };
-    std::iter::once(ready).chain((1..).flat_map(answer))
+    let start = [ready, Event::Waiting].into_iter();
+    start.chain((1..).flat_map(answer))
 }
 
 /// Nothing is lost, repeated or out of order, and the history says once that it was cut off.
 fn assert_whole(events: &[SessionEvent]) {
     let numbers = events.iter().map(|event| event.number);
     assert!(numbers.eq(1..=events.len() as u64), "{events:?}");
-    let Some((last, before)) = events.split_last() else {
-        panic!("the session has no event");
+    let [first, before @ .., last] = events else {
+        panic!("the session has no message: {events:?}");
     };
+    assert_eq!(compared(first.clone()), said("nothing"));
     assert_eq!(last.event, Event::Interrupted);
     let mut messages = 0;
     let mut others = Vec::new();
@@ -162,7 +164,7 @@ async fn check(
     report: &Report,
     earlier: &mut Vec<(SessionId, Vec<SessionEvent>)>,
 ) -> TestResult {
-    let sessions = store.sessions().await?;
+    let sessions = store.sessions_after(0).await;
     let reported = report.session.as_ref();
     let is_there = |id: &SessionId| sessions.iter().any(|session| session.id == *id);
     assert!(

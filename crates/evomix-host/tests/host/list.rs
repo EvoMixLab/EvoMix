@@ -1,0 +1,270 @@
+//! What the host knows about its sessions without reading their events.
+
+use std::fs;
+use std::path::Path;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use evomix_host::{
+    AgentKind, NewSession, Session, SessionId, SessionState, SessionSummary, Store, StoreError,
+};
+use sqlx::migrate::Migrator;
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::{ConnectOptions, Connection};
+use tokio::time::timeout;
+
+use crate::cleanup::{ask_for_process, kill};
+use crate::pages::opened_after;
+use crate::scripted::Scripted;
+use crate::startup::run_sql;
+use crate::storage::refuse_events;
+use crate::support::{
+    STARTED, database, in_time, new_session, program, say, start_in, start_with, stored,
+};
+use crate::{TestResult, programs};
+
+fn now() -> TestResult<u64> {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH)?;
+    Ok(since.as_millis().try_into()?)
+}
+
+/// Waits until the list shows this session in this state, with or without its agent.
+async fn until(
+    store: &Store,
+    session: &SessionId,
+    state: SessionState,
+    running: bool,
+) -> TestResult<SessionSummary> {
+    let search = async {
+        let mut revision = 0;
+        loop {
+            for summary in store.sessions_after(revision).await {
+                revision = revision.max(summary.revision);
+                if summary.id == *session && (summary.state, summary.running) == (state, running) {
+                    return summary;
+                }
+            }
+        }
+    };
+    in_time(search).await
+}
+
+#[tokio::test]
+async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    assert_eq!(store.sessions_after(0).await, []);
+    let new = NewSession {
+        agent: AgentKind::ClaudeCode,
+        folder: "tests/host/programs".into(),
+        model: Some("m1".to_owned()),
+        ..new_session("hang")
+    };
+    let before = now()?;
+
+    let _session = Session::start(Scripted, &program().await?, &new, None, &store).await?;
+
+    let listed = in_time(store.sessions_after(1)).await?;
+    let last_message = listed[0].last_message;
+    assert!((before..=now()?).contains(&last_message), "{last_message}");
+    let expected = SessionSummary {
+        id: new.id,
+        title: "hang".to_owned(),
+        state: SessionState::Working,
+        running: true,
+        agent: AgentKind::ClaudeCode,
+        model: Some("m1".to_owned()),
+        folder: programs().display().to_string(),
+        last_message,
+        revision: 2,
+    };
+    assert_eq!(listed, [expected]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_tells_only_what_has_changed() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let (first, second) = (start_in(&store, None).await?, start_in(&store, None).await?);
+    let mut revision = 0;
+    for session in [&first, &second] {
+        let summary = until(&store, session.id(), SessionState::Finished, true).await?;
+        revision = revision.max(summary.revision);
+    }
+    let nothing = timeout(Duration::ZERO, store.sessions_after(revision)).await;
+    assert!(nothing.is_err(), "{nothing:?}");
+
+    let number = say(&first, "say hi").await?;
+    in_time(first.events_after(number + 1)).await??;
+
+    let changed = store.sessions_after(revision).await;
+    let ids: Vec<_> = changed.iter().map(|summary| &summary.id).collect();
+    assert_eq!(ids, [first.id()]);
+    // The message and the end of the answer. The list shows nothing of the text in between.
+    assert_eq!(changed[0].revision, revision + 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_list_is_the_same_after_a_restart() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let finished = start_in(&store, None).await?;
+    let agent = ask_for_process(&finished, "give your number").await?;
+    in_time(finished.events_after(STARTED + 2)).await??;
+    // An agent that goes while it only waits leaves a finished session.
+    kill(agent).await?;
+    until(&store, finished.id(), SessionState::Finished, false).await?;
+    let stopped = start_in(&store, None).await?;
+    ask_for_process(&stopped, "hang").await?;
+    in_time(stopped.stop()).await?;
+    until(&store, stopped.id(), SessionState::Stopped, false).await?;
+    let new = NewSession {
+        agent: AgentKind::ClaudeCode,
+        model: Some("m1".to_owned()),
+        ..new_session("fail")
+    };
+    let failed = Session::start(Scripted, &program().await?, &new, None, &store).await?;
+    until(&store, failed.id(), SessionState::Failed, false).await?;
+
+    let before = store.sessions_after(0).await;
+    let id = finished.id().clone();
+    let events = stored(&store, &id).await?;
+    drop((finished, stopped, failed, store));
+
+    let store = database(data.path()).await?;
+    assert_eq!(stored(&store, &id).await?, events, "it was not cut off");
+    let before = before.into_iter().map(|summary| SessionSummary {
+        revision: 1,
+        ..summary
+    });
+    assert_eq!(store.sessions_after(0).await, before.collect::<Vec<_>>());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_write_shows_the_session_as_failed() -> TestResult {
+    // The session is at work only if its message was stored.
+    for (unstored, after_a_restart) in [
+        ("text", SessionState::Failed),
+        ("message", SessionState::Finished),
+    ] {
+        let data = tempfile::tempdir()?;
+        let store = database(data.path()).await?;
+        let session = start_in(&store, None).await?;
+        let id = session.id().clone();
+        until(&store, &id, SessionState::Finished, true).await?;
+        let unstored = format!("NEW.body LIKE '{{\"type\":\"{unstored}\"%'");
+        refuse_events(&data.path().join("sessions.db"), &unstored).await?;
+
+        let _ = say(&session, "say something").await;
+
+        until(&store, &id, SessionState::Failed, false).await?;
+        drop((session, store));
+        let store = database(data.path()).await?;
+        assert_eq!(
+            store.sessions_after(0).await[0].state,
+            after_a_restart,
+            "{unstored}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn debug_output_does_not_show_a_title() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let store = database(data.path()).await?;
+    let _session = start_with(&store, "say secret words").await?;
+
+    let shown = format!("{store:?}");
+    assert!(!shown.contains("secret"), "{shown}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_database_from_before_the_list_opens() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let migrations = tempfile::tempdir()?;
+    let first = "migrations/0001_sessions.sql";
+    let first = Path::new(env!("CARGO_MANIFEST_DIR")).join(first);
+    fs::copy(first, migrations.path().join("0001_sessions.sql"))?;
+    let path = data.path().join("sessions.db");
+    let options = SqliteConnectOptions::new().filename(&path);
+    let mut connection = options.create_if_missing(true).connect().await?;
+    let migrator = Migrator::new(migrations.path()).await?;
+    migrator.run(&mut connection).await?;
+    connection.close().await?;
+    let session = "INSERT INTO session (id, agent, folder, running) VALUES ('s', 'codex', x'2f', 0); \
+                   INSERT INTO event (session, number, body) VALUES ('s', 1, '{\"type\":\"waiting\"}');";
+    run_sql(&path, session).await?;
+
+    let store = Store::open(&path).await?;
+
+    let expected = SessionSummary {
+        id: SessionId("s".to_owned()),
+        title: String::new(),
+        state: SessionState::Finished,
+        running: false,
+        agent: AgentKind::Codex,
+        model: None,
+        folder: "/".to_owned(),
+        last_message: 0,
+        revision: 1,
+    };
+    assert_eq!(
+        store.sessions_after(0).await,
+        std::slice::from_ref(&expected)
+    );
+    assert_eq!(stored(&store, &expected.id).await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_that_was_cut_off_has_failed_only_if_it_was_working() -> TestResult {
+    let data = tempfile::tempdir()?;
+    let cut_off = "INSERT INTO session (id, agent, folder, running, state) VALUES \
+                   ('a', 'codex', x'2f', 1, 'working'), ('b', 'codex', x'2f', 1, 'finished'), \
+                   ('c', 'codex', x'2f', 0, 'working');";
+    let store = opened_after(data.path(), cut_off).await?;
+
+    let sessions = store.sessions_after(0).await;
+    let states: Vec<_> = sessions.iter().map(|summary| summary.state).collect();
+    let expected = [
+        SessionState::Failed,
+        SessionState::Finished,
+        SessionState::Working,
+    ];
+    assert_eq!(states, expected);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_or_a_state_that_is_not_known_is_an_error() -> TestResult {
+    for (agent, state, running, reason) in [
+        (
+            "later",
+            "finished",
+            0,
+            "session s has the unknown agent later",
+        ),
+        ("codex", "later", 0, "session s has the unknown state later"),
+        ("codex", "later", 1, "session s has the unknown state later"),
+    ] {
+        let data = tempfile::tempdir()?;
+        let path = data.path().join("sessions.db");
+        drop(Store::open(&path).await?);
+        let session = format!(
+            "INSERT INTO session (id, agent, folder, running, state) \
+             VALUES ('s', '{agent}', x'2f', {running}, '{state}');"
+        );
+        run_sql(&path, &session).await?;
+
+        let Err(error) = Store::open(&path).await else {
+            return Err(format!("opened, though {reason}").into());
+        };
+        assert!(matches!(error, StoreError::Failed { .. }), "{error:?}");
+        assert!(error.to_string().ends_with(reason), "{error}");
+    }
+    Ok(())
+}

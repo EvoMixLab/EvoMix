@@ -1,11 +1,14 @@
+use std::collections::hash_map::RandomState;
 use std::future::Future;
+use std::hash::{BuildHasher, Hasher};
 use std::ops::Deref;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use evomix_host::{
-    Environment, Event, MessageId, Program, Session, SessionEvent, SessionId, Setup, Store,
+    AgentKind, Environment, Event, MessageId, NewSession, Program, Session, SessionEvent,
+    SessionId, Store,
 };
 use tempfile::TempDir;
 use tokio::time::timeout;
@@ -31,14 +34,33 @@ pub async fn database(folder: &Path) -> TestResult<Store> {
     Ok(Store::open(&folder.join("sessions.db")).await?)
 }
 
+/// The number of the last event before those that a test causes: the message `nothing` that every
+/// session begins with, `Ready`, and `Waiting`.
+pub const STARTED: u64 = 3;
+
+/// A session in the folder of the programs, with an identifier of its own.
+pub fn new_session(text: &str) -> NewSession {
+    let id = RandomState::new().build_hasher().finish();
+    NewSession {
+        id: SessionId(format!("{id:016x}")),
+        agent: AgentKind::Codex,
+        folder: programs(),
+        model: None,
+        message: MessageId("start".to_owned()),
+        text: text.to_owned(),
+    }
+}
+
+/// Starts a session with this message, without waiting for its agent.
+pub async fn start_with(store: &Store, text: &str) -> TestResult<Session> {
+    let new = new_session(text);
+    Ok(Session::start(Scripted, &program().await?, &new, None, store).await?)
+}
+
 /// Starts a session, without waiting for its agent.
 pub async fn start_in(store: &Store, resume: Option<&str>) -> TestResult<Session> {
-    let setup = Setup {
-        folder: programs(),
-        resume: resume.map(ToOwned::to_owned),
-        model: None,
-    };
-    Ok(Session::start(Scripted, &program().await?, &setup, store).await?)
+    let new = new_session("nothing");
+    Ok(Session::start(Scripted, &program().await?, &new, resume, store).await?)
 }
 
 /// A session in a database of its own.
@@ -55,11 +77,11 @@ impl Deref for Started {
     }
 }
 
-/// Returns once the agent is ready, so that messages are stored after that event.
+/// Returns once the agent waits, so that messages are stored after that event.
 pub async fn start(resume: Option<&str>) -> TestResult<Started> {
     let folder = tempfile::tempdir()?;
     let session = start_in(&database(folder.path()).await?, resume).await?;
-    in_time(session.events_after(0)).await??;
+    in_time(session.events_after(STARTED - 1)).await??;
     Ok(Started {
         session,
         _folder: folder,

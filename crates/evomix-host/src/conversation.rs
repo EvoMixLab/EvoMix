@@ -51,14 +51,18 @@ pub struct Conversation<A> {
 }
 
 impl<A: Agent> Conversation<A> {
-    pub fn new(mut agent: A, setup: &Setup, journal: Journal) -> Self {
-        let first = agent.start(setup);
+    /// Begins with a message that the journal has stored already.
+    pub fn new(mut agent: A, setup: &Setup, journal: Journal, text: &str) -> Self {
+        let number = journal.progress().borrow().number;
+        let steps = [agent.start(setup), agent.send(number, text)];
         let mut conversation = Self {
             agent,
             unsent: VecDeque::new(),
             journal,
         };
-        conversation.apply(first);
+        for step in steps {
+            conversation.apply(step);
+        }
         conversation
     }
 
@@ -78,7 +82,7 @@ impl<A: Agent> Conversation<A> {
                     .unwrap_or_else(|error| error.to_string()),
             },
         };
-        self.journal.end(last).await;
+        self.journal.end(vec![last]).await;
     }
 
     /// Returns true when somebody stops the agent, and false when it ends by itself or when its

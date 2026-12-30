@@ -3,6 +3,8 @@ mod app;
 mod cleanup;
 mod environment;
 mod kill;
+mod list;
+mod pages;
 mod program;
 mod pty;
 #[cfg(target_os = "macos")]
