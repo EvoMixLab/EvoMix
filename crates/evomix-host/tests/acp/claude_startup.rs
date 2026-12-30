@@ -7,9 +7,9 @@ use serde_json::json;
 
 use crate::TestResult;
 use crate::claude_fake::{
-    FakeClaude, NOT_SET_BY_PRODUCT, call, config, gone_within, settings_path,
+    FakeClaude, NOT_SET_BY_PRODUCT, call, config, error_kind, error_message, gone_within,
+    new_session, settings_path,
 };
-use crate::claude_session::{error_kind, error_message, new_session};
 use crate::wire_frames::error_code;
 use crate::wire_harness::WireClient;
 
@@ -237,32 +237,6 @@ async fn a_claude_that_never_reports_that_it_can_take_a_message_is_not_ready() -
     assert!(
         gone_within(pid, Duration::from_secs(10)).await?,
         "claude is gone"
-    );
-    client.shutdown_and_join().await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn closing_a_session_ends_claude_and_closing_again_is_accepted() -> TestResult {
-    let fake = FakeClaude::new()?;
-    let client = WireClient::start_with(fake.driver(), config());
-    client.initialize().await?;
-    let result = call(&client, "session/new", new_session(fake.cwd()?)).await?;
-    let session_id = result["result"]["sessionId"]
-        .as_str()
-        .ok_or("sessionId missing")?;
-    let pid = fake.pid()?;
-
-    let closed = call(&client, "session/close", json!({"sessionId": session_id})).await?;
-    assert!(closed.get("result").is_some(), "closing succeeds: {closed}");
-    assert!(
-        gone_within(pid, Duration::from_secs(10)).await?,
-        "claude is gone after the session is closed"
-    );
-    let again = call(&client, "session/close", json!({"sessionId": session_id})).await?;
-    assert!(
-        again.get("result").is_some(),
-        "closing again succeeds: {again}"
     );
     client.shutdown_and_join().await??;
     Ok(())
