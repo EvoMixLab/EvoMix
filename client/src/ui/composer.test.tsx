@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { openLive } from "./open-edges";
+import { openEdges, openLive } from "./open-edges";
 
 const SEND = "id:composer-idle >> role:button[Send]";
 
@@ -111,5 +111,37 @@ describe("the composer", () => {
     // Return puts the composed letters into the text, as an input method does.
     expect(app.value("label:Message")).toBe("hello nihao");
     expect(app.texts()).not.toContain("Chosen: hello nihao");
+  });
+
+  test("people can write before anything can be sent", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Message without a folder", "Fix it");
+    await app.submit("label:Message without a folder");
+
+    expect(app.value("label:Message without a folder")).toBe("Fix it");
+    expect(app.enabled("id:composer-not-ready >> role:button[Send]")).toBe(false);
+    expect(app.texts()).not.toContain("Chosen: Fix it");
+  });
+
+  test("Return sends once the folder is chosen", async () => {
+    const app = await openEdges();
+
+    await app.type("label:Message for a new folder", "Fix it");
+    await app.submit("label:Message for a new folder");
+    expect(app.texts()).not.toContain("folder sent");
+
+    await app.press("role:button[Choose Folder]");
+    await app.type("label:Message for a new folder", "!");
+    await app.keyboard.press("enter");
+
+    expect(app.texts()).toContain("folder sent");
+  });
+
+  test("Stop says what it stops", async () => {
+    const app = await openGallery();
+
+    await app.hover("id:composer-working >> role:button[Stop]");
+    await app.waitFor("text:Stop the agent and everything it started");
   });
 });

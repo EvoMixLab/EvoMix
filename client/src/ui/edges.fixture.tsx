@@ -1,11 +1,15 @@
 /** What the gallery does not show and the tests of the controls need. */
+import { Ellipsis } from "lucide";
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "./button";
+import { Composer } from "./composer";
 import { Dialog } from "./dialog";
+import { Menu, MenuItem } from "./menu";
 import { Message } from "./message";
 import { Tabs } from "./tabs";
 import { TextField } from "./text-field";
+import { ToolCall } from "./tool-call";
 
 const LONG = "A label that is far too long for the button it is in";
 const LINES = Array.from({ length: 40 }, (_unused, line) => `Line ${line + 1}`).join("\n");
@@ -26,6 +30,9 @@ mount(() => (
         <Button label={LONG} />
       </View>
       <Message from="agent" name="Agent" text={MARKDOWN} />
+      <Held />
+      <FolderComposer />
+      <IconMenu />
     </View>
   </Window>
 ));
@@ -80,6 +87,52 @@ function Relabelled() {
         onChange={(next) => picked.set(next)}
       />
       <Text class="text-foreground">{`Picked ${picked()}`}</Text>
+    </View>
+  );
+}
+
+/** Tool calls the screen holds open or shut: a press alone must not change them. */
+function Held() {
+  return (
+    <View class="gap-2">
+      <ToolCall name="Held open" status="done" open onOpenChange={() => {}}>
+        <Text class="text-foreground">Held open text</Text>
+      </ToolCall>
+      <ToolCall name="Held closed" status="done" open={false} onOpenChange={() => {}}>
+        <Text class="text-foreground">Held closed text</Text>
+      </ToolCall>
+    </View>
+  );
+}
+
+/** An icon button that opens a menu, as the header of a conversation does. */
+function IconMenu() {
+  const chosen = signal("");
+  return (
+    <View class="flex-row items-center gap-2">
+      <Menu trigger={<Button label="More" icon={Ellipsis} iconOnly variant="ghost" />}>
+        <MenuItem label="Show in Finder" onSelect={() => chosen.set("Shown in Finder")} />
+      </Menu>
+      <Text class="text-foreground">{chosen()}</Text>
+    </View>
+  );
+}
+
+function FolderComposer() {
+  const chosen = signal(false);
+  const draft = signal("");
+  const sent = signal("");
+  return (
+    <View class="gap-2">
+      <Button label="Choose Folder" variant="outline" onPress={() => chosen.set(true)} />
+      <Composer
+        label="Message for a new folder"
+        value={draft()}
+        canSend={chosen()}
+        onChange={(value) => draft.set(value)}
+        onSend={() => sent.set("folder sent")}
+      />
+      <Text class="text-foreground">{sent()}</Text>
     </View>
   );
 }

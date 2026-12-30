@@ -89,4 +89,27 @@ describe("buttons", () => {
     expect(app.texts()).toContain("Chosen: Remove");
     expect(app.texts()).not.toContain("Remove");
   });
+
+  test("a button that shows only an icon says what it does", async () => {
+    const app = await openGallery();
+
+    await app.hover("role:button[Remove]");
+    await app.waitFor("text:Remove");
+  });
+
+  test("a button with a label shows no tooltip", async () => {
+    const app = await openGallery();
+
+    await app.hover("role:button[Outline]");
+    await app.wait(800);
+
+    expect(app.count("text:Outline")).toBe(1);
+  });
+
+  test("a button can say its own tooltip", async () => {
+    const app = await openGallery();
+
+    await app.hover("role:button[Share]");
+    await app.waitFor("text:Share the session");
+  });
 });
