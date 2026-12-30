@@ -9,7 +9,7 @@ use crate::{Event, Version};
 /// What the host relies on:
 ///
 /// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
-///   agent cannot open its session.
+///   agent cannot open its session. Every run uses the model of its [`Setup`], also when it resumes.
 /// - `Waiting` comes once, when no turn runs any more and the agent has dealt with every text that it
 ///   got.
 /// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
@@ -18,6 +18,8 @@ use crate::{Event, Version};
 ///   `Waiting` or a text that the agent has taken ends it. Within an answer, every message but the
 ///   first begins with an empty line.
 /// - Tool calls that run at the same time have different identifiers.
+/// - A text that the agent has added to its own conversation counts in [`Step::taken`]. If it drops
+///   one, it sets [`Step::start_again`].
 pub trait Agent: Send + 'static {
     /// What people type in a terminal to start it.
     const PROGRAM: &'static str;

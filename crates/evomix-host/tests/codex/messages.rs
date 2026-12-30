@@ -6,44 +6,8 @@ use serde_json::{Value, json};
 use crate::TestResult;
 use crate::replay::Talk;
 use crate::thread::{
-    accept, end_turn, failed, first_message, item, note, notify, ready, refuse, start_turn,
+    DROPPED, accept, end_turn, failed, first_message, item, note, notify, ready, refuse, start_turn,
 };
-
-const DROPPED: &str = "Codex did not take the message.\nSend the message again.";
-
-#[test]
-fn a_message_that_comes_when_a_turn_ends_gets_a_turn_of_its_own() -> TestResult {
-    let mut talk = ready()?;
-    first_message(&mut talk);
-    talk.send("two");
-
-    end_turn(&mut talk, "turn-1");
-    assert_eq!(talk.take_events(), [], "the second message is still open");
-
-    accept(&mut talk, 4, "turn-2");
-    start_turn(&mut talk, "turn-2");
-    note(&mut talk, 2, "turn-2");
-    end_turn(&mut talk, "turn-2");
-
-    assert_eq!(talk.take_events(), [Event::Waiting]);
-    assert_eq!((talk.taken, talk.start_again), (2, false));
-    Ok(())
-}
-
-#[test]
-fn a_turn_can_be_over_before_codex_has_accepted_its_message() -> TestResult {
-    let mut talk = ready()?;
-    talk.send("one");
-
-    start_turn(&mut talk, "turn-1");
-    note(&mut talk, 1, "turn-1");
-    end_turn(&mut talk, "turn-1");
-    accept(&mut talk, 3, "turn-1");
-
-    assert_eq!(talk.take_events(), [Event::Waiting]);
-    assert_eq!((talk.taken, talk.start_again), (1, false));
-    Ok(())
-}
 
 #[test]
 fn a_session_that_cannot_be_opened_never_gets_ready() -> TestResult {

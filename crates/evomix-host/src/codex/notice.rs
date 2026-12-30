@@ -17,7 +17,8 @@ const NOT_TAKEN: &str = "Codex did not take the message.\nSend the message again
 pub struct Turns {
     /// The turn that started last.
     turn: Option<String>,
-    running: bool,
+    /// Codex can begin a turn while it still finishes the one before.
+    running: Vec<String>,
     reported: Option<String>,
     given: Given,
     pub answer: Answer,
@@ -61,7 +62,9 @@ struct ErrorParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ItemParams {
+    turn_id: String,
     item: Item,
 }
 
@@ -96,12 +99,8 @@ impl Turns {
             "turn/started" => read(method, params).map(|params| self.started(params)),
             "turn/completed" => read(method, params).map(|params| self.completed(params)),
             "error" => read(method, params).map(|params| self.error(params)),
-            "item/started" => {
-                read(method, params).map(|ItemParams { item }| self.item_started(item))
-            }
-            "item/completed" => {
-                read(method, params).map(|ItemParams { item }| self.item_completed(item))
-            }
+            "item/started" => read(method, params).map(|params| self.item_started(params)),
+            "item/completed" => read(method, params).map(|params| self.item_completed(params)),
             "item/agentMessage/delta" => read(method, params).map(|params| self.delta(params)),
             "thread/tokenUsage/updated" => read(method, params).map(|params| self.usage(params)),
             _ => Ok(Step::default()),
@@ -146,18 +145,18 @@ impl Turns {
 
     /// A message that arrives when a turn ends gets the next turn, so Codex does not wait yet.
     fn waiting(&self) -> Option<Event> {
-        (!self.running && self.given.is_empty()).then_some(Event::Waiting)
+        (self.running.is_empty() && self.given.is_done()).then_some(Event::Waiting)
     }
 
     fn started(&mut self, params: TurnParams) -> Step {
+        self.running.push(params.turn.id.clone());
         self.turn = Some(params.turn.id);
-        self.running = true;
         self.reported = None;
         Step::default()
     }
 
     fn completed(&mut self, TurnParams { turn }: TurnParams) -> Step {
-        self.running = false;
+        self.running.retain(|running| *running != turn.id);
         let has_all = self.given.ended(&turn.id);
         let signed_out = turn.error.as_ref().is_some_and(TurnError::signed_out);
         let mut step = Step {
@@ -187,23 +186,23 @@ impl Turns {
         failed(reason)
     }
 
-    fn item_started(&mut self, item: Item) -> Step {
+    fn item_started(&mut self, ItemParams { turn_id, item }: ItemParams) -> Step {
         let Item::UserMessage { client_id } = item else {
             return reported(item.started());
         };
         let Some(number) = client_id.and_then(|name| name.parse().ok()) else {
             return Step::default();
         };
-        let mut step = if self.given.reached(number) {
+        let mut step = if self.given.reached(number, &turn_id) {
             Step::default()
         } else {
             self.start_again(NOT_TAKEN.to_owned())
         };
-        step.taken = usize::from(self.given.noted(number));
+        step.taken = self.given.noted(number);
         step
     }
 
-    fn item_completed(&mut self, item: Item) -> Step {
+    fn item_completed(&mut self, ItemParams { item, .. }: ItemParams) -> Step {
         reported(match item {
             Item::AgentMessage { id, text } => self.answer.whole(id, text).into_iter().collect(),
             item => item.completed(),

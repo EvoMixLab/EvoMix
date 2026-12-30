@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 use crate::TestResult;
 use crate::replay::Talk;
 
+/// What people read when Codex has left out a message.
+pub const DROPPED: &str = "Codex did not take the message.\nSend the message again.";
+
 /// Answers the handshake, and returns what was written for it.
 pub fn open(talk: &mut Talk) -> TestResult<Vec<Value>> {
     talk.receive(r#"{"id":1,"result":{}}"#);
