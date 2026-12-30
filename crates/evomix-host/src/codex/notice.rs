@@ -270,7 +270,7 @@ impl TurnError {
     }
 }
 
-fn read<Params: DeserializeOwned>(method: &str, params: Value) -> Result<Params, String> {
+pub fn read<Params: DeserializeOwned>(method: &str, params: Value) -> Result<Params, String> {
     serde_json::from_value(params)
         .map_err(|error| format!("EvoMix cannot read {method} of Codex: {error}"))
 }

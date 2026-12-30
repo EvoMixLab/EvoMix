@@ -5,6 +5,7 @@ mod agent;
 mod codex;
 mod conversation;
 mod environment;
+mod host;
 mod output;
 mod process;
 mod program;
@@ -19,6 +20,7 @@ pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
     AgentKind, Event, MessageId, SessionEvent, SessionId, SessionState, SessionSummary,
 };
+pub use host::{AgentReport, AgentStatus, Host, Model, ModelsError};
 #[doc(hidden)]
 pub use process::Process;
 pub use program::{Program, ProgramError};
