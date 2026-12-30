@@ -12,10 +12,10 @@ fn the_default_cancel_interrupts_at_once() {
     // The adapter rejects a second prompt while one runs, so nothing waits in the terminal.
     assert_eq!(Queue::default(), Queue::Empty);
     assert_eq!(
-        cancel_plan(Queue::Empty),
+        cancel_plan(Queue::Empty, CANCEL_DEADLINE),
         [
             CancelStep::Write(INTERRUPT.to_vec()),
-            CancelStep::WaitForInterrupt {
+            CancelStep::WaitForTurnEnd {
                 deadline: CANCEL_DEADLINE
             },
         ]
@@ -25,14 +25,27 @@ fn the_default_cancel_interrupts_at_once() {
 }
 
 #[test]
+fn the_deadline_is_the_callers() {
+    let deadline = Duration::from_secs(7);
+
+    assert_eq!(
+        cancel_plan(Queue::Empty, deadline),
+        [
+            CancelStep::Write(INTERRUPT.to_vec()),
+            CancelStep::WaitForTurnEnd { deadline },
+        ]
+    );
+}
+
+#[test]
 fn a_cancel_with_a_message_waiting_recalls_it_first() {
     assert_eq!(
-        cancel_plan(Queue::MayHold),
+        cancel_plan(Queue::MayHold, CANCEL_DEADLINE),
         [
             CancelStep::Write(RECALL.to_vec()),
             CancelStep::Wait(RECALL_DELAY),
             CancelStep::Write(INTERRUPT.to_vec()),
-            CancelStep::WaitForInterrupt {
+            CancelStep::WaitForTurnEnd {
                 deadline: CANCEL_DEADLINE
             },
         ]
@@ -65,8 +78,8 @@ fn the_draft_is_cleared_after_the_interrupt() {
 fn no_cancel_step_pastes_back_what_was_cleared() {
     // Ctrl+U moves the draft to Claude Code's kill ring, and Ctrl+Y would paste it back.
     let plans = [
-        cancel_plan(Queue::Empty),
-        cancel_plan(Queue::MayHold),
+        cancel_plan(Queue::Empty, CANCEL_DEADLINE),
+        cancel_plan(Queue::MayHold, CANCEL_DEADLINE),
         draft_clear_plan(),
     ];
     for step in plans.into_iter().flatten() {

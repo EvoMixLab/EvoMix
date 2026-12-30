@@ -6,15 +6,18 @@
 //! before it, and gives out the text of each message in index order.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 
 use serde::Deserialize;
 
 /// The most batches one message may hold before the order gives it out as incomplete.
 pub const MAX_HELD: usize = 1024;
 
-/// The most messages that may wait for batches at the same time.
+/// The most messages of one session that may wait for batches at the same time.
 pub const MAX_MESSAGES: usize = 32;
+
+/// The most finished messages that are remembered to ignore their late batches.
+pub const MAX_DONE: usize = 256;
 
 /// The order is full: too many messages wait for batches. Flush it, and it takes new ones again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,6 +67,8 @@ pub struct DisplayOrder {
     messages: BTreeMap<(String, String), Message>,
     /// The messages that were finished or flushed already: a late batch of theirs is ignored.
     done: HashSet<(String, String)>,
+    /// The finished messages in the order they finished, to forget the oldest past [`MAX_DONE`].
+    finished_order: VecDeque<(String, String)>,
 }
 
 #[derive(Default)]
@@ -73,7 +78,7 @@ struct Message {
     /// The index of the next batch to give out.
     next: u64,
     /// The index of the final batch, once it came.
-    last: Option<u64>,
+    final_index: Option<u64>,
 }
 
 /// What one batch did to its message.
@@ -90,13 +95,13 @@ impl DisplayOrder {
     ///
     /// A final batch ends the message once every batch before it went out, and drops the batches
     /// above its index: they belong to no part of the message. Returns [`Full`] when a new message
-    /// would make more than [`MAX_MESSAGES`] wait.
+    /// of that session would make more than [`MAX_MESSAGES`] wait; the refused batch is not held.
     pub fn push(&mut self, batch: Batch) -> Result<Vec<Chunk>, Full> {
         let key: Key = (batch.session_id.clone(), batch.message_id.clone());
         if self.done.contains(&key) {
             return Ok(Vec::new());
         }
-        if !self.messages.contains_key(&key) && self.messages.len() >= MAX_MESSAGES {
+        if !self.messages.contains_key(&key) && self.waiting_in(&batch.session_id) >= MAX_MESSAGES {
             return Err(Full);
         }
         let step = match self.messages.entry(key.clone()) {
@@ -107,21 +112,48 @@ impl DisplayOrder {
             Step::Continue(chunks) => Ok(chunks),
             Step::Done(chunks) => {
                 self.messages.remove(&key);
-                self.done.insert(key);
+                self.remember_done(key);
                 Ok(chunks)
             }
         }
     }
 
-    /// The turn ended: gives out every batch still held, in session and message order, each
-    /// message followed by [`Chunk::Incomplete`] because its final batch never came.
-    pub fn flush(&mut self) -> Vec<Chunk> {
+    /// The turn of `session_id` ended: gives out every batch that session still holds, in message
+    /// order, each message followed by [`Chunk::Incomplete`] because its final batch never came.
+    /// Messages of other sessions keep waiting.
+    pub fn flush(&mut self, session_id: &str) -> Vec<Chunk> {
+        let keys: Vec<Key> = self
+            .messages
+            .keys()
+            .filter(|(session, _)| session == session_id)
+            .cloned()
+            .collect();
         let mut chunks = Vec::new();
-        for (key, message) in std::mem::take(&mut self.messages) {
-            chunks.extend(message.give_out(&key));
-            self.done.insert(key);
+        for key in keys {
+            if let Some(message) = self.messages.remove(&key) {
+                chunks.extend(message.give_out(&key));
+                self.remember_done(key);
+            }
         }
         chunks
+    }
+
+    fn waiting_in(&self, session_id: &str) -> usize {
+        self.messages
+            .keys()
+            .filter(|(session, _)| session == session_id)
+            .count()
+    }
+
+    fn remember_done(&mut self, key: Key) {
+        if self.done.insert(key.clone()) {
+            self.finished_order.push_back(key);
+        }
+        while self.finished_order.len() > MAX_DONE {
+            if let Some(oldest) = self.finished_order.pop_front() {
+                self.done.remove(&oldest);
+            }
+        }
     }
 }
 
@@ -133,13 +165,13 @@ impl Message {
         }
         if batch.index < self.next
             || self.held.contains_key(&batch.index)
-            || self.last.is_some_and(|last| batch.index > last)
+            || self.final_index.is_some_and(|last| batch.index > last)
         {
             return Step::Continue(Vec::new());
         }
-        if batch.last && self.last.is_none() {
-            self.last = Some(batch.index);
-            self.held.split_off(&(batch.index + 1));
+        if batch.last && self.final_index.is_none() {
+            self.final_index = Some(batch.index);
+            self.held.split_off(&batch.index.saturating_add(1));
         }
         self.held.insert(batch.index, batch.delta);
         if self.held.len() > MAX_HELD {
@@ -149,8 +181,8 @@ impl Message {
         while let Some(delta) = self.held.remove(&self.next) {
             text(&mut chunks, key, delta);
             let index = self.next;
-            self.next += 1;
-            if self.last == Some(index) {
+            self.next = index.saturating_add(1);
+            if self.final_index == Some(index) {
                 chunks.push(finished(key));
                 return Step::Done(chunks);
             }

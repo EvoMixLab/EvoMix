@@ -2,7 +2,9 @@
 
 use serde_json::json;
 
-use crate::claude_pty::display::{Batch, Chunk, DisplayOrder, Full, MAX_HELD, MAX_MESSAGES};
+use crate::claude_pty::display::{
+    Batch, Chunk, DisplayOrder, Full, MAX_DONE, MAX_HELD, MAX_MESSAGES,
+};
 
 fn batch(message: &str, index: u64, delta: &str, last: bool) -> Batch {
     Batch {
@@ -161,7 +163,7 @@ fn a_final_batch_ends_the_message_and_drops_what_is_above_it() {
         push(&mut order, batch("m", 0, "First", false)),
         [text("m", "First"), finished("m")]
     );
-    assert!(order.flush().is_empty());
+    assert!(order.flush("s1").is_empty());
 }
 
 #[test]
@@ -187,7 +189,7 @@ fn a_repeated_batch_is_ignored() {
     // A late copy of a batch of a finished message is ignored too.
     assert!(push(&mut order, batch("m", 3, "D", true)).is_empty());
     assert!(push(&mut order, batch("m", 4, "E", false)).is_empty());
-    assert!(order.flush().is_empty());
+    assert!(order.flush("s1").is_empty());
 }
 
 #[test]
@@ -227,7 +229,7 @@ fn the_end_of_a_turn_gives_out_what_is_still_held() {
         [text("c", "Y")]
     );
 
-    let rest = order.flush();
+    let rest = order.flush("s1");
 
     assert_eq!(
         rest,
@@ -239,7 +241,7 @@ fn the_end_of_a_turn_gives_out_what_is_still_held() {
             incomplete("c"),
         ]
     );
-    assert!(order.flush().is_empty());
+    assert!(order.flush("s1").is_empty());
     // The messages are done: a late batch of one of them is ignored.
     assert!(push(&mut order, batch("a", 1, "late", false)).is_empty());
 }
@@ -268,7 +270,7 @@ fn too_many_open_messages_are_refused_until_the_order_is_flushed() {
     let refused = order.push(batch("one-more", 0, "x", false));
 
     assert_eq!(refused, Err(Full));
-    assert_eq!(order.flush().len(), MAX_MESSAGES * 2);
+    assert_eq!(order.flush("s1").len(), MAX_MESSAGES * 2);
     assert!(push(&mut order, batch("one-more", 0, "x", true)).len() == 2);
 }
 
@@ -286,5 +288,88 @@ fn a_final_batch_below_what_was_given_out_ends_the_message() {
 
     // The final marker repeats the index of a batch that went out already.
     assert_eq!(push(&mut order, batch("m", 0, "A", true)), [finished("m")]);
-    assert!(order.flush().is_empty());
+    assert!(order.flush("s1").is_empty());
+}
+
+fn in_session(session: &str, message: &str, index: u64, delta: &str, last: bool) -> Batch {
+    Batch {
+        session_id: session.to_owned(),
+        ..batch(message, index, delta, last)
+    }
+}
+
+fn session_text(session: &str, message: &str, text: &str) -> Chunk {
+    Chunk::Text {
+        session_id: session.to_owned(),
+        message_id: message.to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+fn session_incomplete(session: &str, message: &str) -> Chunk {
+    Chunk::Incomplete {
+        session_id: session.to_owned(),
+        message_id: message.to_owned(),
+    }
+}
+
+#[test]
+fn a_flush_gives_out_only_the_messages_of_its_session() {
+    let mut order = DisplayOrder::default();
+    assert!(push(&mut order, in_session("s1", "a", 1, "A2", false)).is_empty());
+    assert!(push(&mut order, in_session("s2", "b", 1, "B2", false)).is_empty());
+
+    assert_eq!(order.flush("s1"), [text("a", "A2"), incomplete("a")]);
+    // s2 still waits, and a late batch of s1's finished message is ignored.
+    assert!(push(&mut order, in_session("s1", "a", 0, "late", false)).is_empty());
+    assert_eq!(
+        order.flush("s2"),
+        [session_text("s2", "b", "B2"), session_incomplete("s2", "b"),]
+    );
+    assert!(order.flush("s1").is_empty());
+}
+
+#[test]
+fn the_open_message_limit_is_per_session() {
+    let mut order = DisplayOrder::default();
+    for number in 0..MAX_MESSAGES {
+        assert!(push(&mut order, batch(&format!("m{number}"), 1, "x", false)).is_empty());
+    }
+
+    // Another session still has room.
+    assert!(push(&mut order, in_session("s2", "other", 1, "x", false)).is_empty());
+    assert_eq!(order.push(batch("one-more", 0, "x", false)), Err(Full));
+}
+
+#[test]
+fn finished_messages_are_forgotten_after_a_while() {
+    let mut order = DisplayOrder::default();
+    assert_eq!(
+        push(&mut order, batch("m0", 0, "A", true)),
+        [text("m0", "A"), finished("m0")]
+    );
+    for number in 1..MAX_DONE {
+        push(&mut order, batch(&format!("m{number}"), 0, "x", true));
+    }
+    // m0 is still remembered: its late batch is ignored.
+    assert!(push(&mut order, batch("m0", 0, "late", false)).is_empty());
+
+    push(&mut order, batch("m-last", 0, "x", true));
+
+    // The oldest finished message was forgotten to keep the memory bounded.
+    assert_eq!(
+        push(&mut order, batch("m0", 0, "again", true)),
+        [text("m0", "again"), finished("m0")]
+    );
+}
+
+#[test]
+fn the_largest_index_does_not_overflow() {
+    let mut order = DisplayOrder::default();
+
+    assert!(push(&mut order, batch("m", u64::MAX, "x", false)).is_empty());
+    assert_eq!(
+        push(&mut order, batch("m", 0, "A", true)),
+        [text("m", "A"), finished("m")]
+    );
 }
