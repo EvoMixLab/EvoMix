@@ -3,7 +3,7 @@ ALTER TABLE session ADD COLUMN state TEXT NOT NULL DEFAULT 'finished';
 ALTER TABLE session ADD COLUMN model TEXT;
 -- The agent's own identifier of the session. Empty until an agent has answered.
 ALTER TABLE session ADD COLUMN resume TEXT;
--- The number in the last `Taken`.
+-- The agent does not get the messages up to this number again.
 ALTER TABLE session ADD COLUMN taken INTEGER NOT NULL DEFAULT 0;
 -- Milliseconds since 1970.
 ALTER TABLE session ADD COLUMN last_message INTEGER NOT NULL DEFAULT 0;
