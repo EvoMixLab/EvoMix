@@ -2,8 +2,6 @@
 //! interface.
 
 mod agent;
-#[doc(hidden)]
-pub mod claude_pty;
 mod codex;
 mod conversation;
 mod environment;

@@ -1,4 +1,5 @@
-use evomix_host::claude_pty;
+#[path = "../../src/claude_pty/mod.rs"]
+mod claude_pty;
 
 mod blocks;
 mod common;

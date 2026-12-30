@@ -186,7 +186,8 @@ impl Watcher {
     }
 
     /// Hands the agent what the host sends, until the host closes the socket or dies. Returns whether
-    /// the agent has ended or closed its input before that. A terminal has no input to pass on.
+    /// the agent has ended or closed its input before that, and an error when a message could not be
+    /// passed on. A terminal has no input to pass on.
     async fn pass_on(
         &mut self,
         lifeline: &mut Lifeline,
