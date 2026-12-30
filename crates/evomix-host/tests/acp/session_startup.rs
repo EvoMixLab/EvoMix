@@ -38,7 +38,7 @@ fn assert_driver_received_everything(record: &MockSessionRecord, session_id: &st
     assert_eq!(record.session_id.0.as_ref(), session_id);
     assert_eq!(record.cwd.to_string_lossy(), "/workspace/project");
     assert_eq!(record.model.as_deref(), Some("claude-test-model"));
-    assert_eq!(record.permission_mode, "manual");
+    assert_eq!(record.permission_mode.as_deref(), Some("manual"));
     assert_eq!(record.mcp_servers.len(), 2);
     assert_eq!(record.mcp_servers[0].name, "fs");
     assert_eq!(
@@ -75,14 +75,14 @@ async fn assert_default_mode_becomes_manual(
     client.new_session("/tmp").await?;
     let without_meta = driver.record(1)?;
     assert_eq!(
-        without_meta.permission_mode, "manual",
-        "default permission_mode passed to driver is manual, never default"
+        without_meta.permission_mode, None,
+        "a session without a chosen mode passes none to the driver"
     );
     assert_eq!(without_meta.model, None);
     assert!(without_meta.mcp_servers.is_empty());
 
     open_with_mode(client, "default").await?;
-    assert_eq!(driver.record(2)?.permission_mode, "manual");
+    assert_eq!(driver.record(2)?.permission_mode.as_deref(), Some("manual"));
     Ok(())
 }
 

@@ -141,6 +141,9 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
             ErrorCode::REQUEST_CANCELLED,
             non_empty_message(&error.message, "Request cancelled"),
         ),
+        DriverErrorKind::InvalidParams => {
+            invalid_params(&non_empty_message(&error.message, "Invalid parameters"))
+        }
     }
 }
 

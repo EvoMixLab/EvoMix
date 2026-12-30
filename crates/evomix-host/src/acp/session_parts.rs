@@ -93,19 +93,21 @@ fn stdio_servers(servers: Vec<McpServer>) -> Result<Vec<McpServerStdio>, AcpErro
     Ok(out)
 }
 
-/// Only `manual` is passed to Claude Code: other modes skip PermissionRequest entirely.
-fn permission_mode(meta: &Option<Meta>) -> Result<String, AcpError> {
+/// `None` when the person chose no mode; only `manual` is accepted as a choice, because other modes skip PermissionRequest entirely.
+fn permission_mode(meta: &Option<Meta>) -> Result<Option<String>, AcpError> {
     match meta_optional_string(meta, "evomix/permissionMode")?.as_deref() {
-        None | Some("manual") | Some("default") => Ok("manual".to_owned()),
+        None => Ok(None),
+        Some("manual" | "default") => Ok(Some("manual".to_owned())),
         Some(_) => Err(invalid_params(
             "evomix/permissionMode must be manual; other modes are not supported",
         )),
     }
 }
 
-pub(crate) fn parse_parts(
-    parts: &SessionParts,
-) -> Result<(Vec<McpServerStdio>, Option<String>, String), AcpError> {
+/// The MCP servers, the model and the permission mode a session was asked for.
+pub(crate) type ParsedParts = (Vec<McpServerStdio>, Option<String>, Option<String>);
+
+pub(crate) fn parse_parts(parts: &SessionParts) -> Result<ParsedParts, AcpError> {
     if !parts.additional_directories.is_empty() {
         return Err(invalid_params("additionalDirectories is not advertised"));
     }
