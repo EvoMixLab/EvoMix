@@ -36,6 +36,11 @@ impl Shared {
         }
     }
 
+    /// The terminal reported `state=working`.
+    pub(crate) async fn on_state_working(&self) {
+        self.turn.lock().await.state_working();
+    }
+
     /// The terminal reported `state=done`.
     pub(crate) async fn on_state_done(&self) {
         let mut turn = self.turn.lock().await;

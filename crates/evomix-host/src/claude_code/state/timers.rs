@@ -7,6 +7,7 @@ use std::time::Instant;
 use tokio::sync::mpsc;
 
 use crate::claude_code::state::Shared;
+use crate::claude_code::status::TurnReport;
 
 /// Sends answers that have waited a second without a message, from the transcript.
 pub(crate) async fn answer_timer(shared: Arc<Shared>) {
@@ -52,12 +53,15 @@ pub(crate) async fn turn_timer(shared: Arc<Shared>) {
     }
 }
 
-/// Feeds the terminal's `state=done` reports to the session.
-pub(crate) async fn state_done_reports(
-    mut reports: mpsc::UnboundedReceiver<()>,
+/// Feeds the terminal's `state=working` and `state=done` reports to the session.
+pub(crate) async fn turn_reports(
+    mut reports: mpsc::UnboundedReceiver<TurnReport>,
     shared: Arc<Shared>,
 ) {
-    while reports.recv().await.is_some() {
-        shared.on_state_done().await;
+    while let Some(report) = reports.recv().await {
+        match report {
+            TurnReport::Working => shared.on_state_working().await,
+            TurnReport::Done => shared.on_state_done().await,
+        }
     }
 }

@@ -22,7 +22,7 @@ use crate::claude_code::launch::{self, Guard, OutputTail};
 use crate::claude_code::ready::{self, Startup};
 use crate::claude_code::runtime::Runtime;
 use crate::claude_code::state::{self, Shared};
-use crate::claude_code::status::Signs;
+use crate::claude_code::status::{Signs, TurnReport};
 use crate::claude_code::text::CleanedText;
 use crate::claude_code::transcript::Tailer;
 use crate::claude_code::turn::TurnEnd;
@@ -65,15 +65,15 @@ pub(crate) async fn start(
         })?;
     let pty = Arc::new(terminal.master);
     let output = launch::output_tail();
-    let (done_reports, done_receiver) = mpsc::unbounded_channel();
-    let (reader, signs) = launch::spawn_reader(pty.clone(), output.clone(), done_reports);
+    let (turn_reports, reports_receiver) = mpsc::unbounded_channel();
+    let (reader, signs) = launch::spawn_reader(pty.clone(), output.clone(), turn_reports);
     let mut starting = Starting {
         guard: Guard::new(process, reader),
         pty,
         output,
         signs,
         hook_events: spec.hook_events,
-        done_receiver,
+        reports_receiver,
         updates: spec.updates.clone(),
         tools: spec.tools.clone(),
     };
@@ -106,7 +106,7 @@ struct Starting {
     output: Arc<Mutex<OutputTail>>,
     signs: watch::Receiver<Signs>,
     hook_events: HookEventStream,
-    done_receiver: mpsc::UnboundedReceiver<()>,
+    reports_receiver: mpsc::UnboundedReceiver<TurnReport>,
     updates: UpdateSender,
     tools: ToolHandle,
 }
@@ -146,10 +146,7 @@ impl Starting {
         let hook_task = tokio::spawn(hooks::consume(self.hook_events, shared.clone()));
         let answer_task = tokio::spawn(state::answer_timer(shared.clone()));
         let turn_task = tokio::spawn(state::turn_timer(shared.clone()));
-        let reports_task = tokio::spawn(state::state_done_reports(
-            self.done_receiver,
-            shared.clone(),
-        ));
+        let reports_task = tokio::spawn(state::turn_reports(self.reports_receiver, shared.clone()));
         let runtime = self.guard.disarm(launch::Running {
             pty: self.pty,
             shared: shared.clone(),

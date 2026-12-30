@@ -168,7 +168,7 @@ mod text;
 mod timers;
 mod turn;
 
-pub(crate) use timers::{answer_timer, state_done_reports, turn_timer};
+pub(crate) use timers::{answer_timer, turn_reports, turn_timer};
 
 #[cfg(test)]
 mod tests;

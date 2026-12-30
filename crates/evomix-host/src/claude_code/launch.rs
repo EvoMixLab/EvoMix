@@ -9,7 +9,7 @@ use tokio::task::JoinHandle;
 use crate::acp::driver::DriverError;
 use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime, close_end};
 use crate::claude_code::state::Shared;
-use crate::claude_code::status::{self, Signs, Status};
+use crate::claude_code::status::{self, Signs, Status, TurnReport};
 use crate::process::{End, Process};
 use crate::pty::Pty;
 
@@ -44,11 +44,11 @@ pub(crate) fn output_tail() -> Arc<Mutex<OutputTail>> {
 /// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last
 /// bytes. It answers the status protocol's question until Claude Code first reports `state=idle`
 /// (the signs turn `idle` then), so that before ready only the reader writes to the terminal and
-/// after it only the writer. Every `state=done` report goes to `done`.
+/// after it only the writer. Every `state=working` and `state=done` report goes to `reports`.
 pub(crate) fn spawn_reader(
     pty: Arc<Pty>,
     output: Arc<Mutex<OutputTail>>,
-    done: mpsc::UnboundedSender<()>,
+    reports: mpsc::UnboundedSender<TurnReport>,
 ) -> (JoinHandle<()>, watch::Receiver<Signs>) {
     let (signs, signs_rx) = watch::channel(Signs::default());
     let task = tokio::spawn(async move {
@@ -76,8 +76,11 @@ pub(crate) fn spawn_reader(
                     if *signs.borrow() != shown {
                         let _ = signs.send(shown);
                     }
+                    if fed.working {
+                        let _ = reports.send(TurnReport::Working);
+                    }
                     if fed.done {
-                        let _ = done.send(());
+                        let _ = reports.send(TurnReport::Done);
                     }
                 }
                 Err(error) => {

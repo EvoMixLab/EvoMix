@@ -19,8 +19,19 @@ pub(crate) struct Fed {
     pub(crate) answer: bool,
     /// The first `state=idle` report has now been seen.
     pub(crate) idle_now: bool,
+    /// A `state=working` report was seen: a turn is running.
+    pub(crate) working: bool,
     /// A `state=done` report was seen: a turn is over, although its last row may still be missing.
     pub(crate) done: bool,
+}
+
+/// A report of Claude Code's state on the terminal that the running turn cares about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnReport {
+    /// A turn is running.
+    Working,
+    /// A turn is over, although its last row may still be missing.
+    Done,
 }
 
 /// What Claude Code has shown on the terminal about its state so far.
@@ -85,6 +96,8 @@ impl Status {
         } else if !self.idle && is_state(payload, b"idle") {
             self.idle = true;
             fed.idle_now = true;
+        } else if is_state(payload, b"working") {
+            fed.working = true;
         } else if is_state(payload, b"done") {
             fed.done = true;
         }
