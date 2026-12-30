@@ -1,7 +1,8 @@
-//! A driver that ignored cancel is closed, and its session id stays held until that close ends.
+//! A driver that ignored cancel is closed. Its session id stays held until that close ends and any failure is reported.
 
 use std::time::Duration;
 
+use evomix_host::acp::DriverError;
 use serde_json::json;
 
 use crate::TestResult;
@@ -52,7 +53,8 @@ async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_end
     let mut config = fast_config();
     config.cancel_fallback = Duration::from_millis(200);
     config.close_deadline = HELD_CLOSE_DEADLINE;
-    let session = WireSession::start_with(driver_ignoring_cancel(), config).await?;
+    let driver = driver_ignoring_cancel();
+    let session = WireSession::start_with(driver.clone(), config).await?;
     let release = session.record.hold_close();
     let pending = session.start_prompt("hang on 401", 1).await?;
     session.cancel().await?;
@@ -68,12 +70,90 @@ async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_end
         Some(-32600),
         "an id whose driver is still closing stays held: {refused}"
     );
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|text| text.contains("still closing")),
+        "the refusal says the session is still closing: {refused}"
+    );
+    assert_eq!(
+        driver.count(),
+        1,
+        "no second driver starts while the first one is closing"
+    );
     release.send_replace(true);
 
     let reply = pending.wait_within(Duration::from_secs(5)).await?;
     assert_eq!(reply["result"]["stopReason"], json!("cancelled"), "{reply}");
     let reopened = session.client.call("session/resume", resume).await?;
     assert!(reopened.get("error").is_none(), "{reopened}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failed_wedged_close_keeps_its_id_until_a_close_reports_it() -> TestResult {
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_millis(200);
+    config.close_deadline = HELD_CLOSE_DEADLINE;
+    let driver = driver_ignoring_cancel();
+    let session = WireSession::start_with(driver.clone(), config).await?;
+    session
+        .record
+        .fail_close(DriverError::general("the driver did not stop"));
+    let pending = session.start_prompt("hang on 401", 1).await?;
+    session.cancel().await?;
+    let reply = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(reply["result"]["stopReason"], json!("cancelled"), "{reply}");
+    assert_eq!(session.record.close_count(), 1, "the driver was asked once");
+
+    let resume = json!({"sessionId": session.id, "cwd": "/tmp", "mcpServers": []});
+    let refused = session
+        .client
+        .call("session/resume", resume.clone())
+        .await?;
+    assert_eq!(error_code(&refused), Some(-32600), "{refused}");
+    assert_eq!(
+        driver.count(),
+        1,
+        "the driver that failed to close is not replaced before the failure is reported"
+    );
+
+    let reported = session
+        .client
+        .call("session/close", json!({"sessionId": session.id}))
+        .await?;
+    assert_eq!(error_code(&reported), Some(-31000), "{reported}");
+    assert_eq!(
+        reported["error"]["data"]["kind"],
+        json!("close_failed"),
+        "{reported}"
+    );
+    let still_held = session
+        .client
+        .call("session/resume", resume.clone())
+        .await?;
+    assert_eq!(error_code(&still_held), Some(-32600), "{still_held}");
+    assert_eq!(
+        driver.count(),
+        1,
+        "a failed close keeps the id held until a second close answers"
+    );
+
+    let again = session
+        .client
+        .call("session/close", json!({"sessionId": session.id}))
+        .await?;
+    assert!(again.get("error").is_none(), "{again}");
+    assert_eq!(
+        session.record.close_count(),
+        1,
+        "a later close does not ask the driver again"
+    );
+
+    let reopened = session.client.call("session/resume", resume).await?;
+    assert!(reopened.get("error").is_none(), "{reopened}");
+    assert_eq!(driver.count(), 2, "the id opens again once it is reported");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

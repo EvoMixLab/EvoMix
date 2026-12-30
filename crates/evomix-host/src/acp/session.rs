@@ -8,7 +8,7 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 
 use crate::acp::driver::{Driver, DriverError};
-use crate::acp::error::{session_already_open, too_many_sessions};
+use crate::acp::error::{session_already_open, session_still_closing, too_many_sessions};
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::permission_channel::AcpPermissionChannel;
 use crate::acp::permissions::PermissionChannel;
@@ -91,11 +91,20 @@ fn release(starting: &mut HashMap<String, Hold>, session_id: &str) {
     }
 }
 
+/// Refuses a start for a held id; `closing` means the session's close has not ended, so the client must close it first.
+fn held_id_refusal(session_id: &str, closing: bool) -> AcpError {
+    if closing {
+        session_still_closing(session_id)
+    } else {
+        session_already_open(session_id)
+    }
+}
+
 /// What a close found for its session id.
 enum Detach {
     /// The session was open, and this close tears down its driver.
     Closing(Arc<SessionEntry>),
-    /// A start or close holds the id; this close answers once that hold ends.
+    /// A start or close holds the id; this close waits for that hold to end, then looks again.
     Held(watch::Receiver<bool>),
     Absent,
 }
@@ -160,14 +169,17 @@ impl ConnectionState {
         lock(&self.sessions).insert(entry.session_id.0.to_string(), entry)
     }
 
-    /// Holds `session_id` for a start; refused while the id is open or held, or while the connection is at its limit.
+    /// Holds `session_id` for a start; refused while the id is open, closing or held, or at the connection limit.
     pub fn begin_start(state: &Arc<Self>, session_id: &str) -> Result<StartGuard, AcpError> {
         let mut starting = lock(&state.starting);
-        let open = state
+        if let Some(hold) = starting.get(session_id) {
+            return Err(held_id_refusal(session_id, hold.close_requested));
+        }
+        let running = state
             .get_session(session_id)
-            .is_some_and(|entry| entry.driver_running());
-        if open || starting.contains_key(session_id) {
-            return Err(session_already_open(session_id));
+            .filter(|entry| entry.driver_running());
+        if let Some(entry) = running {
+            return Err(held_id_refusal(session_id, entry.is_closed()));
         }
         if state.counted_sessions(&starting) >= MAX_OPEN_SESSIONS {
             return Err(too_many_sessions(MAX_OPEN_SESSIONS));
@@ -189,23 +201,39 @@ impl ConnectionState {
         open + starting.len()
     }
 
-    /// Closes the session, or waits for the start or close that holds its id, so an answer means the id is free;
-    /// a failed driver close still leaves the session closed.
+    /// Closes the session, or waits for the start or close that holds its id and then looks again.
     pub async fn close_session(&self, session_id: &str) -> Result<(), DriverError> {
-        match self.detach_for_close(session_id) {
-            Detach::Closing(entry) => {
-                let _reservation = CloseReservation {
-                    starting: &self.starting,
-                    session_id: session_id.to_owned(),
-                };
-                close_driver_entry(&entry, self.config.close_deadline).await
+        loop {
+            match self.detach_for_close(session_id) {
+                Detach::Closing(entry) => return self.close_detached(session_id, entry).await,
+                Detach::Held(mut released) => {
+                    let _ = released.wait_for(|done| *done).await;
+                }
+                Detach::Absent => return Ok(()),
             }
-            Detach::Held(mut released) => {
-                let _ = released.wait_for(|done| *done).await;
-                Ok(())
-            }
-            Detach::Absent => Ok(()),
         }
+    }
+
+    /// Runs the driver close of a session taken out of the map; a failed close puts the session back, so its id stays held.
+    async fn close_detached(
+        &self,
+        session_id: &str,
+        entry: Arc<SessionEntry>,
+    ) -> Result<(), DriverError> {
+        let reservation = CloseReservation {
+            starting: &self.starting,
+            session_id: session_id.to_owned(),
+        };
+        let outcome = close_driver_entry(&entry, self.config.close_deadline).await;
+        match outcome {
+            // The driver has stopped, so the entry is gone before its id is released.
+            Ok(()) => drop(entry),
+            Err(_) => {
+                self.register_session(entry);
+            }
+        }
+        drop(reservation);
+        outcome
     }
 
     /// Takes a session out of the map and holds its id; an id that is already held is waited for instead.

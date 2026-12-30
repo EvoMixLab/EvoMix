@@ -110,7 +110,7 @@ async fn run_driver_phase(
     };
     if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
-        job.entry.close_wedged(config.close_deadline).await;
+        job.entry.close_unawaited(config.close_deadline).await;
     }
     phase
 }

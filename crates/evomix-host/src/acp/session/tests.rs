@@ -120,6 +120,8 @@ async fn build_entry_with(
         turn: Mutex::new(None),
         closed: AtomicBool::new(false),
         close_started: AtomicBool::new(false),
+        close_ok: AtomicBool::new(false),
+        close_failure: Mutex::new(None),
         close_finished: watch::channel(false).0,
         hook_faults: hook_stream.fault_watch(),
     }))

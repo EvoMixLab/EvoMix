@@ -33,6 +33,15 @@ pub fn session_already_open(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
+/// The id stays held while the driver may still run, so a start is refused until a close answers.
+pub fn session_still_closing(session_id: &str) -> AcpError {
+    AcpError::new(
+        ErrorCode::INVALID_REQUEST,
+        "This session is still closing. Send session/close for it, then open it again.",
+    )
+    .data(Some(json!({"sessionId": session_id})))
+}
+
 pub fn too_many_sessions(limit: usize) -> AcpError {
     AcpError::new(
         ErrorCode::INVALID_REQUEST,

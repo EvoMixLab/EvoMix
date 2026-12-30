@@ -143,6 +143,8 @@ fn build_entry(
         turn: std::sync::Mutex::new(None),
         closed: std::sync::atomic::AtomicBool::new(false),
         close_started: std::sync::atomic::AtomicBool::new(false),
+        close_ok: std::sync::atomic::AtomicBool::new(false),
+        close_failure: std::sync::Mutex::new(None),
         close_finished: watch::channel(false).0,
         hook_faults,
     })
@@ -218,14 +220,14 @@ pub(crate) async fn start_session(
         }
         Ok(None) => {}
         Err(error) => {
-            close_and_log(&entry, state.config.close_deadline).await;
+            // Registered so that the close which refused this start finds the entry and reports a failed driver close.
+            state.register_session(entry.clone());
+            entry.close_unawaited(state.config.close_deadline).await;
             return Err(error);
         }
     }
     if let Err(error) = replay_history(&entry, history).await {
-        if let Err(close_error) = state.close_session(&session_id.0).await {
-            tracing::warn!(%close_error, "driver close failed after history replay failed");
-        }
+        entry.close_unawaited(state.config.close_deadline).await;
         return Err(from_driver_error(&error, &session_id.0));
     }
     session_response(kind, session_id)
