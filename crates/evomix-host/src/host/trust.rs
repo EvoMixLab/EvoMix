@@ -1,10 +1,15 @@
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
+use rustix::fs::OFlags;
 use tokio::fs;
+use tokio::io::AsyncReadExt;
 
 use super::{Host, NotTrusted, TrustError};
 use crate::StoreError;
+
+/// In bytes. The files in which Git names another folder hold only its path.
+const LONGEST_LINK: u64 = 8 * 1024;
 
 impl Host {
     /// Keeps the yes of a person to this folder, for every agent. Folders inside it need one of their
@@ -43,7 +48,7 @@ pub(super) async fn real_folder(folder: &Path) -> io::Result<PathBuf> {
 /// a linked worktree it is the root of the main checkout.
 pub(crate) async fn repository_root(folder: &Path) -> Option<PathBuf> {
     for root in folder.ancestors() {
-        match fs::read_to_string(root.join(".git")).await {
+        match read_link(&root.join(".git")).await {
             Err(error) if error.kind() == ErrorKind::NotFound => {}
             // A linked worktree and a submodule have a file there.
             Ok(link) => return Some(main_checkout(root, &link).await.unwrap_or(root.to_owned())),
@@ -54,14 +59,32 @@ pub(crate) async fn repository_root(folder: &Path) -> Option<PathBuf> {
 }
 
 /// Where the repository of a linked worktree is. Returns nothing for a submodule, which has a
-/// repository of its own, and if there is no main checkout.
+/// repository of its own, and if there is no main checkout. A folder can claim to belong to any
+/// repository, so that one has to know the worktree too.
 async fn main_checkout(root: &Path, link: &str) -> Option<PathBuf> {
-    let git = root.join(link.strip_prefix("gitdir:")?.trim());
-    let common = fs::read_to_string(git.join("commondir")).await.ok()?;
-    let common = fs::canonicalize(git.join(common.trim())).await.ok()?;
-    let is_checkout = common.ends_with(".git");
-    common
-        .parent()
-        .filter(|_| is_checkout)
-        .map(ToOwned::to_owned)
+    let entry = root.join(link.strip_prefix("gitdir:")?.trim());
+    let entry = fs::canonicalize(entry).await.ok()?;
+    let repository = linked(&entry, "commondir").await?;
+    let is_known = entry.parent()? == repository.join("worktrees")
+        && linked(&entry, "gitdir").await? == root.join(".git");
+    let is_checkout = repository.ends_with(".git");
+    let main = repository.parent()?;
+    (is_known && is_checkout).then(|| main.to_owned())
+}
+
+/// The path that this file of a worktree's entry holds, without symbolic links.
+async fn linked(entry: &Path, file: &str) -> Option<PathBuf> {
+    let link = read_link(&entry.join(file)).await.ok()?;
+    fs::canonicalize(entry.join(link.trim())).await.ok()
+}
+
+/// Nobody has said yes to the folder yet, so anything can be in the place of the file. Without the
+/// flag, a named pipe would wait for somebody who writes into it.
+async fn read_link(path: &Path) -> io::Result<String> {
+    let mut options = fs::OpenOptions::new();
+    let flags = OFlags::NONBLOCK.bits().cast_signed();
+    let file = options.read(true).custom_flags(flags).open(path).await?;
+    let mut link = String::new();
+    file.take(LONGEST_LINK).read_to_string(&mut link).await?;
+    Ok(link)
 }

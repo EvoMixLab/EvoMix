@@ -73,9 +73,13 @@ impl Journal {
         let taken = stored.standing.taken;
         let messages = store.messages_after(&stored.id, taken).await?;
         let mut waiting = for_the_next_agent(messages);
-        let end = failure.map(|failure| Event::Ended {
-            status: failure.to_string(),
-            errors: String::new(),
+        let end = failure.map(|failure| {
+            let name = stored.agent.name();
+            let reason = format!(
+                "EvoMix could not save what {name} did, so it stopped {name}.\n\
+                 {name} may have done a part of the work.\n{failure}"
+            );
+            [Event::Failed(reason), Event::Waiting, Event::Stopped]
         });
         let message = Event::Message {
             id,
@@ -86,7 +90,7 @@ impl Journal {
             session: stored.id,
             standing: stored.standing,
             running: false,
-            events: end.into_iter().chain([message]).collect(),
+            events: end.into_iter().flatten().chain([message]).collect(),
             progress: watch::Sender::default(),
             failure: None,
         };

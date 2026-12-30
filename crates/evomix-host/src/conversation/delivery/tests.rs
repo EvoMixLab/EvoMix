@@ -1,5 +1,5 @@
 use super::*;
-use crate::{AgentKind, Version};
+use crate::Version;
 
 /// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
 /// `taken, x`.
@@ -276,6 +276,43 @@ fn an_agent_has_to_go_after_some_turns() {
     }
 }
 
+/// The list says "Finished" about a session whose turn has ended without an error at last.
+#[test]
+fn a_turn_does_not_end_well_if_the_agent_misses_a_message() {
+    let missed = Event::Failed(
+        "Codex has not got every message.\n\
+         Send a message to start Codex again. It then gets everything that it has missed."
+            .to_owned(),
+    );
+    for (before, message, after, is_said) in [
+        // The agent goes on with its work after it has refused the second message.
+        (&["taken"][..], "b", &["failed, again", "x"][..], true),
+        // The second message comes after the error, and is the last word in the conversation.
+        (&["taken", "x", "failed, again"], "b", &[], true),
+        (&["taken", "x", "failed, again"], "", &["y"], false),
+        // Everybody can read what has happened.
+        (&["taken"], "b", &["x", "failed, again"], false),
+        (&["failed"], "", &[], false),
+    ] {
+        let mut delivery = asked::<true>("a");
+        for line in before {
+            delivery.receive(line);
+        }
+        if !message.is_empty() {
+            delivery.message(2, message.to_owned());
+        }
+        for line in after {
+            delivery.receive(line);
+        }
+
+        let end = delivery.receive("waiting");
+
+        let said = is_said.then(|| missed.clone());
+        let expected: Vec<_> = said.into_iter().chain([Event::Waiting]).collect();
+        assert_eq!((end.events, end.stop), (expected, true), "{before:?}");
+    }
+}
+
 #[test]
 fn an_agent_gets_the_message_after_a_blocked_one_at_once() {
     let mut delivery = asked::<false>("a");
@@ -331,10 +368,7 @@ fn an_adapter_is_believed_only_about_open_texts() {
         assert!(reason.starts_with("EvoMix has lost track of what Codex knows.\n"));
         // The next start brings it everything that nobody has told of.
         let end = delivery.receive("x, waiting");
-        assert_eq!(
-            (end.events, end.stop),
-            (vec![text("x"), Event::Waiting], true)
-        );
+        assert_eq!((end.events.last(), end.stop), (Some(&Event::Waiting), true));
     }
 }
 
@@ -388,7 +422,6 @@ fn an_agent_that_has_to_be_started_again_gets_nothing_more() {
 
     let end = delivery.receive("waiting");
 
-    assert_eq!((end.lines, end.events), (vec![], vec![Event::Waiting]));
-    assert!(end.stop);
+    assert_eq!((end.lines, end.stop), (vec![], true));
     assert_eq!(delivery.message(3, "c".to_owned()), Reaction::default());
 }

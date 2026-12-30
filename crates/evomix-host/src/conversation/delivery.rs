@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::mem::take;
 use std::ops::RangeInclusive;
 
-use crate::{Agent, Event, Setup, Step};
+use crate::{Agent, AgentKind, Event, Setup, Step};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
@@ -22,6 +22,9 @@ pub struct Delivery<A> {
     has_answered: bool,
     /// Whether there was an error in this turn that the agent has not got over.
     has_failed: bool,
+    /// Whether the agent has failed since the last message, and has not written or done anything
+    /// after that.
+    error_is_last: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
 }
@@ -46,6 +49,7 @@ impl<A: Agent> Delivery<A> {
             is_working: false,
             has_answered: false,
             has_failed: false,
+            error_is_last: false,
             is_over: false,
         }
     }
@@ -58,6 +62,7 @@ impl<A: Agent> Delivery<A> {
     /// Takes a message that has just been stored under this number.
     pub fn message(&mut self, number: u64, text: String) -> Reaction {
         self.waiting.push_back((number, text));
+        self.error_is_last = false;
         let mut reaction = Reaction::default();
         self.give(&mut reaction);
         reaction
@@ -89,8 +94,12 @@ impl<A: Agent> Delivery<A> {
                     self.is_working = true;
                     self.has_answered = true;
                     self.has_failed = false;
+                    self.error_is_last = false;
                 }
-                Event::Failed(_) => self.has_failed = true,
+                Event::Failed(_) => {
+                    self.has_failed = true;
+                    self.error_is_last = true;
+                }
                 Event::Ready { .. } => self.is_ready = true,
                 _ => {}
             }
@@ -132,6 +141,7 @@ impl<A: Agent> Delivery<A> {
     fn end_turn(&mut self, reaction: &mut Reaction) {
         // Either it has dropped a message, or it has never worked. A new start can help with both.
         self.is_over |= self.has_failed && !(self.given.is_empty() && self.has_answered);
+        let misses_messages = !(self.given.is_empty() && self.waiting.is_empty());
         let last = take(&mut self.given).pop();
         if let Some(last) = last
             && !self.is_over
@@ -141,6 +151,10 @@ impl<A: Agent> Delivery<A> {
         }
         self.is_working = false;
         self.has_failed = false;
+        if self.is_over && misses_messages && !self.error_is_last {
+            // Otherwise the session would be finished, and nobody would look after the messages.
+            reaction.events.push(misses(A::KIND));
+        }
         if self.is_over || self.waiting.is_empty() {
             reaction.events.push(Event::Waiting);
         } else {
@@ -188,4 +202,12 @@ impl<A: Agent> Delivery<A> {
         }
         Some((first..=last, text))
     }
+}
+
+fn misses(agent: AgentKind) -> Event {
+    let name = agent.name();
+    Event::Failed(format!(
+        "{name} has not got every message.\n\
+         Send a message to start {name} again. It then gets everything that it has missed."
+    ))
 }

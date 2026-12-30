@@ -144,9 +144,10 @@ async fn a_start_that_is_left_alone_holds_up_nobody() -> TestResult {
 async fn a_text_that_is_too_long_is_not_stored() -> TestResult {
     let computer = Computer::new(&[])?;
     let host = computer.trusting_host().await?;
-    // Two bytes each, so that only characters can count.
-    let longest = "é".repeat(1 << 20);
-    let too_long = format!("{longest}é");
+    // The first character has two bytes, so that only characters can count. With many of them, the
+    // stand-in needs half a minute.
+    let longest = format!("é{}", "x".repeat((1 << 20) - 1));
+    let too_long = format!("{longest}x");
 
     let result = host.start(computer.session("s", &too_long)).await;
     assert!(matches!(result, Err(StartError::TooLong)), "{result:?}");

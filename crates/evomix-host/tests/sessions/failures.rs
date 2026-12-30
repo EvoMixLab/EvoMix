@@ -174,7 +174,7 @@ async fn a_message_that_cannot_be_stored_ends_the_search_for_the_agent() -> Test
 }
 
 #[tokio::test]
-async fn a_session_that_a_failed_write_left_running_gets_an_end() -> TestResult {
+async fn the_next_message_tells_what_could_not_be_stored() -> TestResult {
     let computer = Computer::new(&[])?;
     let host = computer.trusting_host().await?;
     let new = computer.session("s", "wait");
@@ -189,12 +189,19 @@ async fn a_session_that_a_failed_write_left_running_gets_an_end() -> TestResult 
     say(&host, &new.id, "say two").await?;
 
     let events = events_until(&host, &new.id, SessionState::Finished, true).await?;
-    let end = events.iter().position(|event| *event == said("say two"));
-    let Some(Event::Ended { status, errors }) = end.and_then(|end| events.get(end - 1)) else {
+    let mut turns = events.split(|event| *event == said("say two"));
+    let Some([.., Event::Failed(reason), Event::Waiting, Event::Stopped]) = turns.next() else {
         return Err(format!("{events:?}").into());
     };
-    assert!(status.ends_with("the disk is full"), "{status}");
-    assert_eq!(errors, "");
+    let [what, warning, cause] = reason.lines().collect::<Vec<_>>()[..] else {
+        return Err(reason.clone().into());
+    };
+    assert_eq!(
+        what,
+        "EvoMix could not save what Codex did, so it stopped Codex."
+    );
+    assert_eq!(warning, "Codex may have done a part of the work.");
+    assert!(cause.ends_with("the disk is full"), "{cause}");
     assert_eq!(events[events.len() - 2..], [text("ok"), Event::Waiting]);
     Ok(())
 }

@@ -1,6 +1,6 @@
 //! No agent starts in a folder before the person has said yes to it.
 
-use std::fs;
+use std::fs::{self, File};
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -8,7 +8,7 @@ use std::process::Command;
 use evomix_host::{Host, NewSession, SendError, SessionState, StartError, TrustError};
 
 use crate::TestResult;
-use crate::support::{Computer, events_until, say, send, until};
+use crate::support::{Computer, events_until, in_time, say, send, until};
 
 /// The folder that the host asks about when a session begins in this one, and its repository.
 async fn question(
@@ -77,7 +77,7 @@ async fn a_folder_inside_a_trusted_one_asks_again_and_a_link_to_it_does_not() ->
 }
 
 #[tokio::test]
-async fn a_session_keeps_its_folder_wherever_the_app_starts_from() -> TestResult {
+async fn a_folder_is_stored_with_its_whole_path() -> TestResult {
     let computer = Computer::new(&[])?;
     let host = computer.host().await?;
     // From here, which is the folder of this package.
@@ -168,6 +168,16 @@ async fn the_question_names_the_repository() -> TestResult {
         &place.join("bare.git"),
         &["worktree", "add", "--quiet", "../only", "-b", "only"],
     )?;
+    // Anybody can write into a folder that it belongs to a repository of somebody else.
+    for folder in ["copied", "invented"] {
+        fs::create_dir_all(place.join(folder).join("src"))?;
+    }
+    fs::copy(place.join("linked/.git"), place.join("copied/.git"))?;
+    let entry = place.join("invented/entry");
+    fs::create_dir(&entry)?;
+    fs::write(place.join("invented/.git"), "gitdir: entry")?;
+    fs::write(entry.join("gitdir"), "../.git")?;
+    fs::write(entry.join("commondir"), "../../main/.git")?;
 
     for (folder, repository) in [
         ("main", None),
@@ -178,6 +188,10 @@ async fn the_question_names_the_repository() -> TestResult {
         ("main/library/src", Some("main/library")),
         ("only", None),
         ("only/src", Some("only")),
+        ("copied", None),
+        ("copied/src", Some("copied")),
+        ("invented", None),
+        ("invented/src", Some("invented")),
         ("web-shop", None),
     ] {
         let folder = place.join(folder);
@@ -185,6 +199,22 @@ async fn the_question_names_the_repository() -> TestResult {
         assert_eq!(asked, (folder, repository.map(|root| place.join(root))));
     }
     Ok(())
+}
+
+#[tokio::test]
+async fn a_pipe_in_the_place_of_a_repository_keeps_nobody_waiting() -> TestResult {
+    let computer = Computer::new(&[])?;
+    let host = computer.host().await?;
+    let project = computer.project().canonicalize()?;
+    let pipe = project.join(".git");
+    assert!(Command::new("mkfifo").arg(&pipe).status()?.success());
+
+    let asked = in_time(question(&computer, &host, &project)).await;
+
+    // If somebody waits at the pipe after all, this lets them go.
+    drop(File::options().read(true).write(true).open(&pipe)?);
+    assert_eq!(asked??, (project, None));
+    in_time(host.close()).await
 }
 
 #[tokio::test]

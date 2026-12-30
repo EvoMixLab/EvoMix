@@ -142,6 +142,27 @@ async fn a_refused_message_arrives_with_the_next_one() -> TestResult {
     Ok(())
 }
 
+/// It answers the second message, so nothing else would show that the first one is still open.
+#[tokio::test]
+async fn a_session_is_not_finished_while_the_agent_misses_a_message() -> TestResult {
+    let (computer, host, new) = answered().await?;
+    say(&host, &new.id, "overlook").await?;
+    say(&host, &new.id, "say two").await?;
+
+    let events = events_until(&host, &new.id, SessionState::Failed, false).await?;
+
+    let missed = "Codex has not got every message.\n\
+                  Send a message to start Codex again. It then gets everything that it has missed.";
+    let end = [text("two"), failed(missed), Event::Waiting, Event::Stopped];
+    assert!(events.ends_with(&end), "{events:?}");
+    say(&host, &new.id, "say three").await?;
+    until(&host, &new.id, SessionState::Finished, true).await?;
+    let known = computer.known(&computer.first_thread()?)?;
+    let last = "overlook\n\nsay two\n\nsay three";
+    assert_eq!(known, ["say one", "say two", last]);
+    Ok(())
+}
+
 /// Otherwise it would have forgotten the conversation, and nobody would know.
 #[tokio::test]
 async fn an_agent_that_has_lost_its_session_never_starts_fresh() -> TestResult {

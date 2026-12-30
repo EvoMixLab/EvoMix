@@ -12,7 +12,7 @@ use crate::{AgentKind, Event, Version};
 /// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
 ///   agent cannot open its session. Every run uses the model of its [`Setup`], also when it resumes.
 /// - `Waiting` comes once, when no turn runs any more and the agent has dealt with every text that it
-///   got.
+///   got. Only the host itself reports [`Event::Message`] and how a run has ended.
 /// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
 ///   said.
 /// - The conversation shows the messages of the agent as one answer until a tool call, `Failed`,
