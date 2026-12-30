@@ -24,9 +24,19 @@ pub fn request(id: u64, method: &str, params: &Value) -> String {
     json!({ "id": id, "method": method, "params": params }).to_string()
 }
 
-pub fn unreadable(line: &str) -> Step {
+/// What Codex learns about EvoMix with `initialize`.
+pub fn introduction() -> Value {
+    let version = env!("CARGO_PKG_VERSION");
+    json!({ "clientInfo": { "name": "evomix", "title": "EvoMix", "version": version } })
+}
+
+pub fn not_a_message(line: &str) -> String {
     let start: String = line.chars().take(200).collect();
-    failed(format!("Codex wrote a line that is not a message: {start}"))
+    format!("Codex wrote a line that is not a message: {start}")
+}
+
+pub fn unreadable(line: &str) -> Step {
+    failed(not_a_message(line))
 }
 
 pub fn reported(events: Vec<Event>) -> Step {

@@ -13,15 +13,21 @@ use super::StoreError;
 /// A program that a killed host was starting holds a copy of its lock until it runs.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 
-/// Keeps other hosts away from a database until it is dropped.
+/// Keeps other hosts away from a database until it is released or dropped.
 #[derive(Debug)]
 pub(super) struct Lock(File);
 
-impl Drop for Lock {
-    fn drop(&mut self) {
-        // Closing alone is not enough, because a program that is starting holds a copy of the
+impl Lock {
+    pub fn release(&self) {
+        // Closing the file is not enough, because a program that is starting holds a copy of the
         // descriptor for a moment.
         let _ = self.0.unlock();
+    }
+}
+
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 

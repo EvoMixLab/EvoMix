@@ -1,0 +1,89 @@
+//! What the app talks to.
+
+mod agents;
+mod models;
+#[cfg(test)]
+mod tests;
+
+use std::path::Path;
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+
+use crate::{SessionEvent, SessionId, SessionSummary, Store, StoreError};
+
+use agents::Found;
+pub use agents::{AgentReport, AgentStatus};
+pub use models::{Model, ModelsError};
+
+/// The sessions on this computer, and the agents that a person can use for them. Clones share it.
+#[derive(Clone)]
+pub struct Host {
+    store: Store,
+    /// Gives agents their variables.
+    shell: Arc<Path>,
+    /// Empty before the shell is read, and after that has failed.
+    found: Arc<Mutex<Option<Arc<Found>>>>,
+}
+
+impl Host {
+    /// Opens the database, and creates it if there is none. Agents get the variables of this login
+    /// shell.
+    pub async fn open(database: &Path, shell: &Path) -> Result<Self, StoreError> {
+        Ok(Self {
+            store: Store::open(database).await?,
+            shell: shell.into(),
+            found: Arc::default(),
+        })
+    }
+
+    /// Waits for sessions with a higher revision, and returns them. With 0 it returns all at once.
+    /// Another host counts from the beginning again, so nobody may keep a revision for it.
+    pub async fn sessions_after(&self, revision: u64) -> Vec<SessionSummary> {
+        self.store.sessions_after(revision).await
+    }
+
+    /// Waits for events with a higher number, also while no agent runs, and returns at most 1,000 of
+    /// them. When events could not be stored, the stored ones come first, and then the reason.
+    pub async fn events_after(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<Vec<SessionEvent>, StoreError> {
+        // Nobody tells of events that were stored before this host has opened the database.
+        let events = self.store.events_after(session, number).await?;
+        if !events.is_empty() {
+            return Ok(events);
+        }
+        let written = self.store.written_after(session, number).await;
+        let events = self.store.events_after(session, number).await?;
+        match written {
+            Err(failure) if events.is_empty() => Err(failure),
+            _ => Ok(events),
+        }
+    }
+
+    /// The last events with a lower number, the oldest first. There are at most 1,000 of them, and
+    /// fewer if they are longer than 4 MiB together.
+    pub async fn events_before(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<Vec<SessionEvent>, StoreError> {
+        self.store.events_before(session, number).await
+    }
+
+    /// The event with this number, if the session has one.
+    pub async fn event(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<Option<SessionEvent>, StoreError> {
+        self.store.event(session, number).await
+    }
+
+    /// Closes the database, also for all clones. Another host can open it then.
+    pub async fn close(&self) {
+        self.store.close().await;
+    }
+}
