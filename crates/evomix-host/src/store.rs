@@ -1,3 +1,4 @@
+mod attachments;
 mod error;
 mod journal;
 mod list;
