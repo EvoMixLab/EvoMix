@@ -3,7 +3,7 @@ mod journal;
 mod list;
 mod news;
 mod open;
-mod state;
+pub(crate) mod state;
 
 use std::future::Future;
 use std::path::Path;

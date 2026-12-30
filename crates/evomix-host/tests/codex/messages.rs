@@ -6,8 +6,29 @@ use serde_json::{Value, json};
 use crate::TestResult;
 use crate::replay::Talk;
 use crate::thread::{
-    DROPPED, accept, end_turn, failed, first_message, item, note, notify, ready, refuse, start_turn,
+    DROPPED, accept, end_turn, fail_turn, failed, first_message, item, note, notify, ready, refuse,
+    start_turn,
 };
+
+const REFUSED: &str = "Codex refused the message.\nSend the message again.\nit is compacting";
+
+/// Messages that have waited go to Codex as one text.
+#[test]
+fn a_text_is_named_by_its_last_message() -> TestResult {
+    let mut talk = ready()?;
+    talk.send_together(&["one", "two"]);
+    let sent = &talk.take_lines()?[0]["params"];
+    assert_eq!(sent["clientUserMessageId"], "2");
+
+    accept(&mut talk, 3, "turn-1");
+    start_turn(&mut talk, "turn-1");
+    note(&mut talk, 2, "turn-1");
+    end_turn(&mut talk, "turn-1");
+
+    assert_eq!(talk.take_events(), [Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (2, false));
+    Ok(())
+}
 
 #[test]
 fn a_session_that_cannot_be_opened_never_gets_ready() -> TestResult {
@@ -20,26 +41,17 @@ fn a_session_that_cannot_be_opened_never_gets_ready() -> TestResult {
         (Some("earlier"), 1, resume),
         (Some("earlier"), 2, resume),
     ] {
-        for messages in 0..3 {
-            let mut talk = Talk::start(Codex::new(CodexSettings::default()), earlier, None);
-            for _ in 0..messages {
-                talk.send("too early");
-            }
-
-            if request == 2 {
-                talk.receive(r#"{"id":1,"result":{}}"#);
-            }
-            refuse(&mut talk, request, "the disk is full");
-
-            let reason = format!("{reason}\nthe disk is full");
-            let case = format!("{earlier:?}, request {request}, {messages} messages");
-            assert_eq!(
-                talk.take_events(),
-                [failed(&reason), Event::Waiting],
-                "{case}"
-            );
-            assert_eq!((talk.taken, talk.start_again), (0, true), "{case}");
+        let mut talk = Talk::start(Codex::new(CodexSettings::default()), earlier, None);
+        if request == 2 {
+            talk.receive(r#"{"id":1,"result":{}}"#);
         }
+        refuse(&mut talk, request, "the disk is full");
+
+        let reason = format!("{reason}\nthe disk is full");
+        let case = format!("{earlier:?}, request {request}");
+        let expected = [failed(&reason), Event::Waiting];
+        assert_eq!(talk.take_events(), expected, "{case}");
+        assert_eq!((talk.taken, talk.start_again), (0, true), "{case}");
     }
     Ok(())
 }
@@ -60,11 +72,28 @@ fn nothing_counts_as_taken_after_a_refused_message() -> TestResult {
         note(&mut talk, 3, "turn-1");
         end_turn(&mut talk, "turn-1");
 
-        let reason = "Codex refused the message.\nSend the message again.\nit is compacting";
-        let expected = [failed(reason), failed(reason), Event::Waiting];
+        let expected = [failed(REFUSED), failed(REFUSED), Event::Waiting];
         assert_eq!(talk.take_events(), expected, "{refused:?}");
         assert_eq!((talk.taken, talk.start_again), (1, true), "{refused:?}");
     }
+    Ok(())
+}
+
+#[test]
+fn codex_waits_when_a_message_is_refused_after_the_turn_of_the_next_one() -> TestResult {
+    let mut talk = ready()?;
+    talk.send("one");
+    talk.send("two");
+    accept(&mut talk, 4, "turn-1");
+    start_turn(&mut talk, "turn-1");
+    note(&mut talk, 2, "turn-1");
+    end_turn(&mut talk, "turn-1");
+    assert_eq!(talk.take_events(), [], "the first message is still open");
+
+    refuse(&mut talk, 3, "it is compacting");
+
+    assert_eq!(talk.take_events(), [failed(REFUSED), Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (0, true));
     Ok(())
 }
 
@@ -83,7 +112,6 @@ fn a_message_before_the_refused_one_still_counts() -> TestResult {
     Ok(())
 }
 
-/// A hook of the person can block a message. Codex does not say so, and goes on with the next one.
 #[test]
 fn a_message_that_codex_skips_is_reported_with_the_next_one() -> TestResult {
     let mut talk = ready()?;
@@ -168,7 +196,7 @@ fn a_turn_that_ends_before_codex_has_noted_its_message_starts_codex_again() -> T
 }
 
 #[test]
-fn a_message_that_was_accepted_for_a_turn_that_is_over_is_lost() -> TestResult {
+fn a_message_that_was_accepted_for_a_turn_that_is_over_is_dropped() -> TestResult {
     let mut talk = ready()?;
     first_message(&mut talk);
     talk.send("two");
@@ -200,9 +228,7 @@ fn a_missing_sign_in_says_what_to_do() -> TestResult {
     first_message(&mut talk);
 
     let error = json!({"message": "the token has expired", "codexErrorInfo": "unauthorized"});
-    let turn = json!({"id": "turn-1", "status": "failed", "error": error});
-    let params = json!({"threadId": "mine", "turn": turn});
-    notify(&mut talk, "turn/completed", params);
+    fail_turn(&mut talk, "turn-1", &error);
 
     let reason = "Codex could not sign in.\n\
         Run \"codex login\" in a terminal, or check the key of your provider. \

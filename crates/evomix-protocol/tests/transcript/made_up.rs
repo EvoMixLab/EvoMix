@@ -79,6 +79,11 @@ impl MadeUp {
             },
             76..84 => return self.say(),
             84..89 => match self.open.take() {
+                Some(through) if self.random.u8(..10) == 0 => Event::Blocked {
+                    first: through,
+                    through,
+                    reason: "x".to_owned(),
+                },
                 Some(through) => Event::Taken { through },
                 None => return,
             },

@@ -1,12 +1,53 @@
+use std::collections::VecDeque;
+use std::ops::RangeInclusive;
+
 use evomix_host::{Agent, Event, Setup, Step, Version};
 
-/// The agent in `programs/scripted-agent`.
-pub struct Scripted;
+/// The agent in `programs/scripted-agent`, which gets messages also while it works.
+pub type Scripted = Adapter<true>;
 
-impl Agent for Scripted {
+/// The same agent. `Adapter<false>` gets a text only when it has dealt with the one before.
+#[derive(Default)]
+pub struct Adapter<const WHILE_WORKING: bool> {
+    is_ready: bool,
+    /// The texts that the program has not dealt with yet, and how many messages are left of each.
+    open: VecDeque<(u64, usize)>,
+    /// Whether the program has said something about the first of them.
+    has_begun: bool,
+}
+
+impl<const WHILE_WORKING: bool> Adapter<WHILE_WORKING> {
+    /// The first thing that the program says about a text also shows that it has taken it.
+    fn about_text(&mut self, event: Option<Event>) -> Step {
+        let first = self.open.front().filter(|_| !self.has_begun);
+        let taken = first.map(|(through, _)| Event::Taken { through: *through });
+        self.has_begun = !self.open.is_empty();
+        Step {
+            events: taken.into_iter().chain(event).collect(),
+            ..Step::default()
+        }
+    }
+
+    /// The program reads the next message, if there is one.
+    fn end_message(&mut self) -> Step {
+        let mut step = self.about_text(None);
+        if let Some((_, left)) = self.open.front_mut() {
+            *left -= 1;
+            if *left == 0 {
+                self.open.pop_front();
+                self.has_begun = false;
+            }
+        }
+        step.events
+            .extend(self.open.is_empty().then_some(Event::Waiting));
+        step
+    }
+}
+
+impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     const PROGRAM: &'static str = "scripted-agent";
     const LOWEST_VERSION: Version = Version::new(1, 10, 0);
-    const TAKES_MESSAGES_WHILE_WORKING: bool = true;
+    const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = usize::MAX;
 
     fn arguments(&self, setup: &Setup) -> Vec<String> {
@@ -17,29 +58,38 @@ impl Agent for Scripted {
         line("hello")
     }
 
-    fn send(&mut self, _number: u64, message: &str) -> Step {
-        let Some(rest) = message.strip_prefix("note this and ") else {
-            return line(message);
-        };
-        Step {
-            events: vec![Event::Text("noted".to_owned())],
-            ..line(rest)
+    fn send(&mut self, numbers: RangeInclusive<u64>, text: &str) -> Step {
+        if !self.is_ready || !(WHILE_WORKING || self.open.is_empty()) {
+            return self.about_text(Some(Event::Text(format!("too early: {text}"))));
         }
+        let messages: Vec<_> = text.split("\n\n").collect();
+        self.open.push_back((*numbers.end(), messages.len()));
+        let mut step = Step::default();
+        for message in messages {
+            let rest = message.strip_prefix("note this and ");
+            let noted = rest.map(|_| Event::Text("noted".to_owned()));
+            step.events.extend(noted);
+            step.lines.push(rest.unwrap_or(message).to_owned());
+        }
+        step
     }
 
     fn receive(&mut self, output: &str) -> Step {
-        let event = match output.split_once(' ') {
-            Some(("ready", session)) => Event::Ready {
-                session: session.to_owned(),
+        match output.split_once(' ') {
+            Some(("ready", session)) => {
+                self.is_ready = true;
+                let session = session.to_owned();
+                self.about_text(Some(Event::Ready { session }))
+            }
+            Some(("text", text)) => self.about_text(Some(Event::Text(text.to_owned()))),
+            Some(("failed", reason)) => self.about_text(Some(Event::Failed(reason.to_owned()))),
+            None if output == "waiting" => self.end_message(),
+            None if output == "question" => line("the answer"),
+            None if output == "again" => Step {
+                start_again: true,
+                ..Step::default()
             },
-            Some(("text", text)) => Event::Text(text.to_owned()),
-            None if output == "waiting" => Event::Waiting,
-            None if output == "question" => return line("the answer"),
-            _ => Event::Text(format!("not expected: {output}")),
-        };
-        Step {
-            events: vec![event],
-            ..Step::default()
+            _ => self.about_text(Some(Event::Text(format!("not expected: {output}")))),
         }
     }
 }

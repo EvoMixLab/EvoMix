@@ -23,6 +23,7 @@ tokio-util = { version = "0.7.20", features = ["compat"] }
 libc = "0.2.192"
 
 [dev-dependencies]
+fastrand = "2"
 tokio = { version = "1.55.1", features = ["test-util"] }
 
 # No libtest harness: the stdio server's stdout must carry only ACP frames.

@@ -13,6 +13,11 @@ use super::StoreError;
 /// A program that a killed host was starting holds a copy of its lock until it runs.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 
+/// SQLite closes a dropped database on a thread of its own, and a slow disk can hold it up there
+/// while the next host already opens the file. The pool gives up after 30 seconds, and then it does
+/// not say that the file is locked.
+const BUSY_WAIT: Duration = Duration::from_secs(20);
+
 /// Keeps other hosts away from a database until it is released or dropped.
 #[derive(Debug)]
 pub(super) struct Lock(File);
@@ -148,6 +153,7 @@ async fn connect(path: &Path) -> sqlx::Result<SqlitePool> {
     let options = SqliteConnectOptions::new()
         .filename(path)
         .create_if_missing(true)
+        .busy_timeout(BUSY_WAIT)
         .synchronous(SqliteSynchronous::Full)
         // Without this, macOS keeps the last commits in the drive's cache, where a power cut loses
         // them.
@@ -183,6 +189,31 @@ mod tests {
 
         // 2 is FULL.
         assert_eq!((journal.as_str(), synchronous, fullfsync), ("wal", 2, 1));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn opening_waits_for_a_host_that_is_still_closing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("sessions.db");
+        let closing = database(&path).await?;
+        // SQLite holds this lock while it empties the log of a database that it closes.
+        for statement in [
+            "PRAGMA locking_mode = EXCLUSIVE",
+            "BEGIN IMMEDIATE",
+            "COMMIT",
+        ] {
+            sqlx::raw_sql(statement).execute(&closing).await?;
+        }
+        let slow_disk = tokio::spawn(async move {
+            sleep(Duration::from_secs(6)).await;
+            closing.close().await;
+        });
+
+        database(&path).await?;
+
+        slow_disk.await?;
         Ok(())
     }
 

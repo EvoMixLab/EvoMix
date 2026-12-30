@@ -19,7 +19,7 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
-    /// From a person. `taken` says whether the agent has it in its own conversation.
+    /// From a person. `taken` is false while it waits for the agent. A blocked message does not wait.
     Message {
         id: MessageId,
         text: String,
@@ -56,7 +56,7 @@ pub enum ToolStatus {
 pub struct News {
     /// Goes on with the last answer, also if messages came after it.
     pub text: String,
-    /// The agent has taken the messages up to this number.
+    /// The messages up to this number are taken or blocked.
     pub taken: Option<u64>,
     /// Tool calls that have ended: their row, how they ended, and the event with the output.
     pub tools: Vec<(u64, ToolStatus, Option<u64>)>,

@@ -1,3 +1,5 @@
+mod delivery;
+
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
@@ -12,11 +14,12 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout_at};
 
+use self::delivery::{Delivery, Reaction};
 use crate::output::last_errors;
 use crate::process::{End, Process, Streams};
 use crate::session::number_of;
 use crate::store::Journal;
-use crate::{Agent, Event, MessageId, SendError, Setup, Step};
+use crate::{Agent, Event, MessageId, SendError, Setup};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.
@@ -44,25 +47,26 @@ type Output = Split<BufReader<pipe::Receiver>>;
 
 /// Connects the program of an agent with its session.
 pub struct Conversation<A> {
-    agent: A,
+    delivery: Delivery<A>,
     /// What the agent has not read yet.
     unsent: VecDeque<u8>,
     journal: Journal,
+    /// The agent has to go, once everything is stored.
+    must_stop: bool,
 }
 
 impl<A: Agent> Conversation<A> {
-    /// Begins with a message that the journal has stored already.
-    pub fn new(mut agent: A, setup: &Setup, journal: Journal, text: &str) -> Self {
-        let number = journal.progress().borrow().number;
-        let steps = [agent.start(setup), agent.send(number, text)];
+    /// Begins with the messages that the agent does not know, the oldest first. The journal has
+    /// stored them already.
+    pub fn new(agent: A, setup: &Setup, journal: Journal, waiting: Vec<(u64, String)>) -> Self {
         let mut conversation = Self {
-            agent,
+            delivery: Delivery::new(agent, waiting),
             unsent: VecDeque::new(),
             journal,
+            must_stop: false,
         };
-        for step in steps {
-            conversation.apply(step);
-        }
+        let first = conversation.delivery.start(setup);
+        conversation.apply(first);
         conversation
     }
 
@@ -85,8 +89,8 @@ impl<A: Agent> Conversation<A> {
         self.journal.end(vec![last]).await;
     }
 
-    /// Returns true when somebody stops the agent, and false when it ends by itself or when its
-    /// events cannot be stored.
+    /// Returns true when the agent has to go, and false when it ends by itself or when its events
+    /// cannot be stored.
     async fn pass_on(
         &mut self,
         process: &mut Process,
@@ -97,6 +101,9 @@ impl<A: Agent> Conversation<A> {
         // What one turn of this loop has added is stored before the next one, so that nothing
         // reaches the agent ahead of the database.
         while self.journal.record().await {
+            if self.must_stop {
+                return true;
+            }
             tokio::select! {
                 lines = next_lines(output) => {
                     if lines.is_empty() {
@@ -124,7 +131,7 @@ impl<A: Agent> Conversation<A> {
         false
     }
 
-    /// Stores a message and hands it to the agent, unless both have happened before.
+    /// Stores a message for the agent, unless that has happened before.
     async fn send(
         &mut self,
         id: MessageId,
@@ -139,8 +146,8 @@ impl<A: Agent> Conversation<A> {
         // The caller may have stopped waiting.
         let _ = answer.send(accepted.map(|(number, _)| number));
         if let Some(number) = new {
-            let step = self.agent.send(number, &text);
-            self.apply(step);
+            let reaction = self.delivery.message(number, text);
+            self.apply(reaction);
         }
     }
 
@@ -155,17 +162,18 @@ impl<A: Agent> Conversation<A> {
 
     fn receive(&mut self, lines: Vec<Vec<u8>>) {
         for line in lines {
-            let step = self.agent.receive(&String::from_utf8_lossy(&line));
-            self.apply(step);
+            let reaction = self.delivery.receive(&String::from_utf8_lossy(&line));
+            self.apply(reaction);
         }
     }
 
-    fn apply(&mut self, step: Step) {
-        for line in step.lines {
+    fn apply(&mut self, reaction: Reaction) {
+        for line in reaction.lines {
             self.unsent.extend(line.as_bytes());
             self.unsent.push_back(b'\n');
         }
-        self.journal.add(step.events);
+        self.journal.add(reaction.events);
+        self.must_stop |= reaction.stop;
     }
 
     /// Waits until the agent is gone, and takes in what it still has to say.
