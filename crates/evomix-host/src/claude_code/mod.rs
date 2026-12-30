@@ -6,6 +6,7 @@
 mod command;
 mod hooks;
 mod launch;
+mod messages;
 mod ready;
 mod runtime;
 mod session;

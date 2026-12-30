@@ -8,6 +8,7 @@ use crate::acp::outgoing::{UpdateSender, UpdateSink};
 use crate::acp::tools::ToolHandle;
 use crate::claude_code::turn::TurnEnd;
 use crate::claude_code::writer::Writer;
+use crate::claude_pty::display::Batch;
 use crate::pty::Pty;
 
 /// A sink that refuses every update with the same error.
@@ -53,7 +54,16 @@ async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
         panic!("no turn runs yet");
     };
 
-    fixture.shared.say("m1", "text").await;
+    fixture
+        .shared
+        .on_display(Batch {
+            message_id: "d1".to_owned(),
+            prompt_id: "p1".to_owned(),
+            index: 0,
+            last: true,
+            delta: "text".to_owned(),
+        })
+        .await;
 
     let reason = fixture.shared.fault();
     assert!(reason.is_some(), "the lost update is a fault");
@@ -72,7 +82,16 @@ async fn an_update_after_the_connection_closed_is_not_a_fault() -> std::io::Resu
         panic!("no turn runs yet");
     };
 
-    fixture.shared.say("m1", "text").await;
+    fixture
+        .shared
+        .on_display(Batch {
+            message_id: "d1".to_owned(),
+            prompt_id: "p1".to_owned(),
+            index: 0,
+            last: true,
+            delta: "text".to_owned(),
+        })
+        .await;
 
     assert!(fixture.shared.fault().is_none(), "nobody is left to tell");
     let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;

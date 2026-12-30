@@ -327,8 +327,40 @@ sub answer {
             error => "authentication_failed", error_details => "OAuth token expired",
             last_assistant_message => undef,
         });
+    } elsif ($text eq "cut answer") {
+        message_display($prompt_id, $turn_id, "display-cut-1", 0, "line 1\nline 2\n", 0);
+        message_display($prompt_id, $turn_id, "display-cut-1", 1, "", 1);
+        message_display($prompt_id, $turn_id, "display-cut-2", 0, "line 1\nline 2\n", 0);
+        message_display($prompt_id, $turn_id, "display-cut-2", 1, "line 3\nline 4\n", 0);
+        message_display($prompt_id, $turn_id, "display-cut-2", 2, "", 1);
+        assistant_row("row-cut-1", "msg_cut_1", [{ type => "text", text => "line 1\nline 2\nline 3\nline 4\n" }]);
+        stop($prompt_id, "line 1\nline 2\nline 3\nline 4\n");
+    } elsif ($text eq "error answer") {
+        message_display($prompt_id, $turn_id, "display-error-1", 0, "line 1\nline 2\n", 0);
+        message_display($prompt_id, $turn_id, "display-error-1", 1, "", 1);
+        assistant_row("row-error-1", "msg_whole", [{ type => "text", text => "line 1\nline 2\nline 3\nline 4\n" }]);
+        stop($prompt_id, "line 1\nline 2\nline 3\nline 4\n");
+    } elsif ($text eq "think break") {
+        message_display($prompt_id, $turn_id, "display-thinkbreak-1", 0, "line 1\nline 2\n", 0);
+        message_display($prompt_id, $turn_id, "display-thinkbreak-1", 1, "", 1);
+        assistant_row("row-thinkbreak-1", "msg_thinkbreak_1", [{ type => "thinking", thinking => "A thought before the break." }]);
+        hook("StopFailure", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            prompt_id => $prompt_id, hook_event_name => "StopFailure",
+            error => "server_error", error_details => "Connection lost mid-response",
+            last_assistant_message => undef,
+        });
+    } elsif ($text eq "late answer") {
+        assistant_row("row-late-1", "msg_late_1", [{ type => "text", text => "An answer only in the transcript." }]);
+        select(undef, undef, undef, 1.6);
+        stop($prompt_id, "An answer only in the transcript.");
+    } elsif ($text eq "late display") {
+        assistant_row("row-latedisplay-1", "msg_latedisplay_1", [{ type => "text", text => "The answer from the transcript." }]);
+        select(undef, undef, undef, 1.3);
+        message_display($prompt_id, $turn_id, "display-latedisplay-1", 0, "The answer from the transcript.", 1);
+        stop($prompt_id, "The answer from the transcript.");
     } elsif ($text eq "max tokens") {
-        message_display($prompt_id, $turn_id, "display-max-1", 0, "Partial", 1);
+        message_display($prompt_id, $turn_id, "display-max-1", 0, "Partial", 0);
         assistant_row("row-max-1", "msg_max_1", [{ type => "text", text => "Partial answer" }]);
         hook("StopFailure", {
             session_id => $session, transcript_path => $transcript, cwd => $cwd,

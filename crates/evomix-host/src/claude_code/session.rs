@@ -15,7 +15,7 @@ use crate::claude_code::hooks;
 use crate::claude_code::launch::{self, Guard};
 use crate::claude_code::ready::{self, Startup};
 use crate::claude_code::runtime::Runtime;
-use crate::claude_code::state::Shared;
+use crate::claude_code::state::{self, Shared};
 use crate::claude_code::text::CleanedText;
 use crate::claude_code::transcript::Tailer;
 use crate::claude_code::turn::TurnEnd;
@@ -97,11 +97,12 @@ pub(crate) async fn start(
                 Tailer::start(PathBuf::from(transcript_path), 0, shared.clone());
             shared.attach_tailer(tailer);
             let hook_task = tokio::spawn(hooks::consume(hook_events, shared.clone()));
+            let timer_task = tokio::spawn(state::answer_timer(shared.clone()));
             let runtime = guard.disarm(launch::Running {
                 pty,
                 shared: shared.clone(),
                 output,
-                tasks: vec![writer_task, tailer_task],
+                tasks: vec![writer_task, tailer_task, timer_task],
                 hook_task,
             })?;
             Ok(ClaudeSession { runtime, shared })
@@ -154,10 +155,9 @@ impl DriverSession for ClaudeSession {
                     self.shared
                         .end_display(prompt_id.as_deref().unwrap_or_default())
                         .await;
-                    if !matches!(signal, TurnEndSignal::Interrupt { .. }) {
-                        self.shared.catch_up().await;
-                        self.shared.reconcile().await;
-                    }
+                    self.shared.catch_up().await;
+                    let normal = matches!(signal, TurnEndSignal::Stop { .. });
+                    self.shared.finish_turn(normal).await;
                     let outcome = map_turn_end(&signal, false);
                     if let Err(error) = self.shared.updates.flush().await {
                         tracing::warn!(%error, "session updates could not be flushed");

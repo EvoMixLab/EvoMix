@@ -1,9 +1,11 @@
 //! What the tasks of one Claude Code session share: updates, tools, shown text and turns.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
-use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+use agent_client_protocol::v1::schema::{
+    ContentBlock, ContentChunk, MessageId, SessionUpdate, TextContent,
+};
 use tokio::sync::watch;
 
 use crate::acp::driver::DriverErrorKind;
@@ -12,6 +14,7 @@ use crate::acp::tools::ToolHandle;
 use crate::claude_pty::display::{Batch, Chunk, DisplayOrder};
 use crate::claude_pty::transcript::{Block, Record, ToolResult};
 
+use crate::claude_code::messages::{Messages, Outgoing};
 use crate::claude_code::transcript::Tailer;
 use crate::claude_code::turn::{TurnEnd, Turns};
 use crate::claude_code::writer::Writer;
@@ -20,58 +23,15 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The text of the running turn: what was shown, in the order each message first showed text, and
-/// the text blocks of the transcript, in order. The ids do not match, so the two pair by order.
-#[derive(Default)]
-struct Texts {
-    order: Vec<String>,
-    shown: HashMap<String, String>,
-    transcript: Vec<String>,
-}
-
-impl Texts {
-    fn add(&mut self, message_id: &str, text: &str) {
-        if !self.shown.contains_key(message_id) {
-            self.order.push(message_id.to_owned());
-            self.shown.insert(message_id.to_owned(), String::new());
-        }
-        if let Some(shown) = self.shown.get_mut(message_id) {
-            shown.push_str(text);
-        }
-    }
-
-    /// What the transcript has past what was shown, for each shown message in order.
-    fn tails(&self) -> Vec<(String, String)> {
-        let mut tails = Vec::new();
-        for (index, message_id) in self.order.iter().enumerate() {
-            let shown = self.shown.get(message_id).map_or("", String::as_str);
-            let Some(block) = self.transcript.get(index) else {
-                tracing::warn!(%message_id, "the transcript has no text for a shown message");
-                continue;
-            };
-            if block == shown {
-                continue;
-            }
-            if !block.starts_with(shown) {
-                tracing::warn!(
-                    %message_id,
-                    "the shown text is not the start of the transcript text"
-                );
-                continue;
-            }
-            tails.push((message_id.clone(), block[shown.len()..].to_owned()));
-        }
-        tails
-    }
-}
-
 /// What the hook consumer, the transcript tailer and a prompt share.
 pub(crate) struct Shared {
     pub(crate) updates: UpdateSender,
     pub(crate) tools: ToolHandle,
     pub(crate) writer: Writer,
     display: Mutex<DisplayOrder>,
-    texts: Mutex<Texts>,
+    messages: Mutex<Messages>,
+    /// Turns every time the messages or answers change, to wake the answer timer.
+    changed: watch::Sender<u64>,
     turns: Arc<Turns>,
     tailer: Mutex<Option<Tailer>>,
     fault: Mutex<Option<String>>,
@@ -82,12 +42,14 @@ pub(crate) struct Shared {
 impl Shared {
     pub(crate) fn new(updates: UpdateSender, tools: ToolHandle, writer: Writer) -> Self {
         let (end_signal, _) = watch::channel(None);
+        let (changed, _) = watch::channel(0_u64);
         Self {
             updates,
             tools,
             writer,
             display: Mutex::new(DisplayOrder::default()),
-            texts: Mutex::new(Texts::default()),
+            messages: Mutex::new(Messages::default()),
+            changed,
             turns: Arc::new(Turns::default()),
             tailer: Mutex::new(None),
             fault: Mutex::new(None),
@@ -106,10 +68,13 @@ impl Shared {
 
     /// Starts the text of a new turn.
     pub(crate) fn begin_turn_text(&self) {
-        *lock(&self.texts) = Texts::default();
+        self.update(|messages| {
+            *messages = Messages::default();
+            Vec::new()
+        });
     }
 
-    /// Reads what the transcript holds now, so that the end of a turn reconciles with all of it.
+    /// Reads what the transcript holds now.
     pub(crate) async fn catch_up(&self) {
         let tailer = lock(&self.tailer).clone();
         if let Some(tailer) = tailer {
@@ -131,20 +96,29 @@ impl Shared {
 
     async fn show(&self, chunks: Vec<Chunk>) {
         for chunk in chunks {
-            match chunk {
-                Chunk::Text { message_id, text } => self.say(&message_id, &text).await,
+            let outgoing = match chunk {
+                Chunk::Text { message_id, text } => {
+                    self.update(|messages| messages.shown(&message_id, &text))
+                }
+                Chunk::Finished { message_id } => {
+                    let now = Instant::now();
+                    self.update(|messages| messages.finished(&message_id, now))
+                }
                 Chunk::Incomplete { message_id } => {
                     tracing::warn!(%message_id, "a message ended without its final display batch");
+                    Vec::new()
                 }
-                Chunk::Finished { .. } => {}
-            }
+            };
+            self.emit(outgoing).await;
         }
     }
 
-    /// Takes one line of the transcript: thoughts, tool calls and results, and the text to reconcile with.
+    /// Takes one line of the transcript: thoughts, tool calls and results, and the text of answers.
     pub(crate) async fn on_record(&self, record: Record) {
         match record {
-            Record::Assistant { blocks, .. } => self.on_assistant(blocks).await,
+            Record::Assistant {
+                message_id, blocks, ..
+            } => self.on_assistant(&message_id, blocks).await,
             Record::ToolResults { results, .. } => {
                 for result in results {
                     self.complete(&result).await;
@@ -154,10 +128,10 @@ impl Shared {
         }
     }
 
-    async fn on_assistant(&self, blocks: Vec<Block>) {
+    async fn on_assistant(&self, message_id: &str, blocks: Vec<Block>) {
         for block in blocks {
             match block {
-                Block::Text(text) => lock(&self.texts).transcript.push(text),
+                Block::Text(text) => self.answer(message_id, &text).await,
                 Block::Thinking(text) => self.thought(&text).await,
                 Block::ToolUse(tool) => {
                     self.tools
@@ -170,12 +144,33 @@ impl Shared {
         }
     }
 
-    /// Appends to each shown message the text that the transcript has past what was shown.
-    pub(crate) async fn reconcile(&self) {
-        let tails = lock(&self.texts).tails();
-        for (message_id, tail) in tails {
-            self.say(&message_id, &tail).await;
-        }
+    async fn answer(&self, message_id: &str, text: &str) {
+        let now = Instant::now();
+        let outgoing = self.update(|messages| messages.answer_text(message_id, text, now));
+        self.emit(outgoing).await;
+    }
+
+    /// The turn ended: `normal` for its normal end, false after an error or a stop.
+    pub(crate) async fn finish_turn(&self, normal: bool) {
+        let outgoing = self.update(|messages| messages.turn_end(normal));
+        self.emit(outgoing).await;
+    }
+
+    /// When the next answer without a message falls due, to wake [`answer_timer`].
+    pub(crate) fn next_answer_deadline(&self) -> Option<Instant> {
+        lock(&self.messages).next_deadline()
+    }
+
+    /// A watch that turns every time the messages or answers change.
+    pub(crate) fn answers_watch(&self) -> watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    /// Sends answers that have waited a second without a message, from the transcript.
+    pub(crate) async fn answers_due(&self) {
+        let now = Instant::now();
+        let outgoing = self.update(|messages| messages.due(now));
+        self.emit(outgoing).await;
     }
 
     pub(crate) fn set_fault(&self, reason: String) {
@@ -208,10 +203,10 @@ impl Shared {
     /// Claude Code has ended: first gives out what the transcript still has, then ends the running
     /// turn with the reason.
     pub(crate) async fn agent_ended(&self, detail: String) {
-        self.catch_up().await;
         let chunks = lock(&self.display).flush_all();
         self.show(chunks).await;
-        self.reconcile().await;
+        self.catch_up().await;
+        self.finish_turn(false).await;
         *lock(&self.ended) = Some(detail.clone());
         self.turns().end(TurnEnd::AgentEnded(detail));
     }
@@ -220,11 +215,23 @@ impl Shared {
         lock(&self.fault).clone()
     }
 
-    /// Sends a piece of an assistant message and remembers it for the reconciliation.
-    async fn say(&self, message_id: &str, text: &str) {
-        lock(&self.texts).add(message_id, text);
-        self.send(SessionUpdate::AgentMessageChunk(chunk(text)))
-            .await;
+    fn update(&self, apply: impl FnOnce(&mut Messages) -> Vec<Outgoing>) -> Vec<Outgoing> {
+        let outgoing = apply(&mut lock(&self.messages));
+        self.changed.send_modify(|count| *count += 1);
+        outgoing
+    }
+
+    async fn emit(&self, outgoing: Vec<Outgoing>) {
+        for item in outgoing {
+            let mut content = ContentChunk::new(ContentBlock::Text(TextContent::new(item.text)));
+            content = content.message_id(MessageId::new(item.message_id));
+            if item.withdrawn {
+                let mut meta = serde_json::Map::new();
+                meta.insert("evomix/withdrawn".to_owned(), serde_json::Value::Bool(true));
+                content = content.meta(meta);
+            }
+            self.send(SessionUpdate::AgentMessageChunk(content)).await;
+        }
     }
 
     async fn thought(&self, text: &str) {
@@ -248,6 +255,28 @@ impl Shared {
                 "a session update could not be sent: {}",
                 error.message
             ));
+        }
+    }
+}
+
+/// Sends an answer that has waited a second without a message, from the transcript.
+pub(crate) async fn answer_timer(shared: Arc<Shared>) {
+    let mut changed = shared.answers_watch();
+    loop {
+        let Some(deadline) = shared.next_answer_deadline() else {
+            if changed.changed().await.is_err() {
+                break;
+            }
+            continue;
+        };
+        let sleep = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline));
+        tokio::select! {
+            () = sleep => shared.answers_due().await,
+            result = changed.changed() => {
+                if result.is_err() {
+                    break;
+                }
+            }
         }
     }
 }
