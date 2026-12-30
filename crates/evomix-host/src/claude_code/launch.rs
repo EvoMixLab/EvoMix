@@ -1,18 +1,29 @@
 //! Starting Claude Code on a terminal: what owns it until it is ready, and what the terminal showed.
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
-use crate::acp::driver::DriverError;
-use crate::claude_code::runtime::Runtime;
-use crate::claude_code::status::{self, Status};
-use crate::process::Process;
+use crate::Program;
+use crate::acp::driver::{DriverError, SessionSpec};
+use crate::claude_code::command;
+use crate::claude_code::failure;
+use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime, close_end};
+use crate::claude_code::status::{self, Signs, Status};
+use crate::process::{End, Process};
 use crate::pty::Pty;
+
+/// The terminal size Claude Code starts with: large enough that its screen wraps little.
+const ROWS: u16 = 50;
+const COLS: u16 = 200;
 
 /// The last bytes the terminal showed, kept to say what went wrong when Claude Code ends early.
 const OUTPUT_TAIL: usize = 8 * 1024;
+
+/// How long the reader gets to drain the closed terminal before it is stopped.
+const DRAIN_WAIT: Duration = Duration::from_secs(1);
 
 pub(crate) fn lost_process() -> DriverError {
     DriverError::general("the session start lost its process")
@@ -36,17 +47,58 @@ pub(crate) fn output_tail() -> Arc<Mutex<OutputTail>> {
     Arc::new(Mutex::new(OutputTail::default()))
 }
 
+/// A started Claude Code whose readiness has not been decided yet.
+pub(crate) struct Launched {
+    pub(crate) guard: Guard,
+    pub(crate) pty: Arc<Pty>,
+    pub(crate) output: Arc<Mutex<OutputTail>>,
+    pub(crate) signs: watch::Receiver<Signs>,
+}
+
+/// Starts `claude` for `spec` on a terminal of its own.
+pub(crate) async fn start(program: &Program, spec: &SessionSpec) -> Result<Launched, DriverError> {
+    let command = command::new_session(program, spec);
+    let (process, terminal) = Process::start_terminal(&command, ROWS, COLS)
+        .await
+        .map_err(|error| {
+            failure(
+                "startup_failed",
+                format!("EvoMix could not start Claude Code on a terminal: {error}"),
+            )
+        })?;
+    let pty = Arc::new(terminal.master);
+    let output = output_tail();
+    let (reader, signs) = spawn_reader(pty.clone(), output.clone());
+    Ok(Launched {
+        guard: Guard::new(process, reader),
+        pty,
+        output,
+        signs,
+    })
+}
+
+impl Launched {
+    /// Ends a start that did not become ready: stops the process, waits until it is gone and the
+    /// reader has drained the closed terminal, and returns how it ended and what the terminal
+    /// showed.
+    pub(crate) async fn end(self) -> (Result<End, DriverError>, String) {
+        let ended = self.guard.end().await;
+        (ended, text_of(&self.output))
+    }
+}
+
 /// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last
 /// bytes. It answers the status protocol's question until Claude Code first reports `state=idle`
-/// (the watch turns true then), so that before ready only the reader writes to the terminal and
+/// (the signs turn `idle` then), so that before ready only the reader writes to the terminal and
 /// after it only the writer.
 pub(crate) fn spawn_reader(
     pty: Arc<Pty>,
     output: Arc<Mutex<OutputTail>>,
-) -> (JoinHandle<()>, watch::Receiver<bool>) {
-    let (idle, idle_rx) = watch::channel(false);
+) -> (JoinHandle<()>, watch::Receiver<Signs>) {
+    let (signs, signs_rx) = watch::channel(Signs::default());
     let task = tokio::spawn(async move {
         let mut status = Status::new();
+        let mut shown = Signs::default();
         let mut buffer = [0_u8; 4096];
         loop {
             match pty.read(&mut buffer).await {
@@ -57,13 +109,17 @@ pub(crate) fn spawn_reader(
                         .unwrap_or_else(PoisonError::into_inner)
                         .push(&buffer[..count]);
                     let fed = status.feed(&buffer[..count]);
-                    if fed.answer
-                        && let Err(error) = pty.write_all(status::ANSWER).await
-                    {
-                        tracing::debug!(%error, "the answer to Claude Code's status question did not go out");
+                    if fed.answer {
+                        shown.asked = true;
+                        if let Err(error) = pty.write_all(status::ANSWER).await {
+                            tracing::warn!(%error, "the answer to Claude Code's status question did not go out");
+                        }
                     }
                     if fed.idle_now {
-                        let _ = idle.send(true);
+                        shown.idle = true;
+                    }
+                    if *signs.borrow() != shown {
+                        let _ = signs.send(shown);
                     }
                 }
                 Err(error) => {
@@ -73,7 +129,7 @@ pub(crate) fn spawn_reader(
             }
         }
     });
-    (task, idle_rx)
+    (task, signs_rx)
 }
 
 /// The readable text of what the terminal showed.
@@ -163,15 +219,18 @@ impl Guard {
         Ok(Arc::new(Runtime::new(process, tasks, pty)))
     }
 
-    /// Takes the process of a start whose process has ended; the caller ends it and reaps it.
-    pub(crate) fn take_ended(&mut self) -> Option<Process> {
-        self.process.take()
-    }
-
-    pub(crate) fn abort_tasks(&mut self) {
-        for task in self.tasks.drain(..) {
-            task.abort();
+    /// Ends the process of a start that did not become ready and waits until it is gone.
+    pub(crate) async fn end(mut self) -> Result<End, DriverError> {
+        let Some(process) = self.process.take() else {
+            return Err(lost_process());
+        };
+        let outcome = tokio::time::timeout(CLOSE_TIMEOUT, process.stop()).await;
+        for mut task in std::mem::take(&mut self.tasks) {
+            if tokio::time::timeout(DRAIN_WAIT, &mut task).await.is_err() {
+                task.abort();
+            }
         }
+        close_end(outcome)
     }
 }
 
@@ -187,7 +246,7 @@ impl Drop for Guard {
         match tokio::runtime::Handle::try_current() {
             Ok(handle) => {
                 handle.spawn(async move {
-                    let _ = process.stop().await;
+                    let _ = tokio::time::timeout(CLOSE_TIMEOUT, process.stop()).await;
                     for task in tasks {
                         task.abort();
                     }

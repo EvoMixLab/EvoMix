@@ -9,6 +9,7 @@ use crate::acp::HookEventStream;
 use crate::acp::driver::DriverError;
 use crate::acp::hook_types::HookEvent;
 use crate::claude_code::failure;
+use crate::claude_code::status::Signs;
 use crate::process::{End, Process};
 
 /// What the start of a session came to.
@@ -18,21 +19,22 @@ pub(crate) enum Startup {
     /// The process ended before it was ready.
     Exited,
     /// The process still runs, but it did not start or never reported that it can take a message.
-    NotReady { session_started: bool },
+    /// `asked` says whether Claude Code asked the terminal whether it reports its state.
+    NotReady { session_started: bool, asked: bool },
 }
 
-/// Waits until `hooks` delivers this session's start and `idle` turns true, in either order, or
-/// until `timeout`.
+/// Waits until `hooks` delivers this session's start and `signs` turns `idle`, in either order,
+/// or until `timeout`.
 pub(crate) async fn wait(
     process: &mut Process,
     hooks: &mut HookEventStream,
-    idle: &mut watch::Receiver<bool>,
+    signs: &mut watch::Receiver<Signs>,
     session_id: &str,
     timeout: Duration,
 ) -> Startup {
     let deadline = Instant::now() + timeout;
     let mut started = false;
-    let mut idle_seen = false;
+    let mut idle_seen = signs.borrow().idle;
     let mut idle_gone = false;
     loop {
         if started && idle_seen {
@@ -41,14 +43,16 @@ pub(crate) async fn wait(
         tokio::select! {
             () = process.ended() => return Startup::Exited,
             () = sleep_until(deadline) => {
-                return Startup::NotReady { session_started: started };
+                return Startup::NotReady { session_started: started, asked: signs.borrow().asked };
             }
             event = hooks.recv(), if !started => match event {
                 Some(event) => started = our_start(&event, session_id),
-                None => return Startup::NotReady { session_started: false },
+                None => {
+                    return Startup::NotReady { session_started: false, asked: signs.borrow().asked };
+                }
             },
-            changed = idle.changed(), if !idle_seen && !idle_gone => match changed {
-                Ok(()) => idle_seen = *idle.borrow(),
+            changed = signs.changed(), if !idle_seen && !idle_gone => match changed {
+                Ok(()) => idle_seen = signs.borrow().idle,
                 Err(_) => idle_gone = true,
             },
         }
@@ -78,15 +82,19 @@ pub(crate) fn exited(end: &End, output: &str) -> DriverError {
 }
 
 /// The error for a start whose process kept running without becoming ready.
-pub(crate) fn not_ready(session_started: bool, timeout: Duration) -> DriverError {
+pub(crate) fn not_ready(session_started: bool, asked: bool, timeout: Duration) -> DriverError {
     let waited = seconds(timeout);
-    let message = if session_started {
+    let message = if !session_started {
+        format!(
+            "Claude Code did not report that it started within {waited}. Run `claude` once in this folder and answer its prompts (directory trust, sign-in), then try again."
+        )
+    } else if asked {
         format!(
             "Claude Code started but did not report that it can take a message within {waited}. A screen may be waiting for an answer; run `claude` once in this folder and answer its prompts, then try again."
         )
     } else {
         format!(
-            "Claude Code did not report that it started within {waited}. Run `claude` once in this folder and answer its prompts (directory trust, sign-in), then try again."
+            "Claude Code started but did not report that it can take a message within {waited}, and it never asked the terminal whether it reports its state. If CLAUDE_CODE_DISABLE_TERMINAL_TITLE is set, in the environment or under `env` in a settings file, unset it and try again. Otherwise run `claude` once in this folder and answer its prompts, then try again."
         )
     };
     failure("startup_not_ready", message)

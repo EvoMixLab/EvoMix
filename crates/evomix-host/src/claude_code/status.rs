@@ -21,6 +21,15 @@ pub(crate) struct Fed {
     pub(crate) idle_now: bool,
 }
 
+/// What Claude Code has shown on the terminal about its state so far.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Signs {
+    /// Claude Code asked whether the terminal speaks the status protocol.
+    pub(crate) asked: bool,
+    /// Claude Code reported `state=idle`.
+    pub(crate) idle: bool,
+}
+
 /// Reads the protocol out of the bytes Claude Code writes to the terminal. A sequence can be split
 /// over two reads, and a new sequence start abandons one that never ended. The question is answered
 /// only until the first `state=idle`: after that only the writer may write to the terminal.

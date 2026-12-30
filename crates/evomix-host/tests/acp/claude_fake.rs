@@ -96,7 +96,8 @@ impl FakeClaude {
             .ok_or_else(|| "the test folder is not UTF-8".into())
     }
 
-    /// The variables `claude` runs with: the test's own, with the fake first on the PATH.
+    /// The variables `claude` runs with: the test's own, with the fake first on the PATH and
+    /// without the Claude Code variables of the runner, which a test sets itself when it needs one.
     pub(crate) fn environment_with(&self, extra: &[(&str, &str)]) -> Environment {
         let path = format!(
             "{}:{}",
@@ -105,7 +106,13 @@ impl FakeClaude {
         );
         let mut variables: Vec<(OsString, OsString)> = std::env::vars_os()
             .filter(|(name, _)| {
-                name != "PATH" && !NOT_SET_BY_PRODUCT.iter().any(|forbidden| name == forbidden)
+                let Some(name) = name.to_str() else {
+                    return true;
+                };
+                name != "PATH"
+                    && name != "CLAUDECODE"
+                    && !name.starts_with("CLAUDE_CODE_")
+                    && !NOT_SET_BY_PRODUCT.contains(&name)
             })
             .collect();
         variables.push(("PATH".into(), path.into()));

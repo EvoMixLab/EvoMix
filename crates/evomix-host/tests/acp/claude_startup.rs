@@ -7,7 +7,7 @@ use serde_json::json;
 
 use crate::TestResult;
 use crate::claude_fake::{
-    FakeClaude, NOT_SET_BY_PRODUCT, call, config, error_kind, error_message, gone_within,
+    FakeClaude, NOT_SET_BY_PRODUCT, call, config, error_kind, error_message, is_running,
     new_session, settings_path,
 };
 use crate::wire_frames::error_code;
@@ -172,8 +172,8 @@ async fn a_claude_that_exits_before_ready_is_reported_with_its_output() -> TestR
     );
     let pid = fake.pid()?;
     assert!(
-        gone_within(pid, Duration::from_secs(10)).await?,
-        "claude is gone"
+        !is_running(pid).await?,
+        "claude is gone before the failed start answers"
     );
     client.shutdown_and_join().await??;
     Ok(())
@@ -200,8 +200,8 @@ async fn a_claude_that_never_sends_session_start_is_reported_as_not_ready_and_en
     let start = &fake.events("start")[0];
     let pid = fake.pid()?;
     assert!(
-        gone_within(pid, Duration::from_secs(10)).await?,
-        "the process is ended after the failed start"
+        !is_running(pid).await?,
+        "the process is ended before the failed start answers"
     );
     assert!(
         !Path::new(settings_path(start)).exists(),
@@ -233,10 +233,14 @@ async fn a_claude_that_never_reports_that_it_can_take_a_message_is_not_ready() -
         json!(0),
         "SessionStart did arrive; in line mode Claude Code cannot read the answer"
     );
+    assert!(
+        !error_message(&reply).contains("CLAUDE_CODE_DISABLE_TERMINAL_TITLE"),
+        "the question came, so the variable is not the cause: {reply}"
+    );
     let pid = fake.pid()?;
     assert!(
-        gone_within(pid, Duration::from_secs(10)).await?,
-        "claude is gone"
+        !is_running(pid).await?,
+        "claude is gone before the failed start answers"
     );
     client.shutdown_and_join().await??;
     Ok(())
@@ -262,8 +266,35 @@ async fn a_session_start_for_another_session_is_not_readiness() -> TestResult {
     );
     let pid = fake.pid()?;
     assert!(
-        gone_within(pid, Duration::from_secs(10)).await?,
-        "claude is gone"
+        !is_running(pid).await?,
+        "claude is gone before the failed start answers"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_claude_that_never_asks_the_status_question_gets_an_error_naming_the_terminal_title_variable()
+-> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = fake.driver_waiting(
+        &[("FAKE_CLAUDE_MODE", "no-question")],
+        Duration::from_secs(1),
+    );
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("startup_not_ready"), "{reply}");
+    assert!(
+        error_message(&reply).contains("CLAUDE_CODE_DISABLE_TERMINAL_TITLE"),
+        "the error names the variable that keeps Claude Code from reporting its state: {reply}"
+    );
+    let pid = fake.pid()?;
+    assert!(
+        !is_running(pid).await?,
+        "claude is gone before the failed start answers"
     );
     client.shutdown_and_join().await??;
     Ok(())

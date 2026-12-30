@@ -15,7 +15,7 @@ use crate::process::{End, Process};
 use crate::pty::Pty;
 
 /// How long the supervisor has to end Claude Code before a close reports that it may still run.
-const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const CLOSE_TIMEOUT: Duration = Duration::from_secs(10);
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -87,10 +87,10 @@ impl Runtime {
     }
 }
 
-/// What the supervisor said when it ended Claude Code, as the result of a close.
-fn close_outcome(outcome: Result<io::Result<End>, Elapsed>) -> Result<(), DriverError> {
+/// What the supervisor said when it ended Claude Code: how it ended, or why it did not.
+pub(crate) fn close_end(outcome: Result<io::Result<End>, Elapsed>) -> Result<End, DriverError> {
     match outcome {
-        Ok(Ok(_end)) => Ok(()),
+        Ok(Ok(end)) => Ok(end),
         Ok(Err(error)) => Err(failure(
             "close_failed",
             format!("Claude Code did not end cleanly: {error}"),
@@ -103,6 +103,11 @@ fn close_outcome(outcome: Result<io::Result<End>, Elapsed>) -> Result<(), Driver
             ),
         )),
     }
+}
+
+/// What the supervisor said when it ended Claude Code, as the result of a close.
+fn close_outcome(outcome: Result<io::Result<End>, Elapsed>) -> Result<(), DriverError> {
+    close_end(outcome).map(|_end| ())
 }
 
 /// Ends the runtime when the last owner drops without closing it.

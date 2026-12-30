@@ -12,6 +12,9 @@ use crate::{Environment, Program, ProgramError};
 /// The oldest Claude Code version whose hooks and terminal behavior the driver relies on.
 pub(crate) const LOWEST_VERSION: Version = Version::new(2, 1, 335);
 
+/// The first version that saves a session started inside another one (`CLAUDE_CODE_CHILD_SESSION`).
+pub(crate) const CHILD_SESSION_SAVED_FROM: Version = Version::new(2, 1, 337);
+
 /// Where to get Claude Code, for the error when it is missing.
 const INSTALL_DOCS: &str = "https://code.claude.com/docs/en/setup";
 

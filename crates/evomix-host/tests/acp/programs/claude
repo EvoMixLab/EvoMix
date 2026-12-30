@@ -6,6 +6,7 @@
 # FAKE_CLAUDE_MODE changes the start:
 #   no-session-start   stays alive without sending SessionStart
 #   stay-line-mode     sends SessionStart and stays in line mode
+#   no-question        sends SessionStart and stays raw, but never asks the terminal for its state
 #   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
 #   kill-watcher       ends the watcher that started it once it has reported idle
 use strict;
@@ -102,33 +103,35 @@ unless ($mode eq "stay-line-mode") {
 # Program Status Protocol: ask the terminal, wait for its answer and a short while, then report
 # idle. Until then Claude Code keeps pasted text in the input box and drops the send key.
 $| = 1;
-print "\x1b]7501;?\x07";
-my $answer = "";
-my $answered_at;
-my $early = "";
-while (1) {
-    my $timeout = defined $answered_at ? $answered_at + 0.05 - time() : undef;
-    last if defined $timeout && $timeout <= 0;
-    my $rin = "";
-    vec($rin, fileno(STDIN), 1) = 1;
-    my $rout = $rin;
-    my $ready = select($rout, undef, undef, $timeout);
-    last if $ready < 0;
-    next if $ready == 0;
-    last unless sysread(STDIN, my $chunk, 4096);
+if ($mode ne "no-question") {
+    print "\x1b]7501;?\x07";
+    my $answer = "";
+    my $answered_at;
+    my $early = "";
+    while (1) {
+        my $timeout = defined $answered_at ? $answered_at + 0.05 - time() : undef;
+        last if defined $timeout && $timeout <= 0;
+        my $rin = "";
+        vec($rin, fileno(STDIN), 1) = 1;
+        my $rout = $rin;
+        my $ready = select($rout, undef, undef, $timeout);
+        last if $ready < 0;
+        next if $ready == 0;
+        last unless sysread(STDIN, my $chunk, 4096);
+        if (defined $answered_at) {
+            $early .= $chunk;
+            next;
+        }
+        $answer .= $chunk;
+        if ($answer =~ /(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))/) {
+            $answered_at = time();
+            record({ event => "answered", text => $1 });
+        }
+    }
     if (defined $answered_at) {
-        $early .= $chunk;
-        next;
+        print "\x1b]7501;state=idle:app=claude-code\x07";
+        record({ event => "ready" });
     }
-    $answer .= $chunk;
-    if ($answer =~ /(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))/) {
-        $answered_at = time();
-        record({ event => "answered", text => $1 });
-    }
-}
-if (defined $answered_at) {
-    print "\x1b]7501;state=idle:app=claude-code\x07";
-    record({ event => "ready" });
 }
 
 if ($mode eq "kill-watcher") {

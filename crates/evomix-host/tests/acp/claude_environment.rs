@@ -26,6 +26,7 @@ async fn claude_gets_the_terminals_variables_and_none_of_another_terminal() -> T
         ("CLAUDE_CODE_ENTRYPOINT", "cli"),
         ("CLAUDECODE", "1"),
         ("CLAUDE_CODE_CHILD_SESSION", "1"),
+        ("FAKE_CLAUDE_VERSION", "2.1.358 (Claude Code)"),
     ];
     let client = WireClient::start_with(fake.driver_with(&extra), config());
     client.initialize().await?;
@@ -78,6 +79,65 @@ async fn a_session_that_would_keep_no_transcript_is_refused_with_the_variable_na
         "the error names the variable: {reply}"
     );
     assert!(fake.events("start").is_empty(), "claude never starts");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_terminal_title_disabled_variable_is_refused_with_the_variable_named() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = fake.driver_with(&[("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1")]);
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+
+    assert!(error_code(&reply).is_some(), "{reply}");
+    assert!(
+        error_message(&reply).contains("CLAUDE_CODE_DISABLE_TERMINAL_TITLE"),
+        "the error names the variable: {reply}"
+    );
+    assert!(fake.events("start").is_empty(), "claude never starts");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_child_session_variable_is_refused_before_2_1_337() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = fake.driver_with(&[("CLAUDE_CODE_CHILD_SESSION", "1")]);
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+
+    assert!(error_code(&reply).is_some(), "{reply}");
+    assert!(
+        error_message(&reply).contains("CLAUDE_CODE_CHILD_SESSION"),
+        "the error names the variable: {reply}"
+    );
+    assert!(fake.events("start").is_empty(), "claude never starts");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_child_session_variable_is_kept_from_2_1_337() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = fake.driver_with(&[
+        ("CLAUDE_CODE_CHILD_SESSION", "1"),
+        ("FAKE_CLAUDE_VERSION", "2.1.337 (Claude Code)"),
+    ]);
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    assert!(reply.get("result").is_some(), "{reply}");
+    assert_eq!(
+        fake.events("start")[0]["env"]["CLAUDE_CODE_CHILD_SESSION"],
+        json!(true),
+        "Claude Code keeps the variable from 2.1.337 on"
+    );
     client.shutdown_and_join().await??;
     Ok(())
 }
