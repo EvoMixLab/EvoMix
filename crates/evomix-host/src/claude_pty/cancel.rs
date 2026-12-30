@@ -13,7 +13,7 @@ pub const INTERRUPT: &[u8] = b"\x1b";
 /// it pastes the text that Ctrl+U deleted back into the box.
 pub const CLEAR_LINE: &[u8] = b"\x15";
 
-/// How long to wait after [`RECALL`] before [`INTERRUPT`], measured on Claude Code 2.1.358.
+/// How long to wait after [`RECALL`] before [`INTERRUPT`], as the specification asks.
 pub const RECALL_DELAY: Duration = Duration::from_millis(150);
 
 /// The default time [`cancel_plan`] waits for the turn to end after [`INTERRUPT`]. The measured
@@ -23,8 +23,7 @@ pub const CANCEL_DEADLINE: Duration = Duration::from_secs(3);
 /// How long to wait after the `Interrupt` hook before the input box is cleared.
 pub const CLEAR_DELAY: Duration = Duration::from_millis(150);
 
-/// How many times Ctrl+U is sent: a recalled message or a draft of several lines takes more than
-/// one press, and pressing it in an empty box does no harm.
+/// How many times Ctrl+U is sent, as the specification asks; pressing it in an empty box does no harm.
 pub const CLEAR_PRESSES: usize = 12;
 
 /// How long to wait between two Ctrl+U presses.
@@ -37,9 +36,8 @@ pub const SETTLE: Duration = Duration::from_millis(200);
 /// What waits in Claude Code's input box when the driver cancels a turn.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum Queue {
-    /// Nothing waits in the terminal: the Esc goes at once. Measured on Claude Code 2.1.358 in 6
-    /// of 6 runs, and the default: the adapter refuses a second prompt while one runs, so the
-    /// queue is empty.
+    /// Nothing waits in the terminal: the Esc goes at once, as measured in 6 of 6 runs, and the
+    /// default: the adapter refuses a second prompt while one runs, so the queue is empty.
     #[default]
     Empty,
     /// A message the person typed while the turn ran may wait in the terminal: `Up` takes it back
@@ -60,9 +58,9 @@ pub enum CancelStep {
     WaitForTurnEnd { deadline: Duration },
 }
 
-/// The steps that stop a running turn, in order. Only for a turn that runs: an Esc in an idle
-/// terminal opens Claude Code's rewind dialog. The caller watches for the turn's end hook itself,
-/// because a `Stop` or `StopFailure` that was already on its way ends it too.
+/// The steps that stop a running turn, in order. Only for a turn that runs: an Esc is never sent
+/// to an idle terminal, where Esc opens Claude Code's rewind dialog. The caller watches for the
+/// turn's end hook itself, because a `Stop` or `StopFailure` that was already on its way ends it too.
 pub fn cancel_plan(queue: Queue, deadline: Duration) -> Vec<CancelStep> {
     let mut steps = Vec::new();
     if queue == Queue::MayHold {
@@ -74,13 +72,13 @@ pub fn cancel_plan(queue: Queue, deadline: Duration) -> Vec<CancelStep> {
     steps
 }
 
-/// The steps that empty Claude Code's input box after the `Interrupt` hook, in order: wait, press
-/// Ctrl+U [`CLEAR_PRESSES`] times, then let the box settle.
+/// The steps that empty Claude Code's input box, in order: wait, press Ctrl+U [`CLEAR_PRESSES`]
+/// times, then let the box settle.
 ///
-/// They run after every cancel that ended with an `Interrupt` hook, not only when a message
-/// waited: after a cancel during a retry Claude Code puts the interrupted prompt back into the
-/// input box by itself. The driver writes these steps in the same queue as prompts, and finishes
-/// them, settle included, before the next prompt is written.
+/// They run after every cancel that leaves the terminal alive, also without `Up` and also when the
+/// turn ended by itself before the Esc went out: after a cancel during a retry Claude Code puts
+/// the interrupted prompt back into the input box by itself. The driver writes these steps in the
+/// same queue as prompts, and finishes them, settle included, before the next prompt is written.
 pub fn draft_clear_plan() -> Vec<CancelStep> {
     let mut steps = vec![CancelStep::Wait(CLEAR_DELAY)];
     for number in 0..CLEAR_PRESSES {

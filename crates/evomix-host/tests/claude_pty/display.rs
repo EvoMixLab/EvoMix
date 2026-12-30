@@ -2,11 +2,9 @@
 
 use serde_json::json;
 
-use crate::claude_pty::display::{
-    Batch, Chunk, DisplayOrder, Full, MAX_DONE, MAX_HELD, MAX_MESSAGES,
-};
+use crate::claude_pty::display::{Batch, Chunk, DisplayOrder, Full};
 
-fn batch(message: &str, index: u64, delta: &str, last: bool) -> Batch {
+pub(crate) fn batch(message: &str, index: u64, delta: &str, last: bool) -> Batch {
     Batch {
         session_id: "s1".to_owned(),
         message_id: message.to_owned(),
@@ -17,7 +15,27 @@ fn batch(message: &str, index: u64, delta: &str, last: bool) -> Batch {
     }
 }
 
-fn text(message: &str, text: &str) -> Chunk {
+pub(crate) fn in_session(
+    session: &str,
+    message: &str,
+    index: u64,
+    delta: &str,
+    last: bool,
+) -> Batch {
+    Batch {
+        session_id: session.to_owned(),
+        ..batch(message, index, delta, last)
+    }
+}
+
+pub(crate) fn in_turn(turn: &str, message: &str, index: u64, delta: &str, last: bool) -> Batch {
+    Batch {
+        turn_id: turn.to_owned(),
+        ..batch(message, index, delta, last)
+    }
+}
+
+pub(crate) fn text(message: &str, text: &str) -> Chunk {
     Chunk::Text {
         session_id: "s1".to_owned(),
         message_id: message.to_owned(),
@@ -25,21 +43,43 @@ fn text(message: &str, text: &str) -> Chunk {
     }
 }
 
-fn finished(message: &str) -> Chunk {
+pub(crate) fn finished(message: &str) -> Chunk {
     Chunk::Finished {
         session_id: "s1".to_owned(),
         message_id: message.to_owned(),
     }
 }
 
-fn incomplete(message: &str) -> Chunk {
+pub(crate) fn incomplete(message: &str) -> Chunk {
     Chunk::Incomplete {
         session_id: "s1".to_owned(),
         message_id: message.to_owned(),
     }
 }
 
-fn push(order: &mut DisplayOrder, batch: Batch) -> Vec<Chunk> {
+pub(crate) fn session_text(session: &str, message: &str, text: &str) -> Chunk {
+    Chunk::Text {
+        session_id: session.to_owned(),
+        message_id: message.to_owned(),
+        text: text.to_owned(),
+    }
+}
+
+pub(crate) fn session_finished(session: &str, message: &str) -> Chunk {
+    Chunk::Finished {
+        session_id: session.to_owned(),
+        message_id: message.to_owned(),
+    }
+}
+
+pub(crate) fn session_incomplete(session: &str, message: &str) -> Chunk {
+    Chunk::Incomplete {
+        session_id: session.to_owned(),
+        message_id: message.to_owned(),
+    }
+}
+
+pub(crate) fn push(order: &mut DisplayOrder, batch: Batch) -> Vec<Chunk> {
     match order.push(batch) {
         Ok(chunks) => chunks,
         Err(Full) => panic!("the order is full"),
@@ -167,6 +207,24 @@ fn a_final_batch_ends_the_message_and_drops_what_is_above_it() {
 }
 
 #[test]
+fn a_batch_above_the_final_index_is_ignored() {
+    let mut order = DisplayOrder::default();
+    assert_eq!(
+        push(&mut order, batch("m", 0, "A", false)),
+        [text("m", "A")]
+    );
+    assert!(push(&mut order, batch("m", 2, "", true)).is_empty());
+
+    // Above the final batch, while the message still waits for the batch before it.
+    assert!(push(&mut order, batch("m", 3, "late", false)).is_empty());
+
+    assert_eq!(
+        push(&mut order, batch("m", 1, "B", false)),
+        [text("m", "B"), finished("m")]
+    );
+}
+
+#[test]
 fn a_repeated_batch_is_ignored() {
     let mut order = DisplayOrder::default();
 
@@ -212,12 +270,13 @@ fn messages_are_ordered_apart_from_each_other() {
 }
 
 #[test]
-fn the_end_of_a_turn_gives_out_what_is_still_held() {
+fn the_end_of_a_turn_closes_what_is_still_held() {
     let mut order = DisplayOrder::default();
     assert_eq!(
         push(&mut order, batch("a", 0, "A", false)),
         [text("a", "A")]
     );
+    // A hole: the batch at 1 never came, so the text at 2 is left to the transcript.
     assert!(push(&mut order, batch("a", 2, "C", false)).is_empty());
     assert_eq!(
         push(&mut order, batch("b", 0, "X", false)),
@@ -231,51 +290,14 @@ fn the_end_of_a_turn_gives_out_what_is_still_held() {
 
     let rest = order.flush("s1");
 
-    assert_eq!(
-        rest,
-        [
-            text("a", "C"),
-            incomplete("a"),
-            text("b", "Z"),
-            incomplete("b"),
-            incomplete("c"),
-        ]
-    );
+    assert_eq!(rest, [incomplete("a"), incomplete("b"), incomplete("c")]);
     assert!(order.flush("s1").is_empty());
     // The messages are done: a late batch of one of them is ignored.
     assert!(push(&mut order, batch("a", 1, "late", false)).is_empty());
 }
 
 #[test]
-fn a_message_that_holds_too_many_batches_is_given_out_marked_incomplete() {
-    let mut order = DisplayOrder::default();
-    for index in 1..=MAX_HELD as u64 {
-        assert!(push(&mut order, batch("m", index, "x", false)).is_empty());
-    }
-
-    let given = push(&mut order, batch("m", MAX_HELD as u64 + 1, "x", false));
-
-    assert_eq!(given.len(), MAX_HELD + 2);
-    assert!(matches!(given.first(), Some(Chunk::Text { .. })));
-    assert_eq!(given.last(), Some(&incomplete("m")));
-}
-
-#[test]
-fn too_many_open_messages_are_refused_until_the_order_is_flushed() {
-    let mut order = DisplayOrder::default();
-    for number in 0..MAX_MESSAGES {
-        assert!(push(&mut order, batch(&format!("m{number}"), 1, "x", false)).is_empty());
-    }
-
-    let refused = order.push(batch("one-more", 0, "x", false));
-
-    assert_eq!(refused, Err(Full));
-    assert_eq!(order.flush("s1").len(), MAX_MESSAGES * 2);
-    assert!(push(&mut order, batch("one-more", 0, "x", true)).len() == 2);
-}
-
-#[test]
-fn a_final_batch_below_what_was_given_out_ends_the_message() {
+fn a_final_marker_on_a_batch_that_went_out_is_ignored() {
     let mut order = DisplayOrder::default();
     assert_eq!(
         push(&mut order, batch("m", 0, "A", false)),
@@ -286,31 +308,22 @@ fn a_final_batch_below_what_was_given_out_ends_the_message() {
         [text("m", "B")]
     );
 
-    // The final marker repeats the index of a batch that went out already.
-    assert_eq!(push(&mut order, batch("m", 0, "A", true)), [finished("m")]);
-    assert!(order.flush("s1").is_empty());
+    // The final marker repeats the index of a batch that went out already: it is a duplicate.
+    assert!(push(&mut order, batch("m", 0, "A", true)).is_empty());
+    assert_eq!(order.flush("s1"), [incomplete("m")]);
 }
 
-fn in_session(session: &str, message: &str, index: u64, delta: &str, last: bool) -> Batch {
-    Batch {
-        session_id: session.to_owned(),
-        ..batch(message, index, delta, last)
-    }
-}
+#[test]
+fn a_repeated_final_marker_leaves_the_text_above_the_hole_to_the_transcript() {
+    let mut order = DisplayOrder::default();
+    assert_eq!(
+        push(&mut order, batch("m", 0, "A", false)),
+        [text("m", "A")]
+    );
+    assert!(push(&mut order, batch("m", 2, "C", false)).is_empty());
 
-fn session_text(session: &str, message: &str, text: &str) -> Chunk {
-    Chunk::Text {
-        session_id: session.to_owned(),
-        message_id: message.to_owned(),
-        text: text.to_owned(),
-    }
-}
-
-fn session_incomplete(session: &str, message: &str) -> Chunk {
-    Chunk::Incomplete {
-        session_id: session.to_owned(),
-        message_id: message.to_owned(),
-    }
+    assert!(push(&mut order, batch("m", 0, "", true)).is_empty());
+    assert_eq!(order.flush("s1"), [incomplete("m")]);
 }
 
 #[test]
@@ -319,57 +332,45 @@ fn a_flush_gives_out_only_the_messages_of_its_session() {
     assert!(push(&mut order, in_session("s1", "a", 1, "A2", false)).is_empty());
     assert!(push(&mut order, in_session("s2", "b", 1, "B2", false)).is_empty());
 
-    assert_eq!(order.flush("s1"), [text("a", "A2"), incomplete("a")]);
+    assert_eq!(order.flush("s1"), [incomplete("a")]);
     // s2 still waits, and a late batch of s1's finished message is ignored.
     assert!(push(&mut order, in_session("s1", "a", 0, "late", false)).is_empty());
-    assert_eq!(
-        order.flush("s2"),
-        [session_text("s2", "b", "B2"), session_incomplete("s2", "b"),]
-    );
+    assert_eq!(order.flush("s2"), [session_incomplete("s2", "b")]);
     assert!(order.flush("s1").is_empty());
 }
 
 #[test]
-fn the_open_message_limit_is_per_session() {
-    let mut order = DisplayOrder::default();
-    for number in 0..MAX_MESSAGES {
-        assert!(push(&mut order, batch(&format!("m{number}"), 1, "x", false)).is_empty());
-    }
-
-    // Another session still has room.
-    assert!(push(&mut order, in_session("s2", "other", 1, "x", false)).is_empty());
-    assert_eq!(order.push(batch("one-more", 0, "x", false)), Err(Full));
-}
-
-#[test]
-fn finished_messages_are_forgotten_after_a_while() {
+fn a_batch_of_a_flushed_turn_is_ignored() {
     let mut order = DisplayOrder::default();
     assert_eq!(
-        push(&mut order, batch("m0", 0, "A", true)),
-        [text("m0", "A"), finished("m0")]
+        push(&mut order, in_turn("t1", "a", 0, "A", false)),
+        [text("a", "A")]
     );
-    for number in 1..MAX_DONE {
-        push(&mut order, batch(&format!("m{number}"), 0, "x", true));
-    }
-    // m0 is still remembered: its late batch is ignored.
-    assert!(push(&mut order, batch("m0", 0, "late", false)).is_empty());
+    assert_eq!(order.flush("s1"), [incomplete("a")]);
 
-    push(&mut order, batch("m-last", 0, "x", true));
-
-    // The oldest finished message was forgotten to keep the memory bounded.
+    // A batch of that turn that arrived late is ignored, even for a message never seen.
+    assert!(push(&mut order, in_turn("t1", "b", 0, "late", true)).is_empty());
+    // The next turn is taken again.
     assert_eq!(
-        push(&mut order, batch("m0", 0, "again", true)),
-        [text("m0", "again"), finished("m0")]
+        push(&mut order, in_turn("t2", "b", 0, "X", true)),
+        [text("b", "X"), finished("b")]
     );
 }
 
 #[test]
-fn the_largest_index_does_not_overflow() {
+fn a_text_of_a_finished_message_is_not_shown_again_for_the_same_turn() {
     let mut order = DisplayOrder::default();
+    push(&mut order, in_turn("t1", "a", 0, "A", true));
+    push(&mut order, in_session("s2", "b", 0, "B", true));
 
-    assert!(push(&mut order, batch("m", u64::MAX, "x", false)).is_empty());
+    // s1's turn t1 is closed; the other session's turn is not affected.
+    order.flush("s1");
     assert_eq!(
-        push(&mut order, batch("m", 0, "A", true)),
-        [text("m", "A"), finished("m")]
+        push(&mut order, in_turn("t1", "c", 0, "late", true)),
+        Vec::<Chunk>::new()
+    );
+    assert_eq!(
+        push(&mut order, in_session("s2", "c", 0, "C", true)),
+        [session_text("s2", "c", "C"), session_finished("s2", "c")]
     );
 }

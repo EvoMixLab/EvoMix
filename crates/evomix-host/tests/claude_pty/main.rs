@@ -5,6 +5,7 @@ mod blocks;
 mod cancel;
 mod common;
 mod display;
+mod display_limits;
 mod lines;
 mod parts;
 mod pasted;
