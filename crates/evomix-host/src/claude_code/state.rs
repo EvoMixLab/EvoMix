@@ -1,6 +1,7 @@
 //! What the tasks of one Claude Code session share: updates, tools, shown text and turns.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use agent_client_protocol::v1::schema::{
@@ -51,6 +52,8 @@ pub(crate) struct Shared {
     taken: watch::Sender<u64>,
     /// The message a prompt has pasted and waits to be accepted, as it was sent.
     pending: Mutex<Option<Pending>>,
+    /// Interrupt hooks that have come; a cancel reads it to tell whether a stop came after a Ctrl+C.
+    interrupts: AtomicU64,
 }
 
 /// A message that waits for Claude Code to accept it.
@@ -91,6 +94,7 @@ impl Shared {
             hooks,
             taken,
             pending: Mutex::new(None),
+            interrupts: AtomicU64::new(0),
         }
     }
 

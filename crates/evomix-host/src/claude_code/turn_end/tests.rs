@@ -274,3 +274,36 @@ fn a_text_that_opens_after_the_last_row_stays_open_at_finish() {
         "finish closes only the text of the turn that ended"
     );
 }
+
+#[test]
+fn a_cancel_before_the_message_is_accepted_is_pending_until_it_is_accepted() {
+    let mut turn = TurnState::default();
+    turn.begin();
+    assert_eq!(turn.cancel_phase(), CancelPhase::Pending);
+    turn.mark_accepted();
+    assert_eq!(turn.cancel_phase(), CancelPhase::Live);
+    turn.abandon();
+    assert_eq!(turn.cancel_phase(), CancelPhase::Idle);
+}
+
+#[test]
+fn a_cancel_after_a_stopped_turn_still_finds_it_over_and_after_a_normal_one_idle() {
+    let now = Instant::now();
+    let mut stopped = open_turn();
+    stopped.mark_accepted();
+    assert!(stopped.hook_end(None, interrupt(), now).is_none());
+    assert_eq!(stopped.cancel_phase(), CancelPhase::Over);
+    stopped.finish();
+    assert_eq!(
+        stopped.cancel_phase(),
+        CancelPhase::Over,
+        "a stopped turn can still hold a draft"
+    );
+
+    let mut normal = open_turn();
+    normal.mark_accepted();
+    assert!(normal.hook_end(None, stop(), now).is_none());
+    assert!(normal.last_row(EndKind::Stop).is_some());
+    normal.finish();
+    assert_eq!(normal.cancel_phase(), CancelPhase::Idle);
+}

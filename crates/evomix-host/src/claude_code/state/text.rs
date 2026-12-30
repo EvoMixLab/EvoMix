@@ -22,6 +22,7 @@ impl Shared {
     /// The turn could not be sent to Claude Code, so nothing runs.
     pub(crate) async fn abandon_turn(&self) {
         self.turn.lock().await.abandon();
+        self.changed.send_modify(|count| *count += 1);
     }
 
     /// The turn ended: `normal` for its normal end, false after an error or a stop.

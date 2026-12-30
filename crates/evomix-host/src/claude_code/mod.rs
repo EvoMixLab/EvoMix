@@ -3,6 +3,7 @@
 //! The driver starts `claude` through the supervised process path, passes the session's hook
 //! settings file, and is ready once Claude Code reports its start and leaves line mode.
 
+mod cancel;
 mod command;
 mod history;
 mod hooks;
@@ -28,6 +29,7 @@ use crate::Environment;
 use crate::acp::driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
 };
+use crate::claude_code::cancel::FALLBACK;
 
 /// How long Claude Code has to report that it started and to leave line mode.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -45,6 +47,7 @@ pub struct ClaudeCode {
     ready_timeout: Duration,
     accept_timeout: Duration,
     hooks_timeout: Duration,
+    cancel_fallback: Duration,
 }
 
 impl ClaudeCode {
@@ -59,6 +62,7 @@ impl ClaudeCode {
             ready_timeout,
             accept_timeout: ACCEPT_TIMEOUT,
             hooks_timeout: HOOKS_TIMEOUT,
+            cancel_fallback: FALLBACK,
         }
     }
 
@@ -72,6 +76,12 @@ impl ClaudeCode {
     /// `state=working` and its `UserPromptSubmit` hook has not come after `hooks_timeout`.
     pub fn with_hooks_timeout(mut self, hooks_timeout: Duration) -> Self {
         self.hooks_timeout = hooks_timeout;
+        self
+    }
+
+    /// A driver that ends Claude Code when a cancelled turn has not stopped within `cancel_fallback`.
+    pub fn with_cancel_fallback(mut self, cancel_fallback: Duration) -> Self {
+        self.cancel_fallback = cancel_fallback;
         self
     }
 }

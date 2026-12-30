@@ -309,6 +309,35 @@ my %SCENARIOS = (
         # after the next turn began, as Claude Code can.
         $PENDING_DONE = 1;
     },
+    "running until ctrl-c" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-run-1", 0, "Half answer", 0);
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::stop_with_answer($c->{prompt_id}, "msg_run_1", "row-run-1", "Half answer, then the rest.");
+    },
+    "running until esc" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-esc-1", 0, "Half answer", 0);
+        main::await_stop(sub { $_[0] eq "esc" });
+        main::stop_with_answer($c->{prompt_id}, "msg_esc_1", "row-esc-1", "Half answer, then the rest.");
+    },
+    "running until second ctrl-c" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-twice-1", 0, "Half answer", 0);
+        my $presses = 0;
+        main::await_stop(sub { $_[0] eq "ctrl-c" && ++$presses == 2 });
+        main::stop_with_answer($c->{prompt_id}, "msg_twice_1", "row-twice-1", "Half answer, then the rest.");
+    },
+    "running with nothing shown" => sub {
+        my ($c) = @_;
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::interrupt($c->{prompt_id});
+    },
+    "running forever" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-forever-1", 0, "Half answer", 0);
+        main::await_stop(sub { 0 });
+    },
     "slow answer" => sub {
         my ($c) = @_;
         select(undef, undef, undef, 5.5);

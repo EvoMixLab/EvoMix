@@ -10,6 +10,7 @@ use crate::Program;
 use crate::acp::driver::{BoxFuture, DriverError, DriverSession, SessionSpec, TurnOutcome};
 use crate::acp::turn::{TurnEndSignal, map_turn_end};
 use crate::claude_code::ClaudeCode;
+use crate::claude_code::cancel::Canceller;
 use crate::claude_code::command;
 use crate::claude_code::history;
 use crate::claude_code::ready::Startup;
@@ -30,6 +31,7 @@ pub(crate) struct ClaudeSession {
     pub(super) accept_timeout: Duration,
     /// How long Claude Code has after `state=working` until its `UserPromptSubmit` hook must come.
     pub(super) hooks_timeout: Duration,
+    pub(super) canceller: Canceller,
 }
 
 /// What a prompt says once Claude Code has ended.
@@ -96,6 +98,7 @@ async fn start_with(
         spec,
         driver.accept_timeout,
         driver.hooks_timeout,
+        driver.cancel_fallback,
     )
     .await?;
     match starting.wait(&session_id, driver.ready_timeout).await? {
@@ -190,7 +193,10 @@ impl ClaudeSession {
         };
         self.shared.clear_prompt();
         match sent {
-            Ok(()) => self.finish(turn.wait().await).await,
+            Ok(()) => {
+                self.shared.message_accepted().await;
+                self.finish(turn.wait().await).await
+            }
             Err(SendFailure::Write(error)) => self.after_write_failed(error, &mut turn).await,
             Err(SendFailure::End {
                 kind,
@@ -279,7 +285,7 @@ impl DriverSession for ClaudeSession {
     }
 
     fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>> {
-        Box::pin(async { Ok(()) })
+        Box::pin(async move { self.canceller.cancel().await })
     }
 
     fn close(&self) -> BoxFuture<'_, Result<(), DriverError>> {

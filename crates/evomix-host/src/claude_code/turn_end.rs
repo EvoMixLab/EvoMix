@@ -51,12 +51,27 @@ struct HookEnd {
     kind: EndKind,
 }
 
+/// Where the running turn stands for a cancel. A key goes out only while it is `Live`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CancelPhase {
+    /// No turn runs, or the last one ended without a stop.
+    Idle,
+    /// Claude Code has not accepted the turn's message yet.
+    Pending,
+    /// Claude Code accepted the message and no end hook has come.
+    Live,
+    /// A stop hook came, or the turn ended after one.
+    Over,
+}
+
 /// The text of the running turn and how far its end has come. One lock holds all of it, so that
 /// the pieces of a turn go out in the order they were made.
 #[derive(Default)]
 pub(crate) struct TurnState {
     pub(crate) messages: Messages,
     active: bool,
+    /// Claude Code accepted the turn's message: its `UserPromptSubmit` matched what was sent.
+    accepted: bool,
     /// A `user` row opened the text: rows after it belong to that turn until it ends or its last
     /// row is read.
     boundary: bool,
@@ -84,6 +99,35 @@ impl TurnState {
     pub(crate) fn abandon(&mut self) {
         self.active = false;
         self.boundary = false;
+    }
+
+    /// Claude Code accepted the turn's message, so a cancel may press keys from now on.
+    pub(crate) fn mark_accepted(&mut self) {
+        if self.active {
+            self.accepted = true;
+        }
+    }
+
+    pub(crate) fn cancel_phase(&self) -> CancelPhase {
+        if self.active {
+            if self.ended || self.hook.is_some() {
+                CancelPhase::Over
+            } else if self.accepted {
+                CancelPhase::Live
+            } else {
+                CancelPhase::Pending
+            }
+        } else if self
+            .hook
+            .as_ref()
+            .is_some_and(|hook| hook.kind != EndKind::Stop)
+        {
+            // A stop by Interrupt or StopFailure can put the message back into the box, so a
+            // cancel that comes after the turn ended still has a draft to clear.
+            CancelPhase::Over
+        } else {
+            CancelPhase::Idle
+        }
     }
 
     /// Ends the turn and says how many lines of its transcript could not be read.

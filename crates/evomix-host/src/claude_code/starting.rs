@@ -13,6 +13,7 @@ use crate::acp::driver::{DriverError, SessionSpec};
 use crate::acp::hook_types::HookEventStream;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::tools::ToolHandle;
+use crate::claude_code::cancel::Canceller;
 use crate::claude_code::failure;
 use crate::claude_code::hooks;
 use crate::claude_code::launch::{self, Guard, OutputTail};
@@ -104,6 +105,7 @@ pub(crate) struct Starting {
     tools: ToolHandle,
     accept_timeout: Duration,
     hooks_timeout: Duration,
+    cancel_fallback: Duration,
 }
 
 impl Starting {
@@ -132,6 +134,7 @@ impl Starting {
         spec: SessionSpec,
         accept_timeout: Duration,
         hooks_timeout: Duration,
+        cancel_fallback: Duration,
     ) -> Result<Self, DriverError> {
         let (process, terminal) =
             Process::start_terminal(command, ROWS, COLS)
@@ -157,6 +160,7 @@ impl Starting {
             tools: spec.tools.clone(),
             accept_timeout,
             hooks_timeout,
+            cancel_fallback,
         })
     }
 
@@ -235,11 +239,13 @@ impl Starting {
             ],
             hook_task,
         })?;
+        let canceller = Canceller::new(shared.clone(), runtime.clone(), self.cancel_fallback);
         Ok(ClaudeSession {
             runtime,
             shared,
             accept_timeout: self.accept_timeout,
             hooks_timeout: self.hooks_timeout,
+            canceller,
         })
     }
 

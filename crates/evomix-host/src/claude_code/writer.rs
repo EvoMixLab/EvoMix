@@ -71,12 +71,22 @@ impl Writer {
 
     /// Runs `steps` in order, after everything sent before them; resolves when they are done.
     pub(crate) async fn run(&self, steps: Vec<Write>) -> Result<(), DriverError> {
+        let wait = self.queue(steps).await?;
+        wait.await.map_err(|_| closed())?
+    }
+
+    /// Queues `steps` behind everything sent before them without waiting for them. The receiver says
+    /// how they ended.
+    pub(crate) async fn queue(
+        &self,
+        steps: Vec<Write>,
+    ) -> Result<oneshot::Receiver<Result<(), DriverError>>, DriverError> {
         let (done, wait) = oneshot::channel();
         self.commands
             .send(Command { steps, done })
             .await
             .map_err(|_| closed())?;
-        wait.await.map_err(|_| closed())?
+        Ok(wait)
     }
 }
 

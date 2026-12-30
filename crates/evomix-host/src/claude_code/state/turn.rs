@@ -1,11 +1,12 @@
 //! How the running turn moves toward its end: the hook that says how, the last row that says
 //! when, the terminal's `state=done`, and the lines of the transcript that cannot be read.
 
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::state::Shared;
-use crate::claude_code::turn_end::EndKind;
+use crate::claude_code::turn_end::{CancelPhase, EndKind};
 
 impl Shared {
     /// The `user` row of the turn's message was read: rows after it belong to this turn.
@@ -28,6 +29,9 @@ impl Shared {
 
     /// Claude Code sent its end hook; the turn ends at its last row or at a limit.
     pub(crate) async fn on_hook_end(&self, prompt_id: Option<String>, signal: TurnEndSignal) {
+        if matches!(signal, TurnEndSignal::Interrupt { .. }) {
+            self.interrupts.fetch_add(1, Ordering::SeqCst);
+        }
         let mut turn = self.turn.lock().await;
         let end = turn.hook_end(prompt_id, signal, Instant::now());
         self.changed.send_modify(|count| *count += 1);
@@ -40,6 +44,23 @@ impl Shared {
     pub(crate) async fn on_state_working(&self) {
         self.turn.lock().await.state_working();
         self.working.send_modify(|count| *count += 1);
+    }
+
+    /// How many Interrupt hooks have come in this session.
+    pub(crate) fn interrupts(&self) -> u64 {
+        self.interrupts.load(Ordering::SeqCst)
+    }
+
+    /// Where the running turn stands for a cancel.
+    pub(crate) async fn cancel_phase(&self) -> CancelPhase {
+        self.turn.lock().await.cancel_phase()
+    }
+
+    /// Claude Code accepted the turn's message, so a cancel may press keys from now on.
+    pub(crate) async fn message_accepted(&self) {
+        let mut turn = self.turn.lock().await;
+        turn.mark_accepted();
+        self.changed.send_modify(|count| *count += 1);
     }
 
     /// The terminal reported `state=done`.
