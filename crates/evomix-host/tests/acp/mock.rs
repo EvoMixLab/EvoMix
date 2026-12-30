@@ -8,7 +8,7 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SessionUpdate, ToolCallStatus,
 };
 use evomix_host::acp::driver::{BoxFuture, DriverError};
-use evomix_host::acp::outgoing::{UpdateSender, UpdateSink};
+use evomix_host::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use evomix_host::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -66,6 +66,14 @@ impl UpdateSink for RecordingUpdateSink {
             list.push(update);
         }
         Box::pin(async { Ok(()) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async {
+            Err(DriverError::general(
+                "the recording test sink keeps updates only, so this notice is not recorded",
+            ))
+        })
     }
 
     fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {

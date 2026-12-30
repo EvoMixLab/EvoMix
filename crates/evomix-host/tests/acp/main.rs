@@ -11,6 +11,7 @@ mod http_client;
 mod mock;
 mod mock_driver;
 mod mock_session;
+mod notices;
 mod pairing;
 mod permission_context;
 mod permission_decisions;

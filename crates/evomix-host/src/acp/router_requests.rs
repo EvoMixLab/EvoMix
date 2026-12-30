@@ -10,7 +10,7 @@ use agent_client_protocol::{Client, Error as AcpError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::acp::capabilities::initialize_response;
+use crate::acp::capabilities::{ClientNotices, initialize_response};
 use crate::acp::error::{
     close_failed, concurrent_prompt, invalid_params, invalid_request, method_not_found,
     session_not_found,
@@ -62,6 +62,7 @@ pub(crate) fn handle_initialize(
         );
         return;
     }
+    state.set_notices(ClientNotices::from_initialize(params));
     let response =
         serde_json::to_value(initialize_response()).map_err(AcpError::into_internal_error);
     respond(&state.outbound, responder, response);
