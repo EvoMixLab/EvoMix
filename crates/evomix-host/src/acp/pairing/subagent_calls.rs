@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
+use super::changed_input::closest;
 use super::{PairingPool, canonical_json, lock_unpoison};
 
 /// Bounds the calls kept per session; a call past the bound pairs with nothing, so its request gets a `call_` id.
@@ -65,17 +66,18 @@ impl SubagentCalls {
         self.calls.remove(position).map(|call| call.tool_use_id)
     }
 
-    /// Takes the oldest unfinished call of the same subagent and tool, because a `PreToolUse` hook of the person can
-    /// change the input after ours has seen it.
-    pub(super) fn take_with_other_input(
+    /// Takes the unfinished call of the same subagent and tool with the closest input, because a hook can have changed it.
+    pub(super) fn take_closest(
         &mut self,
         agent_id: &str,
         tool_name: &str,
+        input: &Value,
     ) -> Option<String> {
-        let position = self
-            .calls
-            .iter()
-            .position(|call| call.agent_id == agent_id && call.tool_name == tool_name)?;
+        let calls = self.calls.iter().enumerate();
+        let same = calls
+            .filter(|(_, call)| call.agent_id == agent_id && call.tool_name == tool_name)
+            .map(|(position, call)| (position, call.input.as_str()));
+        let position = closest(input, same)?;
         self.calls.remove(position).map(|call| call.tool_use_id)
     }
 
@@ -124,7 +126,7 @@ impl PairingPool {
             let taken = {
                 let subagents = &mut lock_unpoison(&self.state).subagents;
                 match subagents.take(agent_id, tool_name, input) {
-                    None if waited => subagents.take_with_other_input(agent_id, tool_name),
+                    None if waited => subagents.take_closest(agent_id, tool_name, input),
                     exact => exact,
                 }
             };
