@@ -303,7 +303,20 @@ fn a_diverging_display_does_not_cut_into_a_character_of_the_answer() {
     messages.shown("m1", "x");
     assert_eq!(
         messages.turn_end(true, false),
-        [chunk_of("msg1", "Héllo")],
-        "the transcript counts, and the display is only faster"
+        [withdrawn("m1"), chunk_of("msg1", "Héllo")],
+        "the transcript counts, and the wrong display is taken back"
+    );
+}
+
+#[test]
+fn an_unfinished_message_without_an_answer_is_withdrawn_at_a_normal_end() {
+    let t0 = Instant::now();
+    let mut messages = Messages::default();
+    messages.shown("m1", "Hx");
+    assert!(messages.answer_text("msg1", "Héllo", t0).is_empty());
+    assert_eq!(
+        messages.turn_end(true, false),
+        [withdrawn("m1"), chunk_of("msg1", "Héllo")],
+        "the message never completed and the transcript does not begin with it"
     );
 }

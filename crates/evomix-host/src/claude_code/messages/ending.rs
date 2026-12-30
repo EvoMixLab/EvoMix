@@ -25,7 +25,7 @@ impl Messages {
         }
         if normal && !unreadable {
             for index in 0..self.shown.len() {
-                if self.shown[index].state == ShownState::Open && self.shown[index].complete {
+                if self.shown[index].state == ShownState::Open {
                     self.shown[index].state = ShownState::Withdrawn;
                     out.push(withdrawn(&self.shown[index].id));
                 }
@@ -37,6 +37,13 @@ impl Messages {
                 out.push(chunk(&self.answers[index].id, &self.answers[index].text()));
             }
         }
+        self.settle_matched(&mut out);
+        out
+    }
+
+    /// Sends what a matched message still misses from its answer, and takes the message back
+    /// when the display went another way than the transcript.
+    fn settle_matched(&mut self, out: &mut Vec<Outgoing>) {
         for index in 0..self.shown.len() {
             let ShownState::Matched { answer } = self.shown[index].state else {
                 continue;
@@ -53,14 +60,14 @@ impl Messages {
             } else if !shown.starts_with(written.as_str()) {
                 // The display went another way than the transcript, and the transcript counts.
                 self.answers[answer].state = AnswerState::Emitted;
+                out.push(withdrawn(&self.shown[index].id));
                 out.push(chunk(
                     &self.answers[answer].id,
                     &self.answers[answer].text(),
                 ));
-                self.shown[index].state = ShownState::Ignored;
+                self.shown[index].state = ShownState::Withdrawn;
             }
         }
-        out
     }
 
     /// Whether the answer can belong to the message when the turn ends: after an error the
