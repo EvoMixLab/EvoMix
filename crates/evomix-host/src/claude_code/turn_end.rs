@@ -57,7 +57,8 @@ struct HookEnd {
 pub(crate) struct TurnState {
     pub(crate) messages: Messages,
     active: bool,
-    /// The `user` row of the turn's message was read, so rows after it belong to this turn.
+    /// A `user` row opened the text: rows after it belong to that turn until it ends or its last
+    /// row is read.
     boundary: bool,
     hook: Option<HookEnd>,
     hook_at: Option<Instant>,
@@ -82,31 +83,29 @@ impl TurnState {
 
     pub(crate) fn abandon(&mut self) {
         self.active = false;
+        self.boundary = false;
     }
 
     /// Ends the turn and says how many lines of its transcript could not be read.
     pub(crate) fn finish(&mut self) -> usize {
         self.active = false;
+        self.boundary = false;
         self.unreadable
     }
 
-    /// The `user` row of the turn's message was read; whether it opened the turn's text.
+    /// The `user` row of a turn was read; whether it opened the text. Rows after it belong to
+    /// that turn, whether it is EvoMix's prompt or a turn Claude Code started itself.
     pub(crate) fn open_text(&mut self) -> bool {
-        if !self.active || self.boundary {
+        if self.boundary {
             return false;
         }
         self.boundary = true;
         true
     }
 
-    /// Whether a row now belongs to the running turn: only after its `user` row stands before it.
+    /// Whether rows now belong to an open text: the `user` row of the turn stands before them.
     pub(crate) fn text_open(&self) -> bool {
-        self.active && self.boundary
-    }
-
-    /// Whether a turn runs now.
-    pub(crate) fn is_active(&self) -> bool {
-        self.active
+        self.boundary
     }
 
     /// Returns whether the line opened the turn's text: the unreadable line can be the turn's
@@ -148,8 +147,13 @@ impl TurnState {
     }
 
     /// A row that can end a turn was read after the boundary: the first such row is the last row.
+    /// Without a running turn it ends the open text of a turn Claude Code started itself.
     pub(crate) fn last_row(&mut self, kind: EndKind) -> Option<TurnEnd> {
-        if !self.active || !self.boundary || self.ended || self.row.is_some() {
+        if !self.active {
+            self.boundary = false;
+            return None;
+        }
+        if !self.boundary || self.ended || self.row.is_some() {
             return None;
         }
         self.row = Some(kind);

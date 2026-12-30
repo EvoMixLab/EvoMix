@@ -203,3 +203,34 @@ fn an_unreadable_line_after_the_user_row_only_counts() {
     assert!(!turn.unreadable_line());
     assert_eq!(turn.finish(), 1);
 }
+
+#[test]
+fn a_user_row_opens_the_text_without_a_running_turn_and_its_last_row_closes_it() {
+    let mut turn = TurnState::default();
+    assert!(
+        turn.open_text(),
+        "a turn Claude Code started itself opens its text"
+    );
+    assert!(turn.text_open(), "rows after its user row belong to it");
+    assert!(
+        turn.last_row(EndKind::Stop).is_none(),
+        "no turn of EvoMix ends"
+    );
+    assert!(
+        !turn.text_open(),
+        "the last row closes the text, so a late row counts for nothing"
+    );
+}
+
+#[test]
+fn the_end_of_a_turn_closes_its_text() {
+    let mut finished = open_turn();
+    finished.finish();
+    assert!(
+        !finished.text_open(),
+        "a late row after the end counts for nothing"
+    );
+    let mut abandoned = open_turn();
+    abandoned.abandon();
+    assert!(!abandoned.text_open());
+}

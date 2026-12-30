@@ -152,6 +152,34 @@ async fn an_agent_that_ends_before_the_message_is_accepted_fails_with_agent_ende
 }
 
 #[tokio::test]
+async fn an_agent_that_ends_during_acceptance_leaving_a_child_reports_agent_ended() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let extra = [
+        ("FAKE_CLAUDE_NEVER_ACCEPT", "1"),
+        ("FAKE_CLAUDE_EXIT_ON_DROP", "1"),
+        ("FAKE_CLAUDE_LEAVE_CHILD", "1"),
+    ];
+    let (client, id) = open_accepting(&fake, &extra, Duration::from_secs(30)).await?;
+
+    let started = Instant::now();
+    let failed = call(&client, "session/prompt", prompt_params(&id, "hello")).await?;
+
+    assert_eq!(error_code(&failed), Some(-31000), "{failed}");
+    assert_eq!(error_kind(&failed), Some("agent_ended"), "{failed}");
+    assert!(
+        error_message(&failed).contains("exit status: 3"),
+        "{failed}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(20),
+        "the end of Claude Code ends the prompt: {:?}",
+        started.elapsed()
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_message_claude_code_never_reads_fails_after_the_timeout() -> TestResult {
     let fake = FakeClaude::new()?;
     let (client, id) = open_accepting(

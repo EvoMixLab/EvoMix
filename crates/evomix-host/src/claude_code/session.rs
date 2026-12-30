@@ -14,7 +14,7 @@ use crate::claude_code::command;
 use crate::claude_code::failure;
 use crate::claude_code::history;
 use crate::claude_code::ready::{self, Startup};
-use crate::claude_code::runtime::Runtime;
+use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime};
 use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
@@ -174,13 +174,19 @@ impl ClaudeSession {
             }
         };
         self.shared.clear_prompt();
-        match sent {
-            Ok(()) => self.finish(turn.wait().await).await,
-            Err(error) => {
-                self.shared.abandon_turn().await;
-                Err(error)
+        if let Err(error) = sent {
+            if error.hook_kind.as_deref() == Some("write_failed") {
+                // A key written to a terminal whose Claude Code is gone fails before the
+                // supervisor has said how it ended; that end is the error the person needs.
+                let grace = CLOSE_TIMEOUT + Duration::from_secs(1);
+                if let Ok(end) = tokio::time::timeout(grace, turn.wait()).await {
+                    return self.finish(end).await;
+                }
             }
+            self.shared.abandon_turn().await;
+            return Err(error);
         }
+        self.finish(turn.wait().await).await
     }
 
     /// Pastes the message and presses the key that sends it until Claude Code accepts it: the

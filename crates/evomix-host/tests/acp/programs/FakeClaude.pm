@@ -249,6 +249,36 @@ my %SCENARIOS = (
             { type => "tool_use", id => "toolu_late", name => "Read", input => { file_path => "/tmp/late.txt" } },
         ]);
     },
+    "stop then late thought later" => sub {
+        my ($c) = @_;
+        main::interrupt($c->{prompt_id});
+        select(undef, undef, undef, 1.0);
+        main::transcript(assistant_row("row-late-idle-1", "msg_late_idle_1", [
+            { type => "thinking", thinking => "A late thought." },
+            { type => "tool_use", id => "toolu_late_idle", name => "Read", input => { file_path => "/tmp/late.txt" } },
+        ]));
+        main::record({ event => "late-row-written" });
+    },
+    "own work soon" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-own-1", 0, "Hello from the fake.", 1);
+        main::stop($c->{prompt_id}, "Hello from the fake.");
+        main::write_rows(assistant_row("row-own-0", "msg_own_0", [{ type => "text", text => "Hello from the fake." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.3);
+        # Work Claude Code starts itself: its own user row, its rows, its last row, and a late row.
+        main::transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+            message => { role => "user", content => "A background task has finished." } });
+        main::transcript(assistant_row("row-own-1", "msg_own_1", [
+            { type => "thinking", thinking => "An own thought." },
+            { type => "tool_use", id => "toolu_own", name => "Read", input => { file_path => "/tmp/own.txt" } },
+            { type => "text", text => "Own answer." },
+        ]));
+        main::transcript(user_result_row("row-own-result", "toolu_own", $FALSE, "own contents"));
+        main::transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => $FALSE });
+        main::transcript(assistant_row("row-own-late", "msg_own_late", [{ type => "thinking", thinking => "A late own thought." }]));
+        main::record({ event => "own-work-written" });
+    },
     "unreadable line" => sub {
         my ($c) = @_;
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-unreadable-1", 0, "Shown answer.", 1);

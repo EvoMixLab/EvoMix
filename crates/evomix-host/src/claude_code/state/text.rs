@@ -76,19 +76,19 @@ impl Shared {
     }
 
     /// Takes one line of the transcript: the turn's boundaries, thoughts, tool calls and results,
-    /// and the text of answers. A row that stands before the running turn's `user` row is a late
-    /// row of the turn before, and counts for nothing.
+    /// and the text of answers. A row that stands before a `user` row is a late row of the turn
+    /// before, and counts for nothing.
     pub(crate) async fn on_record(&self, record: Record) {
         match record {
             Record::Assistant {
                 message_id, blocks, ..
             } => {
-                if self.rows_count().await {
+                if self.text_open().await {
                     self.on_assistant(&message_id, blocks).await;
                 }
             }
             Record::ToolResults { results, .. } => {
-                if self.rows_count().await {
+                if self.text_open().await {
                     for result in results {
                         self.complete(&result).await;
                     }
@@ -99,11 +99,10 @@ impl Shared {
         }
     }
 
-    /// Whether rows now count: they belong to the running turn when its `user` row stands before
-    /// them, and without a running turn they belong to work that Claude Code started itself.
-    async fn rows_count(&self) -> bool {
-        let turn = self.turn.lock().await;
-        !turn.is_active() || turn.text_open()
+    /// Whether rows now count: a `user` row stands before them, of the running turn or of a turn
+    /// Claude Code started itself.
+    async fn text_open(&self) -> bool {
+        self.turn.lock().await.text_open()
     }
 
     async fn on_assistant(&self, message_id: &str, blocks: Vec<Block>) {

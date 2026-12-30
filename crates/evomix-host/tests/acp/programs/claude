@@ -238,6 +238,11 @@ sub take_prompt {
             });
         }
         if ($exit_on_drop) {
+            if ($ENV{FAKE_CLAUDE_LEAVE_CHILD}) {
+                # A program of Claude Code stays in its process group, so removing it takes the
+                # supervisor seconds and the end is announced only after that.
+                system("sh", "-c", "{ trap '' HUP; exec sleep 30; } </dev/null >/dev/null 2>&1 &");
+            }
             print "fake stopped\n";
             record({ event => "exited" });
             exit 3;

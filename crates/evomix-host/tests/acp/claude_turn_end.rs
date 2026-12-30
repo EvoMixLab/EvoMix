@@ -115,6 +115,71 @@ async fn a_late_thought_and_tool_call_of_a_stopped_turn_do_not_count_for_the_nex
 }
 
 #[tokio::test]
+async fn a_late_row_of_a_stopped_turn_that_comes_while_nothing_runs_counts_for_nothing()
+-> TestResult {
+    let session = open().await?;
+
+    let reply = session.prompt("stop then late thought later").await?;
+    assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
+    session.fake.wait_recorded("late-row-written").await?;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+
+    let updates = session.updates();
+    assert!(
+        !updates
+            .iter()
+            .any(|update| update["sessionUpdate"] == "agent_thought_chunk"),
+        "the late thought is not shown: {updates:?}"
+    );
+    assert!(
+        !updates
+            .iter()
+            .any(|update| update["sessionUpdate"] == "tool_call"),
+        "the late tool call is not shown: {updates:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn work_claude_code_starts_itself_is_shown_and_a_row_after_its_end_is_not() -> TestResult {
+    let session = open().await?;
+
+    let reply = session.prompt("own work soon").await?;
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    session.fake.wait_recorded("own-work-written").await?;
+    session
+        .wait_until(Duration::from_secs(5), |session| {
+            session.spoken().contains("Own answer.")
+        })
+        .await?;
+
+    let updates = session.updates();
+    let thoughts: Vec<&str> = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "agent_thought_chunk")
+        .filter_map(|update| update["content"]["text"].as_str())
+        .collect();
+    assert_eq!(thoughts, ["An own thought."], "{updates:?}");
+    let calls: Vec<&Value> = updates
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 1, "{updates:?}");
+    assert_eq!(calls[0]["toolCallId"], "toolu_own");
+    let done: Vec<&Value> = updates
+        .iter()
+        .filter(|update| {
+            update["sessionUpdate"] == "tool_call_update" && update["status"] == "completed"
+        })
+        .collect();
+    assert_eq!(done.len(), 1, "{updates:?}");
+    assert_eq!(session.spoken(), "Hello from the fake.Own answer.");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_turn_with_an_unreadable_line_keeps_its_shown_message() -> TestResult {
     let session = open().await?;
 
