@@ -158,3 +158,37 @@ async fn a_growing_file_is_never_read_twice() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_follower_started_at_an_offset_reads_only_what_comes_after_it() -> TestResult {
+    let (_dir, path) = folder()?;
+    let earlier = "old one\nold two\n";
+    append(&path, earlier)?;
+    let mut follower = Follower::new(&path, earlier.len() as u64).await?;
+
+    assert!(
+        follower.drain().await?.is_empty(),
+        "nothing read before the offset"
+    );
+
+    append(&path, "new one\n")?;
+    let arrived = timeout(PATIENCE, follower.next_lines()).await??;
+    assert_eq!(arrived, lines(&["new one"]));
+    assert_eq!(follower.read_bytes(), "new one\n".len() as u64);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_replaced_by_a_directory_is_an_error() -> TestResult {
+    let (_dir, path) = folder()?;
+    append(&path, "one\n")?;
+    let mut follower = Follower::new(&path, 0).await?;
+    assert_eq!(follower.drain().await?, lines(&["one"]));
+
+    std::fs::remove_file(&path)?;
+    std::fs::create_dir(&path)?;
+
+    let arrived = timeout(PATIENCE, follower.next_lines()).await?;
+    assert!(arrived.is_err(), "a directory cannot be read: {arrived:?}");
+    Ok(())
+}

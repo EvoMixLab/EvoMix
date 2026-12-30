@@ -8,7 +8,6 @@ use crate::acp::turn::TurnEndSignal;
 use crate::claude_pty::display::Batch;
 
 use crate::claude_code::state::Shared;
-use crate::claude_code::turn::TurnEnd;
 
 /// Reads hook events until the stream ends or fails; a failure marks the session broken.
 pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
@@ -19,17 +18,20 @@ pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
             event = hooks.recv() => match event {
                 Some(event) => on_event(event, &shared).await,
                 None => {
-                    shared.fail("Claude Code's hooks stopped".to_owned());
+                    shared.fail("session_fault", "Claude Code's hooks stopped".to_owned());
                     break;
                 }
             },
             changed = fault.changed() => {
                 if changed.is_err() {
-                    shared.fail("Claude Code's hooks stopped".to_owned());
+                    shared.fail("session_fault", "Claude Code's hooks stopped".to_owned());
                     break;
                 }
                 if let Some(reason) = fault.borrow().clone() {
-                    shared.fail(format!("Claude Code's hooks failed: {reason}"));
+                    shared.fail(
+                        "session_fault",
+                        format!("Claude Code's hooks failed: {reason}"),
+                    );
                     break;
                 }
             }
@@ -69,21 +71,21 @@ async fn on_event(event: HookEvent, shared: &Shared) {
                 .await;
         }
         other => {
-            if let Some(end) = turn_end(&other) {
-                shared.turns().end(end);
+            if let Some((prompt_id, signal)) = turn_end(&other) {
+                shared.on_hook_end(prompt_id, signal).await;
             }
         }
     }
 }
 
-/// The one place that decides a turn has ended. Stop is not always the end: the person's own Stop
-/// hooks can make Claude Code go on.
-fn turn_end(event: &HookEvent) -> Option<TurnEnd> {
+/// The hook that says how a turn ended. Stop is not always the end: the person's own Stop hooks
+/// can make Claude Code go on, so the turn ends at its last row in the transcript.
+fn turn_end(event: &HookEvent) -> Option<(Option<String>, TurnEndSignal)> {
     match event {
         HookEvent::Stop(_) | HookEvent::StopFailure(_) | HookEvent::Interrupt(_) => {
             let prompt_id = event.prompt_id().map(str::to_owned);
             let signal = TurnEndSignal::from_hook(event)?;
-            Some(TurnEnd::Signal { prompt_id, signal })
+            Some((prompt_id, signal))
         }
         _ => None,
     }

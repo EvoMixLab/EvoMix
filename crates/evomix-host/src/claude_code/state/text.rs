@@ -1,0 +1,157 @@
+//! The text of a turn: shown messages, transcript answers, and the lock that keeps their pieces in
+//! order on the wire.
+
+use std::time::Instant;
+
+use crate::claude_pty::display::{Batch, Chunk};
+use crate::claude_pty::transcript::{Block, Record};
+
+use crate::claude_code::state::{Shared, lock};
+use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::turn_end::EndKind;
+
+impl Shared {
+    /// Starts a new turn: the text of the last one is gone, and rows of it count for nothing until
+    /// this turn's `user` row stands before them.
+    pub(crate) async fn begin_turn(&self) {
+        let mut turn = self.turn.lock().await;
+        turn.begin();
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    /// The turn could not be sent to Claude Code, so nothing runs.
+    pub(crate) async fn abandon_turn(&self) {
+        self.turn.lock().await.abandon();
+    }
+
+    /// The turn ended: `normal` for its normal end, false after an error or a stop.
+    pub(crate) async fn finish_turn(&self, normal: bool) {
+        let mut turn = self.turn.lock().await;
+        let unreadable = turn.finish();
+        let outgoing = turn.messages.turn_end(normal, unreadable > 0);
+        self.changed.send_modify(|count| *count += 1);
+        self.emit(outgoing).await;
+    }
+
+    /// Reads what the transcript holds now.
+    pub(crate) async fn catch_up(&self) {
+        let tailer = lock(&self.tailer).clone();
+        if let Some(tailer) = tailer {
+            tailer.catch_up().await;
+        }
+    }
+
+    /// Shows one `MessageDisplay` batch: sends the text that is now in order.
+    pub(crate) async fn on_display(&self, batch: Batch) {
+        let chunks = lock(&self.display).push(batch);
+        self.show(chunks).await;
+    }
+
+    /// Ends the display of the turn of `prompt_id`: gives out what still waits as incomplete.
+    pub(crate) async fn end_display(&self, prompt_id: &str) {
+        let chunks = lock(&self.display).flush(prompt_id);
+        self.show(chunks).await;
+    }
+
+    async fn show(&self, chunks: Vec<Chunk>) {
+        let mut turn = self.turn.lock().await;
+        for chunk in chunks {
+            let outgoing = match chunk {
+                Chunk::Text { message_id, text } => turn.messages.shown(&message_id, &text),
+                Chunk::Finished { message_id } => {
+                    let now = Instant::now();
+                    turn.messages.finished(&message_id, now)
+                }
+                Chunk::Incomplete { message_id } => {
+                    tracing::warn!(%message_id, "a message ended without its final display batch");
+                    Vec::new()
+                }
+            };
+            self.changed.send_modify(|count| *count += 1);
+            self.emit(outgoing).await;
+        }
+    }
+
+    /// Takes one line of the transcript: the turn's boundaries, thoughts, tool calls and results,
+    /// and the text of answers.
+    pub(crate) async fn on_record(&self, record: Record) {
+        match record {
+            Record::Assistant {
+                message_id, blocks, ..
+            } => self.on_assistant(&message_id, blocks).await,
+            Record::ToolResults { results, .. } => {
+                for result in results {
+                    self.complete(&result).await;
+                }
+            }
+            Record::User { .. } => self.on_user_row().await,
+            Record::TurnEnd(row) => self.on_turn_row(EndKind::of_row(row)).await,
+        }
+    }
+
+    async fn on_assistant(&self, message_id: &str, blocks: Vec<Block>) {
+        for block in blocks {
+            match block {
+                Block::Text(text) => self.answer(message_id, &text).await,
+                Block::Thinking(text) => self.thought(&text).await,
+                Block::ToolUse(tool) => {
+                    self.tools
+                        .bind_tool_use(&tool.id, &tool.name, &tool.input)
+                        .await;
+                }
+                Block::ToolResult(result) => self.complete(&result).await,
+                Block::Other(_) => {}
+            }
+        }
+    }
+
+    async fn answer(&self, message_id: &str, text: &str) {
+        let mut turn = self.turn.lock().await;
+        // An answer belongs to the turn whose `user` row stands before it.
+        if !turn.text_open() {
+            return;
+        }
+        let now = Instant::now();
+        let outgoing = turn.messages.answer_text(message_id, text, now);
+        self.changed.send_modify(|count| *count += 1);
+        self.emit(outgoing).await;
+    }
+
+    /// Sends answers that have waited a second without a message, from the transcript.
+    pub(crate) async fn answers_due(&self) {
+        let mut turn = self.turn.lock().await;
+        let now = Instant::now();
+        let outgoing = turn.messages.due(now);
+        self.changed.send_modify(|count| *count += 1);
+        self.emit(outgoing).await;
+    }
+
+    /// When the next answer without a message falls due, to wake [`crate::claude_code::state::answer_timer`].
+    pub(crate) async fn next_answer_deadline(&self) -> Option<Instant> {
+        self.turn.lock().await.messages.next_deadline()
+    }
+
+    /// A watch that turns every time the turn state changes.
+    pub(crate) fn answers_watch(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.changed.subscribe()
+    }
+
+    /// The error for a turn Claude Code did not write to its transcript.
+    pub(crate) fn not_saved_message(&self) -> String {
+        format!(
+            "Claude Code did not save this turn to its transcript at {}. Check that the disk has free space and that the folder is writable, then try again.",
+            self.transcript_path().display()
+        )
+    }
+
+    /// Claude Code has ended: first gives out what the transcript still has, then ends the running
+    /// turn with the reason.
+    pub(crate) async fn agent_ended(&self, detail: String) {
+        let chunks = lock(&self.display).flush_all();
+        self.show(chunks).await;
+        self.catch_up().await;
+        self.finish_turn(false).await;
+        *lock(&self.ended) = Some(detail.clone());
+        self.turns().end(TurnEnd::AgentEnded(detail));
+    }
+}

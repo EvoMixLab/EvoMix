@@ -148,6 +148,8 @@ while ($early =~ s/^[^\x1b]*\x1b\[200~([^\x1b]*)\x1b\[201~[^\x1b]*//) {
     record({ event => "held", text => $text });
 }
 
+my $prompts = 0;
+my $late_row;
 my $buffer = "";
 while (1) {
     my $read = sysread(STDIN, my $chunk, 4096);
@@ -212,6 +214,24 @@ sub stop {
     });
 }
 
+sub stop_failure {
+    my ($prompt_id, $error, $details, $last) = @_;
+    hook("StopFailure", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, hook_event_name => "StopFailure",
+        error => $error, error_details => $details, last_assistant_message => $last,
+    });
+}
+
+sub interrupt {
+    my ($prompt_id) = @_;
+    hook("Interrupt", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, hook_event_name => "Interrupt",
+        source => "user", reason => "stop", via => "terminal",
+    });
+}
+
 # Appends one row to the session's transcript file.
 sub transcript {
     my ($row) = @_;
@@ -221,43 +241,98 @@ sub transcript {
     close $fh;
 }
 
+# Appends a line that is not JSON, as a newer Claude Code could write.
+sub transcript_raw {
+    my ($line) = @_;
+    open(my $fh, ">>", $transcript) or die "transcript: $!\n";
+    print {$fh} $line, "\n";
+    close $fh;
+}
+
+# Claude Code writes the rows of an answer about 0.1 s after its last display batch, all at once,
+# after the end hook and before the row that ends the turn.
+sub write_rows {
+    my (@rows) = @_;
+    select(undef, undef, undef, 0.1);
+    transcript($_) for @rows;
+}
+
+sub user_prompt_row {
+    my ($prompt_id, $text) = @_;
+    transcript({
+        type => "user", uuid => "row-prompt-$prompts", promptId => $prompt_id,
+        message => { role => "user", content => $text },
+    });
+}
+
+sub turn_duration_row {
+    return {
+        type => "system", subtype => "turn_duration", uuid => "row-duration-$prompts",
+        durationMs => 5, isMeta => $FALSE,
+    };
+}
+
+sub error_row {
+    my ($error) = @_;
+    return {
+        type => "assistant", uuid => "row-error-$prompts",
+        message => {
+            id => "msg_error_$prompts", role => "assistant", model => "<synthetic>",
+            content => [{ type => "text", text => "API Error: $error" }],
+        },
+        error => $error, isApiErrorMessage => $TRUE,
+    };
+}
+
+sub interrupt_row {
+    return {
+        type => "user", uuid => "row-interrupt-$prompts", promptId => "prompt-$prompts",
+        message => { role => "user", content => [{ type => "text", text => "[Request interrupted by user]" }] },
+        rowSource => "harness",
+    };
+}
+
 sub assistant_row {
     my ($uuid, $message_id, $content) = @_;
-    transcript({
+    return {
         type => "assistant", uuid => $uuid,
         message => {
             id => $message_id, model => "claude-fake", content => $content,
             usage => { input_tokens => 10, cache_creation_input_tokens => 0,
                        cache_read_input_tokens => 0, output_tokens => 5 },
         },
-    });
+    };
 }
 
 sub user_result_row {
     my ($uuid, $tool_use_id, $is_error, $content) = @_;
-    transcript({
+    return {
         type => "user", uuid => $uuid,
         message => { content => [{
             type => "tool_result", tool_use_id => $tool_use_id,
             is_error => ($is_error ? $TRUE : $FALSE), content => $content,
         }] },
-    });
+    };
 }
-
-my $prompts = 0;
 
 # Display ids, transcript row uuids and message ids all differ, as they do in real transcripts.
 sub answer {
     my ($text) = @_;
     $prompts++;
+    if ($late_row) {
+        # A row of the stopped turn stands before the next message's user row.
+        transcript($late_row);
+        $late_row = undef;
+    }
     my $prompt_id = "prompt-$prompts";
     my $turn_id = "turn-$prompts";
+    user_prompt_row($prompt_id, $text);
     if ($mode eq "exit-mid-turn") {
         message_display($prompt_id, $turn_id, "display-crash-1", 0, "Before the crash. ", 0);
-        assistant_row("row-crash-1", "msg_crash_1", [
+        transcript(assistant_row("row-crash-1", "msg_crash_1", [
             { type => "thinking", thinking => "Half a thought." },
             { type => "text", text => "Before the crash. After the crash." },
-        ]);
+        ]));
         print "fake stopped\n";
         record({ event => "exited" });
         exit 3;
@@ -266,29 +341,29 @@ sub answer {
     if ($text eq "out of order") {
         message_display($prompt_id, $turn_id, "display-order-1", 1, "second", 1);
         message_display($prompt_id, $turn_id, "display-order-1", 0, "first ", 0);
-        assistant_row("row-order-1", "msg_order_1", [{ type => "text", text => "first second" }]);
         stop($prompt_id, "first second");
+        write_rows(assistant_row("row-order-1", "msg_order_1", [{ type => "text", text => "first second" }]), turn_duration_row());
     } elsif ($text eq "slowly") {
         message_display($prompt_id, $turn_id, "display-slow-1", 0, "Part one. ", 0);
         select(undef, undef, undef, 1.5);
         message_display($prompt_id, $turn_id, "display-slow-1", 1, "Part two.", 1);
-        assistant_row("row-slow-1", "msg_slow_1", [{ type => "text", text => "Part one. Part two." }]);
         stop($prompt_id, "Part one. Part two.");
+        write_rows(assistant_row("row-slow-1", "msg_slow_1", [{ type => "text", text => "Part one. Part two." }]), turn_duration_row());
     } elsif ($text eq "think") {
-        assistant_row("row-think-1", "msg_think_1", [{ type => "thinking", thinking => "Let me think." }]);
+        transcript(assistant_row("row-think-1", "msg_think_1", [{ type => "thinking", thinking => "Let me think." }]));
         message_display($prompt_id, $turn_id, "display-think-2", 0, "The answer is 42.", 1);
-        assistant_row("row-think-2", "msg_think_1", [{ type => "text", text => "The answer is 42." }]);
         stop($prompt_id, "The answer is 42.");
+        write_rows(assistant_row("row-think-2", "msg_think_1", [{ type => "text", text => "The answer is 42." }]), turn_duration_row());
     } elsif ($text eq "lose a batch") {
         message_display($prompt_id, $turn_id, "display-lose-1", 0, "Kept ", 0);
         message_display($prompt_id, $turn_id, "display-lose-1", 2, "", 1);
-        assistant_row("row-lose-1", "msg_lose_1", [{ type => "text", text => "Kept lost text." }]);
         stop($prompt_id, "Kept lost text.");
+        write_rows(assistant_row("row-lose-1", "msg_lose_1", [{ type => "text", text => "Kept lost text." }]), turn_duration_row());
     } elsif ($text eq "use a tool") {
-        assistant_row("row-tool-1", "msg_tool_1", [{
+        transcript(assistant_row("row-tool-1", "msg_tool_1", [{
             type => "tool_use", id => "toolu_1", name => "Read",
             input => { file_path => "/tmp/read-me.txt" },
-        }]);
+        }]));
         hook("PreToolUse", {
             session_id => $session, transcript_path => $transcript, cwd => $cwd,
             prompt_id => $prompt_id, permission_mode => "default",
@@ -302,77 +377,98 @@ sub answer {
             tool_response => "the file text", duration_ms => 3,
             hook_event_name => "PostToolUse",
         });
-        user_result_row("row-tool-2", "toolu_1", 0, "the file text");
+        transcript(user_result_row("row-tool-2", "toolu_1", 0, "the file text"));
         message_display($prompt_id, $turn_id, "display-tool-3", 0, "Done.", 1);
-        assistant_row("row-tool-3", "msg_tool_2", [{ type => "text", text => "Done." }]);
         stop($prompt_id, "Done.");
+        write_rows(assistant_row("row-tool-3", "msg_tool_2", [{ type => "text", text => "Done." }]), turn_duration_row());
     } elsif ($text eq "use a server tool") {
-        assistant_row("row-srv-1", "msg_srv_1", [{
+        transcript(assistant_row("row-srv-1", "msg_srv_1", [{
             type => "server_tool_use", id => "srvu_1", name => "web_search",
             input => { query => "x" },
-        }]);
-        user_result_row("row-srv-2", "srvu_1", 0, "result text");
+        }]));
+        transcript(user_result_row("row-srv-2", "srvu_1", 0, "result text"));
         stop($prompt_id, undef);
+        write_rows(turn_duration_row());
     } elsif ($text eq "rate limit") {
-        hook("StopFailure", {
-            session_id => $session, transcript_path => $transcript, cwd => $cwd,
-            prompt_id => $prompt_id, hook_event_name => "StopFailure",
-            error => "rate_limit", error_details => "API Error: Rate limit reached",
-            last_assistant_message => undef,
-        });
+        stop_failure($prompt_id, "rate_limit", "API Error: Rate limit reached", undef);
+        write_rows(error_row("rate_limit"));
     } elsif ($text eq "auth failure") {
-        hook("StopFailure", {
-            session_id => $session, transcript_path => $transcript, cwd => $cwd,
-            prompt_id => $prompt_id, hook_event_name => "StopFailure",
-            error => "authentication_failed", error_details => "OAuth token expired",
-            last_assistant_message => undef,
-        });
+        stop_failure($prompt_id, "authentication_failed", "OAuth token expired", undef);
+        write_rows(error_row("authentication_failed"));
     } elsif ($text eq "cut answer") {
         message_display($prompt_id, $turn_id, "display-cut-1", 0, "line 1\nline 2\n", 0);
         message_display($prompt_id, $turn_id, "display-cut-1", 1, "", 1);
         message_display($prompt_id, $turn_id, "display-cut-2", 0, "line 1\nline 2\n", 0);
         message_display($prompt_id, $turn_id, "display-cut-2", 1, "line 3\nline 4\n", 0);
         message_display($prompt_id, $turn_id, "display-cut-2", 2, "", 1);
-        assistant_row("row-cut-1", "msg_cut_1", [{ type => "text", text => "line 1\nline 2\nline 3\nline 4\n" }]);
         stop($prompt_id, "line 1\nline 2\nline 3\nline 4\n");
+        write_rows(assistant_row("row-cut-1", "msg_cut_1", [{ type => "text", text => "line 1\nline 2\nline 3\nline 4\n" }]), turn_duration_row());
     } elsif ($text eq "error answer") {
         message_display($prompt_id, $turn_id, "display-error-1", 0, "line 1\nline 2\n", 0);
         message_display($prompt_id, $turn_id, "display-error-1", 1, "", 1);
-        assistant_row("row-error-1", "msg_whole", [{ type => "text", text => "line 1\nline 2\nline 3\nline 4\n" }]);
         stop($prompt_id, "line 1\nline 2\nline 3\nline 4\n");
+        write_rows(assistant_row("row-error-1", "msg_whole", [{ type => "text", text => "line 1\nline 2\nline 3\nline 4\n" }]), turn_duration_row());
     } elsif ($text eq "think break") {
         message_display($prompt_id, $turn_id, "display-thinkbreak-1", 0, "line 1\nline 2\n", 0);
         message_display($prompt_id, $turn_id, "display-thinkbreak-1", 1, "", 1);
-        assistant_row("row-thinkbreak-1", "msg_thinkbreak_1", [{ type => "thinking", thinking => "A thought before the break." }]);
-        hook("StopFailure", {
-            session_id => $session, transcript_path => $transcript, cwd => $cwd,
-            prompt_id => $prompt_id, hook_event_name => "StopFailure",
-            error => "server_error", error_details => "Connection lost mid-response",
-            last_assistant_message => undef,
-        });
+        stop_failure($prompt_id, "server_error", "Connection lost mid-response", undef);
+        write_rows(
+            assistant_row("row-thinkbreak-1", "msg_thinkbreak_1", [{ type => "thinking", thinking => "A thought before the break." }]),
+            error_row("server_error"));
     } elsif ($text eq "late answer") {
-        assistant_row("row-late-1", "msg_late_1", [{ type => "text", text => "An answer only in the transcript." }]);
+        transcript(assistant_row("row-late-1", "msg_late_1", [{ type => "text", text => "An answer only in the transcript." }]));
         select(undef, undef, undef, 1.6);
         stop($prompt_id, "An answer only in the transcript.");
+        write_rows(turn_duration_row());
     } elsif ($text eq "late display") {
-        assistant_row("row-latedisplay-1", "msg_latedisplay_1", [{ type => "text", text => "The answer from the transcript." }]);
+        transcript(assistant_row("row-latedisplay-1", "msg_latedisplay_1", [{ type => "text", text => "The answer from the transcript." }]));
         select(undef, undef, undef, 1.3);
         message_display($prompt_id, $turn_id, "display-latedisplay-1", 0, "The answer from the transcript.", 1);
         stop($prompt_id, "The answer from the transcript.");
+        write_rows(turn_duration_row());
     } elsif ($text eq "max tokens") {
         message_display($prompt_id, $turn_id, "display-max-1", 0, "Partial", 0);
-        assistant_row("row-max-1", "msg_max_1", [{ type => "text", text => "Partial answer" }]);
-        hook("StopFailure", {
-            session_id => $session, transcript_path => $transcript, cwd => $cwd,
-            prompt_id => $prompt_id, hook_event_name => "StopFailure",
-            error => "max_output_tokens", error_details => undef,
-            last_assistant_message => "Partial answer",
-        });
+        stop_failure($prompt_id, "max_output_tokens", undef, "Partial answer");
+        write_rows(
+            assistant_row("row-max-1", "msg_max_1", [{ type => "text", text => "Partial answer" }]),
+            error_row("max_output_tokens"));
+    } elsif ($text eq "error in second block") {
+        message_display($prompt_id, $turn_id, "display-block-1", 0, "line 0\n", 0);
+        message_display($prompt_id, $turn_id, "display-block-1", 1, "line 1\n", 0);
+        message_display($prompt_id, $turn_id, "display-block-1", 2, "line 2\n", 0);
+        message_display($prompt_id, $turn_id, "display-block-1", 3, "line 0\n", 0);
+        message_display($prompt_id, $turn_id, "display-block-1", 4, "", 1);
+        stop_failure($prompt_id, "server_error", "Connection lost mid-response", undef);
+        write_rows(
+            assistant_row("row-block-1", "msg_block_1", [{ type => "text", text => "line 0\nline 1\nline 2\n" }]),
+            error_row("server_error"));
+    } elsif ($text eq "stop after answer") {
+        message_display($prompt_id, $turn_id, "display-stop-1", 0, "Almost done.", 1);
+        interrupt($prompt_id);
+        write_rows(assistant_row("row-stop-1", "msg_stop_1", [{ type => "text", text => "Almost done." }]), interrupt_row());
+    } elsif ($text eq "stop before answer") {
+        interrupt($prompt_id);
+    } elsif ($text eq "stop then late answer") {
+        interrupt($prompt_id);
+        $late_row = assistant_row("row-late-stop-1", "msg_late_stop_1", [{ type => "text", text => "Late answer." }]);
+    } elsif ($text eq "unreadable line") {
+        message_display($prompt_id, $turn_id, "display-unreadable-1", 0, "Shown answer.", 1);
+        stop($prompt_id, "Shown answer.");
+        select(undef, undef, undef, 0.1);
+        transcript_raw("{this line cannot be read");
+        transcript(turn_duration_row());
+    } elsif ($text eq "cannot save") {
+        message_display($prompt_id, $turn_id, "display-nosave-1", 0, "Shown but not saved.", 1);
+        stop($prompt_id, "Shown but not saved.");
+        print "\x1b]7501;state=done:app=claude-code\x07";
+    } elsif ($text eq "transcript unreadable") {
+        unlink($transcript);
+        mkdir($transcript);
     } else {
         message_display($prompt_id, $turn_id, "display-hello-1", 0, "Hello ", 0);
         message_display($prompt_id, $turn_id, "display-hello-1", 1, "from the fake.", 1);
-        assistant_row("row-hello-1", "msg_hello_1", [{ type => "text", text => "Hello from the fake." }]);
         stop($prompt_id, "Hello from the fake.");
+        write_rows(assistant_row("row-hello-1", "msg_hello_1", [{ type => "text", text => "Hello from the fake." }]), turn_duration_row());
     }
     if ($mode eq "exit-after-turn") {
         record({ event => "exited" });

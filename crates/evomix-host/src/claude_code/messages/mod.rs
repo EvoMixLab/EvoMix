@@ -3,6 +3,7 @@
 
 use std::time::{Duration, Instant};
 
+mod ending;
 mod outgoing;
 
 pub(crate) use outgoing::Outgoing;
@@ -145,19 +146,18 @@ impl Messages {
         out
     }
 
-    /// Answers that have waited [`ANSWER_WAIT`] without a message go out from the transcript.
+    /// Answers that have waited [`ANSWER_WAIT`] without a message go out from the transcript;
+    /// free answers that came before a due one go out first, so the order stays the answers' own.
     pub(crate) fn due(&mut self, now: Instant) -> Vec<Outgoing> {
         let mut out = Vec::new();
         for index in 0..self.answers.len() {
-            let AnswerState::Free { since } = self.answers[index].state else {
-                continue;
-            };
-            if since + ANSWER_WAIT <= now {
-                self.answers[index].state = AnswerState::Emitted;
-                out.push(chunk(
-                    &self.answers[index].id,
-                    &self.answers[index].text.clone(),
-                ));
+            let due = matches!(
+                self.answers[index].state,
+                AnswerState::Free { since } if since + ANSWER_WAIT <= now
+            );
+            if due {
+                self.emit_free_before(index, &mut out);
+                self.emit(index, &mut out);
             }
         }
         out
@@ -172,54 +172,6 @@ impl Messages {
                 _ => None,
             })
             .min()
-    }
-
-    /// The turn ended: `normal` for its normal end, false after an error or a stop.
-    pub(crate) fn turn_end(&mut self, normal: bool) -> Vec<Outgoing> {
-        let mut out = Vec::new();
-        let mut cursor = 0;
-        for index in 0..self.shown.len() {
-            if self.shown[index].state != ShownState::Open {
-                continue;
-            }
-            let found = (cursor..self.answers.len()).find(|&answer| {
-                matches!(self.answers[answer].state, AnswerState::Free { .. })
-                    && matches(&self.shown[index], &self.answers[answer].text)
-            });
-            if let Some(answer) = found {
-                self.shown[index].state = ShownState::Matched { answer };
-                self.answers[answer].state = AnswerState::Matched;
-                cursor = answer + 1;
-            }
-        }
-        if normal {
-            for index in 0..self.shown.len() {
-                if self.shown[index].state == ShownState::Open && self.shown[index].complete {
-                    self.shown[index].state = ShownState::Withdrawn;
-                    out.push(withdrawn(&self.shown[index].id));
-                }
-            }
-        }
-        for index in 0..self.answers.len() {
-            if matches!(self.answers[index].state, AnswerState::Free { .. }) {
-                self.answers[index].state = AnswerState::Emitted;
-                out.push(chunk(
-                    &self.answers[index].id,
-                    &self.answers[index].text.clone(),
-                ));
-            }
-        }
-        for index in 0..self.shown.len() {
-            let ShownState::Matched { answer } = self.shown[index].state else {
-                continue;
-            };
-            let shown = &self.shown[index].text;
-            let answer = &self.answers[answer].text;
-            if answer.len() > shown.len() && answer.starts_with(shown.as_str()) {
-                out.push(chunk(&self.shown[index].id, &answer[shown.len()..]));
-            }
-        }
-        out
     }
 
     fn push_shown(&mut self, id: &str, text: &str, state: ShownState) {
@@ -260,12 +212,18 @@ impl Messages {
     fn emit_free_before(&mut self, before: usize, out: &mut Vec<Outgoing>) {
         for index in 0..before.min(self.answers.len()) {
             if matches!(self.answers[index].state, AnswerState::Free { .. }) {
-                self.answers[index].state = AnswerState::Emitted;
-                out.push(chunk(
-                    &self.answers[index].id,
-                    &self.answers[index].text.clone(),
-                ));
+                self.emit(index, out);
             }
+        }
+    }
+
+    fn emit(&mut self, index: usize, out: &mut Vec<Outgoing>) {
+        if matches!(self.answers[index].state, AnswerState::Free { .. }) {
+            self.answers[index].state = AnswerState::Emitted;
+            out.push(chunk(
+                &self.answers[index].id,
+                &self.answers[index].text.clone(),
+            ));
         }
     }
 

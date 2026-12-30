@@ -51,7 +51,7 @@ async fn run(
         Ok(follower) => follower,
         Err(error) => {
             tracing::warn!(%error, "the transcript could not be followed");
-            shared.set_fault(format!("the transcript could not be followed: {error}"));
+            shared.transcript_unreadable(&error.to_string()).await;
             return;
         }
     };
@@ -62,6 +62,7 @@ async fn run(
                 Ok(lines) => take_lines(&mut transcript, &lines, &shared).await,
                 Err(error) => {
                     tracing::warn!(%error, "the transcript could not be read");
+                    shared.transcript_unreadable(&error.to_string()).await;
                     break;
                 }
             },
@@ -79,7 +80,10 @@ async fn run(
 async fn catch_up(follower: &mut Follower, transcript: &mut Transcript, shared: &Shared) {
     match follower.drain().await {
         Ok(lines) => take_lines(transcript, &lines, shared).await,
-        Err(error) => tracing::warn!(%error, "the transcript could not be read"),
+        Err(error) => {
+            tracing::warn!(%error, "the transcript could not be read");
+            shared.transcript_unreadable(&error.to_string()).await;
+        }
     }
 }
 
@@ -90,6 +94,7 @@ async fn take_lines(transcript: &mut Transcript, lines: &[Vec<u8>], shared: &Sha
             Ok(None) => {}
             Err(unreadable) => {
                 tracing::warn!(?unreadable, "a transcript line could not be read");
+                shared.unreadable_line().await;
             }
         }
     }

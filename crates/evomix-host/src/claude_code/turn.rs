@@ -15,15 +15,25 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// How a turn ended, as the driver saw it.
 #[derive(Clone)]
 pub(crate) enum TurnEnd {
-    /// Claude Code sent its end hook; `prompt_id` names the turn it belongs to.
+    /// Claude Code sent its end hook and the transcript's last row of the turn was read;
+    /// `prompt_id` names the turn the hook belongs to.
     Signal {
         prompt_id: Option<String>,
         signal: TurnEndSignal,
     },
-    /// The hook stream failed, so the session cannot be trusted any more.
-    Fault(String),
+    /// Claude Code finished but the transcript's last row did not come, so the turn is not saved.
+    NotSaved { prompt_id: Option<String> },
+    /// The hook stream or the transcript failed, so the session cannot be trusted any more.
+    Fault(Fault),
     /// Claude Code ended by itself; the string says how.
     AgentEnded(String),
+}
+
+/// A failure that stays for the life of the session, with the kind its ACP error carries.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Fault {
+    pub(crate) kind: String,
+    pub(crate) message: String,
 }
 
 struct Slot {
@@ -85,7 +95,10 @@ impl TurnGuard {
                 return end;
             }
             if self.rx.changed().await.is_err() {
-                return TurnEnd::Fault("the turn ended without a word".to_owned());
+                return TurnEnd::Fault(Fault {
+                    kind: "session_fault".to_owned(),
+                    message: "the turn ended without a word".to_owned(),
+                });
             }
         }
     }

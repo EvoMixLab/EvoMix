@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
+use tokio::sync::mpsc;
+
 use agent_client_protocol::v1::schema::ContentBlock;
 
 use crate::Environment;
@@ -64,7 +66,8 @@ pub(crate) async fn start(
         })?;
     let pty = Arc::new(terminal.master);
     let output = launch::output_tail();
-    let (reader, mut idle) = launch::spawn_reader(pty.clone(), output.clone());
+    let (done_reports, done_receiver) = mpsc::unbounded_channel();
+    let (reader, mut idle) = launch::spawn_reader(pty.clone(), output.clone(), done_reports);
     let mut guard = Guard::new(process, terminal.stop, reader);
     let session_id = spec.session_id.0.to_string();
     let mut hook_events = spec.hook_events;
@@ -88,21 +91,31 @@ pub(crate) async fn start(
                 ));
             };
             let (writer, writer_task) = Writer::start(pty.clone());
+            let transcript_path = PathBuf::from(transcript_path);
             let shared = Arc::new(Shared::new(
                 spec.updates.clone(),
                 spec.tools.clone(),
                 writer,
+                transcript_path.clone(),
             ));
-            let (tailer, tailer_task) =
-                Tailer::start(PathBuf::from(transcript_path), 0, shared.clone());
+            let (tailer, tailer_task) = Tailer::start(transcript_path, 0, shared.clone());
             shared.attach_tailer(tailer);
             let hook_task = tokio::spawn(hooks::consume(hook_events, shared.clone()));
-            let timer_task = tokio::spawn(state::answer_timer(shared.clone()));
+            let answer_task = tokio::spawn(state::answer_timer(shared.clone()));
+            let turn_task = tokio::spawn(state::turn_timer(shared.clone()));
+            let reports_task =
+                tokio::spawn(state::state_done_reports(done_receiver, shared.clone()));
             let runtime = guard.disarm(launch::Running {
                 pty,
                 shared: shared.clone(),
                 output,
-                tasks: vec![writer_task, tailer_task, timer_task],
+                tasks: vec![
+                    writer_task,
+                    tailer_task,
+                    answer_task,
+                    turn_task,
+                    reports_task,
+                ],
                 hook_task,
             })?;
             Ok(ClaudeSession { runtime, shared })
@@ -139,23 +152,37 @@ impl DriverSession for ClaudeSession {
                 ));
             }
             let text = CleanedText::from_blocks(&blocks)?;
-            if let Some(reason) = self.shared.fault() {
-                return Err(failure("session_fault", reason));
+            if let Some(fault) = self.shared.fault() {
+                return Err(failure(&fault.kind, fault.message));
             }
             let turn = self.shared.turns().begin()?;
-            self.shared.begin_turn_text();
-            self.shared.writer.prompt(&text).await?;
+            self.shared.begin_turn().await;
+            if let Err(error) = self.shared.writer.prompt(&text).await {
+                self.shared.abandon_turn().await;
+                return Err(error);
+            }
             match turn.wait().await {
-                TurnEnd::Fault(reason) => Err(failure("session_fault", reason)),
+                TurnEnd::Fault(fault) => {
+                    self.shared.finish_turn(false).await;
+                    let _ = self.shared.updates.flush().await;
+                    Err(failure(&fault.kind, fault.message))
+                }
                 TurnEnd::AgentEnded(detail) => {
                     let _ = self.shared.updates.flush().await;
                     Err(failure("agent_ended", detail))
+                }
+                TurnEnd::NotSaved { prompt_id } => {
+                    self.shared
+                        .end_display(prompt_id.as_deref().unwrap_or_default())
+                        .await;
+                    self.shared.finish_turn(false).await;
+                    let _ = self.shared.updates.flush().await;
+                    Err(failure("not_saved", self.shared.not_saved_message()))
                 }
                 TurnEnd::Signal { prompt_id, signal } => {
                     self.shared
                         .end_display(prompt_id.as_deref().unwrap_or_default())
                         .await;
-                    self.shared.catch_up().await;
                     let normal = matches!(signal, TurnEndSignal::Stop { .. });
                     self.shared.finish_turn(normal).await;
                     let outcome = map_turn_end(&signal, false);

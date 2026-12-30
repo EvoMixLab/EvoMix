@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::net::unix::OwnedWriteHalf;
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
@@ -41,10 +41,11 @@ pub(crate) fn output_tail() -> Arc<Mutex<OutputTail>> {
 /// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last
 /// bytes. It answers the status protocol's question until Claude Code first reports `state=idle`
 /// (the watch turns true then), so that before ready only the reader writes to the terminal and
-/// after it only the writer.
+/// after it only the writer. Every `state=done` report goes to `done`.
 pub(crate) fn spawn_reader(
     pty: Arc<Pty>,
     output: Arc<Mutex<OutputTail>>,
+    done: mpsc::UnboundedSender<()>,
 ) -> (JoinHandle<()>, watch::Receiver<bool>) {
     let (idle, idle_rx) = watch::channel(false);
     let task = tokio::spawn(async move {
@@ -66,6 +67,9 @@ pub(crate) fn spawn_reader(
                     }
                     if fed.idle_now {
                         let _ = idle.send(true);
+                    }
+                    if fed.done {
+                        let _ = done.send(());
                     }
                 }
                 Err(error) => {

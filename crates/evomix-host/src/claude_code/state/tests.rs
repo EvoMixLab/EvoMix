@@ -41,7 +41,12 @@ fn refusing(error: DriverError) -> std::io::Result<Fixture> {
         Duration::from_secs(1),
     );
     Ok(Fixture {
-        shared: Shared::new(updates, tools, writer),
+        shared: Shared::new(
+            updates,
+            tools,
+            writer,
+            std::path::PathBuf::from("/tmp/t.jsonl"),
+        ),
         _slave: slave,
         _writer_task: writer_task,
     })
@@ -70,8 +75,13 @@ async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
     let TurnEnd::Fault(ended) = turn.wait().await else {
         panic!("the turn must end with the fault");
     };
-    assert_eq!(reason.as_deref(), Some(ended.as_str()));
-    assert!(ended.contains("update kind not allowed"), "{ended}");
+    assert_eq!(reason.as_ref(), Some(&ended));
+    assert_eq!(ended.kind, "session_fault");
+    assert!(
+        ended.message.contains("update kind not allowed"),
+        "{}",
+        ended.message
+    );
     Ok(())
 }
 

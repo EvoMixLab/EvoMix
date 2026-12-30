@@ -16,6 +16,7 @@ mod tail;
 mod text;
 mod transcript;
 mod turn;
+mod turn_end;
 mod writer;
 
 use std::time::Duration;

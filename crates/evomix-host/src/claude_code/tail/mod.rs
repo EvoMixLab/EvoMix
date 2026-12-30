@@ -94,17 +94,20 @@ impl Follower {
                     return Ok(());
                 }
                 let file = File::open(&self.path).await?;
+                // A replaced or cut file is read from its start; the transcript keeps what was read
+                // once. A file opened for the first time keeps the offset it was given.
+                if meta.len() < self.lines.offset() || (self.open.is_some() && !same) {
+                    self.lines = LineBuffer::starting_at(0);
+                }
                 self.open = Some(Open { file, inode });
-                // A replaced or cut file is read from its start; the transcript keeps what was read once.
-                self.lines = LineBuffer::starting_at(0);
                 if !same {
                     self.watcher.set_file(Some(&self.path))?;
                 }
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if self.open.take().is_some() {
-                    self.watcher.set_file(None)?;
-                }
+                // The folder stays watched, so a file that comes back wakes the follower; a new
+                // watch built here could lose the event of a file created meanwhile.
+                self.open = None;
             }
             Err(error) => return Err(error),
         }
