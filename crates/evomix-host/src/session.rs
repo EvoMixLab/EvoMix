@@ -6,7 +6,22 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::conversation::{Conversation, Request};
 use crate::process::{Process, Streams};
 use crate::store::{Journal, Progress};
-use crate::{Agent, Event, MessageId, Program, SessionEvent, SessionId, Setup, Store, StoreError};
+use crate::{
+    Agent, AgentKind, Event, MessageId, Program, SessionEvent, SessionId, Setup, Store, StoreError,
+};
+
+/// A session that is about to begin, with its first message.
+#[derive(Clone)]
+pub struct NewSession {
+    pub id: SessionId,
+    pub agent: AgentKind,
+    pub folder: PathBuf,
+    /// Without one, the agent's own configuration decides.
+    pub model: Option<String>,
+    /// The identifier of the message.
+    pub message: MessageId,
+    pub text: String,
+}
 
 /// A running agent. It stops when somebody stops it, or when nobody holds its session any more.
 #[derive(Clone)]
@@ -18,19 +33,26 @@ pub struct Session {
 }
 
 impl Session {
-    /// Starts an agent in the current tokio runtime, which then runs the session. The store keeps
-    /// its events.
+    /// Starts an agent in the current tokio runtime, and then stores its session with the first
+    /// message. With `resume`, the agent goes on with an earlier session of its own.
     pub async fn start<A: Agent>(
         agent: A,
         program: &Program,
-        setup: &Setup,
+        new: &NewSession,
+        resume: Option<&str>,
         store: &Store,
     ) -> Result<Self, StartError> {
-        let folder = absolute_folder(&setup.folder).await?;
-        let launched = launch(&agent, program, setup).await?;
+        let mut new = new.clone();
+        new.folder = absolute_folder(&new.folder).await?;
+        let setup = Setup {
+            folder: new.folder.clone(),
+            resume: resume.map(ToOwned::to_owned),
+            model: new.model.clone(),
+        };
+        let launched = launch(&agent, program, &setup).await?;
         // On a task of its own, so that a caller that stops waiting neither keeps the database from
         // the others nor leaves a session that nothing runs.
-        let run = record_and_run(agent, setup.clone(), folder, launched, store.clone());
+        let run = record_and_run(agent, setup, new, launched, store.clone());
         store.on_own_task(run).await.map_err(StartError::Store)?
     }
 
@@ -91,13 +113,12 @@ impl Session {
 async fn record_and_run<A: Agent>(
     agent: A,
     setup: Setup,
-    folder: PathBuf,
+    new: NewSession,
     (process, streams): (Process, Streams),
     store: Store,
 ) -> Result<Session, StartError> {
-    let recorded = Journal::create(&store, A::PROGRAM, &folder).await;
-    let (journal, progress) = match recorded {
-        Ok(recorded) => recorded,
+    let journal = match Journal::create(&store, &new).await {
+        Ok(journal) => journal,
         Err(failure) => {
             // Without its input the agent has to go, and `stop` waits for that.
             drop(streams);
@@ -105,12 +126,12 @@ async fn record_and_run<A: Agent>(
             return Err(StartError::Store(failure));
         }
     };
-    let id = journal.session().clone();
+    let progress = journal.progress();
     let (requests, request_queue) = mpsc::unbounded_channel();
-    let conversation = Conversation::new(agent, &setup, journal);
+    let conversation = Conversation::new(agent, &setup, journal, &new.text);
     tokio::spawn(conversation.run(process, streams, request_queue));
     Ok(Session {
-        id,
+        id: new.id,
         store,
         requests,
         progress,

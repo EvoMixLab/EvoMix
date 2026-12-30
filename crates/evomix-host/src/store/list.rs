@@ -1,0 +1,121 @@
+use std::fmt;
+
+use evomix_protocol::{AgentKind, SessionState, SessionSummary};
+use sqlx::SqlitePool;
+use tokio::sync::watch;
+
+use super::state::Standing;
+use crate::{NewSession, SessionId};
+
+/// Every session as the app shows it, so that nobody waits for the disk. Clones share it.
+#[derive(Clone)]
+pub(super) struct List(watch::Sender<Sessions>);
+
+struct Sessions {
+    /// In the order in which they began.
+    summaries: Vec<SessionSummary>,
+    /// The highest one of a session.
+    revision: u64,
+}
+
+type Row = (String, String, Vec<u8>, String, String, Option<String>, u64);
+
+impl List {
+    /// Reads the sessions of a host that is starting.
+    pub async fn read(pool: &SqlitePool) -> sqlx::Result<Self> {
+        let query = "SELECT id, agent, folder, title, state, model, last_message \
+                     FROM session ORDER BY rowid";
+        let rows: Vec<Row> = sqlx::query_as(query).fetch_all(pool).await?;
+        let summaries: sqlx::Result<_> = rows.into_iter().map(summary).collect();
+        let sessions = Sessions {
+            summaries: summaries?,
+            revision: 1,
+        };
+        Ok(Self(watch::Sender::new(sessions)))
+    }
+
+    /// Waits for sessions with a higher revision than this.
+    pub async fn after(&self, revision: u64) -> Vec<SessionSummary> {
+        let mut sessions = self.0.subscribe();
+        // It cannot fail, because this list can still send.
+        let _ = sessions
+            .wait_for(|sessions| sessions.revision > revision)
+            .await;
+        let has_changed = |summary: &&SessionSummary| summary.revision > revision;
+        let sessions = sessions.borrow();
+        let changed = sessions.summaries.iter().filter(has_changed);
+        changed.cloned().collect()
+    }
+
+    /// Adds a session that has just begun.
+    pub fn add(&self, new: &NewSession, standing: &Standing) {
+        self.0.send_modify(|sessions| {
+            sessions.revision += 1;
+            sessions.summaries.push(SessionSummary {
+                id: new.id.clone(),
+                title: standing.title.clone(),
+                state: standing.state,
+                running: true,
+                agent: new.agent,
+                model: new.model.clone(),
+                folder: new.folder.to_string_lossy().into_owned(),
+                last_message: standing.last_message,
+                revision: sessions.revision,
+            });
+        });
+    }
+
+    /// Changes a session. Nobody learns of it if it is the same afterwards.
+    pub fn change(&self, session: &SessionId, change: impl FnOnce(&mut SessionSummary)) {
+        self.0.send_if_modified(|sessions| {
+            let mut summaries = sessions.summaries.iter_mut();
+            // From the end, because most changes are in new sessions.
+            let Some(summary) = summaries.rfind(|summary| summary.id == *session) else {
+                return false;
+            };
+            let before = summary.clone();
+            change(summary);
+            if *summary == before {
+                return false;
+            }
+            sessions.revision += 1;
+            summary.revision = sessions.revision;
+            true
+        });
+    }
+}
+
+/// A line of the list from its row in the database.
+fn summary(row: Row) -> sqlx::Result<SessionSummary> {
+    let (id, agent, folder, title, state, model, last_message) = row;
+    let kind = AgentKind::from_stored(&agent);
+    Ok(SessionSummary {
+        title,
+        state: stored_state(&id, &state)?,
+        running: false,
+        agent: kind.ok_or_else(|| unknown(&id, "agent", &agent))?,
+        model,
+        folder: String::from_utf8_lossy(&folder).into_owned(),
+        last_message,
+        revision: 1,
+        id: SessionId(id),
+    })
+}
+
+pub(super) fn stored_state(session: &str, state: &str) -> sqlx::Result<SessionState> {
+    SessionState::from_stored(state).ok_or_else(|| unknown(session, "state", state))
+}
+
+fn unknown(session: &str, what: &str, stored: &str) -> sqlx::Error {
+    let reason = format!("session {session} has the unknown {what} {stored}");
+    sqlx::Error::Decode(reason.into())
+}
+
+/// Leaves out the titles, because they are what people have written.
+impl fmt::Debug for List {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let sessions = self.0.borrow().summaries.len();
+        let mut list = formatter.debug_struct("List");
+        list.field("sessions", &sessions).finish_non_exhaustive()
+    }
+}

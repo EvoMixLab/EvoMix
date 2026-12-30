@@ -173,7 +173,7 @@ impl OutboundBudget {
         wake_all(waiters);
     }
 
-    /// Ends new work: waiting producers stop and the reader is released. Bytes already accepted still go out.
+    /// Ends new work; bytes already accepted still go out.
     pub(crate) fn close(&self) {
         let waiters = {
             let mut state = self.lock();
@@ -211,11 +211,6 @@ impl OutboundBudget {
             inner,
             budget: self.clone(),
         }
-    }
-
-    #[cfg(test)]
-    fn queued(&self) -> usize {
-        self.lock().queued
     }
 }
 

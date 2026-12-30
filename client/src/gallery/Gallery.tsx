@@ -8,6 +8,7 @@ import { Dialogs } from "./Dialogs";
 import { Lists } from "./Lists";
 import { Menus } from "./Menus";
 import { Messages } from "./Messages";
+import { Notices } from "./Notices";
 import { TabsDemo } from "./TabsDemo";
 import { TextFields } from "./TextFields";
 
@@ -37,8 +38,9 @@ export function Gallery(props: { onBack: () => void }) {
       <Dialogs onChoose={(name) => chosen.set(name)} />
       <TabsDemo />
       <Lists />
-      <Messages />
+      <Notices onChoose={(name) => chosen.set(name)} />
       <Composers onChoose={(name) => chosen.set(name)} />
+      <Messages />
     </Scroll>
   );
 }

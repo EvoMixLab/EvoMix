@@ -20,18 +20,32 @@ pub struct ResponseError {
     pub message: String,
 }
 
-pub fn read(line: &str) -> Option<Message> {
-    let message: Message = serde_json::from_str(line).ok()?;
-    (message.id.is_some() || message.method.is_some()).then_some(message)
-}
-
 pub fn request(id: u64, method: &str, params: &Value) -> String {
     json!({ "id": id, "method": method, "params": params }).to_string()
 }
 
-pub fn failed(reason: String) -> Step {
+/// What Codex learns about EvoMix with `initialize`.
+pub fn introduction() -> Value {
+    let version = env!("CARGO_PKG_VERSION");
+    json!({ "clientInfo": { "name": "evomix", "title": "EvoMix", "version": version } })
+}
+
+pub fn not_a_message(line: &str) -> String {
+    let start: String = line.chars().take(200).collect();
+    format!("Codex wrote a line that is not a message: {start}")
+}
+
+pub fn unreadable(line: &str) -> Step {
+    failed(not_a_message(line))
+}
+
+pub fn reported(events: Vec<Event>) -> Step {
     Step {
-        events: vec![Event::Failed(reason)],
+        events,
         ..Step::default()
     }
+}
+
+pub fn failed(reason: String) -> Step {
+    reported(vec![Event::Failed(reason)])
 }

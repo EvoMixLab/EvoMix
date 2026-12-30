@@ -25,6 +25,12 @@ libc = "0.2.192"
 [dev-dependencies]
 tokio = { version = "1.55.1", features = ["test-util"] }
 
+# No libtest harness: the stdio server's stdout must carry only ACP frames.
+[[test]]
+name = "acp_stdio"
+path = "tests/acp/stdio_main.rs"
+harness = false
+
 # Like the workspace, except that the watcher may allow `unsafe` where it needs it.
 [lints.rust]
 unsafe_code = "deny"

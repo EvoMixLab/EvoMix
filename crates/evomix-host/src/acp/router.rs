@@ -20,12 +20,12 @@ pub struct AcpServerConfig {
     pub pairing_wait: Duration,
     /// Backstop for a wedged driver: how long a cancelled prompt may take to stop before its driver is closed.
     pub cancel_fallback: Duration,
-    /// How long a driver's `close` may take before the session is abandoned.
+    /// Bounds each driver `close` and the writer's final flush at shutdown; longer than the driver's own 10-second answer, so its reason arrives first.
     pub close_deadline: Duration,
     /// Bounds updates waiting for the forwarder. Frames queued for the client are bounded in bytes by the outbound budget, not by this count.
     pub update_queue_capacity: usize,
     pub hook_queue_capacity: usize,
-    /// Backstop behind the driver's own 10 s readiness error, so it must fire later than that.
+    /// Backstop for a start that never answers; longer than the driver's own limits together, so their accurate errors arrive first.
     pub session_ready_timeout: Duration,
 }
 
@@ -35,10 +35,10 @@ impl Default for AcpServerConfig {
             approval_expiry: Duration::from_secs(1800),
             pairing_wait: Duration::from_millis(50),
             cancel_fallback: Duration::from_secs(5),
-            close_deadline: Duration::from_secs(10),
+            close_deadline: Duration::from_secs(15),
             update_queue_capacity: 1024,
             hook_queue_capacity: 1024,
-            session_ready_timeout: Duration::from_secs(15),
+            session_ready_timeout: Duration::from_secs(60),
         }
     }
 }

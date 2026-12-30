@@ -10,7 +10,7 @@ use axum::routing::post;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::acp::hook_ingress::{ToolAction, spawn_tool_worker};
+use crate::acp::hook_ingress::{QueuedAction, ToolAction, spawn_tool_worker};
 use crate::acp::hook_replies::{RouteState, hook_endpoint, not_found};
 use crate::acp::hook_types::HookEventSender;
 use crate::acp::permission_flow::{FlowInner, lock};
@@ -47,7 +47,7 @@ struct Inner {
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
     server_task: Mutex<Option<JoinHandle<()>>>,
     tool_task: Mutex<Option<JoinHandle<()>>>,
-    tool_actions: tokio::sync::mpsc::Sender<ToolAction>,
+    tool_actions: tokio::sync::mpsc::Sender<QueuedAction>,
 }
 
 impl Inner {
@@ -165,7 +165,7 @@ impl HookReceiver {
         if self
             .inner
             .tool_actions
-            .send(ToolAction::Barrier(applied))
+            .send(QueuedAction::uncharged(ToolAction::Barrier(applied)))
             .await
             .is_ok()
         {

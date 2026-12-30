@@ -6,8 +6,8 @@ use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::support::{
-    agent_events, all_events, assert_events, database, in_time, ready, said, say, something_left,
-    start, start_in, text,
+    STARTED, agent_events, all_events, assert_events, database, in_time, ready, said, say,
+    something_left, start, start_in, text,
 };
 
 /// Sends a message that the agent answers with a process number.
@@ -114,11 +114,11 @@ async fn an_agent_has_time_to_finish_when_its_input_ends() -> TestResult {
     let session = start(None).await?;
     let message = "take your time at the end";
     say(&session, message).await?;
-    assert_events(&session, 1, &[said(message), Event::Waiting]).await?;
+    assert_events(&session, STARTED, &[said(message), Event::Waiting]).await?;
 
     in_time(session.stop()).await?;
     assert_eq!(
-        all_events(&session).await?[3..],
+        all_events(&session).await?[5..],
         [text("bye"), Event::Stopped]
     );
     Ok(())
@@ -131,7 +131,7 @@ async fn an_agent_may_clean_up_when_it_is_stopped() -> TestResult {
 
     in_time(session.stop()).await?;
     assert_eq!(
-        all_events(&session).await?[3..],
+        all_events(&session).await?[5..],
         [text("cleaned up after 1"), Event::Stopped]
     );
     Ok(())
@@ -155,7 +155,7 @@ async fn an_agent_that_closes_its_output_is_stopped() -> TestResult {
     };
 
     say(&session, "close your output").await?;
-    assert_eq!(agent_events(&session).await?[1..], [ended]);
+    assert_eq!(agent_events(&session).await?[2..], [ended]);
     Ok(())
 }
 
@@ -204,7 +204,8 @@ async fn a_signal_to_the_whole_group_right_after_the_start_ends_only_the_agent()
     };
 
     say(&session, "kill its group").await?;
-    assert_eq!(agent_events(&session).await?, [ready("hello"), ended]);
+    let events = [ready("hello"), Event::Waiting, ended];
+    assert_eq!(agent_events(&session).await?, events);
     Ok(())
 }
 
@@ -218,7 +219,7 @@ async fn a_signal_to_the_whole_group_leaves_nothing_in_it() -> TestResult {
     };
 
     say(&session, "kill its group").await?;
-    assert_eq!(agent_events(&session).await?[3..], [ended]);
+    assert_eq!(agent_events(&session).await?[4..], [ended]);
     assert_gone(&[child]).await
 }
 
@@ -233,7 +234,7 @@ async fn an_agent_that_kills_its_whole_group_leaves_nothing_behind() -> TestResu
     };
 
     say(&session, "kill its group at once").await?;
-    assert_eq!(agent_events(&session).await?[5..], [ended]);
+    assert_eq!(agent_events(&session).await?[6..], [ended]);
     assert_gone(&[child, left_behind]).await
 }
 
@@ -245,7 +246,7 @@ async fn an_agent_does_not_go_on_without_its_watcher() -> TestResult {
 
     kill(watcher_of(agent).await?).await?;
     // The program that is left keeps the output open, which must not hold up the end.
-    assert_eq!(agent_events(&session).await?[4..], [something_left()]);
+    assert_eq!(agent_events(&session).await?[5..], [something_left()]);
     assert_gone(&[agent]).await?;
     kill(out_of_reach).await
 }

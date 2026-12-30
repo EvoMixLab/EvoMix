@@ -78,11 +78,17 @@ async fn closing_a_session_while_it_starts_refuses_the_start() -> TestResult {
         .client
         .start_call("session/load", load_params(LOADED))
         .await?;
-    let closed = session
+    let mut closing = session
         .client
-        .call("session/close", json!({"sessionId": LOADED}))
+        .start_call("session/close", json!({"sessionId": LOADED}))
         .await?;
-    assert!(closed.get("error").is_none(), "{closed}");
+    assert!(
+        closing
+            .reply_within(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a close during startup is answered only after the start has ended"
+    );
     release.send_replace(true);
 
     let reply = pending.wait().await?;
@@ -91,12 +97,16 @@ async fn closing_a_session_while_it_starts_refuses_the_start() -> TestResult {
         Some(-32800),
         "a close during startup refuses the start: {reply}"
     );
-    eventually(|| {
-        driver
-            .find_record(LOADED)
-            .is_some_and(|record| record.close_count() == 1)
-    })
-    .await?;
+    let closed = closing.wait().await?;
+    assert!(closed.get("error").is_none(), "{closed}");
+    let record = driver
+        .find_record(LOADED)
+        .ok_or("the refused start has no record")?;
+    assert_eq!(
+        record.close_count(),
+        1,
+        "the driver is closed before the close is answered"
+    );
     let next = session
         .client
         .call("session/prompt", text_prompt(LOADED, "after close"))
@@ -144,6 +154,63 @@ async fn a_start_for_an_id_that_is_closing_is_refused_until_the_close_ends() -> 
         .call("session/resume", load_params(LOADED))
         .await?;
     assert!(reopened.get("error").is_none(), "{reopened}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// The number of sessions one connection may hold open or starting, as the host enforces it.
+const SESSION_LIMIT: usize = 32;
+
+#[tokio::test]
+async fn a_connection_refuses_sessions_beyond_its_limit_until_one_closes() -> TestResult {
+    let driver = MockDriver::new();
+    let session = WireSession::start(driver.clone()).await?;
+    // The session that WireSession::start opened is the first one counted against the limit.
+    for index in 1..SESSION_LIMIT {
+        let loaded = session
+            .client
+            .call("session/load", load_params(&format!("limit-sess-{index}")))
+            .await?;
+        assert!(
+            loaded.get("error").is_none(),
+            "session {} is within the limit: {loaded}",
+            index + 1
+        );
+    }
+    let refused = session
+        .client
+        .call("session/load", load_params("limit-sess-over"))
+        .await?;
+    assert_eq!(error_code(&refused), Some(-32600), "{refused}");
+    assert_eq!(
+        lock(&driver.load_ids).len(),
+        SESSION_LIMIT - 1,
+        "a refused load must not start a driver"
+    );
+
+    let closed = session
+        .client
+        .call("session/close", json!({"sessionId": "limit-sess-1"}))
+        .await?;
+    assert!(closed.get("error").is_none(), "{closed}");
+    let release = driver.hold_startups();
+    let held = session
+        .client
+        .start_call("session/load", load_params("limit-held"))
+        .await?;
+    let refused_start = session
+        .client
+        .call("session/load", load_params("limit-over-start"))
+        .await?;
+    assert_eq!(
+        error_code(&refused_start),
+        Some(-32600),
+        "a start in flight counts against the limit: {refused_start}"
+    );
+    release.send_replace(true);
+    let held_reply = held.wait().await?;
+    assert!(held_reply.get("error").is_none(), "{held_reply}");
+
     session.client.shutdown_and_join().await??;
     Ok(())
 }

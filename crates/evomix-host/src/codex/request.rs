@@ -44,6 +44,7 @@ pub fn refuse(method: &str, request: &Message) -> Step {
     Step {
         lines: vec![line.to_string()],
         events: vec![Event::Failed(reason)],
+        ..Step::default()
     }
 }
 

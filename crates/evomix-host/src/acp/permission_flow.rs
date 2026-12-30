@@ -166,7 +166,10 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     let prepared = flow
         .tools
         .prepare_permission(&hook.session_id, &hook.tool_name, &hook.tool_input)
-        .await;
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(%error, "permission request could not be shown as a tool call");
+        });
     let Ok((tool_id, tool_update)) = prepared else {
         guard.finished = true;
         return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
@@ -219,16 +222,21 @@ fn fallback_cancel_outcome() -> TicketOutcome {
 }
 
 async fn deny_unsupported_question(flow: &FlowInner, hook: &PermissionRequestHook) {
-    if let Ok((tool_id, _)) = flow
+    match flow
         .tools
         .prepare_permission(&hook.session_id, &hook.tool_name, &hook.tool_input)
         .await
     {
-        flow.tools
-            .complete_tool(&tool_id, true, MULTI_QUESTION_GUIDANCE, None)
-            .await;
-        if let Err(error) = flow.tools.flush().await {
-            tracing::warn!(%error, "flush after permission tool completion failed");
+        Ok((tool_id, _)) => {
+            flow.tools
+                .complete_tool(&tool_id, true, MULTI_QUESTION_GUIDANCE, None)
+                .await;
+            if let Err(error) = flow.tools.flush().await {
+                tracing::warn!(%error, "flush after permission tool completion failed");
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%error, "unsupported question could not be shown as a tool call");
         }
     }
 }

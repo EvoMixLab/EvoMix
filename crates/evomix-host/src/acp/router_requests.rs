@@ -12,13 +12,16 @@ use serde_json::{Value, json};
 
 use crate::acp::capabilities::initialize_response;
 use crate::acp::error::{
-    concurrent_prompt, invalid_params, invalid_request, method_not_found, session_not_found,
+    close_failed, concurrent_prompt, invalid_params, invalid_request, method_not_found,
+    session_not_found,
 };
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
+use crate::acp::prompt_rules;
 use crate::acp::session::ConnectionState;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::start_session;
+use crate::acp::turn::format_prompt_text;
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
 pub(crate) fn respond(
@@ -100,6 +103,14 @@ fn spawn_session_start(
     parts: Result<SessionParts, AcpError>,
 ) {
     match parts {
+        Ok(parts)
+            if parts
+                .requested_id
+                .as_ref()
+                .is_some_and(|id| !is_session_id(&id.0)) =>
+        {
+            respond_error(&state.outbound, responder, invalid_params(SESSION_ID_RULE));
+        }
         Ok(parts) => {
             let state = state.clone();
             let cx = cx.clone();
@@ -112,12 +123,28 @@ fn spawn_session_start(
     }
 }
 
+const MAX_SESSION_ID_BYTES: usize = 128;
+const SESSION_ID_RULE: &str =
+    "sessionId must be 1 to 128 letters, digits, _ or -, and must not start with -";
+
+/// A requested id names a transcript and reaches the driver's command line, so it carries no path or option.
+fn is_session_id(value: &str) -> bool {
+    (1..=MAX_SESSION_ID_BYTES).contains(&value.len())
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
 fn handle_close(state: &Arc<ConnectionState>, params: &Value, responder: Responder<Value>) {
     match decode_params::<CloseSessionRequest>(params, "session/close") {
         Ok(request) => {
             let state = state.clone();
             spawn_json_task(state.outbound.clone(), responder, async move {
-                state.close_session(&request.session_id.0).await;
+                state
+                    .close_session(&request.session_id.0)
+                    .await
+                    .map_err(|error| close_failed(&error))?;
                 serde_json::to_value(CloseSessionResponse::new())
                     .map_err(AcpError::into_internal_error)
             });
@@ -147,6 +174,13 @@ fn handle_prompt_request(
             &state.outbound,
             responder,
             invalid_params("Only non-empty text and resource_link prompt blocks are supported"),
+        );
+    }
+    if let Some(reason) = prompt_rules::refusal(&format_prompt_text(&request.prompt)) {
+        return respond_error(
+            &state.outbound,
+            responder,
+            invalid_params(&format!("prompt refused: {reason}")),
         );
     }
     let session_key = request.session_id.0.to_string();

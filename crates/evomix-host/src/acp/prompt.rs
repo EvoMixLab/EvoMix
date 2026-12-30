@@ -65,13 +65,16 @@ pub(crate) fn spawn_prompt(
 
 async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, AcpError> {
     let mut cancel_rx = job.cancel_rx.clone();
+    // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
+    job.entry.hooks.settle_tool_actions().await;
+    let ends_at_start = job.entry.tools.turn_ends();
     let phase = run_driver_phase(job, config, &mut cancel_rx).await;
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
         TurnPhase::Finished(_) | TurnPhase::Faulted(_) => job.entry.is_closed(),
     };
 
-    flush_turn_updates(job, client_cancelled).await;
+    flush_turn_updates(job, client_cancelled, ends_at_start).await;
     turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
 }
 
@@ -136,10 +139,12 @@ where
     tokio::select! {
         biased;
         _ = wait_cancel_flag(cancel_rx) => {
+            job.entry.tools.note_cancel();
             job.entry.trigger_cancel(&job.slot);
             TurnPhase::Cancelled
         }
         _ = job.cancellation.cancelled() => {
+            job.entry.tools.note_cancel();
             job.entry.trigger_cancel(&job.slot);
             TurnPhase::Cancelled
         }
@@ -151,15 +156,19 @@ where
     }
 }
 
-async fn flush_turn_updates(job: &PromptJob, cancelled: bool) {
-    // Tool actions queued before the turn ends are applied first, so the sweep below sees every open call.
+async fn flush_turn_updates(job: &PromptJob, cancelled: bool, ends_at_start: u64) {
+    // Queued tool actions are applied first, so a turn end that arrived in time is counted before the sweep decides.
     job.entry.hooks.settle_tool_actions().await;
-    let reason = if cancelled {
-        "Cancelled"
-    } else {
-        "Not completed"
-    };
-    job.entry.tools.sweep_open(reason).await;
+    // A turn that saw no turn-end hook closes all its open calls here.
+    if job.entry.tools.turn_ends() == ends_at_start {
+        let reason = if cancelled {
+            "Cancelled"
+        } else {
+            "Not completed"
+        };
+        job.entry.tools.sweep_open(reason).await;
+    }
+    job.entry.tools.clear_cancel();
     if let Err(error) = job.entry.tools.flush().await {
         tracing::warn!(%error, "tool updates could not be flushed at turn end");
     }

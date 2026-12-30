@@ -34,7 +34,9 @@
       "withIcon": "With icon",
       "remove": "Remove",
       "disabled": "Disabled",
-      "loading": "Saving…"
+      "loading": "Saving…",
+      "share": "Share",
+      "shareTip": "Share the session"
     },
     "fields": {
       "title": "Text fields",
@@ -100,6 +102,7 @@
       "title": "Messages",
       "you": "You",
       "agent": "Agent",
+      "codex": "Codex",
       "question": "Run the tests and tell me what fails.",
       "answer": "All tests pass. To run them yourself:\n\n```sh\ncargo test --workspace\n```\n\nOnly the **build** step failed, on a missing file.",
       "read": "Read files",
@@ -108,7 +111,12 @@
       "testSummary": "cargo test",
       "output": "test result: ok. 12 passed",
       "build": "Build",
-      "buildError": "error: cannot find file `app.css`"
+      "buildError": "error: cannot find file `app.css`",
+      "nothingYet": "Nothing yet.",
+      "deploy": "Deploy",
+      "deployOutput": "Uploaded 3 of 7 files.",
+      "partial": "Only the **build",
+      "finish": "Finish the reply"
     },
     "composer": {
       "title": "Composer",
@@ -117,7 +125,20 @@
       "working": "Message to a working agent",
       "stopped": "Message to a stopped session",
       "claude": "Claude Code",
-      "codex": "Codex"
+      "codex": "Codex",
+      "noFolder": "Message without a folder",
+      "stopping": "Message to a stopping agent",
+      "stopHint": "Stop the agent and everything it started"
+    },
+    "notices": {
+      "title": "Notices",
+      "destructive": "Codex could not sign in.",
+      "destructiveText": "Run \"codex login\" in a terminal, or check the key of your provider. Then send the message again.\nunexpected status 401 Unauthorized: Missing bearer or basic authentication in header",
+      "sendAgain": "Send Again",
+      "warning": "EvoMix cannot open \"web-shop\".",
+      "warningText": "The folder does not exist.",
+      "chooseAnother": "Choose Another",
+      "neutral": "Codex is still starting."
     }
   },
   "ui": {
@@ -127,6 +148,7 @@
     "linkNotOpened": "This link was not opened",
     "running": "Running",
     "done": "Done",
-    "failed": "Failed"
+    "failed": "Failed",
+    "stopped": "Stopped"
   }
 }

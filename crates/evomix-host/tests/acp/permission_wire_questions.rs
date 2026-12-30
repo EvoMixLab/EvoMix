@@ -110,7 +110,7 @@ async fn multi_question_ask_user_uses_guidance_or_elicitation_form_capability() 
 }
 
 #[tokio::test]
-async fn exit_plan_mode_plan_text_bounded_to_64kb_on_permission_tool_call() -> TestResult {
+async fn exit_plan_mode_plan_text_is_sent_whole_on_permission_tool_call() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
     let huge_plan = format!("# Plan\n{}", "x".repeat(90 * 1024));
     let hook = PostedHook::post(
@@ -136,9 +136,10 @@ async fn exit_plan_mode_plan_text_bounded_to_64kb_on_permission_tool_call() -> T
         .find_map(|block| block.pointer("/content/text").and_then(Value::as_str))
         .ok_or("plan text block")?;
     assert!(
-        text.len() <= 64 * 1024 && text.len() > 100,
-        "plan text bounded at 64KB: got {}",
-        text.len()
+        text == huge_plan,
+        "the plan reaches the client whole: got {} of {} bytes",
+        text.len(),
+        huge_plan.len()
     );
     session.select_option(&permission, "reject-once").await?;
     assert_eq!(hook.reply().await?.status, 200);

@@ -86,6 +86,31 @@ pub struct PostToolUseHook {
     pub extra: serde_json::Map<String, Value>,
 }
 
+/// Claude Code denied a tool call (auto mode); the call is closed as failed with the reason.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PermissionDeniedHook {
+    #[serde(default)]
+    pub session_id: String,
+    #[serde(default)]
+    pub transcript_path: Option<String>,
+    #[serde(default)]
+    pub cwd: Option<String>,
+    #[serde(default)]
+    pub prompt_id: Option<String>,
+    #[serde(default)]
+    pub permission_mode: Option<String>,
+    #[serde(default)]
+    pub tool_name: String,
+    #[serde(default)]
+    pub tool_input: Value,
+    #[serde(default)]
+    pub tool_use_id: String,
+    #[serde(default)]
+    pub reason: String,
+    #[serde(default, flatten)]
+    pub extra: serde_json::Map<String, Value>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PostToolUseFailureHook {
     #[serde(default)]

@@ -113,12 +113,28 @@ fn driver_leaving_tools_open() -> Arc<MockDriver> {
                 .await?;
 
             let mode = CurrentModeUpdate::new("default");
-            updates.send(SessionUpdate::CurrentModeUpdate(mode)).await?;
+            let mode_result = updates.send(SessionUpdate::CurrentModeUpdate(mode)).await;
+            expect_refused(mode_result, "current_mode_update")?;
             let info = SessionInfoUpdate::new().title("should not leak");
-            updates.send(SessionUpdate::SessionInfoUpdate(info)).await?;
+            let info_result = updates.send(SessionUpdate::SessionInfoUpdate(info)).await;
+            expect_refused(info_result, "session_info_update")?;
             Ok(TurnOutcome::end_turn())
         })
     })
+}
+
+/// A kind the client is never sent must come back to the driver as an error that names it.
+fn expect_refused(result: Result<(), DriverError>, kind: &str) -> Result<(), DriverError> {
+    match result {
+        Err(error) if error.message.contains(kind) => Ok(()),
+        Err(error) => Err(DriverError::general(format!(
+            "{kind} refused without naming it: {}",
+            error.message
+        ))),
+        Ok(()) => Err(DriverError::general(format!(
+            "{kind} must be refused, not queued"
+        ))),
+    }
 }
 
 fn assert_updates_precede_prompt_response(frames: &[Value]) -> TestResult {
@@ -161,7 +177,7 @@ fn assert_advertised_and_complete(update: &Value) {
 }
 
 #[tokio::test]
-async fn turn_end_sweeps_open_tools_flushes_updates_first_and_filters_unadvertised_variants()
+async fn turn_end_sweeps_open_tools_flushes_updates_first_and_refuses_unadvertised_variants()
 -> TestResult {
     let session = WireSession::start(driver_leaving_tools_open()).await?;
     let frame = session.prompt("run tools").await?;

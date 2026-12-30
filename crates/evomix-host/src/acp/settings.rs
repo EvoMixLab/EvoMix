@@ -7,12 +7,13 @@ use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 /// Every HTTP hook event routed on `/hook/<token>/<event>` (`SessionStart` arrives via curl POST).
-pub const HOOK_EVENTS: [&str; 12] = [
+pub const HOOK_EVENTS: [&str; 13] = [
     "SessionStart",
     "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
+    "PermissionDenied",
     "MessageDisplay",
     "Stop",
     "StopFailure",
@@ -23,11 +24,12 @@ pub const HOOK_EVENTS: [&str; 12] = [
 ];
 
 /// Turn-time HTTP hooks (`SessionStart` uses the single command curl bridge instead).
-pub const HTTP_HOOK_EVENTS: [&str; 11] = [
+pub const HTTP_HOOK_EVENTS: [&str; 12] = [
     "PreToolUse",
     "PermissionRequest",
     "PostToolUse",
     "PostToolUseFailure",
+    "PermissionDenied",
     "MessageDisplay",
     "Stop",
     "StopFailure",

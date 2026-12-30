@@ -33,6 +33,15 @@ pub fn session_already_open(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
+pub fn too_many_sessions(limit: usize) -> AcpError {
+    AcpError::new(
+        ErrorCode::INVALID_REQUEST,
+        format!(
+            "This connection already has {limit} open or starting sessions. Close one before opening another."
+        ),
+    )
+}
+
 pub fn concurrent_prompt(session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::new(CONCURRENT_PROMPT_CODE),
@@ -45,9 +54,20 @@ pub fn concurrent_prompt(session_id: &str) -> AcpError {
 pub(crate) fn hook_fault(reason: &str, session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::INTERNAL_ERROR,
-        redact_hook_urls(&format!("Session hook fault: {reason}")),
+        redact_hook_urls(&format!(
+            "EvoMix lost an event from Claude Code ({reason}), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
+        )),
     )
     .data(Some(json!({"kind": "hook_fault", "sessionId": session_id})))
+}
+
+/// The session is closed in EvoMix even when this error is returned, so a repeated close answers success.
+pub(crate) fn close_failed(error: &DriverError) -> AcpError {
+    AcpError::new(
+        ErrorCode::new(MODEL_FAILURE_CODE),
+        non_empty_message(&error.message, "Closing the session failed"),
+    )
+    .data(Some(model_data("close_failed", error)))
 }
 
 fn first_non_empty(values: [&str; 2]) -> String {

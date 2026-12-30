@@ -1,27 +1,23 @@
 use std::sync::Arc;
 
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, watch};
 
 use crate::acp::hook_overflow::{Delivery, HookOverflow};
 use crate::acp::hook_types::{
-    InterruptHook, MessageDisplayHook, PostToolUseFailureHook, PostToolUseHook, PreToolUseHook,
-    SessionStartHook, StopFailureHook, StopHook, SubagentStartHook, SubagentStopHook,
-    UserPromptSubmitHook,
+    InterruptHook, MessageDisplayHook, PermissionDeniedHook, PostToolUseFailureHook,
+    PostToolUseHook, PreToolUseHook, SessionStartHook, StopFailureHook, StopHook,
+    SubagentStartHook, SubagentStopHook, UserPromptSubmitHook,
 };
 
-/// Payload bytes of hook events that may be in flight: queued, waiting in the overflow, or not yet taken.
-///
-/// Counted as received, so the parsed form of an event can take more memory than its payload.
+/// Payload bytes of hook events and tool actions in flight; the parsed form can take more memory
+/// than its payload.
 pub(crate) const HOOK_BYTE_BUDGET: usize = 64 * 1024 * 1024;
 /// Bytes charged for each event on top of its payload, so many small events are bounded as well.
 pub(crate) const EVENT_OVERHEAD_BYTES: usize = 1024;
 pub(crate) const BUDGET_FULL: &str = "the in-flight hook events exceed their byte budget";
 
-/// Non-blocking sender for non-permission hook events; HTTP handlers never await queue capacity.
-///
-/// Events that do not fit the queue wait in an ordered overflow, so none is dropped or reordered.
-/// Only a delivery past the in-flight byte budget, or a closed stream, refuses an event: the caller
-/// answers HTTP 503 and the fault is reported through the stream's fault watch channel.
+/// Non-blocking sender for non-permission hook events; a refused event (budget full or stream
+/// closed) answers HTTP 503.
 #[derive(Clone)]
 pub struct HookEventSender {
     pub(crate) sender: mpsc::Sender<Delivery>,
@@ -33,12 +29,17 @@ pub struct HookEventSender {
 impl HookEventSender {
     /// `bytes` is the event's payload size; it stays charged against the byte budget until the stream takes the event.
     pub fn try_send(&self, event: HookEvent, bytes: usize) -> Result<(), &'static str> {
+        let permit = self.charge(bytes)?;
+        self.overflow.deliver(&self.sender, event, permit)
+    }
+
+    /// Takes `bytes` plus the per-event overhead from the budget; dropping the permit gives them back.
+    pub(crate) fn charge(&self, bytes: usize) -> Result<OwnedSemaphorePermit, &'static str> {
         let cost =
             u32::try_from(bytes.saturating_add(EVENT_OVERHEAD_BYTES)).map_err(|_| BUDGET_FULL)?;
-        let permit = Arc::clone(&self.budget)
+        Arc::clone(&self.budget)
             .try_acquire_many_owned(cost)
-            .map_err(|_| BUDGET_FULL)?;
-        self.overflow.deliver(&self.sender, event, permit)
+            .map_err(|_| BUDGET_FULL)
     }
 
     /// Records an ingress fault once so the owning driver can abort the affected session.
@@ -63,6 +64,7 @@ pub enum HookEvent {
     PreToolUse(PreToolUseHook),
     PostToolUse(PostToolUseHook),
     PostToolUseFailure(PostToolUseFailureHook),
+    PermissionDenied(PermissionDeniedHook),
     MessageDisplay(MessageDisplayHook),
     Stop(StopHook),
     StopFailure(StopFailureHook),
@@ -79,6 +81,7 @@ impl HookEvent {
             Self::PreToolUse(event) => &event.session_id,
             Self::PostToolUse(event) => &event.session_id,
             Self::PostToolUseFailure(event) => &event.session_id,
+            Self::PermissionDenied(event) => &event.session_id,
             Self::MessageDisplay(event) => &event.session_id,
             Self::Stop(event) => &event.session_id,
             Self::StopFailure(event) => &event.session_id,
@@ -96,6 +99,7 @@ impl HookEvent {
             Self::PreToolUse(event) => event.prompt_id.as_deref(),
             Self::PostToolUse(event) => event.prompt_id.as_deref(),
             Self::PostToolUseFailure(event) => event.prompt_id.as_deref(),
+            Self::PermissionDenied(event) => event.prompt_id.as_deref(),
             Self::MessageDisplay(event) => event.prompt_id.as_deref(),
             Self::Stop(event) => event.prompt_id.as_deref(),
             Self::StopFailure(event) => event.prompt_id.as_deref(),
@@ -112,6 +116,7 @@ impl HookEvent {
             Self::PreToolUse(_) => "PreToolUse",
             Self::PostToolUse(_) => "PostToolUse",
             Self::PostToolUseFailure(_) => "PostToolUseFailure",
+            Self::PermissionDenied(_) => "PermissionDenied",
             Self::MessageDisplay(_) => "MessageDisplay",
             Self::Stop(_) => "Stop",
             Self::StopFailure(_) => "StopFailure",

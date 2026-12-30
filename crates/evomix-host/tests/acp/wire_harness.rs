@@ -41,6 +41,14 @@ impl PendingResponse {
         self.wait_within(FRAME_TIMEOUT).await
     }
 
+    /// Waits up to `max` without consuming the call, so a later `wait` still gets the reply; `None` if none came in time.
+    pub async fn reply_within(&mut self, max: Duration) -> Option<Value> {
+        tokio::time::timeout(max, &mut self.receiver)
+            .await
+            .ok()?
+            .ok()
+    }
+
     pub async fn wait_within(self, max: Duration) -> TestResult<Value> {
         let received = tokio::time::timeout(max, self.receiver)
             .await

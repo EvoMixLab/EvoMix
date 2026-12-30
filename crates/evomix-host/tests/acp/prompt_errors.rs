@@ -152,7 +152,7 @@ async fn driver_refusal_with_invalid_params_is_32602_and_keeps_the_session() -> 
     let driver = MockDriver::with_prompt(move |_ctx, index, _blocks| {
         let outcome = if index == 0 {
             Err(DriverError::invalid_params(
-                "/compact is not supported here",
+                "compacting is not supported here",
             ))
         } else {
             Ok(TurnOutcome::end_turn())
@@ -161,12 +161,13 @@ async fn driver_refusal_with_invalid_params_is_32602_and_keeps_the_session() -> 
     });
     let session = WireSession::start(driver).await?;
 
-    let refused = session.prompt("/compact").await?;
+    // A slash command is refused by the host before the driver sees it, so the driver refusal needs plain text.
+    let refused = session.prompt("compact the notes").await?;
     assert_eq!(error_code(&refused), Some(-32602), "{refused}");
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|message| message.contains("/compact is not supported here")),
+            .is_some_and(|message| message.contains("compacting is not supported here")),
         "the refusal reason reaches the client: {refused}"
     );
 
