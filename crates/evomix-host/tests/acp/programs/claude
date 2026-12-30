@@ -51,6 +51,7 @@ my $drop_keys = $ENV{FAKE_CLAUDE_DROP_KEYS} // 0;
 my $never_accept = $ENV{FAKE_CLAUDE_NEVER_ACCEPT} // 0;
 my $stray_prompt = $ENV{FAKE_CLAUDE_STRAY_PROMPT} // 0;
 my $exit_on_drop = $ENV{FAKE_CLAUDE_EXIT_ON_DROP} // 0;
+my $no_http_hooks = $ENV{FAKE_CLAUDE_NO_HTTP_HOOKS} // 0;
 my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
@@ -261,6 +262,11 @@ sub take_prompt {
 # Posts one HTTP hook the way Claude Code does, through the URL in the session's settings file.
 sub hook {
     my ($event, $payload) = @_;
+    if ($no_http_hooks) {
+        # The address of EvoMix is not in allowedHttpHookUrls: Claude Code works on, but sends no HTTP hook.
+        record({ event => "hook-blocked", name => $event });
+        return;
+    }
     my $url = $settings->{hooks}{$event}[0]{hooks}[0]{url} or die "no hook $event in settings\n";
     my $curl = open(my $pipe, "|-", "curl", "-sS", "-m", "10", "-o", "/dev/null", "-X", "POST",
         "-H", "Content-Type: application/json", "--data-binary", '@-', $url);

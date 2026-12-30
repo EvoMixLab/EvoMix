@@ -103,6 +103,7 @@ pub(crate) struct Starting {
     updates: UpdateSender,
     tools: ToolHandle,
     accept_timeout: Duration,
+    hooks_timeout: Duration,
 }
 
 impl Starting {
@@ -130,6 +131,7 @@ impl Starting {
         command: &Command,
         spec: SessionSpec,
         accept_timeout: Duration,
+        hooks_timeout: Duration,
     ) -> Result<Self, DriverError> {
         let (process, terminal) =
             Process::start_terminal(command, ROWS, COLS)
@@ -154,6 +156,7 @@ impl Starting {
             updates: spec.updates.clone(),
             tools: spec.tools.clone(),
             accept_timeout,
+            hooks_timeout,
         })
     }
 
@@ -236,6 +239,7 @@ impl Starting {
             runtime,
             shared,
             accept_timeout: self.accept_timeout,
+            hooks_timeout: self.hooks_timeout,
         })
     }
 

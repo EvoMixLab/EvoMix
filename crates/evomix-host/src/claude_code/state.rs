@@ -43,6 +43,8 @@ pub(crate) struct Shared {
     end_signal: watch::Sender<Option<String>>,
     /// Counts the messages Claude Code has accepted with its `UserPromptSubmit`.
     accepted: watch::Sender<u64>,
+    /// Counts the terminal's `state=working` reports.
+    working: watch::Sender<u64>,
     /// The message a prompt has pasted and waits to be accepted, as it was sent.
     pending: Mutex<Option<CleanedText>>,
 }
@@ -57,6 +59,7 @@ impl Shared {
         let (end_signal, _) = watch::channel(None);
         let (changed, _) = watch::channel(0_u64);
         let (accepted, _) = watch::channel(0_u64);
+        let (working, _) = watch::channel(0_u64);
         Self {
             updates,
             tools,
@@ -71,6 +74,7 @@ impl Shared {
             ended: Mutex::new(None),
             end_signal,
             accepted,
+            working,
             pending: Mutex::new(None),
         }
     }
@@ -101,6 +105,11 @@ impl Shared {
     /// Counts the messages Claude Code has accepted so far; a prompt waits for the count to grow.
     pub(crate) fn acceptance(&self) -> watch::Receiver<u64> {
         self.accepted.subscribe()
+    }
+
+    /// Counts the terminal's `state=working` reports so far; a prompt waits for the count to grow.
+    pub(crate) fn working_reports(&self) -> watch::Receiver<u64> {
+        self.working.subscribe()
     }
 
     pub(crate) fn turns(&self) -> &Arc<Turns> {

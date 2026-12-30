@@ -34,11 +34,16 @@ pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 /// How long Claude Code has to accept a message; after that it is ended and the prompt fails.
 pub const ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// How long Claude Code has after the terminal reports `state=working` for a message until its
+/// `UserPromptSubmit` hook must have come.
+pub const HOOKS_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// The Claude Code driver: it runs `claude` from the person's own installation.
 pub struct ClaudeCode {
     environment: Environment,
     ready_timeout: Duration,
     accept_timeout: Duration,
+    hooks_timeout: Duration,
 }
 
 impl ClaudeCode {
@@ -52,12 +57,20 @@ impl ClaudeCode {
             environment,
             ready_timeout,
             accept_timeout: ACCEPT_TIMEOUT,
+            hooks_timeout: HOOKS_TIMEOUT,
         }
     }
 
     /// A driver that ends Claude Code when it has not accepted a message after `accept_timeout`.
     pub fn with_accept_timeout(mut self, accept_timeout: Duration) -> Self {
         self.accept_timeout = accept_timeout;
+        self
+    }
+
+    /// A driver that fails a message with `hooks_unreachable` when Claude Code reported
+    /// `state=working` and its `UserPromptSubmit` hook has not come after `hooks_timeout`.
+    pub fn with_hooks_timeout(mut self, hooks_timeout: Duration) -> Self {
+        self.hooks_timeout = hooks_timeout;
         self
     }
 }

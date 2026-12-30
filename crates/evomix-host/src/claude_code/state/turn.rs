@@ -39,6 +39,7 @@ impl Shared {
     /// The terminal reported `state=working`.
     pub(crate) async fn on_state_working(&self) {
         self.turn.lock().await.state_working();
+        self.working.send_modify(|count| *count += 1);
     }
 
     /// The terminal reported `state=done`.

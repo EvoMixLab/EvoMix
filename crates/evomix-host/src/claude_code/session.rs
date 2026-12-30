@@ -27,6 +27,8 @@ pub(crate) struct ClaudeSession {
     pub(super) shared: Arc<Shared>,
     /// How long Claude Code has to accept a message before it is ended.
     pub(super) accept_timeout: Duration,
+    /// How long Claude Code has after `state=working` until its `UserPromptSubmit` hook must come.
+    pub(super) hooks_timeout: Duration,
 }
 
 /// How often the send key is pressed again while Claude Code has not accepted the message.
@@ -91,7 +93,13 @@ async fn start_with(
         Start::Resume | Start::Load => command::resume(&program, &spec),
     };
     let session_id = spec.session_id.0.to_string();
-    let mut starting = Starting::spawn(&launch_command, spec, driver.accept_timeout).await?;
+    let mut starting = Starting::spawn(
+        &launch_command,
+        spec,
+        driver.accept_timeout,
+        driver.hooks_timeout,
+    )
+    .await?;
     match starting.wait(&session_id, driver.ready_timeout).await? {
         Startup::Ready {
             transcript_path,
@@ -204,18 +212,26 @@ impl ClaudeSession {
             Ok(result) => result?,
             Err(_) => return Err(self.not_accepted().await),
         }
+        let mut working = self.shared.working_reports();
+        let mut hooks_deadline: Option<tokio::time::Instant> = None;
         loop {
             if *accepted.borrow() != seen {
                 return Ok(());
             }
-            if tokio::time::Instant::now() >= deadline {
+            let now = tokio::time::Instant::now();
+            if now >= deadline {
                 return Err(self.not_accepted().await);
+            }
+            if hooks_deadline.is_some_and(|hooks| now >= hooks) {
+                return Err(self.hooks_unreachable().await);
             }
             match tokio::time::timeout_at(deadline, self.shared.writer.send_key()).await {
                 Ok(result) => result?,
                 Err(_) => return Err(self.not_accepted().await),
             }
-            let next = (tokio::time::Instant::now() + KEY_REPEAT).min(deadline);
+            let next = (tokio::time::Instant::now() + KEY_REPEAT)
+                .min(deadline)
+                .min(hooks_deadline.unwrap_or(deadline));
             tokio::select! {
                 () = tokio::time::sleep_until(next) => {}
                 changed = accepted.changed() => {
@@ -223,8 +239,29 @@ impl ClaudeSession {
                         return Err(DriverError::session_not_found(ENDED));
                     }
                 }
+                changed = working.changed() => {
+                    if changed.is_err() {
+                        return Err(DriverError::session_not_found(ENDED));
+                    }
+                    working.borrow_and_update();
+                    hooks_deadline
+                        .get_or_insert(tokio::time::Instant::now() + self.hooks_timeout);
+                }
             }
         }
+    }
+
+    /// Claude Code works on the message but its hooks do not reach EvoMix: the terminal reported
+    /// `state=working` and no `UserPromptSubmit` came within the wait. Claude Code is ended and the
+    /// prompt fails with `hooks_unreachable`.
+    async fn hooks_unreachable(&self) -> DriverError {
+        let waited = ready::seconds(self.hooks_timeout);
+        let detail = format!(
+            "Claude Code started working on the message, but its UserPromptSubmit hook did not reach EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then resume the session and send the message again."
+        );
+        self.shared.agent_ended(detail.clone()).await;
+        let _ = self.runtime.begin_teardown();
+        failure("hooks_unreachable", detail)
     }
 
     /// The message was never accepted: Claude Code is ended and the session is closed, and the
