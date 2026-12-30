@@ -56,9 +56,9 @@ impl HookParams {
 }
 
 fn said(entries: Vec<Entry>) -> String {
-    let mut entries = entries.into_iter();
-    let said = entries.rfind(|entry| ["feedback", "stop"].contains(&entry.kind.as_str()));
-    said.map(|entry| entry.text).unwrap_or_default()
+    let is_reason = |entry: &Entry| ["feedback", "stop"].contains(&entry.kind.as_str());
+    let reason = entries.into_iter().find(is_reason);
+    reason.map(|entry| entry.text).unwrap_or_default()
 }
 
 /// A hook has blocked the text with these messages, and said this.

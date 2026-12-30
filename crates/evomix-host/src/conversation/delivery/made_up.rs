@@ -6,10 +6,9 @@
 mod agent;
 
 use std::collections::HashSet;
-use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender};
 
-use self::agent::{Adapter, Computer, Conversation, Program, Text};
+use self::agent::{Adapter, Computer, Conversation, Given, Program, Text};
 use super::{Delivery, Reaction};
 use crate::store::state::{Standing, for_the_next_agent};
 use crate::{Agent, Event, MessageId, SessionEvent, SessionState, Step};
@@ -20,7 +19,7 @@ const SECRET: &str = "my password";
 struct Run<const WHILE_WORKING: bool> {
     delivery: Delivery<Adapter<WHILE_WORKING>>,
     steps: Sender<Step>,
-    texts: Receiver<(RangeInclusive<u64>, String)>,
+    texts: Receiver<Given>,
     /// The messages that the agent still has to get.
     waiting: Vec<(u64, String)>,
     program: Program,

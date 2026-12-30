@@ -8,15 +8,18 @@ use fastrand::Rng;
 
 use crate::{Agent, Event, Setup, Step, Version};
 
+/// The numbers of the messages in a text, and the text.
+pub type Given = (RangeInclusive<u64>, String);
+
 /// Hands everything on to a program that the test plays.
 pub struct Adapter<const WHILE_WORKING: bool> {
     steps: Receiver<Step>,
-    texts: Sender<(RangeInclusive<u64>, String)>,
+    texts: Sender<Given>,
 }
 
 impl<const WHILE_WORKING: bool> Adapter<WHILE_WORKING> {
     /// Returns what sends the steps, and what receives the texts.
-    pub fn new() -> (Self, Sender<Step>, Receiver<(RangeInclusive<u64>, String)>) {
+    pub fn new() -> (Self, Sender<Step>, Receiver<Given>) {
         let (sender, steps) = channel();
         let (texts, receiver) = channel();
         (Self { steps, texts }, sender, receiver)
