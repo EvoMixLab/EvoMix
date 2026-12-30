@@ -37,7 +37,9 @@ while read -r message; do
     "how many variables are from EvoMix") echo "text $(env | grep -c EVOMIX)" ;;
     "measure your longest variable") echo "text $(printf %s "$LONG" | wc -c | tr -d ' ')" ;;
     "measure messages")
-        exec perl -ne 'BEGIN { $| = 1; print "text measuring\n" } print "text ", length() - 1, "\n"' ;;
+        # Reads them only when it is asked to end.
+        exec perl -ne 'BEGIN { $| = 1; my $asked; $SIG{TERM} = sub { $asked = 1 }; print "text measuring\n";
+            select(undef, undef, undef, 0.01) until $asked } print "text ", length() - 1, "\n"' ;;
     "invalid text") printf 'text \377\n' ;;
     "write a lot") yes "text $(printf '%0100d' 0)" | head -n 20000 ;;
     "start a child") sleep 600 & echo "text $!" ;;
@@ -51,7 +53,8 @@ while read -r message; do
     "leave a reader behind" | "leave a reader behind when stopped")
         # Reads the agent's input from the moment when the agent is gone.
         exec 3<&0
-        perl -e '$SIG{TERM} = "IGNORE"; my ($parent, $read) = (shift, 0); 1 while getppid == $parent;
+        perl -e '$SIG{TERM} = "IGNORE"; my ($parent, $read) = (shift, 0);
+            select(undef, undef, undef, 0.001) while getppid == $parent;
             while (my $count = sysread(STDIN, my $part, 65536)) { $read += $count } print "text $read\n"' $$ <&3 &
         [ "$message" = "leave a reader behind" ] && sleep 0.3 && exit
         exec sleep 600 ;;

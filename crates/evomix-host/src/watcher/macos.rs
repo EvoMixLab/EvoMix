@@ -119,9 +119,15 @@ fn program(id: pid_t) -> Option<Running> {
 
 /// `waitid` does not help here: it also reports a program that is only stopped, and it learns of an
 /// end later than the programs that this one has left behind.
-pub fn has_ended(id: Pid) -> bool {
-    info::<proc_bsdshortinfo>(id.as_raw_pid()).is_none()
-        && io::Error::last_os_error().raw_os_error() == Some(ESRCH)
+pub fn has_ended(id: Pid) -> io::Result<bool> {
+    if info::<proc_bsdshortinfo>(id.as_raw_pid()).is_some() {
+        return Ok(false);
+    }
+    let error = io::Error::last_os_error();
+    if error.raw_os_error() == Some(ESRCH) {
+        return Ok(true);
+    }
+    Err(error)
 }
 
 /// What `proc_pidinfo` writes for a kind of request.

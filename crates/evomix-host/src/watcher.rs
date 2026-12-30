@@ -14,6 +14,7 @@ mod system;
 use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::fs::File;
+use std::io::{ErrorKind, Write};
 use std::mem::take;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as BlockingStream;
@@ -198,9 +199,12 @@ impl Watcher {
                     _ => break,
                 },
                 written = write(input, &mut self.unread, self.agent), if !self.unread.is_empty() => {
-                    if written.is_err() {
-                        return true;
+                    let Err(error) = written else { continue };
+                    if error.kind() != ErrorKind::BrokenPipe {
+                        // The last event shows this. `eprintln` would panic when the disk is full.
+                        let _ = writeln!(io::stderr(), "EvoMix cannot hand over messages: {error}");
                     }
+                    return true;
                 }
                 _ = self.children.recv() => {
                     self.reap();
