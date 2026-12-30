@@ -31,6 +31,9 @@ impl Shared {
         let outgoing = turn.messages.turn_end(normal, unreadable > 0);
         self.changed.send_modify(|count| *count += 1);
         self.emit(outgoing).await;
+        if unreadable > 0 {
+            self.problem("transcript_unreadable", missing_lines_detail(unreadable));
+        }
     }
 
     /// Reads what the transcript holds now.
@@ -153,5 +156,17 @@ impl Shared {
         self.finish_turn(false).await;
         *lock(&self.ended) = Some(detail.clone());
         self.turns().end(TurnEnd::AgentEnded(detail));
+    }
+}
+
+/// What the client is told when lines of the turn's transcript could not be read.
+fn missing_lines_detail(count: usize) -> String {
+    if count == 1 {
+        "1 line of Claude Code's transcript could not be read; the turn went on without it."
+            .to_owned()
+    } else {
+        format!(
+            "{count} lines of Claude Code's transcript could not be read; the turn went on without them."
+        )
     }
 }

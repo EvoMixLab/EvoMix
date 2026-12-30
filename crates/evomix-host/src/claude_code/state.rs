@@ -129,6 +129,12 @@ impl Shared {
         }
     }
 
+    /// Tells the client about something that went wrong without failing the session. The one
+    /// place to switch once `UpdateSender::problem` lands with the ACP server's next pull request.
+    pub(super) fn problem(&self, kind: &str, detail: String) {
+        tracing::warn!(kind, %detail, "the client cannot be told about this problem yet");
+    }
+
     pub(super) async fn thought(&self, text: &str) {
         self.send(SessionUpdate::AgentThoughtChunk(chunk(text)))
             .await;
