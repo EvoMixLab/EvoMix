@@ -128,11 +128,14 @@ impl<A: Agent> Conversation<A> {
         answer: oneshot::Sender<Result<u64, SendError>>,
     ) {
         let accepted = self.accept(id, &text).await;
-        let new = matches!(accepted, Ok((_, true)));
+        let new = match &accepted {
+            Ok((number, true)) => Some(*number),
+            _ => None,
+        };
         // The caller may have stopped waiting.
         let _ = answer.send(accepted.map(|(number, _)| number));
-        if new {
-            let step = self.agent.send(&text);
+        if let Some(number) = new {
+            let step = self.agent.send(number, &text);
             self.apply(step);
         }
     }

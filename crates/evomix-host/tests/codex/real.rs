@@ -65,7 +65,6 @@ async fn codex(program: &Program, setup: &Setup, store: &Store) -> TestResult<Se
     let settings = CodexSettings {
         effort: Some("low".to_owned()),
         approval: Some(ApprovalMode::Auto),
-        ..CodexSettings::default()
     };
     let agent = Codex::new(settings);
     Ok(Session::start(agent, program, setup, store).await?)
@@ -96,6 +95,7 @@ async fn a_real_task_runs_and_its_session_resumes() -> TestResult {
     let mut setup = Setup {
         folder: folder.path().canonicalize()?,
         resume: None,
+        model: None,
     };
 
     let session = codex(&program, &setup, &store).await?;
@@ -150,6 +150,7 @@ async fn stopping_ends_what_a_command_left_in_the_background() -> TestResult {
     let setup = Setup {
         folder: folder.path().canonicalize()?,
         resume: None,
+        model: None,
     };
 
     let session = codex(&program, &setup, &database(data.path()).await?).await?;

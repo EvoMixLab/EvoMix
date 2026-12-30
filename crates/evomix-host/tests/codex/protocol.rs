@@ -5,11 +5,10 @@ use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::replay::Talk;
-use crate::thread::{delta, failed, item, notify, open, ready, start_turn, text};
+use crate::thread::{delta, failed, item, notify, open, ready, refuse, start_turn, text};
 
 fn chosen(approval: Option<ApprovalMode>) -> CodexSettings {
     CodexSettings {
-        model: Some("example-model".to_owned()),
         effort: Some("high".to_owned()),
         approval,
     }
@@ -20,11 +19,14 @@ fn codex_runs_as_an_app_server() {
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
+        model: None,
     };
     let codex = Codex::new(CodexSettings::default());
     assert_eq!(codex.arguments(&setup), ["app-server"]);
     // Release 0.150.0 cannot resume a session without its whole history.
     assert_eq!(Codex::LOWEST_VERSION, Version::new(0, 160, 0));
+    let messages = (Codex::TAKES_MESSAGES_WHILE_WORKING, Codex::LONGEST_TEXT);
+    assert_eq!(messages, (true, 1_048_576));
 }
 
 #[test]
@@ -34,26 +36,40 @@ fn each_approval_mode_sets_the_sandbox_and_when_codex_asks() -> TestResult {
         (ApprovalMode::Auto, "workspace-write", "on-request"),
         (ApprovalMode::FullAccess, "danger-full-access", "never"),
     ] {
-        let mut talk = Talk::start(Codex::new(chosen(Some(mode))), None);
+        let mut talk = Talk::start(Codex::new(chosen(Some(mode))), None, None);
 
         let written = open(&mut talk)?;
 
-        let expected = json!({"cwd": "/work", "model": "example-model",
-            "approvalPolicy": approval, "sandbox": sandbox});
+        let expected = json!({"cwd": "/work", "approvalPolicy": approval, "sandbox": sandbox});
         assert_eq!(written[2]["params"], expected);
     }
     Ok(())
 }
 
 #[test]
+fn the_model_is_passed_when_a_session_starts_and_when_it_goes_on() -> TestResult {
+    for (earlier, method) in [(None, "thread/start"), (Some("earlier"), "thread/resume")] {
+        let codex = Codex::new(CodexSettings::default());
+        let mut talk = Talk::start(codex, earlier, Some("example-model"));
+
+        let written = open(&mut talk)?;
+
+        assert_eq!(written[2]["method"], method);
+        assert_eq!(written[2]["params"]["model"], "example-model");
+    }
+    Ok(())
+}
+
+#[test]
 fn without_settings_codex_uses_its_own_configuration() -> TestResult {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None);
+    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
     let written = open(&mut talk)?;
     assert_eq!(written[2]["params"], json!({"cwd": "/work"}));
 
     talk.send("hello");
 
-    let expected = json!({"threadId": "mine", "input": [{"type": "text", "text": "hello"}]});
+    let expected = json!({"threadId": "mine", "clientUserMessageId": "1",
+        "input": [{"type": "text", "text": "hello"}]});
     assert_eq!(talk.take_lines()?[0]["params"], expected);
     Ok(())
 }
@@ -61,14 +77,14 @@ fn without_settings_codex_uses_its_own_configuration() -> TestResult {
 #[test]
 fn settings_also_apply_to_a_resumed_session() -> TestResult {
     let settings = chosen(Some(ApprovalMode::FullAccess));
-    let mut talk = Talk::start(Codex::new(settings), Some("earlier"));
+    let mut talk = Talk::start(Codex::new(settings), Some("earlier"), None);
 
     let written = open(&mut talk)?;
     talk.send("hello");
 
     assert_eq!(written[2]["method"], "thread/resume");
     let expected = json!({"threadId": "earlier", "cwd": "/work", "excludeTurns": true,
-        "model": "example-model", "approvalPolicy": "never", "sandbox": "danger-full-access"});
+        "approvalPolicy": "never", "sandbox": "danger-full-access"});
     assert_eq!(written[2]["params"], expected);
     assert_eq!(talk.take_lines()?[0]["params"]["effort"], "high");
     Ok(())
@@ -76,15 +92,15 @@ fn settings_also_apply_to_a_resumed_session() -> TestResult {
 
 #[test]
 fn a_session_that_cannot_start_says_why() -> TestResult {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None);
+    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
     talk.send("too early");
 
     talk.receive(r#"{"id":1,"result":{}}"#);
     talk.receive(r#"{"id":2,"error":{"code":-32600,"message":"the disk is full"}}"#);
 
-    let message = "Codex cannot start a session: the disk is full";
-    let waiting = [failed(message), failed(message), Event::Waiting];
-    assert_eq!(talk.take_events(), waiting);
+    let message = "Codex cannot start a session.\n\
+        Fix the cause, and then send the message again.\nthe disk is full";
+    assert_eq!(talk.take_events(), [failed(message), Event::Waiting]);
     assert_eq!(talk.take_lines()?.len(), 3, "only the handshake");
 
     talk.send("still there?");
@@ -98,27 +114,25 @@ fn a_refused_message_is_reported_and_codex_waits() -> TestResult {
     let mut talk = ready()?;
 
     talk.send("hello");
-    talk.receive(r#"{"id":3,"error":{"code":-32600,"message":"too long"}}"#);
+    refuse(&mut talk, 3, "too long");
 
-    let expected = [
-        failed("Codex refused the message: too long"),
-        Event::Waiting,
-    ];
-    assert_eq!(talk.take_events(), expected);
+    let message = "Codex refused the message.\nSend the message again.\ntoo long";
+    assert_eq!(talk.take_events(), [failed(message), Event::Waiting]);
     Ok(())
 }
 
 #[test]
 fn a_message_refused_while_codex_works_does_not_end_the_turn() -> TestResult {
     let mut talk = ready()?;
-    talk.send("one");
-    start_turn(&mut talk);
+    // Codex also begins turns by itself, for example when a sub-agent has finished.
+    start_turn(&mut talk, "turn-1");
 
-    talk.send("two");
-    talk.receive(r#"{"id":4,"error":{"code":-32600,"message":"it is compacting"}}"#);
+    talk.send("hello");
+    refuse(&mut talk, 3, "it is compacting");
 
-    let expected = [failed("Codex refused the message: it is compacting")];
-    assert_eq!(talk.take_events(), expected);
+    let message = "Codex refused the message.\nSend the message again.\nit is compacting";
+    assert_eq!(talk.take_events(), [failed(message)]);
+    assert!(talk.start_again);
     Ok(())
 }
 
@@ -223,7 +237,7 @@ fn a_renamed_file_changes_under_both_names() -> TestResult {
 #[test]
 fn usage_that_is_repeated_is_not_counted_twice() -> TestResult {
     let mut talk = ready()?;
-    start_turn(&mut talk);
+    start_turn(&mut talk, "turn-1");
     for (input, last) in [(100, 100), (100, 100), (150, 50)] {
         let usage = json!({"total": {"inputTokens": input, "outputTokens": input / 10},
             "last": {"inputTokens": last, "outputTokens": last / 10}});
@@ -256,6 +270,7 @@ fn a_turn_that_ends_badly_still_waits_for_the_next_message() -> TestResult {
     let message = "the model is gone\ntry another";
     let expected = [failed(message), Event::Waiting, Event::Waiting];
     assert_eq!(talk.take_events(), expected);
+    assert!(!talk.start_again);
     Ok(())
 }
 
@@ -264,6 +279,7 @@ fn what_cannot_be_read_is_reported() -> TestResult {
     let mut talk = ready()?;
 
     talk.receive("Segmentation fault");
+    talk.receive(r#"{"id":"3","result":{}}"#);
     item(
         &mut talk,
         "item/started",
@@ -273,7 +289,9 @@ fn what_cannot_be_read_is_reported() -> TestResult {
     let events = talk.take_events();
     let line = "Codex wrote a line that is not a message: Segmentation fault";
     assert_eq!(events[0], failed(line));
+    let line = r#"Codex wrote a line that is not a message: {"id":"3","result":{}}"#;
+    assert_eq!(events[1], failed(line));
     let item = "EvoMix cannot read item/started of Codex: missing field `id`";
-    assert_eq!(events[1], failed(item));
+    assert_eq!(events[2], failed(item));
     Ok(())
 }

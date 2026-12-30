@@ -1,5 +1,7 @@
 //! Sessions of a real Codex 0.179.0, recorded with a separate configuration in an empty folder.
-//! Identifiers, paths, names and account details were replaced, and noise was removed.
+//! Identifiers, paths, names and account details were replaced, and noise was removed. The numbers of
+//! the messages in `clientUserMessageId` and `clientId` were added later, because EvoMix did not send
+//! them yet.
 
 use evomix_host::{ApprovalMode, Codex, CodexSettings, Event};
 
@@ -9,10 +11,11 @@ use crate::replay::Talk;
 /// The identifier of the session in `recordings/task.txt`.
 const TASK: &str = "00000000-0000-7000-8000-000000000001";
 
+const MODEL: Option<&str> = Some("example-model");
+
 /// The settings of the recordings that chose some.
 fn codex(approval: ApprovalMode) -> Codex {
     Codex::new(CodexSettings {
-        model: Some("example-model".to_owned()),
         effort: Some("low".to_owned()),
         approval: Some(approval),
     })
@@ -62,7 +65,7 @@ fn failed(message: &str) -> Event {
 
 #[test]
 fn a_coding_task_runs_from_start_to_finish() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::Auto), None);
+    let mut talk = Talk::start(codex(ApprovalMode::Auto), None, MODEL);
 
     let events = talk.replay(include_str!("recordings/task.txt"))?;
 
@@ -92,12 +95,13 @@ fn a_coding_task_runs_from_start_to_finish() -> TestResult {
         vec![usage(7673, 29), Event::Waiting],
     ];
     assert_eq!(events, expected.concat());
+    assert_eq!((talk.taken, talk.start_again), (2, false));
     Ok(())
 }
 
 #[test]
 fn a_session_resumes_in_another_process() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), Some(TASK));
+    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), Some(TASK), MODEL);
 
     let events = talk.replay(include_str!("recordings/resume.txt"))?;
 
@@ -107,12 +111,13 @@ fn a_session_resumes_in_another_process() -> TestResult {
         vec![usage(8680, 3), Event::Waiting],
     ];
     assert_eq!(events, expected.concat());
+    assert_eq!((talk.taken, talk.start_again), (1, false));
     Ok(())
 }
 
 #[test]
 fn requests_for_approval_are_declined() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None);
+    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None, MODEL);
 
     let events = talk.replay(include_str!("recordings/approval.txt"))?;
 
@@ -134,12 +139,13 @@ fn requests_for_approval_are_declined() -> TestResult {
         vec![usage(7284, 20), Event::Waiting],
     ];
     assert_eq!(events, expected.concat());
+    assert_eq!((talk.taken, talk.start_again), (1, false));
     Ok(())
 }
 
 #[test]
 fn tools_of_mcp_servers_and_web_searches_are_reported() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None);
+    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None, MODEL);
 
     let events = talk.replay(include_str!("recordings/tools.txt"))?;
 
@@ -160,38 +166,45 @@ fn tools_of_mcp_servers_and_web_searches_are_reported() -> TestResult {
         vec![usage(10481, 309), Event::Waiting],
     ];
     assert_eq!(events, expected.concat());
+    assert_eq!((talk.taken, talk.start_again), (1, false));
     Ok(())
 }
 
 #[test]
 fn a_turn_that_fails_is_reported_once() -> TestResult {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None);
+    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
 
     let events = talk.replay(include_str!("recordings/signed_out.txt"))?;
 
-    let message = "unexpected status 401 Unauthorized: Missing bearer or basic authentication in \
-        header, url: https://api.openai.com/v1/responses, cf-ray: 0000000000000000-AAA, request id: \
-        req_00000000000000000000000000000000\nCheck that Codex is signed in, for example with \
-        `codex login`, or that the key of its provider is right.";
+    let message = "Codex could not sign in.\n\
+        Run \"codex login\" in a terminal, or check the key of your provider. \
+        Then send the message again.\n\
+        unexpected status 401 Unauthorized: Missing bearer or basic authentication in header, \
+        url: https://api.openai.com/v1/responses, cf-ray: 0000000000000000-AAA, request id: \
+        req_00000000000000000000000000000000";
     let expected = [
         ready("00000000-0000-7000-8000-000000000010"),
         failed(message),
         Event::Waiting,
     ];
     assert_eq!(events, expected);
+    assert_eq!((talk.taken, talk.start_again), (1, true));
     Ok(())
 }
 
 #[test]
 fn a_session_that_cannot_be_resumed_says_why() -> TestResult {
     let lost = "00000000-0000-7000-8000-000000000404";
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), Some(lost));
+    let mut talk = Talk::start(Codex::new(CodexSettings::default()), Some(lost), None);
 
     let events = talk.replay(include_str!("recordings/lost.txt"))?;
 
-    let message = "Codex cannot resume this session: no rollout found for thread id \
-        00000000-0000-7000-8000-000000000404";
+    let message = "Codex cannot go on with this session.\n\
+        Send the message again, or start a new session.\n\
+        no rollout found for thread id 00000000-0000-7000-8000-000000000404";
+    // The message after that gets the same answer.
     let answered = [failed(message), Event::Waiting];
-    assert_eq!(events, [vec![failed(message)], answered.to_vec()].concat());
+    assert_eq!(events, [answered.clone(), answered].concat());
+    assert_eq!((talk.taken, talk.start_again), (0, true));
     Ok(())
 }

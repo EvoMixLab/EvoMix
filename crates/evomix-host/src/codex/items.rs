@@ -1,6 +1,5 @@
 //! The steps of a turn, such as commands and file changes.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 
 use serde::Deserialize;
@@ -44,7 +43,12 @@ pub enum Item {
         id: String,
         query: String,
     },
-    /// Messages of the person, reasoning, plans and the like are not reported.
+    /// Codex tells this for every text that it adds to its conversation, also for those that it got
+    /// from elsewhere.
+    UserMessage {
+        client_id: Option<String>,
+    },
+    /// Reasoning, plans and the like are not reported.
     #[serde(other)]
     Other,
 }
@@ -87,17 +91,15 @@ impl Item {
                 ..
             } => (id, format!("{server}.{tool}"), arguments.to_string()),
             Self::WebSearch { id, query } => (id, "web_search".to_owned(), query),
-            Self::AgentMessage { .. } | Self::Other => return Vec::new(),
+            Self::AgentMessage { .. } | Self::UserMessage { .. } | Self::Other => {
+                return Vec::new();
+            }
         };
         vec![Event::ToolStarted { id, tool, input }]
     }
 
-    /// `streamed` holds the unfinished messages whose text is already reported.
-    pub fn completed(self, streamed: &mut HashSet<String>) -> Vec<Event> {
+    pub fn completed(self) -> Vec<Event> {
         match self {
-            Self::AgentMessage { id, text } if !streamed.remove(&id) && !text.is_empty() => {
-                vec![Event::Text(text)]
-            }
             Self::CommandExecution {
                 id,
                 status,
@@ -121,7 +123,7 @@ impl Item {
                 vec![finished(id, output.unwrap_or_default(), &status)]
             }
             Self::WebSearch { id, .. } => vec![finished(id, String::new(), "completed")],
-            Self::AgentMessage { .. } | Self::Other => Vec::new(),
+            Self::AgentMessage { .. } | Self::UserMessage { .. } | Self::Other => Vec::new(),
         }
     }
 }
