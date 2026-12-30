@@ -5,6 +5,7 @@ mod given;
 mod hook;
 mod items;
 mod message;
+mod models;
 mod notice;
 mod request;
 
@@ -13,6 +14,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use self::message::Message;
+pub(crate) use self::models::models;
 use self::notice::Turns;
 use crate::{Agent, Event, Setup, Step, Version};
 
@@ -170,11 +172,9 @@ impl Agent for Codex {
         self.folder.clone_from(&setup.folder);
         self.resume.clone_from(&setup.resume);
         self.model.clone_from(&setup.model);
-        let client = json!({ "name": "evomix", "title": "EvoMix",
-            "version": env!("CARGO_PKG_VERSION") });
-        let params = json!({ "clientInfo": client });
+        let hello = message::request(INITIALIZE, "initialize", &message::introduction());
         Step {
-            lines: vec![message::request(INITIALIZE, "initialize", &params)],
+            lines: vec![hello],
             ..Step::default()
         }
     }
