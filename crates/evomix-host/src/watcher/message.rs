@@ -4,6 +4,9 @@ use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
+pub const SOMETHING_LEFT: &str = "some programs that the agent started may still be running";
+const NOT_PASSED_ON: &str = "EvoMix could not pass on the messages";
+
 /// What a watcher starts. The host sends it first.
 #[derive(Serialize, Deserialize)]
 pub struct Order {
@@ -56,8 +59,8 @@ pub enum Report {
     /// The agent runs, and this is its process number.
     Started(i32),
     Failed(String),
-    /// The agent has ended by itself, or has closed its input, which counts as the same. What is left
-    /// of it is removed next.
+    /// The agent has ended by itself, or has closed its input, which counts as the same. Or messages
+    /// could not be passed on, and `Failed` says why. What is left of the agent is removed next.
     Ended,
     /// Nothing is left of the agent. This is how it ended.
     Removed(i32),
@@ -68,6 +71,26 @@ pub fn line(message: &impl Serialize) -> io::Result<Vec<u8>> {
     let mut line = serde_json::to_vec(message)?;
     line.push(b'\n');
     Ok(line)
+}
+
+/// What to tell the host when the removal is over: a failure if anything may still be running, or if
+/// messages could not be passed on.
+pub fn report_for(
+    all_gone: io::Result<bool>,
+    status: Option<i32>,
+    not_passed_on: Option<io::Error>,
+) -> Report {
+    let left = match (all_gone, status) {
+        (Ok(true), Some(_)) => None,
+        (Err(error), _) => Some(format!("{SOMETHING_LEFT}: {error}")),
+        _ => Some(SOMETHING_LEFT.to_owned()),
+    };
+    let not_passed_on = not_passed_on.map(|error| format!("{NOT_PASSED_ON}: {error}"));
+    let problems: Vec<String> = left.into_iter().chain(not_passed_on).collect();
+    match status {
+        Some(status) if problems.is_empty() => Report::Removed(status),
+        _ => Report::Failed(problems.join("\n")),
+    }
 }
 
 #[cfg(test)]
@@ -91,5 +114,45 @@ mod tests {
         assert!(!order.terminal);
         assert!(Order::terminal(&command).terminal);
         assert!(!Order::new(&command).terminal);
+    }
+
+    /// What the report says has gone wrong.
+    fn problems(
+        all_gone: io::Result<bool>,
+        status: Option<i32>,
+        error: Option<&'static str>,
+    ) -> Option<String> {
+        match report_for(all_gone, status, error.map(io::Error::other)) {
+            Report::Failed(problems) => Some(problems),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn leftovers_are_reported_even_when_the_agent_has_ended() {
+        for status in [None, Some(0)] {
+            let problems = problems(Ok(false), status, None);
+            assert_eq!(problems.as_deref(), Some(SOMETHING_LEFT));
+        }
+        let error = io::Error::other("no more files");
+        assert_eq!(
+            problems(Err(error), Some(0), None),
+            Some(format!("{SOMETHING_LEFT}: no more files"))
+        );
+        assert_eq!(problems(Ok(true), Some(0), None), None);
+    }
+
+    #[test]
+    fn messages_that_could_not_be_passed_on_are_reported() {
+        let not_passed_on = format!("{NOT_PASSED_ON}: no answer");
+
+        assert_eq!(
+            problems(Ok(false), None, Some("no answer")),
+            Some(format!("{SOMETHING_LEFT}\n{not_passed_on}"))
+        );
+        assert_eq!(
+            problems(Ok(true), Some(0), Some("no answer")),
+            Some(not_passed_on)
+        );
     }
 }

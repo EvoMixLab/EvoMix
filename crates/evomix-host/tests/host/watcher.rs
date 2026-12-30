@@ -158,7 +158,8 @@ async fn messages_just_before_the_stop_reach_the_agent() -> TestResult {
     let session = start(None).await?;
     assert_eq!(ask(&session, "measure messages").await?, "measuring");
     // The host first stores what the agent notes, and more comes than all buffers on the way hold.
-    // So the stop is noticed before everything is passed on.
+    // So the stop is noticed before everything is passed on. The agent reads only when it is asked
+    // to end.
     say(
         &session,
         &format!("note this and {}", "x".repeat(3_000_000)),

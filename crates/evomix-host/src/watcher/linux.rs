@@ -30,11 +30,12 @@ pub fn running() -> io::Result<Vec<Running>> {
 }
 
 /// Leaves it to `wait` to take leave of the program, because the system tells only once how it ended.
-pub fn has_ended(id: Pid) -> bool {
+pub fn has_ended(id: Pid) -> io::Result<bool> {
     let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
     match waitid(WaitId::Pid(id), options) {
-        Ok(status) => status.is_some(),
-        Err(error) => error == Errno::CHILD,
+        Ok(status) => Ok(status.is_some()),
+        Err(Errno::CHILD) => Ok(true),
+        Err(error) => Err(error.into()),
     }
 }
 
