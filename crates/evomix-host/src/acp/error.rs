@@ -33,6 +33,15 @@ pub fn session_already_open(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
+pub fn too_many_sessions(limit: usize) -> AcpError {
+    AcpError::new(
+        ErrorCode::INVALID_REQUEST,
+        format!(
+            "This connection already has {limit} open or starting sessions. Close one before opening another."
+        ),
+    )
+}
+
 pub fn concurrent_prompt(session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::new(CONCURRENT_PROMPT_CODE),

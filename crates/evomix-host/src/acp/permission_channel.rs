@@ -28,7 +28,7 @@ impl PermissionChannel for AcpPermissionChannel {
         &self,
         request: RequestPermissionRequest,
     ) -> PermissionRequestHandle<RequestPermissionResponse> {
-        // Not held back by the output budget: each request is bounded by the hook queue, and the hook waits on it.
+        // Not held back by the output budget: a request is one frame, and the hook that asked waits for its answer.
         let sent = self.connection.send_request(request);
         let request_id = id_value(sent.id());
         let (mut sender, receiver) = oneshot::channel();

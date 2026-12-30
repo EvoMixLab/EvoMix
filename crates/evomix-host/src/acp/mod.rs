@@ -27,6 +27,7 @@ mod permission_decisions;
 mod permission_flow;
 mod permission_race;
 mod prompt;
+mod prompt_rules;
 mod retired;
 mod router;
 mod router_requests;
@@ -42,9 +43,9 @@ pub use driver::{
 };
 pub use hook_types::{
     HookEvent, HookEventSender, HookEventStream, InterruptHook, MessageDisplayHook,
-    PermissionRequestHook, PostToolUseFailureHook, PostToolUseHook, PreToolUseHook,
-    SessionStartHook, StopFailureHook, StopHook, SubagentStartHook, SubagentStopHook,
-    UserPromptSubmitHook, hook_event_channel,
+    PermissionDeniedHook, PermissionRequestHook, PostToolUseFailureHook, PostToolUseHook,
+    PreToolUseHook, SessionStartHook, StopFailureHook, StopHook, SubagentStartHook,
+    SubagentStopHook, UserPromptSubmitHook, hook_event_channel,
 };
 pub use hooks::{HookReceiver, HookReceiverConfig};
 pub use outgoing::{UpdateSender, UpdateSink};

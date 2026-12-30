@@ -5,7 +5,7 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCall};
 use agent_client_protocol::{Client, Result as AcpResult};
 use serde_json::Value;
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::{BoxFuture, DriverError};
@@ -70,21 +70,28 @@ impl UpdateSender {
     }
 }
 
+/// Encoded bytes of queued updates one session may hold; a producer waits for the client to read before adding more.
+const UPDATE_BYTE_BUDGET: usize = 16 * 1024 * 1024;
+
 enum QueueItem {
-    Update(Box<SessionUpdate>),
+    /// The permit is released when the forwarder has handed the update to the connection.
+    Update(Box<SessionUpdate>, OwnedSemaphorePermit),
     Barrier(oneshot::Sender<()>),
 }
 
 struct ChannelQueueSink {
     sender: mpsc::Sender<QueueItem>,
+    budget: Arc<Semaphore>,
 }
 
 impl UpdateSink for ChannelQueueSink {
     fn send_update(&self, update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
         let sender = self.sender.clone();
+        let budget = Arc::clone(&self.budget);
         Box::pin(async move {
+            let charge = charge_update(&budget, &update).await?;
             sender
-                .send(QueueItem::Update(Box::new(update)))
+                .send(QueueItem::Update(Box::new(update), charge))
                 .await
                 .map_err(|_| DriverError::cancelled("session update queue closed"))
         })
@@ -116,8 +123,12 @@ impl AcpUpdateQueue {
         outbound: OutboundBudget,
     ) -> (UpdateSender, JoinHandle<()>) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
+        let budget = Arc::new(Semaphore::new(UPDATE_BYTE_BUDGET));
         let handle = tokio::spawn(run_forwarder(session_id, connection, receiver, outbound));
-        (UpdateSender::new(ChannelQueueSink { sender }), handle)
+        (
+            UpdateSender::new(ChannelQueueSink { sender, budget }),
+            handle,
+        )
     }
 }
 
@@ -129,7 +140,7 @@ async fn run_forwarder(
 ) {
     while let Some(item) = receiver.recv().await {
         match item {
-            QueueItem::Update(update) => {
+            QueueItem::Update(update, _charge) => {
                 if !send_update_now(&connection, &session_id, update.as_ref(), &outbound).await {
                     tracing::debug!("session update forwarder stopped: transport closed");
                     return;
@@ -140,6 +151,22 @@ async fn run_forwarder(
             }
         }
     }
+}
+
+/// Waits until the update's encoded size fits the queue budget; an update larger than the budget waits for an empty queue.
+async fn charge_update(
+    budget: &Arc<Semaphore>,
+    update: &SessionUpdate,
+) -> Result<OwnedSemaphorePermit, DriverError> {
+    let encoded = serde_json::to_vec(update).map_err(|error| {
+        DriverError::general(format!("session update could not be sized: {error}"))
+    })?;
+    let cost = u32::try_from(encoded.len().min(UPDATE_BYTE_BUDGET))
+        .map_err(|_| DriverError::general("session update is too large to queue"))?;
+    Arc::clone(budget)
+        .acquire_many_owned(cost)
+        .await
+        .map_err(|_| DriverError::cancelled("session update budget closed"))
 }
 
 /// Restricts outgoing updates to the M1 core set so unadvertised/capability-gated variants never hit the wire.
@@ -254,6 +281,33 @@ mod tests {
         assert!(blocked.is_err(), "a full channel must hold the next update");
 
         assert!(receiver.recv().await.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_queued_update_holds_its_bytes_until_the_forwarder_takes_it()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first = tool_update("tool-1");
+        let size = serde_json::to_vec(&first)?.len();
+        let (sender, mut queued) = mpsc::channel(8);
+        let sink = ChannelQueueSink {
+            sender,
+            budget: Arc::new(Semaphore::new(size)),
+        };
+        let updates = UpdateSender::new(sink);
+        updates.send(first).await?;
+
+        let second_updates = updates.clone();
+        let second = tokio::spawn(async move { second_updates.send(tool_update("tool-2")).await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            !second.is_finished(),
+            "the first update holds the whole budget, so the second one waits"
+        );
+
+        let taken = queued.recv().await.ok_or("the first update is queued")?;
+        drop(taken);
+        second.await??;
         Ok(())
     }
 

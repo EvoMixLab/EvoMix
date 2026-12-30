@@ -4,6 +4,12 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::OutboundBudget;
 
+impl OutboundBudget {
+    fn queued(&self) -> usize {
+        self.lock().queued
+    }
+}
+
 /// Long enough for a task that could make progress to do so.
 const SETTLE: Duration = Duration::from_millis(50);
 

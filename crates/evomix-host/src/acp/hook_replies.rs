@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
 use crate::acp::hook_ingress::{
-    ToolAction, enqueue_non_permission, hook_status_body, is_subagent_content,
+    QueuedAction, enqueue_non_permission, hook_status_body, is_subagent_content,
     parse_non_permission_event,
 };
 use crate::acp::hook_types::{HookEventSender, PermissionRequestHook};
@@ -28,7 +28,7 @@ pub(crate) struct RouteState {
     pub(crate) closed: Arc<AtomicBool>,
     pub(crate) flow: Arc<FlowInner>,
     pub(crate) hook_events: HookEventSender,
-    pub(crate) tool_actions: mpsc::Sender<ToolAction>,
+    pub(crate) tool_actions: mpsc::Sender<QueuedAction>,
 }
 
 fn token_matches(expected: &str, provided: &str) -> bool {
@@ -183,7 +183,9 @@ fn track_subagent_calls(tools: &ToolHandle, event: &str, value: &Value) {
             let tool_name = text_field(value, "tool_name");
             tools.record_subagent_pre_tool(agent_id, tool_name, &input, tool_use_id);
         }
-        "PostToolUse" | "PostToolUseFailure" => tools.end_subagent_call(tool_use_id),
+        "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
+            tools.end_subagent_call(tool_use_id)
+        }
         "SubagentStop" => tools.forget_subagent(agent_id),
         _ => {}
     }

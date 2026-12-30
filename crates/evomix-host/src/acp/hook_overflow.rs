@@ -1,7 +1,5 @@
-//! Keeps hook events in arrival order while the bounded event queue is full.
-//!
-//! Events that do not fit wait here until the consumer frees room. Each waiting event still holds
-//! its byte-budget permit, so the line is bounded by that budget and has no cap of its own.
+//! Keeps hook events in arrival order while the bounded queue is full; each waiting event holds
+//! its byte-budget permit, so the line needs no cap of its own.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};

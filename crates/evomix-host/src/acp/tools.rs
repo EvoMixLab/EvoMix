@@ -24,6 +24,8 @@ mod tests;
 
 struct TrackedTool {
     status: ToolCallStatus,
+    /// The prompt id of the `PreToolUse` that announced the call; `None` when the hook carried none.
+    prompt_id: Option<String>,
 }
 
 #[derive(Default)]
@@ -31,6 +33,10 @@ struct ToolStates {
     tools: HashMap<String, TrackedTool>,
     order: Vec<String>,
     aliases: HashMap<String, String>,
+    /// Turn-end hooks applied so far; a turn that sees none ended without one.
+    turn_ends: u64,
+    /// Set when the client cancels, so the calls a turn end closes say `Cancelled`.
+    cancel_requested: bool,
 }
 
 struct TrackerInner {
@@ -133,10 +139,26 @@ impl ToolHandle {
         tool_name: &str,
         input: &Value,
     ) {
+        self.record_pre_tool_for_prompt(hook_session_id, tool_use_id, tool_name, input, None)
+            .await;
+    }
+
+    /// Like `record_pre_tool`, and keeps the prompt id, so the turn end of that prompt closes the call.
+    pub(crate) async fn record_pre_tool_for_prompt(
+        &self,
+        hook_session_id: &str,
+        tool_use_id: &str,
+        tool_name: &str,
+        input: &Value,
+        prompt_id: Option<&str>,
+    ) {
         self.inner
             .pool
             .record_pre_tool(hook_session_id, tool_name, input, tool_use_id);
-        if let Err(error) = self.announce_if_new(tool_use_id, tool_name, input).await {
+        if let Err(error) = self
+            .announce_if_new(tool_use_id, tool_name, input, prompt_id)
+            .await
+        {
             tracing::warn!(%error, "tool call from a pre-tool hook was not announced");
         }
     }
@@ -147,6 +169,7 @@ impl ToolHandle {
         tool_name: &str,
         input: &Value,
         status: ToolCallStatus,
+        prompt_id: Option<&str>,
     ) -> Option<ToolCall> {
         let mut states = lock_states(&self.inner);
         if states.tools.contains_key(canonical) || self.inner.pool.is_retired(canonical) {
@@ -157,6 +180,7 @@ impl ToolHandle {
             canonical.to_owned(),
             TrackedTool {
                 status: ToolCallStatus::Pending,
+                prompt_id: prompt_id.map(str::to_owned),
             },
         );
         states.order.push(canonical.to_owned());
@@ -180,8 +204,15 @@ impl ToolHandle {
         canonical: &str,
         tool_name: &str,
         input: &Value,
+        prompt_id: Option<&str>,
     ) -> Result<bool, DriverError> {
-        match self.reserve_tool(canonical, tool_name, input, ToolCallStatus::Pending) {
+        match self.reserve_tool(
+            canonical,
+            tool_name,
+            input,
+            ToolCallStatus::Pending,
+            prompt_id,
+        ) {
             Some(tool_call) => {
                 self.inner
                     .updates

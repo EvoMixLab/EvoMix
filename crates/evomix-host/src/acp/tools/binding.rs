@@ -30,7 +30,10 @@ impl ToolHandle {
                 .or_insert(synthetic.clone());
             return ToolCallId::new(synthetic);
         }
-        if let Err(error) = self.announce_if_new(tool_use_id, tool_name, input).await {
+        if let Err(error) = self
+            .announce_if_new(tool_use_id, tool_name, input, None)
+            .await
+        {
             tracing::warn!(%error, "tool call for a bound tool use was not announced");
         }
         ToolCallId::new(tool_use_id.to_owned())
@@ -88,7 +91,7 @@ impl ToolHandle {
             return existing;
         }
         if let Some(mut tool_call) =
-            self.reserve_tool(tool_use_id, tool_name, input, ToolCallStatus::Pending)
+            self.reserve_tool(tool_use_id, tool_name, input, ToolCallStatus::Pending, None)
         {
             tool_call = tool_call
                 .status(ToolCallStatus::Failed)
@@ -126,7 +129,7 @@ impl ToolHandle {
             .map_err(|error| {
                 DriverError::general(format!("Could not create a tool call id: {error}"))
             })?;
-        self.announce_if_new(&matched.tool_call_id, tool_name, input)
+        self.announce_if_new(&matched.tool_call_id, tool_name, input, None)
             .await?;
         // Flush barrier: the `tool_call` update must already be in the ACP FIFO before request_permission.
         self.inner.updates.flush().await?;

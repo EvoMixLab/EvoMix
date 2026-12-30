@@ -138,6 +138,34 @@ async fn session_load_replays_history_before_response_and_resume_replays_nothing
 }
 
 #[tokio::test]
+async fn load_and_resume_refuse_session_ids_that_could_name_a_path_or_an_option() -> TestResult {
+    let driver = MockDriver::new();
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+
+    for (method, session_id) in [
+        ("session/load", "../escape"),
+        ("session/resume", "--settings"),
+        ("session/load", "a/b"),
+        ("session/resume", ""),
+    ] {
+        let reply = client.call(method, existing_session(session_id)).await?;
+        assert_eq!(
+            error_code(&reply),
+            Some(-32602),
+            "{method} {session_id:?}: {reply}"
+        );
+    }
+    assert!(
+        lock(&driver.load_ids).is_empty() && lock(&driver.resume_ids).is_empty(),
+        "refused ids never reach the driver"
+    );
+
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn load_and_resume_missing_session_error_carry_message_and_data_session_id() -> TestResult {
     let driver = MockDriver::new();
     driver.load_not_found.store(true, Ordering::SeqCst);

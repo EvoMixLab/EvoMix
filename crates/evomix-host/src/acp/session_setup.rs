@@ -181,7 +181,7 @@ pub(crate) async fn start_session(
         Some(id) => id,
         None => SessionId::new(token::random_uuid_v4().map_err(AcpError::into_internal_error)?),
     };
-    let guard = ConnectionState::begin_start(state, &session_id.0)?;
+    let mut guard = ConnectionState::begin_start(state, &session_id.0)?;
     let mut env = prepare_env(state, &session_id, cx).await?;
     let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
     // Taken before the stream moves into the driver, which owns it from then on.
