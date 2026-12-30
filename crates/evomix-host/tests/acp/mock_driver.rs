@@ -5,9 +5,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
+use agent_client_protocol::v1::schema::{ContentBlock, Meta, SessionUpdate};
 use evomix_host::acp::{
-    BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec, TurnOutcome,
+    BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
+    TurnOutcome,
 };
 use tokio::sync::watch;
 
@@ -30,6 +31,7 @@ pub struct MockDriver {
     forwarder_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     startup_gate: Mutex<Option<watch::Receiver<bool>>>,
     close_failure: Mutex<Option<DriverError>>,
+    session_meta: Mutex<Option<Meta>>,
 }
 
 impl MockDriver {
@@ -63,6 +65,7 @@ impl MockDriver {
             forwarder_tasks: Mutex::new(Vec::new()),
             startup_gate: Mutex::new(None),
             close_failure: Mutex::new(None),
+            session_meta: Mutex::new(None),
         })
     }
 
@@ -80,6 +83,11 @@ impl MockDriver {
     /// Makes every session built from now on fail its close, as a driver that did not stop would.
     pub fn fail_closes(&self, error: DriverError) {
         *lock(&self.close_failure) = Some(error);
+    }
+
+    /// Makes every session started from now on give `meta` to the server for its response.
+    pub fn give_session_meta(&self, meta: Meta) {
+        *lock(&self.session_meta) = Some(meta);
     }
 
     pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
@@ -153,7 +161,7 @@ impl Driver for MockDriver {
     fn create_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         if self.hang_startup.load(Ordering::SeqCst) {
             lock(&self.attempted_settings).push(spec.settings_path.clone());
             return Box::pin(async move {
@@ -162,9 +170,13 @@ impl Driver for MockDriver {
             });
         }
         let built = self.build_session(spec, false, false);
-        Box::pin(
-            async move { built.map(|(session, _)| Box::new(session) as Box<dyn DriverSession>) },
-        )
+        let meta = lock(&self.session_meta).clone();
+        Box::pin(async move {
+            built.map(|(session, _)| CreatedSession {
+                session: Box::new(session) as Box<dyn DriverSession>,
+                meta,
+            })
+        })
     }
 
     fn load_session(&self, spec: SessionSpec) -> BoxFuture<'_, Result<LoadedSession, DriverError>> {
@@ -185,10 +197,12 @@ impl Driver for MockDriver {
         let gate = lock(&self.startup_gate).clone();
         Box::pin(async move {
             pass_gate(gate).await;
+            let meta = lock(&self.session_meta).clone();
             self.build_session(spec, true, false)
                 .map(|(session, history)| LoadedSession {
                     session: Box::new(session) as Box<dyn DriverSession>,
                     history,
+                    meta,
                 })
                 .map_err(|mut err| {
                     if matches!(err.kind, evomix_host::acp::DriverErrorKind::SessionNotFound) {
@@ -202,7 +216,7 @@ impl Driver for MockDriver {
     fn resume_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         if self.resume_not_found.load(Ordering::SeqCst) {
             let session_id = spec.session_id.0.to_string();
             lock(&self.attempted_settings).push(spec.settings_path.clone());
@@ -217,8 +231,12 @@ impl Driver for MockDriver {
             });
         }
         let built = self.build_session(spec, false, true);
-        Box::pin(
-            async move { built.map(|(session, _)| Box::new(session) as Box<dyn DriverSession>) },
-        )
+        let meta = lock(&self.session_meta).clone();
+        Box::pin(async move {
+            built.map(|(session, _)| CreatedSession {
+                session: Box::new(session) as Box<dyn DriverSession>,
+                meta,
+            })
+        })
     }
 }

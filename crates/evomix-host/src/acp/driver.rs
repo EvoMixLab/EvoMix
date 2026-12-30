@@ -22,7 +22,9 @@ use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
 
-use agent_client_protocol::v1::schema::{ContentBlock, McpServerStdio, SessionId, SessionUpdate};
+use agent_client_protocol::v1::schema::{
+    ContentBlock, McpServerStdio, Meta, SessionId, SessionUpdate,
+};
 
 use crate::acp::hook_types::HookEventStream;
 use crate::acp::outgoing::UpdateSender;
@@ -153,10 +155,19 @@ pub struct SessionSpec {
     pub hook_events: HookEventStream,
 }
 
+/// A session that the driver has created or resumed, with what its response says about it.
+pub struct CreatedSession {
+    pub session: Box<dyn DriverSession>,
+    /// Put unchanged into `_meta` of the `session/new` or `session/resume` response; `None` adds no `_meta`.
+    pub meta: Option<Meta>,
+}
+
 /// A loaded session together with its history to replay before the `session/load` response.
 pub struct LoadedSession {
     pub session: Box<dyn DriverSession>,
     pub history: Vec<SessionUpdate>,
+    /// Put unchanged into `_meta` of the `session/load` response; `None` adds no `_meta`.
+    pub meta: Option<Meta>,
 }
 
 /// Factory creating or restoring backend sessions for one ACP connection.
@@ -165,7 +176,7 @@ pub trait Driver: Send + Sync + 'static {
     fn create_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>>;
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>>;
 
     /// Reattaches to an existing conversation and returns its history for replay.
     fn load_session(&self, spec: SessionSpec) -> BoxFuture<'_, Result<LoadedSession, DriverError>>;
@@ -174,7 +185,7 @@ pub trait Driver: Send + Sync + 'static {
     fn resume_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>>;
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>>;
 }
 
 /// One live backend session. Implementations use interior mutability, never locking across turns.

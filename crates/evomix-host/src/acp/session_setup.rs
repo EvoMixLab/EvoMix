@@ -2,13 +2,13 @@ use std::sync::Arc;
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    LoadSessionResponse, NewSessionResponse, ResumeSessionResponse, SessionId, SessionUpdate,
+    LoadSessionResponse, Meta, NewSessionResponse, ResumeSessionResponse, SessionId, SessionUpdate,
 };
 use agent_client_protocol::{Client, Error as AcpError, RequestCancellation};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::acp::driver::{DriverError, DriverSession, SessionSpec};
+use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSession, SessionSpec};
 use crate::acp::error::from_driver_error;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
@@ -78,12 +78,37 @@ async fn prepare_env(
     })
 }
 
+/// What the driver started: the session, the history to replay and the meta of its response.
+struct Started {
+    session: Box<dyn DriverSession>,
+    history: Vec<SessionUpdate>,
+    meta: Option<Meta>,
+}
+
+impl Started {
+    fn created(created: CreatedSession) -> Self {
+        Self {
+            session: created.session,
+            history: Vec::new(),
+            meta: created.meta,
+        }
+    }
+
+    fn loaded(loaded: LoadedSession) -> Self {
+        Self {
+            session: loaded.session,
+            history: loaded.history,
+            meta: loaded.meta,
+        }
+    }
+}
+
 async fn run_driver_startup(
     state: &ConnectionState,
     kind: SessionKind,
     spec: SessionSpec,
     env: &PreparedEnv,
-) -> Result<(Box<dyn DriverSession>, Vec<SessionUpdate>), AcpError> {
+) -> Result<Started, AcpError> {
     let session_id = spec.session_id.clone();
     let startup = async {
         match kind {
@@ -91,21 +116,17 @@ async fn run_driver_startup(
                 .driver
                 .create_session(spec)
                 .await
-                .map(|session| (session, Vec::new())),
-            SessionKind::Load => state
-                .driver
-                .load_session(spec)
-                .await
-                .map(|loaded| (loaded.session, loaded.history)),
+                .map(Started::created),
+            SessionKind::Load => state.driver.load_session(spec).await.map(Started::loaded),
             SessionKind::Resume => state
                 .driver
                 .resume_session(spec)
                 .await
-                .map(|session| (session, Vec::new())),
+                .map(Started::created),
         }
     };
     match tokio::time::timeout(state.config.session_ready_timeout, startup).await {
-        Ok(Ok(pair)) => Ok(pair),
+        Ok(Ok(started)) => Ok(started),
         Ok(Err(driver_error)) => {
             env.close();
             Err(crate::acp::error::from_driver_error(
@@ -161,11 +182,15 @@ async fn replay_history(
     entry.updates.flush().await
 }
 
-fn session_response(kind: SessionKind, session_id: SessionId) -> Result<Value, AcpError> {
+fn session_response(
+    kind: SessionKind,
+    session_id: SessionId,
+    meta: Option<Meta>,
+) -> Result<Value, AcpError> {
     match kind {
-        SessionKind::New => to_value(NewSessionResponse::new(session_id)),
-        SessionKind::Load => to_value(LoadSessionResponse::new()),
-        SessionKind::Resume => to_value(ResumeSessionResponse::new()),
+        SessionKind::New => to_value(NewSessionResponse::new(session_id).meta(meta)),
+        SessionKind::Load => to_value(LoadSessionResponse::new().meta(meta)),
+        SessionKind::Resume => to_value(ResumeSessionResponse::new().meta(meta)),
     }
 }
 
@@ -205,7 +230,11 @@ pub(crate) async fn start_session(
         hook_events,
     };
     let startup = run_driver_startup(state, kind, spec, &env);
-    let (session, history) = tokio::select! {
+    let Started {
+        session,
+        history,
+        meta,
+    } = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
             env.close();
@@ -233,7 +262,7 @@ pub(crate) async fn start_session(
         entry.close_unawaited(state.config.close_deadline).await;
         return Err(from_driver_error(&error, &session_id.0));
     }
-    session_response(kind, session_id)
+    session_response(kind, session_id, meta)
 }
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, AcpError> {

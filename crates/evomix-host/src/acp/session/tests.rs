@@ -12,7 +12,8 @@ use serde_json::Value;
 use tokio::sync::{mpsc, watch};
 
 use crate::acp::driver::{
-    BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec, TurnOutcome,
+    BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
+    TurnOutcome,
 };
 use crate::acp::hook_event_channel;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
@@ -67,8 +68,8 @@ impl Driver for UnusedDriver {
     fn create_session(
         &self,
         _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
-        Box::pin(async { Err::<Box<dyn DriverSession>, _>(DriverError::general("unused")) })
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
+        Box::pin(async { Err::<CreatedSession, _>(DriverError::general("unused")) })
     }
 
     fn load_session(
@@ -81,8 +82,8 @@ impl Driver for UnusedDriver {
     fn resume_session(
         &self,
         _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
-        Box::pin(async { Err::<Box<dyn DriverSession>, _>(DriverError::general("unused")) })
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
+        Box::pin(async { Err::<CreatedSession, _>(DriverError::general("unused")) })
     }
 }
 

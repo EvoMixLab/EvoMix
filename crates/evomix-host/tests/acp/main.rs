@@ -33,6 +33,7 @@ mod router;
 mod session_close;
 mod session_faults;
 mod session_load;
+mod session_meta;
 mod session_reservation;
 mod session_startup;
 mod settings;
