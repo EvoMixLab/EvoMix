@@ -1,0 +1,109 @@
+use std::path::PathBuf;
+use std::time::Duration;
+use std::{fs, io};
+
+use evomix_host::{AgentKind, Host, MessageId, NewSession, SessionId, SessionState};
+use evomix_native::LoginShell;
+use nsh_core::platform::Os;
+use nsh_engine::EngineConfig;
+use nsh_testing::{Headless, compile_tsx};
+use tempfile::TempDir;
+use tokio::runtime::Builder;
+
+use crate::TestResult;
+use crate::stand_in::{programs, write_shell};
+
+/// One person's Mac: a folder for the data of EvoMix, one for Codex, a project, and a login shell.
+pub struct World(TempDir);
+
+impl World {
+    /// The shell finds only the stand-in for Codex, and also sets these variables.
+    pub fn new(variables: &[(&str, &str)]) -> io::Result<Self> {
+        let world = Self(tempfile::tempdir()?);
+        for name in ["data", "codex-home", "web-shop"] {
+            fs::create_dir(world.0.path().join(name))?;
+        }
+        let home = world.0.path().join("codex-home").display().to_string();
+        let variables = [&[("CODEX_HOME", home.as_str())], variables].concat();
+        write_shell(&world.shell(), &programs(), &variables)?;
+        Ok(world)
+    }
+
+    pub fn database(&self) -> PathBuf {
+        self.0.path().join("data/sessions.db")
+    }
+
+    /// A folder for agents to work in.
+    pub fn project(&self) -> PathBuf {
+        self.0.path().join("web-shop")
+    }
+
+    fn shell(&self) -> PathBuf {
+        self.0.path().join("shell")
+    }
+
+    /// Opens the app. When the one before is gone, this is the next start.
+    pub fn start(&self) -> Result<Headless, String> {
+        let sets = vec![nsh_base::registry(), evomix_native::registry()];
+        let app = compile_tsx("../../App.tsx", &sets)?;
+        let mut config = EngineConfig {
+            ui_sets: sets,
+            data_dir: Some(self.0.path().join("data")),
+            ..EngineConfig::new(app)
+        };
+        // Otherwise the app is on an iPhone, which has no windows.
+        config.environment.os = Os::MacOs;
+        config.context = config.context.with(LoginShell(self.shell()));
+        Headless::start(config).map_err(|error| error.to_string())
+    }
+
+    /// An earlier run of the app, in which an agent did this in the project. It ends with the app.
+    pub fn work_before(&self, text: &str) -> TestResult {
+        let work = async {
+            let host = Host::open(&self.database(), &self.shell()).await?;
+            host.trust(&self.project()).await?;
+            let new = NewSession {
+                id: SessionId(text.to_owned()),
+                agent: AgentKind::Codex,
+                folder: self.project(),
+                model: None,
+                message: MessageId(text.to_owned()),
+                text: text.to_owned(),
+            };
+            host.start(new).await?;
+            let mut revision = 0;
+            loop {
+                let changed = host.sessions_after(revision).await;
+                revision = changed
+                    .iter()
+                    .map(|session| session.revision)
+                    .max()
+                    .unwrap_or(1);
+                if changed
+                    .iter()
+                    .any(|session| session.state != SessionState::Working)
+                {
+                    break;
+                }
+            }
+            host.close().await;
+            TestResult::Ok(())
+        };
+        let runtime = Builder::new_current_thread().enable_all().build()?;
+        runtime.block_on(async { tokio::time::timeout(PATIENCE, work).await })?
+    }
+}
+
+/// Longer than the tools wait by themselves, because GitHub's machines can be slow.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+pub trait Patient {
+    /// Fails if this does not show within a minute.
+    fn expect(&mut self, selector: &str) -> Result<(), String>;
+}
+
+impl Patient for Headless {
+    fn expect(&mut self, selector: &str) -> Result<(), String> {
+        self.wait_for_within(selector, PATIENCE)
+    }
+}
