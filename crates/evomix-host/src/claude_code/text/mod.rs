@@ -131,17 +131,20 @@ fn is_ignorable(character: char) -> bool {
         || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
 }
 
-/// Refuses text that Claude Code would run as a command instead of sending to the model. Invisible
-/// characters in front do not count, because Claude Code removes them and holds the message.
+/// Refuses text that Claude Code would run as a command instead of sending to the model. Claude
+/// Code removes invisible characters wherever they stand, so the checks look at the text without
+/// them.
 fn check(text: &str) -> Result<(), DriverError> {
-    if text.trim_start_matches(is_ignorable).starts_with('!') {
+    let seen: String = text
+        .chars()
+        .filter(|character| !is_ignorable(*character))
+        .collect();
+    if seen.starts_with('!') {
         return Err(DriverError::invalid_params(
             "A message that starts with ! would run as a shell command in Claude Code. Remove the ! to send it as a message.",
         ));
     }
-    let start = text
-        .trim_start_matches(|character: char| character.is_whitespace() || is_ignorable(character));
-    if is_command(start) {
+    if is_command(seen.trim_start()) {
         return Err(DriverError::invalid_params(
             "A message that starts with a slash command is not supported yet. Send it as plain text without the command.",
         ));

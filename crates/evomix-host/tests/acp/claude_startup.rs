@@ -63,6 +63,14 @@ async fn a_new_session_starts_claude_with_the_session_id_and_waits_for_session_s
         json!(0),
         "the SessionStart bridge reached the hook server"
     );
+    // The driver sees raw mode as soon as `stty` returns, before the fake has written the record.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while fake.events("ready").is_empty() {
+        if tokio::time::Instant::now() >= deadline {
+            return Err("the fake never recorded that it was ready".into());
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
     assert_eq!(fake.events("raw")[0]["status"], json!(0));
     assert_eq!(fake.events("ready").len(), 1);
 

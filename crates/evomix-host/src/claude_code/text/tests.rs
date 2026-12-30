@@ -79,6 +79,7 @@ fn a_shell_command_is_refused_only_as_the_very_first_character() {
         "\u{200B}!ls",
         "\u{FEFF}!ls",
         "\u{200B}\u{FEFF}!ls",
+        "!\u{200B}ls",
     ] {
         assert!(refused(raw), "{raw:?}");
     }
@@ -117,6 +118,9 @@ fn a_slash_command_or_a_lone_slash_is_refused() {
         " \u{200B}/status",
         "\u{200B} /status",
         "\u{200B}/",
+        "/status\u{200B}",
+        "/sta\u{200D}tus",
+        "/\u{200B}",
     ] {
         assert!(refused(raw), "{raw:?}");
     }
@@ -124,6 +128,7 @@ fn a_slash_command_or_a_lone_slash_is_refused() {
         "/usr/bin/env",
         "/etc/hosts",
         "see /status",
+        "see /status\u{200B}",
         "@src/main.rs",
         "\u{200B}/usr/bin/env",
     ] {
