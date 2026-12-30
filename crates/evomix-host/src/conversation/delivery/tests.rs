@@ -299,6 +299,45 @@ fn an_adapter_knows_every_message_of_a_text() {
     assert_eq!(next, reaction([], [blocked(1..=3), blocked(4..=4)]));
 }
 
+/// The database keeps such an event, so a wrong one would hide messages from the agent for good.
+#[test]
+fn an_adapter_is_believed_only_about_open_texts() {
+    for (reports, wrong) in [
+        // The agent never got this one.
+        (vec![], taken(4)),
+        // A text is named by its last message.
+        (vec![], taken(1)),
+        (vec![], blocked(1..=1)),
+        // Nobody has told what became of the text before it.
+        (vec![], blocked(3..=3)),
+        // This was told already.
+        (vec![taken(2)], taken(2)),
+        (vec![taken(3)], taken(2)),
+        (vec![blocked(1..=2)], blocked(1..=2)),
+    ] {
+        let mut delivery = begun::<true>(&["a", "b"]);
+        delivery.receive("ready");
+        delivery.message(3, "c".to_owned());
+        for report in reports {
+            let expected = reaction([], [report.clone()]);
+            assert_eq!(delivery.react(step([], [report])), expected);
+        }
+
+        let told = delivery.react(step([], [wrong.clone()]));
+
+        let [Event::Failed(reason)] = &told.events[..] else {
+            panic!("{wrong:?} became {told:?}");
+        };
+        assert!(reason.starts_with("EvoMix has lost track of what Codex knows.\n"));
+        // The next start brings it everything that nobody has told of.
+        let end = delivery.receive("x, waiting");
+        assert_eq!(
+            (end.events, end.stop),
+            (vec![text("x"), Event::Waiting], true)
+        );
+    }
+}
+
 /// The agent would have to go because of such a message, which would then wait for the next one.
 #[test]
 fn a_message_waits_while_a_turn_fails() {
@@ -324,6 +363,21 @@ fn an_agent_without_a_session_has_to_go() {
 
     assert_eq!(lost.events, [failed(), Event::Waiting]);
     assert!(lost.stop);
+}
+
+/// It would never wait again, so the next message would wait for good.
+#[test]
+fn an_agent_that_waits_and_has_to_be_started_again_goes_at_once() {
+    let again = Step {
+        start_again: true,
+        ..Step::default()
+    };
+    for last in [again, step([], [taken(1)])] {
+        let mut delivery = asked::<true>("a");
+        assert!(!delivery.receive("taken, x, waiting").stop);
+
+        assert!(delivery.react(last).stop);
+    }
 }
 
 #[test]

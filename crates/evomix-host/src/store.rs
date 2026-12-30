@@ -283,6 +283,29 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn another_host_has_to_wait_until_the_database_is_closed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("sessions.db");
+        let store = Store::open(&path).await?;
+        // As a commit on a slow disk does.
+        let in_use = store.pool.acquire().await?;
+        let closing = store.clone();
+        let closing = tokio::spawn(async move { closing.close().await });
+        while !store.pool.is_closed() {
+            yield_now().await;
+        }
+
+        let early = open::lock(&path).await;
+        assert!(matches!(early, Err(StoreError::InUse { .. })), "{early:?}");
+
+        drop(in_use);
+        closing.await?;
+        open::lock(&path).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn a_panic_on_a_task_of_its_own_reaches_the_caller()
     -> Result<(), Box<dyn std::error::Error>> {
         let folder = tempfile::tempdir()?;
