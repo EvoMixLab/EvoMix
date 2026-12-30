@@ -124,12 +124,12 @@ sub take_prompt {
     my $end = index($$input, $PASTE_END, $start + length($PASTE_START));
     return undef if $end < 0;
     my $after = $end + length($PASTE_END);
-    return undef if $after >= length($$input);
-    my $enter = substr($$input, $after, 1);
+    return undef if $after + 2 > length($$input);
+    my $send = substr($$input, $after, 2);
     my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
     utf8::decode($text);
-    record({ event => "prompt", text => $text, enter => ($enter eq "\r" ? "cr" : sprintf("%02x", ord($enter))) });
-    substr($$input, 0, $after + 1, "");
+    record({ event => "prompt", text => $text, send => ($send eq "\x18\r" ? "ctrl-x-cr" : unpack("H*", $send)) });
+    substr($$input, 0, $after + 2, "");
     return $text;
 }
 

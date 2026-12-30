@@ -121,7 +121,7 @@ async fn a_paste_marker_in_the_text_cannot_end_the_paste_early() -> TestResult {
     let prompts = session.fake.events("prompt");
     assert_eq!(prompts.len(), 1, "the paste stayed one message");
     assert_eq!(prompts[0]["text"], "hello[201~world");
-    assert_eq!(prompts[0]["enter"], "cr");
+    assert_eq!(prompts[0]["send"], "ctrl-x-cr");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

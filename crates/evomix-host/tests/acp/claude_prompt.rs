@@ -19,7 +19,10 @@ async fn a_prompt_is_written_as_one_paste_and_answered() -> TestResult {
     let prompts = session.fake.events("prompt");
     assert_eq!(prompts.len(), 1);
     assert_eq!(prompts[0]["text"], "hello");
-    assert_eq!(prompts[0]["enter"], "cr", "the prompt ends with Enter");
+    assert_eq!(
+        prompts[0]["send"], "ctrl-x-cr",
+        "the prompt ends with Ctrl+X Enter"
+    );
     assert_eq!(
         session.texts("agent_message_chunk"),
         ["Hello ", "from the fake."]
