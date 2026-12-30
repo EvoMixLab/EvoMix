@@ -182,7 +182,7 @@ impl Transcript {
         let person = user.is_person();
         let harness = user.is_harness_marker();
         // A prompt Claude Code wrote itself, such as a background task notification.
-        let own_prompt = !person && user.origin_kind().is_some();
+        let own_prompt = user.origin_kind().is_some_and(|kind| kind != "human");
         let RawUser { uuid, message, .. } = user;
         if self.seen.contains(&uuid) {
             return Ok(None);

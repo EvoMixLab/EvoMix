@@ -143,6 +143,15 @@ fn only_a_human_origin_is_the_persons_word() {
         );
     }
 
+    let mut reminder = user("u7", json!("A reminder."));
+    reminder["origin"] = json!({"kind": "human"});
+    reminder["isMeta"] = json!(true);
+    assert_eq!(
+        take(&mut transcript, &reminder),
+        None,
+        "a reminder with a human origin is no prompt"
+    );
+
     let mut person = user("u6", json!("Carry on."));
     person["isSidechain"] = json!(false);
     person["rowSource"] = Value::Null;

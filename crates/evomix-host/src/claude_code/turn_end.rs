@@ -89,7 +89,9 @@ impl TurnState {
     /// Ends the turn and says how many lines of its transcript could not be read.
     pub(crate) fn finish(&mut self) -> usize {
         self.active = false;
-        self.boundary = false;
+        if !self.ended {
+            self.boundary = false;
+        }
         self.unreadable
     }
 

@@ -256,3 +256,21 @@ fn a_turn_that_runs_out_of_time_closes_its_text() {
     assert!(turn.expire(deadline).is_some());
     assert!(!turn.text_open());
 }
+
+#[test]
+fn a_text_that_opens_after_the_last_row_stays_open_at_finish() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert!(!turn.text_open());
+    assert!(
+        turn.open_text(),
+        "a text Claude Code started itself opens after the last row"
+    );
+    assert_eq!(turn.finish(), 0);
+    assert!(
+        turn.text_open(),
+        "finish closes only the text of the turn that ended"
+    );
+}
