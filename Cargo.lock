@@ -533,6 +533,8 @@ dependencies = [
  "evomix-protocol",
  "fastrand",
  "getrandom",
+ "icu_normalizer",
+ "icu_properties",
  "libc",
  "rustix",
  "semver",

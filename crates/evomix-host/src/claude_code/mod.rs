@@ -9,6 +9,9 @@ mod ready;
 mod runtime;
 mod session;
 mod status;
+// The text of a message is wired into the session in the next slice of this stack.
+#[cfg_attr(not(test), allow(dead_code))]
+mod text;
 
 use std::time::Duration;
 
