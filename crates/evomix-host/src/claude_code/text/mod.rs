@@ -42,7 +42,9 @@ impl CleanedText {
 /// Whether `reported` is the message `sent`: Claude Code changes a message on its way (a tab
 /// becomes four spaces, trailing white space goes, letters are composed differently, invisible
 /// characters go, and a long message gets the paste wrapper), so both sides are compared after
-/// the same reduction.
+/// the same reduction. A message whose picture paths Claude Code turned into pictures comes back
+/// with `[Image #1]` marks in front and the paths gone; it is recognized when the other words
+/// stand in the sent text in the same order and a picture's path is missing.
 #[cfg_attr(
     not(test),
     expect(
@@ -51,7 +53,96 @@ impl CleanedText {
     )
 )]
 pub(crate) fn same_message(sent: &CleanedText, reported: &str) -> bool {
-    reduced(sent.as_str()) == reduced(reported)
+    if reduced(sent.as_str()) == reduced(reported) {
+        return true;
+    }
+    let Some(after_marks) = picture_marks_end(reported) else {
+        return false;
+    };
+    let mut remaining = words(&reported[after_marks..]).into_iter();
+    let mut expected = remaining.next();
+    let mut picture_missing = false;
+    for word in words(sent.as_str()) {
+        if expected.as_deref() == Some(word.as_str()) {
+            expected = remaining.next();
+        } else if ends_with_picture(&word) {
+            picture_missing = true;
+        }
+    }
+    expected.is_none() && picture_missing
+}
+
+/// Where the `[Image #1][Image #2]` marks at the start of `text` end, if any stand there.
+fn picture_marks_end(text: &str) -> Option<usize> {
+    let mut end = 0;
+    let mut found = false;
+    loop {
+        let rest = &text[end..];
+        let trimmed = rest.trim_start_matches(char::is_whitespace);
+        let start = end + rest.len() - trimmed.len();
+        match image_mark(&text[start..]) {
+            Some(length) => {
+                end = start + length;
+                found = true;
+            }
+            None => return found.then_some(end),
+        }
+    }
+}
+
+/// The length of an `[Image #12]` mark at the start of `text`, if one stands there.
+fn image_mark(text: &str) -> Option<usize> {
+    let rest = text.strip_prefix("[Image #")?;
+    let digits = rest
+        .find(|character: char| !character.is_ascii_digit())
+        .unwrap_or(rest.len());
+    if digits == 0 || !rest[digits..].starts_with(']') {
+        return None;
+    }
+    Some(text.len() - rest.len() + digits + 1)
+}
+
+/// The words of `text`: NFC, the paste wrapper's tags become spaces, split at white space, and
+/// control and invisible characters go.
+fn words(text: &str) -> Vec<String> {
+    let normalized = ComposingNormalizerBorrowed::new_nfc().normalize(text);
+    let mut words = Vec::new();
+    let mut word = String::new();
+    let mut rest: &str = &normalized;
+    while let Some(character) = rest.chars().next() {
+        if let Some(tag) = pasted_tag(rest) {
+            rest = &rest[tag..];
+            push_word(&mut words, &mut word);
+            continue;
+        }
+        rest = &rest[character.len_utf8()..];
+        if character.is_whitespace() {
+            push_word(&mut words, &mut word);
+        } else if !character.is_control() && !is_ignorable(character) {
+            word.push(character);
+        }
+    }
+    push_word(&mut words, &mut word);
+    words
+}
+
+fn push_word(words: &mut Vec<String>, word: &mut String) {
+    if !word.is_empty() {
+        words.push(std::mem::take(word));
+    }
+}
+
+/// Whether `word` names a picture: it ends in `.png`, `.jpg`, `.jpeg`, `.gif` or `.webp`, perhaps
+/// with a quotation mark behind it.
+fn ends_with_picture(word: &str) -> bool {
+    let lowered = word.to_lowercase();
+    let without_quote = lowered
+        .strip_suffix('"')
+        .or_else(|| lowered.strip_suffix('\''))
+        .unwrap_or(&lowered);
+    [".png", ".jpg", ".jpeg", ".gif", ".webp"]
+        .iter()
+        .any(|extension| without_quote.ends_with(extension))
 }
 
 /// NFC, without the paste wrapper's tags, white space, control characters and invisible characters.

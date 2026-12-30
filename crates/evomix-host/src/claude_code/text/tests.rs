@@ -164,3 +164,85 @@ fn a_sent_message_is_recognized_after_claude_code_changes_it() {
     assert!(!same_message(&sent("hello"), "hello world"));
     assert!(!same_message(&sent("hello"), "other"));
 }
+
+#[test]
+fn a_message_whose_pictures_stand_in_front_is_recognized() {
+    let photo = "what is this\n/work/photo.jpg";
+    assert!(same_message(&sent(photo), "[Image #1]what is this"));
+    assert!(same_message(&sent(photo), "[Image #1] what is this"));
+    assert!(same_message(&sent(photo), "[Image #1]\nwhat is this\n"));
+    assert!(same_message(&sent(photo), "  [Image #12]what is this"));
+    let two = "look at /work/a.png and /work/b.jpeg please";
+    assert!(same_message(
+        &sent(two),
+        "[Image #1][Image #2] look at and please"
+    ));
+    assert!(same_message(
+        &sent(two),
+        "[Image #1] [Image #2]look at and please"
+    ));
+    let quoted = "describe \"/work/photo.jpg\" please";
+    assert!(same_message(&sent(quoted), "[Image #1]describe please"));
+    let single = "describe '/work/photo.jpg' please";
+    assert!(same_message(&sent(single), "[Image #1]describe please"));
+    assert!(same_message(&sent("/work/photo.png"), "[Image #1]"));
+    let wrapped =
+        "see <pasted_content id=\"a1b2\">/work/photo.jpg</pasted_content id=\"a1b2\"> now";
+    assert!(same_message(&sent(wrapped), "[Image #1]see now"));
+}
+
+#[test]
+fn every_picture_extension_counts_in_any_case() {
+    for name in [
+        "a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.PNG", "a.JpEg", "a.WebP",
+    ] {
+        let photo = format!("what is /tmp/{name}");
+        assert!(same_message(&sent(&photo), "[Image #1]what is"), "{name}");
+    }
+}
+
+#[test]
+fn marks_without_a_picture_missing_or_with_other_words_are_not_ours() {
+    assert!(!same_message(
+        &sent("what is this"),
+        "[Image #1]what is this"
+    ));
+    assert!(!same_message(
+        &sent("what is this /work/notes.txt"),
+        "[Image #1]what is this"
+    ));
+    assert!(!same_message(
+        &sent("what is this /work/photo.jpg"),
+        "[Image #1]something else"
+    ));
+    assert!(!same_message(
+        &sent("what is this /work/photo.jpg"),
+        "[Image #1]what is this and more"
+    ));
+    assert!(!same_message(
+        &sent("what is this /work/photo.jpg"),
+        "look [Image #1]what is this"
+    ));
+    assert!(!same_message(&sent("hello"), "[Image #1]"));
+    assert!(!same_message(&sent("hello"), "check the build"));
+    assert!(!same_message(
+        &sent("hello /work/photo.jpg"),
+        "<task-notification>\nhello\n</task-notification>"
+    ));
+}
+
+#[test]
+fn the_words_after_the_marks_must_stand_in_the_sent_order() {
+    assert!(same_message(
+        &sent("first /work/a.png second"),
+        "[Image #1]first second"
+    ));
+    assert!(!same_message(
+        &sent("first /work/a.png second"),
+        "[Image #1]second first"
+    ));
+    assert!(same_message(
+        &sent("photo /work/a.png and /work/b.png done"),
+        "[Image #1][Image #2]photo and done"
+    ));
+}
