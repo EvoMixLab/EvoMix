@@ -38,8 +38,9 @@ pub(crate) fn output_tail() -> Arc<Mutex<OutputTail>> {
 }
 
 /// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last
-/// bytes. It answers the status protocol's question, and the watch turns true when Claude Code
-/// first reports `state=idle`.
+/// bytes. It answers the status protocol's question until Claude Code first reports `state=idle`
+/// (the watch turns true then), so that before ready only the reader writes to the terminal and
+/// after it only the writer.
 pub(crate) fn spawn_reader(
     pty: Arc<Pty>,
     output: Arc<Mutex<OutputTail>>,

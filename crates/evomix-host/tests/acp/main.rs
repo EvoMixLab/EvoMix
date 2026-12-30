@@ -4,6 +4,7 @@ mod claude_fake;
 mod claude_prompt;
 mod claude_session;
 mod claude_startup;
+mod claude_status;
 mod claude_text;
 mod client_sdk;
 mod client_sdk_cancel;

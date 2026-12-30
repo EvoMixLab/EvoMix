@@ -14,14 +14,16 @@ const KEEP: usize = 64 * 1024;
 /// What one read from the terminal asked for.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Fed {
-    /// Claude Code asked whether the terminal speaks the protocol, so it has to be answered.
+    /// Claude Code asked whether the terminal speaks the protocol before it was ready, so it has
+    /// to be answered.
     pub(crate) answer: bool,
     /// The first `state=idle` report has now been seen.
     pub(crate) idle_now: bool,
 }
 
 /// Reads the protocol out of the bytes Claude Code writes to the terminal. A sequence can be split
-/// over two reads, and a new sequence start abandons one that never ended.
+/// over two reads, and a new sequence start abandons one that never ended. The question is answered
+/// only until the first `state=idle`: after that only the writer may write to the terminal.
 pub(crate) struct Status {
     pending: Vec<u8>,
     idle: bool,
@@ -67,7 +69,8 @@ impl Status {
 
     fn take_payload(&mut self, payload: &[u8], fed: &mut Fed) {
         if payload == b"?" {
-            fed.answer = true;
+            // Once Claude Code is ready, only the writer may write to the terminal.
+            fed.answer = !self.idle;
         } else if !self.idle && is_idle(payload) {
             self.idle = true;
             fed.idle_now = true;
@@ -192,6 +195,28 @@ mod tests {
             idle |= got.idle_now;
         }
         assert!(answer && idle, "byte by byte");
+    }
+
+    #[test]
+    fn the_question_is_answered_only_until_the_first_idle_report() {
+        let mut status = Status::new();
+        assert!(status.feed(b"\x1b]7501;?\x07").answer);
+        status.feed(b"\x1b]7501;state=idle\x07");
+        assert!(!status.feed(b"\x1b]7501;?\x07").answer);
+
+        let mut status = Status::new();
+        assert!(
+            status
+                .feed(b"\x1b]7501;?\x07\x1b]7501;state=idle\x07")
+                .answer
+        );
+        assert!(!status.feed(b"\x1b]7501;?\x07").answer);
+        let mut status = Status::new();
+        assert!(
+            !status
+                .feed(b"\x1b]7501;state=idle\x07\x1b]7501;?\x07")
+                .answer
+        );
     }
 
     #[test]

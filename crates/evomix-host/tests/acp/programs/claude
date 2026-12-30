@@ -111,6 +111,7 @@ $| = 1;
 print "\x1b]7501;?\x07";
 my $answer = "";
 my $answered_at;
+my $early = "";
 while (1) {
     my $timeout = defined $answered_at ? $answered_at + 0.05 - time() : undef;
     last if defined $timeout && $timeout <= 0;
@@ -121,7 +122,10 @@ while (1) {
     last if $ready < 0;
     next if $ready == 0;
     last unless sysread(STDIN, my $chunk, 4096);
-    next if defined $answered_at;
+    if (defined $answered_at) {
+        $early .= $chunk;
+        next;
+    }
     $answer .= $chunk;
     if ($answer =~ /(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))/) {
         $answered_at = time();
@@ -133,11 +137,23 @@ if (defined $answered_at) {
     record({ event => "ready" });
 }
 
+# What was pasted before idle stays in the input box: its send key was dropped.
+my $held = "";
+while ($early =~ s/^[^\x1b]*\x1b\[200~([^\x1b]*)\x1b\[201~[^\x1b]*//) {
+    my $text = $1;
+    utf8::decode($text);
+    $held .= $text;
+    record({ event => "held", text => $text });
+}
+
 my $buffer = "";
 while (1) {
     my $read = sysread(STDIN, my $chunk, 4096);
     last unless $read;
     $buffer .= $chunk;
+    if ($buffer =~ s/(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))//) {
+        record({ event => "answered-again", text => $1 });
+    }
     while (defined(my $prompt = take_prompt(\$buffer))) {
         answer($prompt);
     }
@@ -156,6 +172,8 @@ sub take_prompt {
     my $send = substr($$input, $after, 2);
     my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
     utf8::decode($text);
+    $text = $held . $text;
+    $held = "";
     record({ event => "prompt", text => $text, send => ($send eq "\x18\r" ? "ctrl-x-cr" : unpack("H*", $send)) });
     substr($$input, 0, $after + 2, "");
     return $text;
@@ -232,6 +250,7 @@ sub answer {
     $prompts++;
     my $prompt_id = "prompt-$prompts";
     my $turn_id = "turn-$prompts";
+    print "\x1b]7501;?\x07" if $text eq "ask status again";
     if ($text eq "out of order") {
         message_display($prompt_id, $turn_id, "display-order-1", 1, "second", 1);
         message_display($prompt_id, $turn_id, "display-order-1", 0, "first ", 0);
