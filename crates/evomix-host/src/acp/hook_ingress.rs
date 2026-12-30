@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::hook_types::{
@@ -13,6 +13,8 @@ pub(crate) enum ToolAction {
     Pre(PreToolUseHook),
     Done(PostToolUseHook),
     Failed(PostToolUseFailureHook),
+    /// Answered once every action queued before it has been applied.
+    Barrier(oneshot::Sender<()>),
 }
 
 /// Pending tool lifecycle actions; a full queue refuses the action (HTTP 503) instead of growing.
@@ -52,6 +54,10 @@ async fn run_tool_worker(tools: ToolHandle, mut receiver: mpsc::Receiver<ToolAct
                 tools
                     .complete_tool(&failed.tool_use_id, true, &failed.error, Some(raw))
                     .await;
+            }
+            ToolAction::Barrier(applied) => {
+                // The waiter may have given up; nothing else depends on this acknowledgement.
+                let _ = applied.send(());
             }
         }
     }
@@ -168,11 +174,11 @@ pub(crate) fn hook_status_body(ok: bool) -> (axum::http::StatusCode, axum::Json<
 mod tests {
     use std::time::Duration;
 
-    use agent_client_protocol::v1::schema::SessionId;
+    use agent_client_protocol::v1::schema::{SessionId, SessionUpdate};
     use serde_json::json;
-    use tokio::sync::mpsc;
+    use tokio::sync::{mpsc, oneshot};
 
-    use super::{ToolAction, enqueue_non_permission};
+    use super::{ToolAction, enqueue_non_permission, spawn_tool_worker};
     use crate::acp::hook_events::hook_event_channel;
     use crate::acp::hook_types::{HookEvent, PostToolUseFailureHook, PreToolUseHook};
     use crate::acp::outgoing::UpdateSender;
@@ -215,6 +221,37 @@ mod tests {
         assert!(
             stream.fault_reason().is_some(),
             "the refusal is recorded as a session fault"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_barrier_is_answered_after_the_tool_actions_queued_before_it() {
+        let (updates, mut update_receiver) = mpsc::channel(8);
+        let tools = ToolHandle::new(
+            SessionId::new("session-barrier"),
+            UpdateSender::from_channel(updates),
+            Duration::from_millis(1),
+        );
+        let (tool_actions, _worker) = spawn_tool_worker(tools);
+        let pre = PreToolUseHook {
+            session_id: "session-barrier".to_owned(),
+            tool_use_id: "toolu_barrier".to_owned(),
+            tool_name: "Bash".to_owned(),
+            tool_input: json!({"command": "ls"}),
+            ..PreToolUseHook::default()
+        };
+        assert!(tool_actions.send(ToolAction::Pre(pre)).await.is_ok());
+        let (applied, done) = oneshot::channel();
+        assert!(
+            tool_actions
+                .send(ToolAction::Barrier(applied))
+                .await
+                .is_ok()
+        );
+        assert!(done.await.is_ok(), "the worker answers the barrier");
+        assert!(
+            matches!(update_receiver.try_recv(), Ok(SessionUpdate::ToolCall(_))),
+            "the pre-tool call is announced before the barrier is answered"
         );
     }
 }

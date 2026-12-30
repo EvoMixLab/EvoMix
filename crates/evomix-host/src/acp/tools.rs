@@ -91,6 +91,40 @@ impl ToolHandle {
             .bind_known_tool(hook_session_id, tool_name, input, tool_use_id);
     }
 
+    /// Keeps an unfinished subagent call, so the subagent's permission request pairs with the call's own id.
+    pub(crate) fn record_subagent_pre_tool(
+        &self,
+        agent_id: &str,
+        tool_name: &str,
+        input: &Value,
+        tool_use_id: &str,
+    ) {
+        self.inner
+            .pool
+            .record_subagent_pre_tool(agent_id, tool_name, input, tool_use_id);
+    }
+
+    /// The subagent call a permission request belongs to, waiting briefly for its `PreToolUse` to arrive.
+    pub(crate) async fn pair_subagent_call(
+        &self,
+        agent_id: &str,
+        tool_name: &str,
+        input: &Value,
+    ) -> Option<String> {
+        self.inner
+            .pool
+            .pair_subagent_call(agent_id, tool_name, input, self.inner.pairing_wait)
+            .await
+    }
+
+    pub(crate) fn end_subagent_call(&self, tool_use_id: &str) {
+        self.inner.pool.end_subagent_call(tool_use_id);
+    }
+
+    pub(crate) fn forget_subagent(&self, agent_id: &str) {
+        self.inner.pool.forget_subagent(agent_id);
+    }
+
     /// Records a `PreToolUse` hook and announces `tool_call` (`pending`) once per `tool_use_id`.
     pub async fn record_pre_tool(
         &self,

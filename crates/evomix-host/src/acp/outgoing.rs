@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::{BoxFuture, DriverError};
-use crate::acp::outbound_budget::{OutboundBudget, frame_cost};
+use crate::acp::outbound_budget::OutboundBudget;
 
 /// Sink for ordered `session/update` notifications plus an outgoing flush barrier.
 pub trait UpdateSink: Send + Sync {
@@ -173,15 +173,19 @@ async fn send_update_now(
             return true;
         }
     };
-    if outbound.reserve(frame_cost(&notification)).await.is_none() {
+    if !outbound.wait_for_room().await {
         return false;
     }
+    let mark = outbound.accepted();
     // A failed enqueue means the client connection already closed; its EOF handler cleans up.
     if let Err(error) = connection.send_notification(notification) {
         outbound.close();
         tracing::debug!(%error, "session update not sent");
+        return true;
     }
-    true
+    // Waiting for the writer to take this frame keeps one update in the SDK queue at a time,
+    // so the cap is overshot by at most one frame.
+    outbound.wait_past(mark).await
 }
 
 fn build_session_notification(

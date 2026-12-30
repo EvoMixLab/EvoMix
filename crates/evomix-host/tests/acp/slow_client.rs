@@ -39,10 +39,34 @@ const PLATEAU_WINDOW: Duration = Duration::from_secs(1);
 #[tokio::test]
 async fn stalled_client_bounds_queued_updates_and_still_gets_every_one_in_order() -> TestResult {
     let sent = Arc::new(AtomicUsize::new(0));
-    let driver_sent = sent.clone();
-    let driver = MockDriver::with_prompt(move |ctx, _index, _blocks| {
+    let config = AcpServerConfig {
+        update_queue_capacity: UPDATE_QUEUE,
+        ..fast_config()
+    };
+    // The client's receive side is a small pipe that nothing reads until the stall ends.
+    let (client_end, server_end) = tokio::io::duplex(4 * 1024);
+    let (server_read, server_write) = tokio::io::split(server_end);
+    let server = AcpServer::new(update_driver(sent.clone()), config);
+    tokio::spawn(async move { server.serve(server_read, server_write).await });
+    let (client_read, mut client_write) = tokio::io::split(client_end);
+    let mut lines = BufReader::new(client_read).lines();
+    start_prompt(&mut client_write, &mut lines).await?;
+
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_budget_held(sent.load(Ordering::SeqCst));
+
+    let (texts, prompt_reply) = read_past_stall(&mut client_write, &mut lines).await?;
+    assert_eq!(prompt_reply["result"]["stopReason"], json!("end_turn"));
+    assert_eq!(texts.len(), UPDATES);
+    assert_in_order(&texts);
+    Ok(())
+}
+
+/// A driver whose one prompt sends `UPDATES` text chunks and counts the ones the server accepted.
+fn update_driver(sent: Arc<AtomicUsize>) -> Arc<MockDriver> {
+    MockDriver::with_prompt(move |ctx, _index, _blocks| {
         let updates = ctx.record.updates.clone();
-        let sent = driver_sent.clone();
+        let sent = sent.clone();
         Box::pin(async move {
             for index in 0..UPDATES {
                 updates.send(text_update(index)).await?;
@@ -50,53 +74,61 @@ async fn stalled_client_bounds_queued_updates_and_still_gets_every_one_in_order(
             }
             Ok(TurnOutcome::end_turn())
         })
-    });
-    let config = AcpServerConfig {
-        update_queue_capacity: UPDATE_QUEUE,
-        ..fast_config()
-    };
+    })
+}
 
-    // The client's receive side is a small pipe that nothing reads until the stall ends.
-    let (client_end, server_end) = tokio::io::duplex(4 * 1024);
-    let (server_read, server_write) = tokio::io::split(server_end);
-    let server = AcpServer::new(driver, config);
-    tokio::spawn(async move { server.serve(server_read, server_write).await });
-    let (client_read, mut client_write) = tokio::io::split(client_end);
-    let mut lines = BufReader::new(client_read).lines();
-
+/// Initializes, opens a session and starts the prompt whose updates the client does not read.
+async fn start_prompt<W, B>(client_write: &mut W, lines: &mut Lines<B>) -> TestResult
+where
+    W: AsyncWrite + Unpin,
+    B: AsyncBufRead + Unpin,
+{
     send(
-        &mut client_write,
+        client_write,
         1,
         "initialize",
         json!({"protocolVersion": 1, "clientCapabilities": {}}),
     )
     .await?;
-    response_to(&mut lines, 1).await?;
+    response_to(lines, 1).await?;
     send(
-        &mut client_write,
+        client_write,
         2,
         "session/new",
         json!({"cwd": "/tmp", "mcpServers": []}),
     )
     .await?;
-    let session = response_to(&mut lines, 2).await?;
+    let session = response_to(lines, 2).await?;
     let session_id = session["result"]["sessionId"].clone();
     send(
-        &mut client_write,
+        client_write,
         3,
         "session/prompt",
         json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "go"}]}),
     )
     .await?;
+    Ok(())
+}
 
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    let while_stalled = sent.load(Ordering::SeqCst);
+/// Only what the budget holds, plus the update queue, may reach a client that is not reading.
+fn assert_budget_held(while_stalled: usize) {
     let budget_frames = OUTBOUND_BUDGET_BYTES / PAYLOAD_BYTES;
     assert!(
         while_stalled <= budget_frames + UPDATE_QUEUE + 4,
         "driver got {while_stalled} of {UPDATES} updates through while the client was stalled"
     );
+}
 
+/// Writes a request too large to read past the stall, checks it does not finish while stalled, then collects
+/// the updates and the prompt reply once the client reads again.
+async fn read_past_stall<W, B>(
+    client_write: &mut W,
+    lines: &mut Lines<B>,
+) -> TestResult<(Vec<String>, Value)>
+where
+    W: AsyncWrite + Unpin,
+    B: AsyncBufRead + Unpin,
+{
     // While the budget is full the server must not read a new request, so this write cannot finish.
     let padding = json!({
         "jsonrpc": "2.0",
@@ -117,19 +149,20 @@ async fn stalled_client_bounds_queued_updates_and_still_gets_every_one_in_order(
 
     let (written, collected) = tokio::join!(
         padded,
-        tokio::time::timeout(Duration::from_secs(20), collect_until_reply(&mut lines, 3))
+        tokio::time::timeout(Duration::from_secs(20), collect_until_reply(lines, 3))
     );
     written?;
-    let (texts, prompt_reply) = collected??;
-    assert_eq!(prompt_reply["result"]["stopReason"], json!("end_turn"));
-    assert_eq!(texts.len(), UPDATES);
+    let collected = collected??;
+    Ok(collected)
+}
+
+fn assert_in_order(texts: &[String]) {
     for (index, text) in texts.iter().enumerate() {
         assert!(
             text.starts_with(&format!("chunk-{index}:")),
             "update {index} arrived out of order"
         );
     }
-    Ok(())
 }
 
 #[tokio::test]

@@ -134,12 +134,14 @@ impl SessionEntry {
         }))
     }
 
+    /// Holds the turn lock while cancelling, so a turn that ends first is not cancelled in place of the next one.
     pub fn cancel_if_turn_active(&self) {
         if self.is_closed() {
             return;
         }
-        if let Some(slot) = self.active_turn() {
-            self.trigger_cancel(&slot);
+        let turn = lock(&self.turn);
+        if let Some(slot) = turn.as_ref() {
+            self.trigger_cancel(slot);
         }
     }
 

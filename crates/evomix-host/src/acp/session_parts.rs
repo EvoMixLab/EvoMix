@@ -93,11 +93,11 @@ fn stdio_servers(servers: Vec<McpServer>) -> Result<Vec<McpServerStdio>, AcpErro
     Ok(out)
 }
 
-/// Only `manual` reaches Claude Code, since other modes skip PermissionRequest; an absent mode passes no flag.
+/// Without a chosen mode no flag is passed, so Claude Code starts in the person's own mode; `default` means `manual`.
 fn permission_mode(meta: &Option<Meta>) -> Result<Option<String>, AcpError> {
     match meta_optional_string(meta, "evomix/permissionMode")?.as_deref() {
         None => Ok(None),
-        Some("manual") | Some("default") => Ok(Some("manual".to_owned())),
+        Some("manual" | "default") => Ok(Some("manual".to_owned())),
         Some(_) => Err(invalid_params(
             "evomix/permissionMode must be manual; other modes are not supported",
         )),

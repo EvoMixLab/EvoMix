@@ -144,8 +144,9 @@ fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Respons
             StatusCode::BAD_REQUEST,
         );
     }
+    track_subagent_calls(&state.tools, event, &value);
     if is_subagent_content(event, &value) {
-        // Subagent tools are not shown yet, so their hooks are dropped before any parsing or fault.
+        // Subagent calls are never shown; only their ids are kept, so their permission requests can pair with them.
         tracing::debug!(hook = %event, "subagent hook kept out of the session stream");
         return (StatusCode::OK, Json(json!({}))).into_response();
     }
@@ -167,4 +168,27 @@ fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Respons
     );
     let (status, body) = hook_status_body(delivered);
     (status, body).into_response()
+}
+
+/// Keeps only the ids of subagent calls, so a subagent's permission request can pair with its own call.
+fn track_subagent_calls(tools: &ToolHandle, event: &str, value: &Value) {
+    let agent_id = text_field(value, "agent_id");
+    if agent_id.is_empty() {
+        return;
+    }
+    let tool_use_id = text_field(value, "tool_use_id");
+    match event {
+        "PreToolUse" => {
+            let input = value.get("tool_input").cloned().unwrap_or(Value::Null);
+            let tool_name = text_field(value, "tool_name");
+            tools.record_subagent_pre_tool(agent_id, tool_name, &input, tool_use_id);
+        }
+        "PostToolUse" | "PostToolUseFailure" => tools.end_subagent_call(tool_use_id),
+        "SubagentStop" => tools.forget_subagent(agent_id),
+        _ => {}
+    }
+}
+
+fn text_field<'a>(value: &'a Value, key: &str) -> &'a str {
+    value.get(key).and_then(Value::as_str).unwrap_or_default()
 }

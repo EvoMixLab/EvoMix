@@ -24,7 +24,6 @@ pub struct AcpServerConfig {
     pub close_deadline: Duration,
     /// Bounds updates waiting for the forwarder. Frames queued for the client are bounded in bytes by the outbound budget, not by this count.
     pub update_queue_capacity: usize,
-    pub turn_end_grace: Duration,
     pub hook_queue_capacity: usize,
     /// Backstop behind the driver's own 10 s readiness error, so it must fire later than that.
     pub session_ready_timeout: Duration,
@@ -38,7 +37,6 @@ impl Default for AcpServerConfig {
             cancel_fallback: Duration::from_secs(5),
             close_deadline: Duration::from_secs(10),
             update_queue_capacity: 1024,
-            turn_end_grace: Duration::from_millis(200),
             hook_queue_capacity: 1024,
             session_ready_timeout: Duration::from_secs(15),
         }
@@ -68,9 +66,11 @@ impl AcpServer {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
+        let close_deadline = self.config.close_deadline;
         let state = Arc::new(ConnectionState::new(self.driver, self.config));
         let dispatch_state = state.clone();
         let eof_state = state.clone();
+        let (writer, writer_task) = state.outbound.start_writer(outgoing);
         let result = Agent
             .v1()
             .name(AGENT_NAME)
@@ -81,7 +81,7 @@ impl AcpServer {
                 agent_client_protocol::on_receive_dispatch!(),
             )
             .connect_with(
-                budgeted_byte_streams(incoming, outgoing, state.outbound.clone()),
+                budgeted_byte_streams(incoming, writer, state.outbound.clone()),
                 async move |cx: ConnectionTo<Client>| {
                     eof_state.ensure_connection(&cx);
                     cx.incoming_closed().await;
@@ -89,6 +89,10 @@ impl AcpServer {
                     Ok(())
                 },
             )
+            .await;
+        state
+            .outbound
+            .finish_writer(writer_task, close_deadline)
             .await;
         state.shutdown_sync();
         result
@@ -125,7 +129,12 @@ async fn route_incoming(
             }
         }
         Dispatch::Request(message, responder) => {
-            route_request(state, &cx, message.method(), message.params(), responder);
+            // A request is admitted only while the output budget has room, so a client that stops reading stops new work.
+            if state.outbound.wait_for_room().await {
+                route_request(state, &cx, message.method(), message.params(), responder);
+            } else {
+                tracing::debug!("request arrived after the connection closed; it was not answered");
+            }
         }
     }
     // Never pass notifications or requests to default handlers (no retry parking, no echo).

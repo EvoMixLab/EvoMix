@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use super::subagent_calls::SubagentCalls;
 use crate::acp::late_orphans::LateOrphans;
 use crate::acp::retired::RetiredIds;
 
@@ -14,6 +15,7 @@ pub(super) struct PoolState {
     pub(super) ended: HashSet<String>,
     pub(super) retired: RetiredIds,
     pub(super) late: LateOrphans,
+    pub(super) subagents: SubagentCalls,
 }
 
 impl PoolState {

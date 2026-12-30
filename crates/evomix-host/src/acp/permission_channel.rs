@@ -6,7 +6,7 @@ use agent_client_protocol::{Client, Error as AcpError};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
-use crate::acp::outbound_budget::{FRAME_OVERHEAD_BYTES, OutboundBudget, frame_cost};
+use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 
 pub(crate) struct AcpPermissionChannel {
@@ -28,14 +28,18 @@ impl PermissionChannel for AcpPermissionChannel {
         &self,
         request: RequestPermissionRequest,
     ) -> PermissionRequestHandle<RequestPermissionResponse> {
-        // The charge must precede the send, or the writer could release it before it exists.
-        self.outbound.charge_now(frame_cost(&request));
+        // Not held back by the output budget: each request is bounded by the hook queue, and the hook waits on it.
         let sent = self.connection.send_request(request);
         let request_id = id_value(sent.id());
-        let (sender, receiver) = oneshot::channel();
+        let (mut sender, receiver) = oneshot::channel();
         tokio::spawn(async move {
-            let result = sent.block_task().await;
-            if sender.send(result).is_err() {
+            let answer = tokio::select! {
+                result = sent.block_task() => Some(result),
+                () = sender.closed() => None,
+            };
+            if let Some(result) = answer
+                && sender.send(result).is_err()
+            {
                 tracing::debug!("permission response arrived after its waiter was dropped");
             }
         });
@@ -52,7 +56,6 @@ impl PermissionChannel for AcpPermissionChannel {
             );
             return;
         };
-        self.outbound.charge_now(FRAME_OVERHEAD_BYTES);
         if let Err(error) = self.connection.send_cancel_request(id) {
             self.outbound.close();
             tracing::warn!(%error, "could not cancel the permission request at the client");

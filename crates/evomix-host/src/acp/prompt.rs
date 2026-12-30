@@ -71,7 +71,7 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
         TurnPhase::Finished(_) | TurnPhase::Faulted(_) => job.entry.is_closed(),
     };
 
-    flush_turn_updates(job, config, client_cancelled).await;
+    flush_turn_updates(job, client_cancelled).await;
     turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
 }
 
@@ -151,10 +151,9 @@ where
     }
 }
 
-async fn flush_turn_updates(job: &PromptJob, config: &AcpServerConfig, cancelled: bool) {
-    if !config.turn_end_grace.is_zero() {
-        tokio::time::sleep(config.turn_end_grace).await;
-    }
+async fn flush_turn_updates(job: &PromptJob, cancelled: bool) {
+    // Tool actions queued before the turn ends are applied first, so the sweep below sees every open call.
+    job.entry.hooks.settle_tool_actions().await;
     let reason = if cancelled {
         "Cancelled"
     } else {

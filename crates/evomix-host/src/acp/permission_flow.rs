@@ -2,7 +2,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId};
+use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
 use serde_json::Value;
 use tokio::sync::watch;
 
@@ -14,6 +14,8 @@ use crate::acp::permissions::{
     multi_question_deny_reply, permission_hook_reply, permission_options,
 };
 use crate::acp::tools::ToolHandle;
+
+mod subagent;
 
 pub(crate) const CLOSED_DENY_MESSAGE: &str = "Session closed";
 const FORWARD_FAILURE_MESSAGE: &str = "Permission request could not be forwarded to the client";
@@ -142,6 +144,9 @@ impl Drop for TicketGuard {
 }
 
 pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequestHook) -> Value {
+    if subagent::is_subagent_request(&hook) {
+        return subagent::run_subagent_permission(flow, hook).await;
+    }
     let shared = Arc::new(SharedTicket::new());
     let mut guard = TicketGuard::new(&flow, shared);
     if flow.closed.load(Ordering::SeqCst) {
@@ -168,8 +173,8 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     };
     *lock(&guard.shared.tool_id) = Some(tool_id.clone());
 
-    let outcome =
-        run_standard_permission(&flow, &context, tool_update, &mut cancel_rx, &guard).await;
+    let request = permission_request(&flow, &context, tool_update);
+    let outcome = run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard).await;
     let shared = guard.shared.clone();
     let http_body = apply_outcome(&flow, &shared, &tool_id, outcome).await;
     guard.finished = true;
@@ -187,6 +192,18 @@ fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
             &hook.permission_suggestions,
         ),
     }
+}
+
+fn permission_request(
+    flow: &FlowInner,
+    context: &PermissionContext,
+    tool_update: ToolCallUpdate,
+) -> RequestPermissionRequest {
+    RequestPermissionRequest::new(
+        flow.session_id.clone(),
+        tool_update,
+        context.options.clone(),
+    )
 }
 
 fn fallback_cancel_outcome() -> TicketOutcome {
@@ -219,18 +236,13 @@ async fn deny_unsupported_question(flow: &FlowInner, hook: &PermissionRequestHoo
 async fn run_standard_permission(
     flow: &FlowInner,
     context: &PermissionContext,
-    tool_update: agent_client_protocol::v1::schema::ToolCallUpdate,
+    request: RequestPermissionRequest,
     cancel_rx: &mut watch::Receiver<u64>,
     guard: &TicketGuard,
 ) -> TicketOutcome {
     if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();
     }
-    let request = RequestPermissionRequest::new(
-        flow.session_id.clone(),
-        tool_update,
-        context.options.clone(),
-    );
     let mut handle = flow.channel.send_permission_request(request);
     *lock(&guard.shared.acp_request_id) = Some(handle.request_id.clone());
     let mut ticket = PermissionTicket::new();

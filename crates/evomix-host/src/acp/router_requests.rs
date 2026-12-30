@@ -14,23 +14,18 @@ use crate::acp::capabilities::initialize_response;
 use crate::acp::error::{
     concurrent_prompt, invalid_params, invalid_request, method_not_found, session_not_found,
 };
-use crate::acp::outbound_budget::{OutboundBudget, frame_cost};
+use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
 use crate::acp::session::ConnectionState;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::start_session;
 
-/// Charges the response before it is queued, so a client that stops reading pauses new requests.
+/// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
 pub(crate) fn respond(
     outbound: &OutboundBudget,
     responder: Responder<Value>,
     result: Result<Value, AcpError>,
 ) {
-    let cost = match &result {
-        Ok(value) => frame_cost(value),
-        Err(error) => frame_cost(error),
-    };
-    outbound.charge_now(cost);
     if let Err(error) = responder.respond_with_result(result) {
         outbound.close();
         tracing::debug!(%error, "response not sent; the client connection closed");

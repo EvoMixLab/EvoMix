@@ -10,7 +10,7 @@ use axum::routing::post;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
-use crate::acp::hook_ingress::spawn_tool_worker;
+use crate::acp::hook_ingress::{ToolAction, spawn_tool_worker};
 use crate::acp::hook_replies::{RouteState, hook_endpoint, not_found};
 use crate::acp::hook_types::HookEventSender;
 use crate::acp::permission_flow::{FlowInner, lock};
@@ -47,6 +47,7 @@ struct Inner {
     shutdown_tx: Mutex<Option<oneshot::Sender<()>>>,
     server_task: Mutex<Option<JoinHandle<()>>>,
     tool_task: Mutex<Option<JoinHandle<()>>>,
+    tool_actions: tokio::sync::mpsc::Sender<ToolAction>,
 }
 
 impl Inner {
@@ -125,7 +126,7 @@ impl HookReceiver {
             closed: closed.clone(),
             flow: flow.clone(),
             hook_events,
-            tool_actions: tool_action_tx,
+            tool_actions: tool_action_tx.clone(),
         });
         let (shutdown_tx, server_task) = serve_hooks(listener, route_state);
 
@@ -140,6 +141,7 @@ impl HookReceiver {
                 shutdown_tx: Mutex::new(Some(shutdown_tx)),
                 server_task: Mutex::new(Some(server_task)),
                 tool_task: Mutex::new(Some(tool_task)),
+                tool_actions: tool_action_tx,
             }),
         })
     }
@@ -155,6 +157,21 @@ impl HookReceiver {
     /// Full loopback URL for `event`, containing this session's random token.
     pub fn hook_url(&self, event: &str) -> String {
         format!("{}/{}", self.inner.base_url, event.trim_start_matches('/'))
+    }
+
+    /// Waits until every tool action queued before this call has been applied, so a turn's end sees them all.
+    pub(crate) async fn settle_tool_actions(&self) {
+        let (applied, done) = oneshot::channel();
+        if self
+            .inner
+            .tool_actions
+            .send(ToolAction::Barrier(applied))
+            .await
+            .is_ok()
+        {
+            // A worker that stopped has no actions left to apply, so its dropped waiter also settles.
+            let _ = done.await;
+        }
     }
 
     /// Stops accepting hooks, settles pending approvals with deny and removes the settings file.

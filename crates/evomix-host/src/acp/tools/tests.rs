@@ -196,3 +196,30 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_subagent_call_survives_the_turn_end_and_is_never_announced()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-subagent"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle.record_subagent_pre_tool("agent-1", "Bash", &input, "toolu_sub");
+    assert_eq!(
+        handle.sweep_open("Turn ended").await,
+        0,
+        "a subagent call is not one of the main conversation's open calls"
+    );
+    assert_eq!(
+        handle.pair_subagent_call("agent-1", "Bash", &input).await,
+        Some("toolu_sub".to_owned()),
+        "the subagent call is still there after the turn end"
+    );
+    drop(handle);
+    drain.await?;
+    assert_eq!(
+        announced.load(Ordering::SeqCst),
+        0,
+        "a subagent call is never announced"
+    );
+    Ok(())
+}

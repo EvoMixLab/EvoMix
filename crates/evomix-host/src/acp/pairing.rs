@@ -8,6 +8,7 @@ use tokio::sync::watch;
 use crate::acp::token;
 
 mod state;
+mod subagent_calls;
 
 use state::PoolState;
 

@@ -104,12 +104,13 @@ pub fn map_turn_end(
             Err(DriverError::model_error(error, detail))
         }
         TurnEndSignal::Interrupt {
-            source: _,
+            source,
             reason,
             via: _,
-        } => match reason.as_str() {
-            "rewind" => Ok(TurnOutcome::cancelled().meta(rewind_meta())),
-            "permission_denied" => Ok(TurnOutcome::refusal()),
+        } => match (source.as_str(), reason.as_str()) {
+            (_, "rewind") => Ok(TurnOutcome::cancelled().meta(rewind_meta())),
+            // Only the system's own denial refuses: a user's Esc during an open question reports the same reason.
+            ("system", "permission_denied") => Ok(TurnOutcome::refusal()),
             _ => Ok(TurnOutcome::cancelled()),
         },
     }

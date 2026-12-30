@@ -131,6 +131,21 @@ fn stop_and_max_tokens_and_interrupt_matrix() -> TestResult {
 }
 
 #[test]
+fn only_a_system_permission_denial_is_a_refusal() -> TestResult {
+    // A user's Esc while a question is open reports the same reason, so it must not refuse.
+    let user_esc = TurnEndSignal::Interrupt {
+        source: "user".into(),
+        reason: "permission_denied".into(),
+        via: Some("terminal".into()),
+    };
+    assert_eq!(
+        map_turn_end(&user_esc, false)?.stop_reason,
+        StopReason::Cancelled
+    );
+    Ok(())
+}
+
+#[test]
 fn stop_failure_error_mapping_uses_allowed_codes_and_kind_data() {
     let rate = TurnEndSignal::StopFailure {
         error: "rate_limit".into(),

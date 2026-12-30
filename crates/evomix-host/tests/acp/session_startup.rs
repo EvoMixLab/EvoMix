@@ -76,7 +76,7 @@ async fn assert_mode_choices_reach_the_driver(
     let without_meta = driver.record(1)?;
     assert_eq!(
         without_meta.permission_mode, None,
-        "a session without a mode passes no mode flag to the driver"
+        "without a chosen mode no flag is passed, so Claude Code starts in the person's own mode"
     );
     assert_eq!(without_meta.model, None);
     assert!(without_meta.mcp_servers.is_empty());
@@ -99,6 +99,7 @@ async fn assert_invalid_params_are_rejected(client: &WireClient) -> TestResult {
         json!({"cwd": "relative/project", "mcpServers": []}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": 42}}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "plan"}}),
+        json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "auto"}}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "bypassPermissions"}}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/permissionMode": "acceptEdits"}}),
         json!({"cwd": "/tmp", "mcpServers": [], "_meta": {"evomix/model": true}}),

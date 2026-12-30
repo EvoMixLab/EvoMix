@@ -22,7 +22,6 @@ pub fn fast_config() -> AcpServerConfig {
         cancel_fallback: Duration::from_secs(2),
         close_deadline: Duration::from_secs(2),
         update_queue_capacity: 256,
-        turn_end_grace: Duration::ZERO,
         hook_queue_capacity: 1024,
         session_ready_timeout: Duration::from_secs(2),
     }

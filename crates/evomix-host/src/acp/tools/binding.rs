@@ -135,7 +135,11 @@ impl ToolHandle {
         Ok((id.clone(), ToolCallUpdate::new(id, fields)))
     }
 
-    fn permission_update_fields(&self, tool_name: &str, input: &Value) -> ToolCallUpdateFields {
+    pub(crate) fn permission_update_fields(
+        &self,
+        tool_name: &str,
+        input: &Value,
+    ) -> ToolCallUpdateFields {
         let (kind, title) = tool_kind_and_title(tool_name, input);
         let mut fields = ToolCallUpdateFields::new()
             .status(Some(ToolCallStatus::Pending))
