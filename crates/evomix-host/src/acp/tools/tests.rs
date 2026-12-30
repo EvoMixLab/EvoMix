@@ -116,7 +116,9 @@ async fn a_tool_use_that_arrives_after_its_turn_binds_the_permission_call()
         .prepare_permission("hook-session", "Bash", &input)
         .await?;
     handle.sweep_open("Turn ended").await;
-    let bound = handle.bind_tool_use("toolu_late", "Bash", &input).await;
+    let bound = handle
+        .bind_tool_use("toolu_late", "Bash", &input, None)
+        .await;
     assert_eq!(
         &*bound.0, permission_id,
         "the late tool use names the permission's call"
@@ -171,7 +173,7 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
 
     let (newest_id, newest_input) = last.ok_or("no call ran")?;
     let newest = handle
-        .bind_tool_use("toolu_newest", "Bash", &newest_input)
+        .bind_tool_use("toolu_newest", "Bash", &newest_input, None)
         .await;
     assert_eq!(
         &*newest.0, newest_id,
@@ -180,7 +182,7 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
 
     let oldest_input = first.ok_or("no call ran")?;
     let oldest = handle
-        .bind_tool_use("toolu_oldest", "Bash", &oldest_input)
+        .bind_tool_use("toolu_oldest", "Bash", &oldest_input, None)
         .await;
     assert_eq!(
         &*oldest.0, "toolu_oldest",
@@ -221,5 +223,99 @@ async fn a_subagent_call_survives_the_turn_end_and_is_never_announced()
         0,
         "a subagent call is never announced"
     );
+    Ok(())
+}
+
+/// The prompt id that a tracked call carries.
+fn prompt_of(handle: &ToolHandle, tool_use_id: &str) -> Option<String> {
+    lock_states(&handle.inner)
+        .tools
+        .get(tool_use_id)
+        .and_then(|tool| tool.prompt_id.clone())
+}
+
+#[tokio::test]
+async fn a_transcript_call_belongs_to_the_prompt_it_names() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-owner"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .bind_tool_use("toolu_owned", "Bash", &input, Some("prompt-a"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, "toolu_owned").as_deref(),
+        Some("prompt-a")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_known_call_without_a_prompt_id_takes_the_one_it_is_bound_with()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-adopt"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .record_pre_tool("hook-session", "toolu_known", "Bash", &input)
+        .await;
+    assert_eq!(prompt_of(&handle, "toolu_known"), None);
+    handle
+        .bind_tool_use("toolu_known", "Bash", &input, Some("prompt-b"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, "toolu_known").as_deref(),
+        Some("prompt-b")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_id_that_a_call_already_has_stays() -> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-stays"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .bind_tool_use("toolu_kept", "Bash", &input, Some("prompt-a"))
+        .await;
+    handle
+        .bind_tool_use("toolu_kept", "Bash", &input, Some("prompt-b"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, "toolu_kept").as_deref(),
+        Some("prompt-a")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_tool_use_gives_its_permission_call_the_prompt_id()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(
+        SessionId::new("session-late-owner"),
+        updates,
+        Duration::ZERO,
+    );
+    let input = json!({"command": "ls"});
+    let (permission_id, _update) = handle
+        .prepare_permission("hook-session", "Bash", &input)
+        .await?;
+    assert_eq!(prompt_of(&handle, &permission_id), None);
+    handle
+        .bind_tool_use("toolu_late_owned", "Bash", &input, Some("prompt-c"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, &permission_id).as_deref(),
+        Some("prompt-c")
+    );
+    drop(handle);
+    drain.await?;
     Ok(())
 }

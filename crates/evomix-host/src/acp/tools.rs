@@ -24,7 +24,7 @@ mod tests;
 
 struct TrackedTool {
     status: ToolCallStatus,
-    /// The prompt id of the `PreToolUse` that announced the call; `None` when the hook carried none.
+    /// The prompt id of the hook or transcript row that announced the call; `None` until one names it.
     prompt_id: Option<String>,
 }
 

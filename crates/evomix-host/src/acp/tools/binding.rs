@@ -12,13 +12,17 @@ use crate::acp::tool_format::{text_content_blocks, tool_kind_and_title, tool_loc
 
 impl ToolHandle {
     /// Binds JSONL `tool_use` to an existing synthetic id (no duplicate `tool_call`) or announces it.
+    ///
+    /// The call belongs to `prompt_id`, unless it already has one.
     pub async fn bind_tool_use(
         &self,
         tool_use_id: &str,
         tool_name: &str,
         input: &Value,
+        prompt_id: Option<&str>,
     ) -> ToolCallId {
         if let Some(existing) = self.lookup_tool_id(tool_use_id) {
+            self.adopt_prompt_id(&existing.0, prompt_id);
             return existing;
         }
         if let Some(synthetic) = self.inner.pool.bind_orphan(tool_name, input, tool_use_id) {
@@ -26,15 +30,28 @@ impl ToolHandle {
                 .aliases
                 .entry(tool_use_id.to_owned())
                 .or_insert(synthetic.clone());
+            self.adopt_prompt_id(&synthetic, prompt_id);
             return ToolCallId::new(synthetic);
         }
         if let Err(error) = self
-            .announce_if_new(tool_use_id, tool_name, input, None)
+            .announce_if_new(tool_use_id, tool_name, input, prompt_id)
             .await
         {
             tracing::warn!(%error, "tool call for a bound tool use was not announced");
         }
         ToolCallId::new(tool_use_id.to_owned())
+    }
+
+    /// Gives a tracked call the prompt id it does not have yet; a prompt id it already has stays.
+    fn adopt_prompt_id(&self, canonical: &str, prompt_id: Option<&str>) {
+        let Some(prompt_id) = prompt_id else {
+            return;
+        };
+        if let Some(tool) = lock_states(&self.inner).tools.get_mut(canonical)
+            && tool.prompt_id.is_none()
+        {
+            tool.prompt_id = Some(prompt_id.to_owned());
+        }
     }
 
     /// Returns the canonical ACP `toolCallId` for a tracked raw id, or for a finished call that was retired.

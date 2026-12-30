@@ -266,7 +266,7 @@ async fn synthetic_fallback_binds_later_jsonl_tool_without_second_tool_call() ->
     );
 
     let tools = &setup.tools;
-    let bound = tools.bind_tool_use("toolu_real_jsonl", "Bash", &input);
+    let bound = tools.bind_tool_use("toolu_real_jsonl", "Bash", &input, None);
     assert_eq!(
         bound.await.0.as_ref(),
         synthetic,
