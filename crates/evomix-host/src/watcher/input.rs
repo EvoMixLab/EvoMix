@@ -38,7 +38,8 @@ pub async fn write_rest(
     Ok(())
 }
 
-/// Waits for the removal of the agent. The writing goes on meanwhile, but nothing waits for it.
+/// The writing stops being polled as soon as the removal is over, so its last bytes may never
+/// reach the agent, but an error it already met is not lost.
 pub async fn write_during<T>(
     removal: impl Future<Output = T>,
     writing: impl Future<Output = io::Result<()>>,
