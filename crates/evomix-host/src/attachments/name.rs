@@ -125,7 +125,11 @@ mod tests {
             ("x @y.png", Some(Format::Png), "x _y.png"),
             ("a\u{202f}b.png", Some(Format::Png), "a_b.png"),
             (" .hidden.png ", Some(Format::Png), "hidden.png"),
-            ("\u{7167}\u{7247} (1).png", Some(Format::Png), "\u{7167}\u{7247} (1).png"),
+            (
+                "\u{7167}\u{7247} (1).png",
+                Some(Format::Png),
+                "\u{7167}\u{7247} (1).png",
+            ),
             ("a/b.pdf", None, "a_b.pdf"),
             ("../../x", None, "_.._x"),
             (".hidden", None, "hidden"),
