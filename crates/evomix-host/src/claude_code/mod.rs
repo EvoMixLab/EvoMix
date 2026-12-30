@@ -8,9 +8,16 @@ mod launch;
 mod ready;
 mod runtime;
 mod session;
+// The pairing and the turn's end are wired into the session two slices up.
+#[allow(dead_code)]
+mod messages;
 mod status;
+#[allow(dead_code)]
+mod turn;
+#[allow(dead_code)]
+mod turn_end;
 // The text of a message is wired into the session in the next slice of this stack.
-#[cfg_attr(not(test), allow(dead_code))]
+#[allow(dead_code)]
 mod text;
 
 use std::time::Duration;
