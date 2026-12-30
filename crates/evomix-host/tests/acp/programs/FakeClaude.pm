@@ -319,6 +319,7 @@ my %SCENARIOS = (
     },
     "" => sub {
         my ($c) = @_;
+        select(undef, undef, undef, ($ENV{FAKE_CLAUDE_TURN_MS} // 0) / 1000);
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-hello-1", 0, "Hello ", 0);
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-hello-1", 1, "from the fake.", 1);
         main::stop($c->{prompt_id}, "Hello from the fake.");

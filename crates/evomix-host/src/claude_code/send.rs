@@ -19,8 +19,8 @@ impl ClaudeSession {
     /// Pastes the message and presses the key that sends it until Claude Code accepts it: the
     /// first key right after the paste, then one every 250 ms. Claude Code drops the key while it
     /// reads a picture in the message, and a key too many does nothing. A message Claude Code has
-    /// not accepted by `deadline` ends Claude Code; one it works on without a hook reaching
-    /// EvoMix within the hooks timeout ends it with `hooks_unreachable`.
+    /// not accepted by `deadline` ends Claude Code; one in the transcript that no HTTP hook
+    /// reached within the hooks timeout ends it with `hooks_unreachable`.
     pub(super) async fn send_prompt(
         &self,
         text: &CleanedText,
@@ -34,14 +34,21 @@ impl ClaudeSession {
         }
         let mut watch = HookWatch::new(&self.shared, self.hooks_timeout);
         loop {
-            if *accepted.borrow() != seen {
+            if *accepted.borrow() != seen || watch.confirmed() {
                 return Ok(());
             }
             let now = tokio::time::Instant::now();
-            if watch.deadline().is_some_and(|hooks| now >= hooks) {
-                return Err(self.hooks_unreachable().await);
+            if watch.clock_expired(now) {
+                if watch.taken() {
+                    return Err(self.hooks_unreachable().await);
+                }
+                // The report was not this message's: it is still in the box or still being read.
+                watch.stop_clock();
             }
             if now >= deadline {
+                if watch.taken() {
+                    return Err(self.hooks_unreachable().await);
+                }
                 return Err(self.not_accepted().await);
             }
             match tokio::time::timeout_at(deadline, self.shared.writer.send_key()).await {
@@ -53,8 +60,8 @@ impl ClaudeSession {
         }
     }
 
-    /// Waits until the next key press is due, the message is accepted, or a hook arrives. A hook
-    /// that arrives is noted, and the key keeps its cadence.
+    /// Waits until the next key press is due, the message is accepted, or EvoMix learns more
+    /// about it. The key keeps its cadence.
     async fn wait_for_key(
         &self,
         deadline: tokio::time::Instant,
@@ -63,7 +70,7 @@ impl ClaudeSession {
     ) -> Result<(), DriverError> {
         let next = (tokio::time::Instant::now() + KEY_REPEAT)
             .min(deadline)
-            .min(watch.deadline().unwrap_or(deadline));
+            .min(watch.clock().unwrap_or(deadline));
         loop {
             tokio::select! {
                 () = tokio::time::sleep_until(next) => return Ok(()),
@@ -77,18 +84,21 @@ impl ClaudeSession {
                     if result.is_err() {
                         return Err(DriverError::session_not_found(ENDED));
                     }
+                    if watch.confirmed() {
+                        return Ok(());
+                    }
                 }
             }
         }
     }
 
-    /// Claude Code took the message and works on it, but no hook reaches EvoMix: the terminal
-    /// reported `state=working` and no hook came within the wait. Claude Code is ended and the
+    /// Claude Code took the message and works on it, but no HTTP hook reaches EvoMix: the
+    /// transcript has the message and no hook came within the wait. Claude Code is ended and the
     /// prompt fails with `hooks_unreachable`.
     async fn hooks_unreachable(&self) -> DriverError {
         let waited = ready::seconds(self.hooks_timeout);
         let detail = format!(
-            "Claude Code took the message and started working on it, but its UserPromptSubmit hook did not reach EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
+            "Claude Code took the message and started working on it, but no hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
         );
         self.shared.agent_ended(detail.clone()).await;
         let _ = self.runtime.begin_teardown();
@@ -100,7 +110,7 @@ impl ClaudeSession {
     async fn not_accepted(&self) -> DriverError {
         let waited = ready::seconds(self.accept_timeout);
         let detail = format!(
-            "Claude Code did not accept the message within {waited} and was ended. Resume the session and send the message again."
+            "Claude Code did not accept the message within {waited} and was ended. Close the session, resume it and send the message again."
         );
         self.shared.agent_ended(detail.clone()).await;
         let _ = self.runtime.begin_teardown();
@@ -108,35 +118,65 @@ impl ClaudeSession {
     }
 }
 
-/// Watches, while a message is sent, the terminal's `state=working` report and the hooks that
-/// reach EvoMix. A `state=working` report starts the clock for the message's hook; any hook that
-/// arrives stops it, because the hooks do reach EvoMix then.
+/// Watches, while a message is sent, the terminal's `state=working` report, the HTTP hooks and
+/// the transcript. The message is confirmed when the transcript holds its `user` row and an HTTP
+/// hook reached EvoMix. The hooks clock runs from `state=working` or from that row until an HTTP
+/// hook arrives, and only a message the transcript holds can be taken as Claude Code's.
 struct HookWatch {
     working: watch::Receiver<u64>,
     hooks: watch::Receiver<u64>,
+    rows: watch::Receiver<u64>,
     timeout: Duration,
-    deadline: Option<tokio::time::Instant>,
-    arrived: bool,
+    clock: Option<tokio::time::Instant>,
+    http_hook: bool,
+    taken: bool,
 }
 
 impl HookWatch {
-    /// Starts watching from now: reports and hooks before this moment count for nothing.
+    /// Starts watching from now: reports, hooks and rows before this moment count for nothing.
     fn new(shared: &Shared, timeout: Duration) -> Self {
         Self {
             working: shared.working_reports(),
-            hooks: shared.hook_reports(),
+            hooks: shared.http_hook_reports(),
+            rows: shared.taken_reports(),
             timeout,
-            deadline: None,
-            arrived: false,
+            clock: None,
+            http_hook: false,
+            taken: shared.prompt_taken(),
         }
     }
 
-    /// When the hooks of the message must have come, if their clock runs.
-    fn deadline(&self) -> Option<tokio::time::Instant> {
-        self.deadline
+    /// When the hooks clock runs out, if it runs.
+    fn clock(&self) -> Option<tokio::time::Instant> {
+        self.clock
     }
 
-    /// Waits for the next `state=working` report or hook; `Err` when the session is gone.
+    fn clock_expired(&self, now: tokio::time::Instant) -> bool {
+        self.clock.is_some_and(|at| now >= at)
+    }
+
+    fn stop_clock(&mut self) {
+        self.clock = None;
+    }
+
+    /// Whether the transcript holds the message and HTTP hooks reach EvoMix.
+    fn confirmed(&self) -> bool {
+        self.taken && self.http_hook
+    }
+
+    /// Whether the transcript holds the message.
+    fn taken(&self) -> bool {
+        self.taken
+    }
+
+    fn start_clock(&mut self, now: tokio::time::Instant) {
+        if !self.http_hook && self.clock.is_none() {
+            self.clock = Some(now + self.timeout);
+        }
+    }
+
+    /// Waits for the next `state=working` report, HTTP hook or transcript row; `Err` when the
+    /// session is gone.
     async fn changed(&mut self) -> Result<(), ()> {
         tokio::select! {
             result = self.working.changed() => {
@@ -144,18 +184,23 @@ impl HookWatch {
                     return Err(());
                 }
                 self.working.borrow_and_update();
-                if !self.arrived {
-                    self.deadline
-                        .get_or_insert(tokio::time::Instant::now() + self.timeout);
-                }
+                self.start_clock(tokio::time::Instant::now());
             }
             result = self.hooks.changed() => {
                 if result.is_err() {
                     return Err(());
                 }
                 self.hooks.borrow_and_update();
-                self.arrived = true;
-                self.deadline = None;
+                self.http_hook = true;
+                self.clock = None;
+            }
+            result = self.rows.changed() => {
+                if result.is_err() {
+                    return Err(());
+                }
+                self.rows.borrow_and_update();
+                self.taken = true;
+                self.start_clock(tokio::time::Instant::now());
             }
         }
         Ok(())

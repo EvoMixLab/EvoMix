@@ -45,10 +45,19 @@ pub(crate) struct Shared {
     accepted: watch::Sender<u64>,
     /// Counts the terminal's `state=working` reports.
     working: watch::Sender<u64>,
-    /// Counts the hook events that reached EvoMix after the session was ready.
+    /// Counts the HTTP hook events that reached EvoMix after the session was ready.
     hooks: watch::Sender<u64>,
+    /// Counts the transcript rows of the person that were read while a message was pending.
+    taken: watch::Sender<u64>,
     /// The message a prompt has pasted and waits to be accepted, as it was sent.
-    pending: Mutex<Option<CleanedText>>,
+    pending: Mutex<Option<Pending>>,
+}
+
+/// A message that waits for Claude Code to accept it.
+struct Pending {
+    text: CleanedText,
+    /// A `user` row of the person was read from the transcript: Claude Code took the message.
+    taken: bool,
 }
 
 impl Shared {
@@ -63,6 +72,7 @@ impl Shared {
         let (accepted, _) = watch::channel(0_u64);
         let (working, _) = watch::channel(0_u64);
         let (hooks, _) = watch::channel(0_u64);
+        let (taken, _) = watch::channel(0_u64);
         Self {
             updates,
             tools,
@@ -79,13 +89,17 @@ impl Shared {
             accepted,
             working,
             hooks,
+            taken,
             pending: Mutex::new(None),
         }
     }
 
     /// A prompt pasted `text` and waits for Claude Code's `UserPromptSubmit` for it.
     pub(crate) fn expect_prompt(&self, text: &CleanedText) {
-        *lock(&self.pending) = Some(text.clone());
+        *lock(&self.pending) = Some(Pending {
+            text: text.clone(),
+            taken: false,
+        });
     }
 
     /// The prompt is over, so no hook can accept it any more.
@@ -98,12 +112,31 @@ impl Shared {
     /// a prompt of its own, and its hook must not stop the send key from being pressed.
     pub(crate) fn prompt_accepted(&self, reported: Option<&str>) {
         let pending = lock(&self.pending);
-        let Some(sent) = pending.as_ref() else {
+        let Some(pending) = pending.as_ref() else {
             return;
         };
-        if reported.is_some_and(|text| same_message(sent, text)) {
+        if reported.is_some_and(|text| same_message(&pending.text, text)) {
             self.accepted.send_modify(|count| *count += 1);
         }
+    }
+
+    /// A transcript row with text of the person was read: Claude Code took the pending message.
+    pub(crate) fn mark_taken(&self) {
+        let mut pending = lock(&self.pending);
+        let Some(pending) = pending.as_mut() else {
+            return;
+        };
+        if !pending.taken {
+            pending.taken = true;
+            self.taken.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// Whether the pending message reached the transcript.
+    pub(crate) fn prompt_taken(&self) -> bool {
+        lock(&self.pending)
+            .as_ref()
+            .is_some_and(|pending| pending.taken)
     }
 
     /// Counts the messages Claude Code has accepted so far; a prompt waits for the count to grow.
@@ -116,14 +149,20 @@ impl Shared {
         self.working.subscribe()
     }
 
-    /// Counts the hook events that reached EvoMix so far; a prompt waits for the count to grow.
-    pub(crate) fn hook_reports(&self) -> watch::Receiver<u64> {
+    /// Counts the HTTP hook events that reached EvoMix so far; a prompt waits for the count to grow.
+    pub(crate) fn http_hook_reports(&self) -> watch::Receiver<u64> {
         self.hooks.subscribe()
     }
 
-    /// A hook event of Claude Code reached EvoMix.
-    pub(crate) fn hook_arrived(&self) {
+    /// An HTTP hook event of Claude Code reached EvoMix. `SessionStart` comes through the command
+    /// bridge and says nothing about whether the HTTP hooks are allowed.
+    pub(crate) fn http_hook_arrived(&self) {
         self.hooks.send_modify(|count| *count += 1);
+    }
+
+    /// Counts the transcript rows of the person read while a message was pending.
+    pub(crate) fn taken_reports(&self) -> watch::Receiver<u64> {
+        self.taken.subscribe()
     }
 
     pub(crate) fn turns(&self) -> &Arc<Turns> {

@@ -87,14 +87,21 @@ impl Shared {
                     self.on_assistant(&message_id, blocks).await;
                 }
             }
-            Record::ToolResults { results, .. } => {
+            Record::ToolResults { results, text, .. } => {
+                if text.is_some() {
+                    self.mark_taken();
+                }
                 if self.text_open().await {
                     for result in results {
                         self.complete(&result).await;
                     }
                 }
             }
-            Record::User { .. } | Record::Prompt { .. } => self.on_user_row().await,
+            Record::User { .. } => {
+                self.mark_taken();
+                self.on_user_row().await;
+            }
+            Record::Prompt { .. } => self.on_user_row().await,
             Record::TurnEnd(row) => self.on_turn_row(EndKind::of_row(row)).await,
         }
     }

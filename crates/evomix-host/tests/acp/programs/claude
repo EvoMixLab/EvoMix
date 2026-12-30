@@ -52,6 +52,7 @@ my $never_accept = $ENV{FAKE_CLAUDE_NEVER_ACCEPT} // 0;
 my $stray_prompt = $ENV{FAKE_CLAUDE_STRAY_PROMPT} // 0;
 my $exit_on_drop = $ENV{FAKE_CLAUDE_EXIT_ON_DROP} // 0;
 my $no_http_hooks = $ENV{FAKE_CLAUDE_NO_HTTP_HOOKS} // 0;
+my $working_said = 0;
 my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
@@ -122,18 +123,7 @@ if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
     local $/;
     $settings = decode_json(<$settings_file>);
     close $settings_file;
-    my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
-    my %payload = (
-        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
-        transcript_path => $transcript, cwd => $cwd,
-        hook_event_name => "SessionStart", source => $source,
-    );
-    $payload{model} = $option{model} if defined $option{model} && $source eq "startup";
-    my $hook = open(my $pipe, "|-", "sh", "-c", $command);
-    die "SessionStart hook: $!\n" unless defined $hook;
-    print {$pipe} encode_json(\%payload);
-    close $pipe;
-    record({ event => "session-start", status => $?, source => $source });
+    session_start($source);
 }
 
 unless ($mode eq "stay-line-mode") {
@@ -229,6 +219,11 @@ sub take_prompt {
         # text stays in the box, and the key is taken out of the input.
         $drop_keys-- if $drop_keys > 0;
         record({ event => "dropped-key" });
+        if ($ENV{FAKE_CLAUDE_WORKING_ON_DROP} && !$working_said) {
+            # The terminal reports working, but the message never reaches the transcript.
+            print "\x1b]7501;state=working:app=claude-code\x07";
+            $working_said = 1;
+        }
         substr($$input, $after, 2, "");
         if ($stray_prompt) {
             # Work that Claude Code started itself reports a prompt of its own.
@@ -257,6 +252,23 @@ sub take_prompt {
     record({ event => "prompt", text => $text, send => ($send eq "\x18\r" ? "ctrl-x-cr" : unpack("H*", $send)) });
     substr($$input, 0, $after + 2, "");
     return $text;
+}
+
+# Sends SessionStart the way Claude Code does: through the command hook in the session's settings.
+sub session_start {
+    my ($start) = @_;
+    my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
+    my %payload = (
+        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
+        transcript_path => $transcript, cwd => $cwd,
+        hook_event_name => "SessionStart", source => $start,
+    );
+    $payload{model} = $option{model} if defined $option{model} && $start eq "startup";
+    my $hook = open(my $pipe, "|-", "sh", "-c", $command);
+    die "SessionStart hook: $!\n" unless defined $hook;
+    print {$pipe} encode_json(\%payload);
+    close $pipe;
+    record({ event => "session-start", status => $?, source => $start });
 }
 
 # Posts one HTTP hook the way Claude Code does, through the URL in the session's settings file.
@@ -391,9 +403,10 @@ sub answer {
         });
         return;
     }
+    my $reported = $ENV{FAKE_CLAUDE_UNMATCHED_PROMPT} ? "A prompt of someone else." : $text;
     hook("UserPromptSubmit", {
         session_id => $session, transcript_path => $transcript, cwd => $cwd,
-        prompt_id => $prompt_id, prompt => $text, hook_event_name => "UserPromptSubmit",
+        prompt_id => $prompt_id, prompt => $reported, hook_event_name => "UserPromptSubmit",
     });
     if ($pending_done) {
         done_report();
@@ -406,6 +419,10 @@ sub answer {
         $late_row = undef;
     }
     user_prompt_row($prompt_id, $text);
+    if ($ENV{FAKE_CLAUDE_COMPACT_HOOK}) {
+        # A full conversation is summarized at the start of the turn: SessionStart comes through the command bridge.
+        session_start("compact");
+    }
     if ($mode eq "exit-mid-turn") {
         message_display($prompt_id, $turn_id, "display-crash-1", 0, "Before the crash. ", 0);
         transcript(assistant_row("row-crash-1", "msg_crash_1", [

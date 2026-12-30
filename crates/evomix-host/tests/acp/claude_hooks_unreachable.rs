@@ -176,3 +176,130 @@ async fn another_hook_after_the_working_report_stops_the_hooks_clock() -> TestRe
     client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_compaction_session_start_does_not_stop_the_hooks_clock() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = Arc::new(
+        ClaudeCode::new(fake.environment_with(&[
+            ("FAKE_CLAUDE_NO_HTTP_HOOKS", "1"),
+            ("FAKE_CLAUDE_COMPACT_HOOK", "1"),
+        ]))
+        .with_accept_timeout(Duration::from_secs(2))
+        .with_hooks_timeout(Duration::from_secs(1)),
+    );
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    let id = reply["result"]["sessionId"]
+        .as_str()
+        .ok_or("sessionId missing")?
+        .to_owned();
+
+    let failed = call(
+        &client,
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]}),
+    )
+    .await?;
+
+    assert_eq!(error_code(&failed), Some(-31000), "{failed}");
+    assert_eq!(
+        error_kind(&failed),
+        Some("hooks_unreachable"),
+        "SessionStart comes through the command bridge, so it says nothing about HTTP hooks: {failed}"
+    );
+    assert!(
+        fake.events("session-start")
+            .iter()
+            .any(|entry| entry["source"] == "compact"),
+        "the summary's SessionStart reached EvoMix"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_working_report_without_the_message_in_the_transcript_is_not_taken_as_taken() -> TestResult
+{
+    let fake = FakeClaude::new()?;
+    let driver = Arc::new(
+        ClaudeCode::new(fake.environment_with(&[
+            ("FAKE_CLAUDE_NEVER_ACCEPT", "1"),
+            ("FAKE_CLAUDE_WORKING_ON_DROP", "1"),
+        ]))
+        .with_accept_timeout(Duration::from_secs(2))
+        .with_hooks_timeout(Duration::from_secs(1)),
+    );
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    let id = reply["result"]["sessionId"]
+        .as_str()
+        .ok_or("sessionId missing")?
+        .to_owned();
+
+    let failed = call(
+        &client,
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]}),
+    )
+    .await?;
+
+    assert_eq!(error_code(&failed), Some(-31000), "{failed}");
+    assert_eq!(
+        error_kind(&failed),
+        Some("message_not_accepted"),
+        "the message never reached the transcript, so Claude Code had not taken it: {failed}"
+    );
+    let message = error_message(&failed);
+    assert!(
+        message.contains("did not accept the message within 2 seconds"),
+        "{failed}"
+    );
+    assert!(
+        message.contains("send the message again"),
+        "the message was never taken: {failed}"
+    );
+    assert!(
+        !fake.events("dropped-key").is_empty(),
+        "the send key was dropped"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_message_in_the_transcript_is_accepted_when_the_hook_text_differs() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = Arc::new(
+        ClaudeCode::new(fake.environment_with(&[
+            ("FAKE_CLAUDE_UNMATCHED_PROMPT", "1"),
+            ("FAKE_CLAUDE_TURN_MS", "3000"),
+        ]))
+        .with_accept_timeout(Duration::from_secs(2))
+        .with_hooks_timeout(Duration::from_secs(1)),
+    );
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    let id = reply["result"]["sessionId"]
+        .as_str()
+        .ok_or("sessionId missing")?
+        .to_owned();
+
+    let reply = call(
+        &client,
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]}),
+    )
+    .await?;
+
+    assert_eq!(
+        reply["result"]["stopReason"], "end_turn",
+        "the message is in the transcript and the hooks reach EvoMix: {reply}"
+    );
+    assert_eq!(fake.events("prompt").len(), 1, "the message went out once");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
