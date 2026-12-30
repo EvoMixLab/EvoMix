@@ -2,6 +2,7 @@
 //! interface.
 
 mod agent;
+mod attachments;
 mod codex;
 mod conversation;
 mod environment;
