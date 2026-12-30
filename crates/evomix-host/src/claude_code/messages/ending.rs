@@ -15,7 +15,7 @@ impl Messages {
             }
             let found = (cursor..self.answers.len()).find(|&answer| {
                 matches!(self.answers[answer].state, AnswerState::Free { .. })
-                    && self.ends_with(&self.shown[index], &self.answers[answer].text, normal)
+                    && self.ends_with(&self.shown[index], &self.answers[answer].written(), normal)
             });
             if let Some(answer) = found {
                 self.shown[index].state = ShownState::Matched { answer };
@@ -34,10 +34,7 @@ impl Messages {
         for index in 0..self.answers.len() {
             if matches!(self.answers[index].state, AnswerState::Free { .. }) {
                 self.answers[index].state = AnswerState::Emitted;
-                out.push(chunk(
-                    &self.answers[index].id,
-                    &self.answers[index].text.clone(),
-                ));
+                out.push(chunk(&self.answers[index].id, &self.answers[index].text()));
             }
         }
         for index in 0..self.shown.len() {
@@ -45,9 +42,10 @@ impl Messages {
                 continue;
             };
             let shown = &self.shown[index].text;
-            let answer = &self.answers[answer].text;
-            if answer.len() > shown.len() && answer.starts_with(shown.as_str()) {
-                out.push(chunk(&self.shown[index].id, &answer[shown.len()..]));
+            let answer = &self.answers[answer];
+            let rest = answer.rest_after(shown.len());
+            if answer.written().starts_with(shown.as_str()) && !rest.is_empty() {
+                out.push(chunk(&self.shown[index].id, &rest));
                 // The rest is sent from the transcript: batches that come later are ignored.
                 self.shown[index].state = ShownState::Ignored;
             }

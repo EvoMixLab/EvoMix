@@ -72,9 +72,14 @@ pub fn read(bytes: &[u8]) -> History {
     let mut unreadable = 0usize;
     // `None` before the first message; then whether the message being read counts.
     let mut shown: Option<bool> = None;
-    for line in &lines {
+    for (line, link) in lines.iter().zip(&links) {
         match reader.take(line) {
-            Err(_) => unreadable += 1,
+            Err(_) => {
+                unreadable += 1;
+                if let Some(link) = link {
+                    unreadable_message(link, &chain, &mut shown);
+                }
+            }
             Ok(None) | Ok(Some(Record::TurnEnd(_))) => {}
             Ok(Some(record)) => {
                 if counts(&record, &chain, &mut shown) {
@@ -115,6 +120,18 @@ fn counts(record: &Record, chain: &HashSet<String>, shown: &mut Option<bool>) ->
     }
 }
 
+/// A message row that could not be read still says whether its message counts: the state is
+/// whether the row is on the chain, as it is for a row that could be read.
+fn unreadable_message(link: &Link, chain: &HashSet<String>, shown: &mut Option<bool>) {
+    let is_message = matches!(
+        link.kind.as_ref().and_then(Value::as_str),
+        Some("user" | "assistant")
+    );
+    if is_message && let Some(uuid) = link.uuid.as_deref() {
+        *shown = Some(chain.contains(uuid));
+    }
+}
+
 /// The lines that end with a newline, and the bytes they take.
 fn complete_lines(bytes: &[u8]) -> (Vec<&[u8]>, u64) {
     let mut lines = Vec::new();
@@ -130,22 +147,21 @@ fn complete_lines(bytes: &[u8]) -> (Vec<&[u8]>, u64) {
 }
 
 /// The identifiers of the rows on the chain from the last message row back. A parent that is
-/// not in the file is the row of a line that could not be read: the walk goes on with the row
-/// before the child in the file, so the messages before a damaged line stay.
+/// not in the file is a line that could not be read: the chain cannot be followed past it, and
+/// nothing before it is taken back, because nothing says which messages there were taken back.
 fn chain(links: &[Option<Link>]) -> HashSet<String> {
-    // Each row's parent and its place in the file, and every row in the file's order.
+    // Each row's parent and its place among the rows, and every row in the file's order.
     let mut parents: HashMap<&str, (Option<&str>, usize)> = HashMap::new();
     let mut rows: Vec<&str> = Vec::new();
     let mut last: Option<&str> = None;
-    for (index, link) in links.iter().enumerate() {
-        let Some(link) = link else { continue };
+    for link in links.iter().flatten() {
         if link.is_sidechain == Some(true) {
             continue;
         }
         let Some(uuid) = link.uuid.as_deref() else {
             continue;
         };
-        parents.insert(uuid, (link.parent(), index));
+        parents.insert(uuid, (link.parent(), rows.len()));
         rows.push(uuid);
         if link.is_message_row() {
             last = Some(uuid);
@@ -157,17 +173,19 @@ fn chain(links: &[Option<Link>]) -> HashSet<String> {
         if !on_chain.insert(uuid.to_owned()) {
             break;
         }
-        let Some(&(parent, index)) = parents.get(uuid) else {
+        let Some(&(parent, position)) = parents.get(uuid) else {
             break;
         };
         current = match parent {
             None => None,
             Some(parent) if parents.contains_key(parent) => Some(parent),
-            Some(_) => rows[..index]
-                .iter()
-                .rev()
-                .copied()
-                .find(|row| !on_chain.contains(*row)),
+            Some(_) => {
+                // The line of the parent could not be read: nothing before the child is taken
+                // back.
+                let earlier = rows[..position].iter().map(|row| (*row).to_owned());
+                on_chain.extend(earlier);
+                None
+            }
         };
     }
     on_chain

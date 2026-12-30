@@ -63,7 +63,11 @@ impl Replay {
                     .push(SessionUpdate::AgentThoughtChunk(text_chunk(text))),
                 Block::ToolUse(tool) => self.tool_use(&tool.id, &tool.name, &tool.input),
                 Block::ToolResult(result) => self.result(result),
-                Block::Other(_) => {}
+                Block::Other(kind) => {
+                    let chunk = text_chunk(&format!("[{kind}]"))
+                        .message_id(MessageId::new(message_id.to_owned()));
+                    self.updates.push(SessionUpdate::AgentMessageChunk(chunk));
+                }
             }
         }
     }

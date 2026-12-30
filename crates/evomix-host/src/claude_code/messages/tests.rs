@@ -263,3 +263,32 @@ fn a_turn_with_an_unreadable_line_takes_no_message_back() {
         "the missing line can be the message's answer"
     );
 }
+
+#[test]
+fn another_block_shows_its_type_in_brackets_and_does_not_count_in_the_comparison() {
+    let t0 = Instant::now();
+    let mut messages = Messages::default();
+    messages.shown("m1", "Hello world");
+    messages.finished("m1", t0);
+    assert!(messages.answer_text("msg1", "Hello ", t0).is_empty());
+    assert!(messages.answer_other("msg1", "[image]", t0).is_empty());
+    assert!(messages.answer_text("msg1", "world", t0).is_empty());
+    assert_eq!(
+        messages.turn_end(true, false),
+        [chunk_of("m1", "[image]")],
+        "matched on the text blocks, and the bracketed type is still shown"
+    );
+}
+
+#[test]
+fn an_answer_without_a_message_shows_its_other_blocks_in_order() {
+    let t0 = Instant::now();
+    let mut messages = Messages::default();
+    messages.answer_text("msg1", "Look: ", t0);
+    messages.answer_other("msg1", "[image]", t0);
+    messages.answer_text("msg1", " done.", t0);
+    assert_eq!(
+        messages.due(at(t0, 1000)),
+        [chunk_of("msg1", "Look: [image] done.")]
+    );
+}

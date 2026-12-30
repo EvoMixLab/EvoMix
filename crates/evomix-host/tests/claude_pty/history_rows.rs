@@ -130,3 +130,93 @@ fn the_reader_goes_on_with_the_rows_it_has_read() {
         "a new row is read"
     );
 }
+
+#[test]
+fn damaged_lines_at_the_start_do_not_break_the_walk() {
+    let mut lines = b"garbage\n{\"cut\":\n".to_vec();
+    lines.extend(bytes(&[
+        user("u1", Some("gone"), "Hello"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+    ]));
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 2);
+    assert_eq!(texts(&history.records), ["user: Hello", "assistant: Hi."]);
+}
+
+#[test]
+fn nothing_before_a_damaged_line_is_taken_back() {
+    // Nothing says which messages before the damaged line were taken back, so none is left out.
+    let mut lines = bytes(&[
+        user("u1", None, "First"),
+        assistant("a1", Some("u1"), "msg_1", "One."),
+        user("ut", Some("a1"), "Taken back"),
+        assistant("at", Some("ut"), "msg_2", "Taken-back answer."),
+    ]);
+    lines.extend_from_slice(b"{not json\n");
+    lines.extend(bytes(&[
+        user("u2", Some("lost"), "Second"),
+        assistant("a2", Some("u2"), "msg_3", "Two."),
+    ]));
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        [
+            "user: First",
+            "assistant: One.",
+            "user: Taken back",
+            "assistant: Taken-back answer.",
+            "user: Second",
+            "assistant: Two."
+        ]
+    );
+}
+
+#[test]
+fn an_unreadable_message_row_keeps_its_message_and_the_taken_back_ones_hidden() {
+    let bad = json!({"type": "user", "uuid": "u2", "parentUuid": "a1",
+        "message": {"role": "user", "content": [{"type": "text"}]}});
+    let lines = bytes(&[
+        user("u1", None, "First"),
+        assistant("a1", Some("u1"), "msg_1", "One."),
+        user("ut", Some("a1"), "Taken back"),
+        assistant("at", Some("ut"), "msg_2", "Taken-back answer."),
+        bad,
+        assistant("a2", Some("u2"), "msg_3", "Two."),
+    ]);
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        ["user: First", "assistant: One.", "assistant: Two."]
+    );
+}
+
+#[test]
+fn an_unreadable_taken_back_row_still_hides_its_answer() {
+    let bad = json!({"type": "user", "uuid": "ut", "parentUuid": "a1",
+        "message": {"role": "user", "content": [{"type": "text"}]}});
+    let lines = bytes(&[
+        user("u1", None, "First"),
+        assistant("a1", Some("u1"), "msg_1", "One."),
+        bad,
+        assistant("at", Some("ut"), "msg_2", "Taken-back answer."),
+        user("u2", Some("a1"), "Second"),
+        assistant("a2", Some("u2"), "msg_3", "Two."),
+    ]);
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        [
+            "user: First",
+            "assistant: One.",
+            "user: Second",
+            "assistant: Two."
+        ]
+    );
+}

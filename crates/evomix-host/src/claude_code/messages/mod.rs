@@ -32,11 +32,56 @@ enum ShownState {
     Ignored,
 }
 
-/// One answer of the model: all rows with the same `message.id`, their text joined.
+/// One answer of the model: all rows with the same `message.id`, their blocks joined.
 struct Answer {
     id: String,
-    text: String,
+    /// The pieces in block order: what the model wrote, and the type of every other block in
+    /// brackets.
+    pieces: Vec<Piece>,
     state: AnswerState,
+}
+
+/// One piece of an answer: a text block, or the bracketed type of another block, which the model
+/// did not write.
+struct Piece {
+    written: bool,
+    text: String,
+}
+
+impl Answer {
+    /// What the model wrote: the text blocks, which the comparison with the shown messages uses.
+    fn written(&self) -> String {
+        self.pieces
+            .iter()
+            .filter(|piece| piece.written)
+            .map(|piece| piece.text.as_str())
+            .collect()
+    }
+
+    /// What is shown: every piece in order, also the bracketed types.
+    fn text(&self) -> String {
+        self.pieces
+            .iter()
+            .map(|piece| piece.text.as_str())
+            .collect()
+    }
+
+    /// What of the shown text comes after the first `shown` bytes of what the model wrote.
+    fn rest_after(&self, shown: usize) -> String {
+        let mut skip = shown;
+        let mut rest = String::new();
+        for piece in &self.pieces {
+            if piece.written && skip >= piece.text.len() {
+                skip -= piece.text.len();
+            } else if piece.written && skip > 0 {
+                rest.push_str(&piece.text[skip..]);
+                skip = 0;
+            } else {
+                rest.push_str(&piece.text);
+            }
+        }
+        rest
+    }
 }
 
 enum AnswerState {
@@ -69,14 +114,14 @@ impl Messages {
             };
         }
         if self.answers.iter().any(|answer| {
-            matches!(answer.state, AnswerState::Emitted) && answer.text.starts_with(text)
+            matches!(answer.state, AnswerState::Emitted) && answer.written().starts_with(text)
         }) {
             self.push_shown(message_id, "", ShownState::Ignored);
             return Vec::new();
         }
         // A new message: answers that cannot belong to it go out before its text.
         let mut out = Vec::new();
-        match self.first_free(|answer| answer.text.starts_with(text)) {
+        match self.first_free(|answer| answer.written().starts_with(text)) {
             Some(index) => {
                 self.emit_free_before(index, &mut out);
                 self.push_shown(message_id, text, ShownState::Matched { answer: index });
@@ -106,7 +151,7 @@ impl Messages {
         let ShownState::Matched { answer } = message.state else {
             return Vec::new();
         };
-        if self.answers[answer].text == message.text {
+        if self.answers[answer].written() == message.text {
             return Vec::new();
         }
         // The display and the transcript disagree, so the message waits again and the answer is free.
@@ -123,12 +168,37 @@ impl Messages {
         text: &str,
         now: Instant,
     ) -> Vec<Outgoing> {
+        self.answer_piece(message_id, text, true, now)
+    }
+
+    /// A block of another type in an assistant row: its type in brackets is shown, and the
+    /// comparison with the shown messages leaves it out, because the model did not write it.
+    pub(crate) fn answer_other(
+        &mut self,
+        message_id: &str,
+        text: &str,
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        self.answer_piece(message_id, text, false, now)
+    }
+
+    fn answer_piece(
+        &mut self,
+        message_id: &str,
+        text: &str,
+        written: bool,
+        now: Instant,
+    ) -> Vec<Outgoing> {
         if text.is_empty() {
             return Vec::new();
         }
+        let piece = Piece {
+            written,
+            text: text.to_owned(),
+        };
         let mut out = Vec::new();
         if let Some(index) = self.answers.iter().position(|a| a.id == message_id) {
-            self.answers[index].text.push_str(text);
+            self.answers[index].pieces.push(piece);
             match self.answers[index].state {
                 AnswerState::Emitted => out.push(chunk(message_id, text)),
                 AnswerState::Free { .. } => self.match_answer(index, &mut out),
@@ -138,7 +208,7 @@ impl Messages {
         }
         self.answers.push(Answer {
             id: message_id.to_owned(),
-            text: text.to_owned(),
+            pieces: vec![piece],
             state: AnswerState::Free { since: now },
         });
         let index = self.answers.len() - 1;
@@ -197,7 +267,7 @@ impl Messages {
 
     /// Pairs a free answer with the first shown message that is still open and matches it.
     fn match_answer(&mut self, index: usize, out: &mut Vec<Outgoing>) {
-        let text = self.answers[index].text.clone();
+        let text = self.answers[index].written();
         let Some(message) = (0..self.shown.len()).find(|&message| {
             self.shown[message].state == ShownState::Open && matches(&self.shown[message], &text)
         }) else {
@@ -220,10 +290,7 @@ impl Messages {
     fn emit(&mut self, index: usize, out: &mut Vec<Outgoing>) {
         if matches!(self.answers[index].state, AnswerState::Free { .. }) {
             self.answers[index].state = AnswerState::Emitted;
-            out.push(chunk(
-                &self.answers[index].id,
-                &self.answers[index].text.clone(),
-            ));
+            out.push(chunk(&self.answers[index].id, &self.answers[index].text()));
         }
     }
 

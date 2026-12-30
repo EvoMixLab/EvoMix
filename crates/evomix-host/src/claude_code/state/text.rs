@@ -103,19 +103,33 @@ impl Shared {
                         .await;
                 }
                 Block::ToolResult(result) => self.complete(&result).await,
-                Block::Other(_) => {}
+                Block::Other(kind) => self.answer_other(message_id, &kind).await,
             }
         }
     }
 
     async fn answer(&self, message_id: &str, text: &str) {
+        self.answer_piece(message_id, text, true).await;
+    }
+
+    /// A block of another type becomes its type in brackets, which the model did not write.
+    async fn answer_other(&self, message_id: &str, kind: &str) {
+        self.answer_piece(message_id, &format!("[{kind}]"), false)
+            .await;
+    }
+
+    async fn answer_piece(&self, message_id: &str, text: &str, written: bool) {
         let mut turn = self.turn.lock().await;
         // An answer belongs to the turn whose `user` row stands before it.
         if !turn.text_open() {
             return;
         }
         let now = Instant::now();
-        let outgoing = turn.messages.answer_text(message_id, text, now);
+        let outgoing = if written {
+            turn.messages.answer_text(message_id, text, now)
+        } else {
+            turn.messages.answer_other(message_id, text, now)
+        };
         self.changed.send_modify(|count| *count += 1);
         self.emit(outgoing).await;
     }
