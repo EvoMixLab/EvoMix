@@ -4,7 +4,9 @@ use std::io;
 use std::os::fd::OwnedFd;
 
 use rustix::fs::{Mode, OFlags, fcntl_getfl, fcntl_setfl, open};
-use rustix::io::{Errno, FdFlags, fcntl_setfd, read, write};
+use rustix::io::{Errno, read, write};
+#[cfg(target_os = "macos")]
+use rustix::io::{FdFlags, fcntl_setfd};
 use rustix::pty::{OpenptFlags, grantpt, openpt, ptsname, unlockpt};
 use rustix::termios::{LocalModes, Winsize, tcgetattr, tcsetwinsize};
 use tokio::io::unix::AsyncFd;
@@ -26,9 +28,15 @@ impl Pty {
         reason = "AsyncFd takes the descriptor's lifetime as a promise"
     )]
     pub fn open(rows: u16, cols: u16) -> io::Result<(Self, OwnedFd)> {
-        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
         // macOS cannot pass CLOEXEC to openpt.
-        fcntl_setfd(&master, FdFlags::CLOEXEC)?;
+        #[cfg(target_os = "linux")]
+        let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY | OpenptFlags::CLOEXEC)?;
+        #[cfg(target_os = "macos")]
+        let master = {
+            let master = openpt(OpenptFlags::RDWR | OpenptFlags::NOCTTY)?;
+            fcntl_setfd(&master, FdFlags::CLOEXEC)?;
+            master
+        };
         grantpt(&master)?;
         unlockpt(&master)?;
         let name = ptsname(&master, Vec::new())?;
@@ -59,7 +67,7 @@ impl Pty {
     }
 
     /// Writes at most one chunk of `bytes` and returns how many it took.
-    pub async fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+    pub async fn write(&self, bytes: &[u8]) -> io::Result<usize> {
         let chunk = &bytes[..bytes.len().min(CHUNK)];
         loop {
             let mut guard = self.master.writable().await?;
@@ -75,7 +83,7 @@ impl Pty {
     }
 
     /// Writes all of `bytes`, a chunk at a time.
-    pub async fn write_all(&mut self, mut bytes: &[u8]) -> io::Result<()> {
+    pub async fn write_all(&self, mut bytes: &[u8]) -> io::Result<()> {
         while !bytes.is_empty() {
             let taken = self.write(bytes).await?;
             if taken == 0 {
@@ -87,7 +95,10 @@ impl Pty {
     }
 
     /// Reads what the agent wrote, up to `buf.len()` bytes; 0 when the terminal has ended.
-    pub async fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+    pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         loop {
             let mut guard = self.master.readable().await?;
             let attempt =

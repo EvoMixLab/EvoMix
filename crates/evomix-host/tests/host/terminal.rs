@@ -31,7 +31,7 @@ async fn start(script: &str) -> TestResult<(Process, Pty, OwnedWriteHalf)> {
 }
 
 /// Reads from the terminal until `expected` has arrived, and returns what came up to its end.
-async fn read_until(master: &mut Pty, expected: &str) -> TestResult<String> {
+async fn read_until(master: &Pty, expected: &str) -> TestResult<String> {
     let read = async {
         let mut got = Vec::new();
         let mut buf = [0u8; 4096];
@@ -49,7 +49,7 @@ async fn read_until(master: &mut Pty, expected: &str) -> TestResult<String> {
 }
 
 /// Reads the terminal to its end.
-async fn read_to_end(master: &mut Pty) -> TestResult<Vec<u8>> {
+async fn read_to_end(master: &Pty) -> TestResult<Vec<u8>> {
     let read = async {
         let mut got = Vec::new();
         let mut buf = [0u8; 65536];
@@ -68,8 +68,8 @@ async fn read_to_end(master: &mut Pty) -> TestResult<Vec<u8>> {
 async fn a_terminal_agent_gets_the_terminal_with_its_size_and_a_session_of_its_own() -> TestResult {
     let script = "stty raw -echo; set -- $(ps -o pid=,pgid=,tpgid= -p $$); \
         echo \"text $1 $2 $3 $(stty size)\"; sleep 30";
-    let (process, mut master, stop) = start(script).await?;
-    let line = read_until(&mut master, "\n").await?;
+    let (process, master, stop) = start(script).await?;
+    let line = read_until(&master, "\n").await?;
     let fields: Vec<&str> = line.trim().split(' ').collect();
     assert_eq!(fields.len(), 6, "{line:?}");
     assert_eq!(fields[0], "text");
@@ -90,11 +90,11 @@ async fn a_terminal_agent_gets_the_terminal_with_its_size_and_a_session_of_its_o
 async fn stopping_a_terminal_agent_hangs_it_up() -> TestResult {
     let script = "stty raw -echo; trap 'echo text hup; exit 0' HUP; echo text ready; \
         while :; do sleep 0.1; done";
-    let (process, mut master, stop) = start(script).await?;
-    read_until(&mut master, "text ready\n").await?;
+    let (process, master, stop) = start(script).await?;
+    read_until(&master, "text ready\n").await?;
 
     drop(stop);
-    let said = read_until(&mut master, "text hup\n").await?;
+    let said = read_until(&master, "text hup\n").await?;
     assert!(said.contains("text hup"));
     let end = in_time(process.stop()).await??;
     assert!(end.status.success());
@@ -111,12 +111,12 @@ async fn a_terminal_agent_can_still_write_a_lot_when_it_is_hung_up() -> TestResu
         "stty raw -echo; trap \"cat '{}'; exit 0\" HUP; echo text ready; while :; do read line; done",
         file.path().display()
     );
-    let (process, mut master, stop) = start(&script).await?;
-    read_until(&mut master, "text ready\n").await?;
+    let (process, master, stop) = start(&script).await?;
+    read_until(&master, "text ready\n").await?;
 
     drop(stop);
     let stopping = tokio::spawn(async move { process.stop().await });
-    let said = read_to_end(&mut master).await?;
+    let said = read_to_end(&master).await?;
     let end = in_time(stopping).await???;
     assert!(end.status.success());
     assert_eq!(said.len(), payload.len());
@@ -126,9 +126,11 @@ async fn a_terminal_agent_can_still_write_a_lot_when_it_is_hung_up() -> TestResu
 
 #[tokio::test]
 async fn stopping_a_terminal_agent_removes_what_it_started() -> TestResult {
-    let script = "stty raw -echo; sleep 600 & echo \"text child $!\"; echo text ready; sleep 600";
-    let (process, mut master, stop) = start(script).await?;
-    let said = read_until(&mut master, "text ready\n").await?;
+    // The child ignores the hang-up, so only the removal can end it.
+    let script = "stty raw -echo; (trap '' HUP; exec sleep 600) & echo \"text child $!\"; \
+        echo text ready; sleep 600";
+    let (process, master, stop) = start(script).await?;
+    let said = read_until(&master, "text ready\n").await?;
     let child: u32 = said
         .split("text child ")
         .nth(1)
@@ -155,8 +157,8 @@ async fn send_signal(signal: &str, pid: u32) -> TestResult<bool> {
 #[tokio::test]
 async fn a_paused_terminal_agent_is_not_taken_for_one_that_has_ended() -> TestResult {
     let script = "stty raw -echo; echo \"text $$\"; while :; do read line; done";
-    let (mut process, mut master, stop) = start(script).await?;
-    let said = read_until(&mut master, "\n").await?;
+    let (mut process, master, stop) = start(script).await?;
+    let said = read_until(&master, "\n").await?;
     let pid: u32 = said.trim().strip_prefix("text ").unwrap_or("").parse()?;
 
     assert!(send_signal("-STOP", pid).await?);
@@ -175,8 +177,8 @@ async fn a_paused_terminal_agent_is_not_taken_for_one_that_has_ended() -> TestRe
 #[tokio::test]
 async fn a_terminal_agent_that_ends_by_itself_is_reported() -> TestResult {
     let script = "stty raw -echo; echo text bye; exit 3";
-    let (process, mut master, _stop) = start(script).await?;
-    let said = read_until(&mut master, "text bye\n").await?;
+    let (process, master, _stop) = start(script).await?;
+    let said = read_until(&master, "text bye\n").await?;
     assert!(said.contains("text bye"));
 
     let end = in_time(process.stop()).await??;
@@ -188,8 +190,8 @@ async fn a_terminal_agent_that_ends_by_itself_is_reported() -> TestResult {
 #[tokio::test]
 async fn a_terminal_agent_that_heeds_neither_hangup_nor_termination_is_killed() -> TestResult {
     let script = "trap '' HUP TERM; stty raw -echo; echo text ready; while :; do sleep 1; done";
-    let (process, mut master, stop) = start(script).await?;
-    read_until(&mut master, "text ready\n").await?;
+    let (process, master, stop) = start(script).await?;
+    read_until(&master, "text ready\n").await?;
 
     let started = Instant::now();
     drop(stop);
@@ -204,7 +206,10 @@ async fn a_terminal_agent_that_cannot_start_is_reported() -> TestResult {
     let mut command = Command::new("/nonexistent/agent");
     command.env("PATH", "/usr/bin:/bin");
     let result = Process::start_terminal(&command, 50, 200).await;
-    assert!(result.is_err());
+    let Err(error) = result else {
+        panic!("a program that cannot start was not reported");
+    };
+    assert!(error.to_string().contains("No such file"), "{error}");
     Ok(())
 }
 
@@ -215,8 +220,8 @@ async fn an_app_with_a_terminal_agent() -> TestResult {
     let script = "stty raw -echo; sleep 600 & echo \"text $!\"; \
         perl -e 'use POSIX \"setsid\"; setsid; sleep 600' & echo \"text $!\"; \
         echo \"text $$\"; echo text ready; sleep 600";
-    let (_process, mut master, _stop) = start(script).await?;
-    let said = read_until(&mut master, "text ready\n").await?;
+    let (_process, master, _stop) = start(script).await?;
+    let said = read_until(&master, "text ready\n").await?;
     let pids: Vec<&str> = said
         .lines()
         .filter_map(|line| line.strip_prefix("text "))

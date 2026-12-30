@@ -35,11 +35,9 @@ use tokio::time::sleep;
 
 use self::ending::end_all;
 use self::family::{Running, family};
-use self::input::{write, write_during, write_rest};
 use self::message::report_for;
 pub use self::message::{Order, Report, SOMETHING_LEFT, line};
-use self::stdio::attach;
-use self::system::has_ended;
+use self::stdio::{attach, end, forward};
 
 /// Only a watcher has this variable.
 const STAGE: &str = "EVOMIX_WATCHER";
@@ -231,20 +229,8 @@ impl Watcher {
     async fn finish(mut self, input: Option<pipe::Sender>, error: Option<io::Error>) -> Report {
         // The end of the input makes the agent go, and it may take with it what leads to the others.
         let _ = self.look();
-        let (all_gone, written) = match input {
-            Some(input) => {
-                let (unread, agent) = (take(&mut self.unread), self.agent);
-                let rest = write_rest(input, unread, || has_ended(agent));
-                write_during(end_all(|| self.look()), rest).await
-            }
-            // A terminal has no input to close: a hang-up asks the agent to go, if it is still there.
-            None => {
-                if self.status.is_none() {
-                    let _ = kill_process_group(self.agent, Signal::HUP);
-                }
-                (end_all(|| self.look()).await, Ok(()))
-            }
-        };
+        let (unread, agent, running) = (take(&mut self.unread), self.agent, self.status.is_none());
+        let (all_gone, written) = end(input, unread, agent, running, end_all(|| self.look())).await;
         if !matches!(all_gone, Ok(true)) && self.status.is_none() {
             let _ = kill_process_group(self.agent, Signal::KILL);
         }
@@ -278,18 +264,6 @@ impl Watcher {
                 Err(error) => return error != Errno::CHILD,
             }
         }
-    }
-}
-
-/// Writes what the host sent on to the agent; a terminal agent gets nothing from the host.
-async fn forward(
-    input: Option<&pipe::Sender>,
-    unread: &mut VecDeque<u8>,
-    agent: Pid,
-) -> io::Result<bool> {
-    match input {
-        Some(sender) => write(sender, unread, || has_ended(agent)).await,
-        None => std::future::pending().await,
     }
 }
 

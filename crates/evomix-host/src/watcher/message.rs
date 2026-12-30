@@ -15,7 +15,6 @@ pub struct Order {
     variables: Vec<(OsString, OsString)>,
     folder: Option<OsString>,
     /// The agent runs on a terminal whose slave is the watcher's standard output, instead of pipes.
-    #[serde(default)]
     pub(super) terminal: bool,
 }
 
@@ -96,25 +95,6 @@ pub fn report_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_order_without_the_terminal_field_is_for_pipes() {
-        let command = Command::new("a");
-        let Ok(mut json) = serde_json::to_value(Order::new(&command)) else {
-            panic!("an order did not serialize");
-        };
-        let named = json
-            .as_object_mut()
-            .is_some_and(|fields| fields.remove("terminal").is_some());
-        assert!(named, "an order names its terminal");
-        let order = match serde_json::from_str::<Order>(&json.to_string()) {
-            Ok(order) => order,
-            Err(error) => panic!("an order without the terminal field did not parse: {error}"),
-        };
-        assert!(!order.terminal);
-        assert!(Order::terminal(&command).terminal);
-        assert!(!Order::new(&command).terminal);
-    }
 
     /// What the report says has gone wrong.
     fn problems(
