@@ -3,7 +3,7 @@ import { Host } from "evomix-native";
 import type { AgentKind } from "evomix-native";
 import { agents } from "./agents";
 import { draftOf } from "./drafts";
-import type { Setup } from "./drafts";
+import type { Choices } from "./drafts";
 import { areKnown, page, sessions, show } from "./sessions";
 
 const FOLDERS = 8;
@@ -37,9 +37,10 @@ export const folders = computed(() => {
   return chosen === null || last.includes(chosen) ? last : [chosen, ...last];
 });
 
-export function choose(change: Partial<Omit<Setup, "session">>) {
+export function choose(change: Partial<Choices>) {
   const known = untracked(setup);
-  if (known) box.change({ setup: { ...known, agent: untracked(agent), ...change } });
+  // The only agent that can be used is chosen with the first choice, and then stays.
+  if (known) box.change({ setup: { ...known, agent: known.agent ?? untracked(agent), ...change } });
 }
 
 /** Whether the session could start, apart from its text. */
@@ -48,9 +49,8 @@ export const canStart = () =>
 
 /** Starts the session and shows it. */
 export async function start() {
-  const usable = untracked(agent);
   // The next session has this agent too, also when it was the only one.
-  if (untracked(setup)?.agent !== usable) choose({ agent: usable });
+  if (!untracked(setup)?.agent) choose({});
   const chosen = untracked(setup);
   if (!chosen?.agent || chosen.folder === null) return;
   const { session: id, model: choice } = chosen;

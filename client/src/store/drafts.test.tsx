@@ -62,12 +62,23 @@ describe("unsent text", () => {
     expect(app.count("role:button[web-shop]")).toBe(1);
   });
 
-  test("of another kind is left out", async () => {
-    for (const broken of ["{", "null", '{"text":1}', '{"text":"a","message":"m1","setup":{}}']) {
-      const { app } = await openScreens({ sessions: [], storage: { "draft.new": broken } });
+  test("of another version is there, with the choices that this one knows", async () => {
+    const folder = "/code/web-shop";
+    const other = { agent: "another", model: { id: "x", name: "X" } };
+    for (const [draft, text, button] of [
+      ["{", "", "Choose a Folder"],
+      ["null", "", "Choose a Folder"],
+      [{ text: 1 }, "", "Choose a Folder"],
+      [{ text: "Fix it" }, "Fix it", "Choose a Folder"],
+      [{ text: "Fix it", message: "m1", setup: { folder: 1 } }, "Fix it", "Choose a Folder"],
+      [{ text: "Fix it", message: "m1", setup: { session: "n1", folder } }, "Fix it", "web-shop"],
+      [{ text: "Fix it", message: "m1", setup: { ...SETUP, ...other } }, "Fix it", "Default Model"],
+    ] as const) {
+      const stored = typeof draft === "string" ? draft : JSON.stringify(draft);
+      const { app } = await openScreens({ sessions: [], storage: { "draft.new": stored } });
 
-      expect(app.value(COMPOSER)).toBe("");
-      expect(app.count("role:button[Choose a Folder]")).toBe(1);
+      expect(app.value(COMPOSER)).toBe(text);
+      expect(app.count(`role:button[${button}]`)).toBe(1);
     }
   });
 
@@ -117,6 +128,25 @@ describe("a text on its way to the host", () => {
 
     expect(app.accessibility(SEND)?.disabled).toBe(true);
     expect(asked.length).toBe(1);
+  });
+
+  test("is stored together with what was typed since", async () => {
+    const { answer, start } = slowHost();
+    const { app } = await openScreens({
+      sessions: [],
+      storage: kept("first"),
+      answers: { "Host.start": start },
+    });
+
+    await app.press(SEND);
+    await app.type(COMPOSER, "second");
+    await app.clock!.runFor(310);
+    expect(stored(app).text).toBe("first\nsecond");
+    expect(stored(app).message).not.toBe("m1");
+    answer(null);
+    await app.waitUntil(() => stored(app).text === "second");
+
+    expect(app.value(COMPOSER)).toBe("second");
   });
 
   test("comes back above what was typed since", async () => {

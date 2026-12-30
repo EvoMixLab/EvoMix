@@ -65,7 +65,16 @@ describe("a new session", () => {
     expect(isOff()).toBe(true);
   });
 
-  test("shows itself as soon as it has started", async () => {
+  test("cannot start without a folder, also when only one agent is there", async () => {
+    const { app } = await openScreens({ sessions: [] });
+
+    await app.type(COMPOSER, "Fix it");
+
+    expect(app.texts()).toContain("Choose a folder to start.");
+    expect(app.accessibility(SEND)?.disabled).toBe(true);
+  });
+
+  test("shows itself as soon as the list has it", async () => {
     const { app, tell } = await openWith("Fix it");
 
     await app.press(SEND);
@@ -178,11 +187,18 @@ describe("the menu of agents", () => {
   test("a chosen agent that cannot be used any more is not replaced by another one", async () => {
     const agents = [{ ...CODEX, status: "missing" as const }, CLAUDE];
     const { app } = await openWith("Fix it", {
+      sessions: [session({ folder: "/code/notes" })],
       answers: { "Host.agents": { agents, problem: null } },
     });
 
     expect(app.count("role:button[Choose an Agent]")).toBe(1);
+    // Another folder is no reason to change the agent.
+    await app.press(FOLDER);
+    await app.press("role:menuitemradio[/notes$/]");
+
+    expect(app.count("role:button[notes]")).toBe(1);
     expect(app.texts()).toContain("Choose an agent to start.");
+    expect(app.accessibility(SEND)?.disabled).toBe(true);
   });
 
   test("without any agent, the screen says what to install and looks again", async () => {
@@ -353,6 +369,26 @@ describe("a session that the host refuses", () => {
     });
   }
 
+  test("names the agent of the message, also when it cannot be used any more", async () => {
+    let refuse = (_: Problem) => {};
+    let agents: AgentReport[] = [CODEX];
+    const { app } = await openWith("Fix it", {
+      answers: {
+        "Host.agents": async () => ({ agents, problem: null }),
+        "Host.start": () => new Promise<Problem>((resolve) => (refuse = resolve)),
+      },
+    });
+
+    await app.press(SEND);
+    agents = [{ ...CODEX, status: "missing" }];
+    await app.press(AGENT);
+    await app.press("role:menuitem[Check Again]");
+    refuse(problem("tooLong", null));
+    await app.waitUntil(() => app.count("text:/^This message is too long/") === 1);
+
+    expect(app.texts()).toContain("This message is too long for Codex.");
+  });
+
   test("says nothing more after the next attempt or another choice", async () => {
     let refusal: Problem | null = problem("tooLong", null);
     const { app } = await openWith("Fix it", { answers: { "Host.start": async () => refusal } });
@@ -423,6 +459,18 @@ describe("a folder that nobody has been asked about", () => {
     expect(app.texts()).toEqual(before);
   });
 
+  test("Escape says no", async () => {
+    const { calls, answers } = strictHost();
+    const { app } = await openWith("Fix it", { answers });
+
+    await app.press(SEND);
+    await app.keyboard.press("Escape");
+
+    expect(app.count(QUESTION)).toBe(0);
+    expect(calls).toEqual(["start n1 m1"]);
+    expect(app.value(COMPOSER)).toBe("Fix it");
+  });
+
   test("a yes that cannot be kept says why", async () => {
     const { answers } = strictHost();
     const full = problem("database", null, "disk is full");
@@ -437,11 +485,12 @@ describe("a folder that nobody has been asked about", () => {
     expect(app.value(COMPOSER)).toBe("Fix it");
   });
 
-  test("names the repository only when Claude Code is there", async () => {
+  test("names the repository as soon as EvoMix works with Claude Code", async () => {
     const asked = { ...NOT_TRUSTED, repository: "/private/code/shop" };
     const line =
       "Claude Code applies your answer to the whole Git repository: /private/code/shop";
-    for (const agents of [[CODEX], [CODEX, CLAUDE]]) {
+    // A person can install it later, and the answer counts then.
+    for (const agents of [[CODEX], [CODEX, { ...CLAUDE, status: "missing" as const }]]) {
       const { answers } = strictHost(asked);
       const { app } = await openWith("Fix it", {
         answers: { ...answers, "Host.agents": { agents, problem: null } },

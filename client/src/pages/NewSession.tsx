@@ -7,7 +7,7 @@ import { FolderMenu } from "../components/FolderMenu";
 import { ModelMenu } from "../components/ModelMenu";
 import { Readiness } from "../components/Readiness";
 import { storeDrafts } from "../store/drafts";
-import { agent, box, canStart, start } from "../store/new-session";
+import { box, canStart, start } from "../store/new-session";
 import { session } from "../store/sessions";
 import { Composer } from "../ui/composer";
 
@@ -27,7 +27,8 @@ export function NewSession() {
           <Text class="text-center text-xl font-semibold text-foreground">
             {t("newSession.title")}
           </Text>
-          <DraftNotices box={box} agent={agent()} />
+          {/* The one that was asked, even if it cannot be used any more. */}
+          <DraftNotices box={box} agent={box.draft()?.setup?.agent ?? null} />
           <If when={box.draft()}>
             {(draft) => (
               <Composer

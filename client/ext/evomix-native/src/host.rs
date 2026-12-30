@@ -110,7 +110,7 @@ where
         let reason = "the sessions are not open yet".to_owned();
         return Err(Problem::new(ProblemCode::Database, None, Some(reason)));
     };
-    in_background(work(host)).await.map_err(Into::into)
+    attempt(work(host)).await
 }
 
 fn login_shell() -> PathBuf {

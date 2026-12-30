@@ -17,12 +17,10 @@ export function TrustQuestion(props: TrustQuestionProps) {
   // While the dialog fades away it still shows the folder.
   const shown = computed<Problem | null>((last) => props.asked ?? last ?? null);
   const path = () => shown()?.path ?? "";
-  // Only Claude Code takes the answer for the whole repository.
+  // Only Claude Code takes the answer for the whole repository, also when it is installed later.
   const repository = () => {
-    const isThere = agents()?.agents.some((report) => {
-      return report.agent === "claudeCode" && report.status !== "missing";
-    });
-    return isThere ? shown()?.repository : null;
+    const isKnown = agents()?.agents.some(({ agent }) => agent === "claudeCode");
+    return isKnown ? shown()?.repository : null;
   };
   return (
     <Dialog

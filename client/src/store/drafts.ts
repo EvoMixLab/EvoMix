@@ -15,9 +15,12 @@ export interface Draft {
   setup?: Setup;
 }
 
-export interface Setup {
+export interface Setup extends Choices {
   /** Names the session. Changes together with the name of the message. */
   session: string;
+}
+
+export interface Choices {
   folder: string | null;
   agent: AgentKind | null;
   /** Without one, the agent's own configuration decides. */
@@ -68,23 +71,21 @@ export async function storeDrafts() {
 function openBox(key: string, isNew: boolean): DraftBox {
   const draft = signal<Draft | undefined>(undefined);
   const problem = signal<Problem | null>(null);
-  /** On its way to the host. */
-  const sending = signal<Draft | undefined>(undefined);
-  const slot = openSlot(key, () => untracked(sending) ?? untracked(draft));
+  const sending = signal<UnderWay | undefined>(undefined);
+  const slot = openSlot(key, () => unsent(untracked(draft), untracked(sending)));
 
-  void Storage.getItem(key).then((stored) => {
-    const setup = isNew ? { session: "", folder: null, agent: null, model: null } : undefined;
-    draft.set(parse(stored, isNew) ?? named({ text: "", setup }));
-  });
+  void Storage.getItem(key).then((stored) => draft.set(read(stored, isNew)));
   const handOver = async (sent: Draft, attempt: Attempt) => {
     const emptied = named({ ...sent, text: "" });
-    sending.set(sent);
+    sending.set({ sent, emptied });
     problem.set(null);
     draft.set(emptied);
     await slot.store();
     const refusal = await withTrust(() => attempt(sent));
+    const back = refusal ? unsent(untracked(draft), { sent, emptied }) : undefined;
+    // A name that belongs to another message never works.
+    if (back) draft.set(refusal?.code === "reused" ? named(back) : back);
     sending.set(undefined);
-    if (refusal) draft.set(putBack(sent, emptied, untracked(draft) ?? emptied, refusal));
     // Whoever has said no to a folder knows why nothing was sent.
     problem.set(refusal?.code === "notTrusted" ? null : refusal);
     void slot.store();
@@ -114,13 +115,23 @@ function openBox(key: string, isNew: boolean): DraftBox {
   };
 }
 
-/** What the composer has after a refusal. Only another text needs another name. */
-function putBack(sent: Draft, emptied: Draft, typed: Draft, refusal: Problem): Draft {
-  if (typed === emptied && refusal.code !== "reused") return sent;
+/** A draft on its way to the host, and what the composer had right after that. */
+interface UnderWay {
+  sent: Draft;
+  emptied: Draft;
+}
+
+/** What the host does not have yet. The text that was sent stands above what was typed since. */
+function unsent(typed: Draft | undefined, underWay: UnderWay | undefined): Draft | undefined {
+  if (!typed || !underWay) return typed;
+  const { sent, emptied } = underWay;
+  // Only another text needs another name.
+  if (typed === emptied) return sent;
   return named({ ...typed, text: [sent.text, typed.text].filter(Boolean).join("\n") });
 }
 
-function named({ text, setup }: Omit<Draft, "message">): Draft {
+/** Gives a text, and the session that it begins, names of their own. */
+function named({ text, setup }: { text: string; setup?: Choices }): Draft {
   const draft = { text, message: randomUUID() };
   return setup ? { ...draft, setup: { ...setup, session: randomUUID() } } : draft;
 }
@@ -156,31 +167,38 @@ function openSlot(key: string, current: () => Draft | undefined) {
   };
 }
 
-/** Null for a draft that this version of the app cannot read. */
-function parse(stored: string | null, isNew: boolean): Draft | null {
+/** Another version of the app can have written it. Nobody loses a text because of that. */
+function read(stored: string | null, isNew: boolean): Draft {
+  const { text: written, message, setup } = entries(parsed(stored));
+  const text = isText(written) ? written : "";
+  if (!isNew) return isText(message) ? { text, message } : named({ text });
+  const [choices, { session }] = [readChoices(setup), entries(setup)];
+  return isText(message) && isText(session)
+    ? { text, message, setup: { session, ...choices } }
+    : named({ text, setup: choices });
+}
+
+function readChoices(stored: unknown): Choices {
+  const { folder, agent, model } = entries(stored);
+  const known = agent === "codex" || agent === "claudeCode" ? agent : null;
+  // The models of an agent that this version does not know are of no use.
+  const { id, name } = entries(known && model);
+  return {
+    folder: isText(folder) ? folder : null,
+    agent: known,
+    model: isText(id) && isText(name) ? { id, name } : null,
+  };
+}
+
+function parsed(stored: string | null): unknown {
   try {
-    const draft: unknown = JSON.parse(stored ?? "null");
-    return isDraft(draft) && Boolean(draft.setup) === isNew ? draft : null;
+    return JSON.parse(stored ?? "null");
   } catch {
     return null;
   }
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
-const isText = (value: unknown) => typeof value === "string";
+const isText = (value: unknown): value is string => typeof value === "string";
 
-function isDraft(value: unknown): value is Draft {
-  if (!isRecord(value) || !isText(value.text) || !isText(value.message)) return false;
-  return value.setup === undefined || isSetup(value.setup);
-}
-
-function isSetup(value: unknown): value is Setup {
-  if (!isRecord(value) || !isText(value.session)) return false;
-  const { folder, agent, model } = value;
-  return (
-    (folder === null || isText(folder)) &&
-    (agent === null || agent === "codex" || agent === "claudeCode") &&
-    (model === null || (isRecord(model) && isText(model.id) && isText(model.name)))
-  );
-}
+/** Whatever it is, reading one of its entries does not fail. */
+const entries = (value: unknown): Record<string, unknown> => Object(value ?? {});
