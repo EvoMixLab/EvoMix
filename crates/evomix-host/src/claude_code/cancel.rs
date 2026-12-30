@@ -75,7 +75,7 @@ impl Canceller {
     /// Presses keys until the turn stops, then queues the draft clear behind the stop.
     pub(crate) async fn cancel(&self) -> Result<(), DriverError> {
         let mut changed = self.shared.answers_watch();
-        match settled_phase(&self.shared, &mut changed).await {
+        match settled_phase(&self.shared, &self.runtime, &mut changed).await {
             CancelPhase::Live => {}
             // A stop that came before the cancel may still have put the message back into the box.
             CancelPhase::Over => return self.stopped().await,
@@ -102,7 +102,7 @@ impl Canceller {
         if !self.live_until(&mut changed, started + self.fallback).await {
             return self.stopped().await;
         }
-        self.fall_back();
+        self.fall_back().await;
         Ok(())
     }
 
@@ -157,25 +157,39 @@ impl Canceller {
     }
 
     /// The turn did not stop in time: Claude Code is ended as the supervisor ends it, and the turn
-    /// ends with that reason, so the prompt still answers `cancelled`.
-    fn fall_back(&self) {
-        self.shared.announce_end(format!(
+    /// ends with that reason, so the prompt still answers `cancelled`. The end is announced here
+    /// because a stop asked for aborts the hook consumer before it can pass the end on.
+    async fn fall_back(&self) {
+        let detail = format!(
             "Claude Code did not stop within {:.1} seconds of a cancel, so EvoMix ended it",
             self.fallback.as_secs_f64()
-        ));
+        );
+        if !self.shared.is_ended() {
+            self.shared.agent_ended(detail).await;
+        }
         self.runtime.begin_teardown();
     }
 }
 
 /// Waits while the turn's message is not in the terminal yet, then says where the turn stands.
-async fn settled_phase(shared: &Shared, changed: &mut watch::Receiver<u64>) -> CancelPhase {
+async fn settled_phase(
+    shared: &Shared,
+    runtime: &Runtime,
+    changed: &mut watch::Receiver<u64>,
+) -> CancelPhase {
+    let mut done = runtime.done();
     loop {
         let phase = shared.cancel_phase().await;
         if phase != CancelPhase::Pending {
             return phase;
         }
-        if changed.changed().await.is_err() {
-            return CancelPhase::Idle;
+        tokio::select! {
+            result = changed.changed() => {
+                if result.is_err() {
+                    return CancelPhase::Idle;
+                }
+            }
+            _ = done.wait_for(|finished| *finished) => return CancelPhase::Idle,
         }
     }
 }

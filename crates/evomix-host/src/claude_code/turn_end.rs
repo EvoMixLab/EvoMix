@@ -266,16 +266,16 @@ impl TurnState {
         if now < deadline {
             return None;
         }
-        let hook = self.hook.take()?;
+        let hook = self.hook.as_ref()?;
         self.ended = true;
         self.boundary = false;
         Some(match hook.kind {
             EndKind::Stop => TurnEnd::NotSaved {
-                prompt_id: hook.prompt_id,
+                prompt_id: hook.prompt_id.clone(),
             },
             EndKind::Failure | EndKind::Interrupt => TurnEnd::Signal {
-                prompt_id: hook.prompt_id,
-                signal: hook.signal,
+                prompt_id: hook.prompt_id.clone(),
+                signal: hook.signal.clone(),
             },
         })
     }

@@ -74,8 +74,8 @@ async fn the_draft_is_cleared_in_order_before_the_next_message_is_pasted() -> Te
     let (pending, _sent) = cancel_running(&session, "running until ctrl-c").await?;
     let reply = pending.wait_within(ANSWER).await?;
     assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
-    wait_for_keys(&session, "ctrl-k", 1).await?;
 
+    // Sent while the draft clear is still queued: the paste has to come after the clear keys.
     let next = session.prompt("hello").await?;
     assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
 

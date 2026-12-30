@@ -217,8 +217,9 @@ async fn a_turn_that_never_stops_is_ended_three_seconds_after_the_first_key() ->
         answered >= 2.5,
         "the prompt ended {answered:.3} s after the cancel"
     );
+    // Well before the ACP cancel backstop (10 s): a turn end lost here would be answered there.
     assert!(
-        answered < 15.0,
+        answered < 6.0,
         "the prompt ended {answered:.3} s after the cancel"
     );
     assert_eq!(
