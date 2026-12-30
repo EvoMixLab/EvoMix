@@ -10,6 +10,8 @@ pub struct Talk {
     codex: Codex,
     lines: VecDeque<String>,
     events: Vec<Event>,
+    /// The number of the last message, as the host would count them.
+    sent: u64,
     /// How many messages Codex has taken so far.
     pub taken: usize,
     pub start_again: bool,
@@ -27,6 +29,7 @@ impl Talk {
             codex,
             lines: VecDeque::new(),
             events: Vec::new(),
+            sent: 0,
             taken: 0,
             start_again: false,
         };
@@ -35,7 +38,8 @@ impl Talk {
     }
 
     pub fn send(&mut self, message: &str) {
-        let step = self.codex.send(message);
+        self.sent += 1;
+        let step = self.codex.send(self.sent, message);
         self.apply(step);
     }
 

@@ -1,28 +1,26 @@
-use std::collections::VecDeque;
-
-/// The texts that Codex got, until the turns that they belong to are over.
+/// The texts that Codex got and has not added to its conversation yet, in the order in which it got
+/// them.
 #[derive(Default)]
 pub struct Given {
-    texts: VecDeque<Text>,
+    texts: Vec<Text>,
     /// The turns that ended while Codex still had to say which turn some text belongs to.
     over: Vec<String>,
-    /// The request of the first text that Codex has dropped.
+    /// The first text that Codex has dropped.
     dropped: Option<u64>,
 }
 
 struct Text {
+    number: u64,
     request: u64,
     turn: Option<String>,
-    /// Whether Codex has added it to its conversation.
-    noted: bool,
 }
 
 impl Given {
-    pub fn add(&mut self, request: u64) {
-        self.texts.push_back(Text {
+    pub fn add(&mut self, number: u64, request: u64) {
+        self.texts.push(Text {
+            number,
             request,
             turn: None,
-            noted: false,
         });
     }
 
@@ -32,48 +30,50 @@ impl Given {
 
     /// Codex says which turn a text belongs to. Returns false if that turn ended without the text.
     pub fn accepted(&mut self, request: u64, turn: String) -> bool {
-        let Some(text) = self.texts.iter_mut().find(|text| text.request == request) else {
-            return true;
-        };
-        let lost = self.over.contains(&turn);
-        text.turn = Some(turn);
-        if lost {
-            self.lose(request);
+        if self.over.contains(&turn) {
+            return !self.drop_all(|text| text.request == request);
         }
-        !lost
+        if let Some(text) = self.texts.iter_mut().find(|text| text.request == request) {
+            text.turn = Some(turn);
+        }
+        true
     }
 
-    /// Codex has added the next text to its conversation. Returns how many more count as taken.
-    pub fn noted(&mut self, turn: String) -> usize {
-        let Some(text) = self.texts.iter_mut().find(|text| !text.noted) else {
-            return 0;
+    pub fn refused(&mut self, request: u64) {
+        self.drop_all(|text| text.request == request);
+    }
+
+    /// Codex has come to this text. It goes through them in order, so it has left out those before.
+    /// Returns false if there are any.
+    pub fn reached(&mut self, number: u64) -> bool {
+        let is_ours = self.texts.iter().any(|text| text.number == number);
+        !(is_ours && self.drop_all(|text| text.number < number))
+    }
+
+    /// Codex has added a text to its conversation. Returns whether it counts as taken. The host counts
+    /// in order, so it would take a text after a dropped one for the dropped one.
+    pub fn noted(&mut self, number: u64) -> bool {
+        let Some(index) = self.texts.iter().position(|text| text.number == number) else {
+            return false;
         };
-        text.noted = true;
-        text.turn = Some(turn);
-        // The host counts in order, so it would take this one for the one that was dropped.
-        usize::from(self.dropped.is_none_or(|dropped| text.request < dropped))
+        self.texts.remove(index);
+        self.dropped.is_none_or(|dropped| number < dropped)
     }
 
-    /// A turn is over, and its texts with it. Returns false if it ended without one of them.
+    /// A turn is over. Returns false if it ended without one of its texts.
     pub fn ended(&mut self, turn: &str) -> bool {
-        let belongs = |text: &Text| text.turn.as_deref() == Some(turn);
-        let mut texts = self.texts.iter();
-        let lost = texts.find(|text| belongs(text) && !text.noted);
-        let lost = lost.map(|text| text.request);
-        self.texts.retain(|text| !belongs(text));
+        let left_out = self.drop_all(|text| text.turn.as_deref() == Some(turn));
         if self.texts.iter().any(|text| text.turn.is_none()) {
             self.over.push(turn.to_owned());
         }
-        if let Some(request) = lost {
-            self.lose(request);
-        }
-        lost.is_none()
+        !left_out
     }
 
-    /// Codex does not take this text.
-    pub fn lose(&mut self, request: u64) {
-        self.texts.retain(|text| text.request != request);
-        let first = self.dropped.map_or(request, |first| first.min(request));
-        self.dropped = Some(first);
+    /// Codex does not take these texts. Returns whether there are any.
+    fn drop_all(&mut self, is_dropped: impl Fn(&Text) -> bool) -> bool {
+        let dropped = self.texts.extract_if(.., |text| is_dropped(text));
+        let first = dropped.map(|text| text.number).min();
+        self.dropped = self.dropped.into_iter().chain(first).min();
+        first.is_some()
     }
 }

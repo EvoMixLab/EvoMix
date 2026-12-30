@@ -43,8 +43,11 @@ pub enum Item {
         id: String,
         query: String,
     },
-    /// Codex tells this for every text that it adds to its conversation.
-    UserMessage,
+    /// Codex tells this for every text that it adds to its conversation, also for those that it got
+    /// from elsewhere.
+    UserMessage {
+        client_id: Option<String>,
+    },
     /// Reasoning, plans and the like are not reported.
     #[serde(other)]
     Other,
@@ -88,7 +91,9 @@ impl Item {
                 ..
             } => (id, format!("{server}.{tool}"), arguments.to_string()),
             Self::WebSearch { id, query } => (id, "web_search".to_owned(), query),
-            Self::AgentMessage { .. } | Self::UserMessage | Self::Other => return Vec::new(),
+            Self::AgentMessage { .. } | Self::UserMessage { .. } | Self::Other => {
+                return Vec::new();
+            }
         };
         vec![Event::ToolStarted { id, tool, input }]
     }
@@ -118,7 +123,7 @@ impl Item {
                 vec![finished(id, output.unwrap_or_default(), &status)]
             }
             Self::WebSearch { id, .. } => vec![finished(id, String::new(), "completed")],
-            Self::AgentMessage { .. } | Self::UserMessage | Self::Other => Vec::new(),
+            Self::AgentMessage { .. } | Self::UserMessage { .. } | Self::Other => Vec::new(),
         }
     }
 }

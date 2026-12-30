@@ -68,7 +68,8 @@ fn without_settings_codex_uses_its_own_configuration() -> TestResult {
 
     talk.send("hello");
 
-    let expected = json!({"threadId": "mine", "input": [{"type": "text", "text": "hello"}]});
+    let expected = json!({"threadId": "mine", "clientUserMessageId": "1",
+        "input": [{"type": "text", "text": "hello"}]});
     assert_eq!(talk.take_lines()?[0]["params"], expected);
     Ok(())
 }
@@ -131,6 +132,7 @@ fn a_message_refused_while_codex_works_does_not_end_the_turn() -> TestResult {
 
     let message = "Codex refused the message.\nSend the message again.\nit is compacting";
     assert_eq!(talk.take_events(), [failed(message)]);
+    assert!(talk.start_again);
     Ok(())
 }
 
@@ -277,6 +279,7 @@ fn what_cannot_be_read_is_reported() -> TestResult {
     let mut talk = ready()?;
 
     talk.receive("Segmentation fault");
+    talk.receive(r#"{"id":"3","result":{}}"#);
     item(
         &mut talk,
         "item/started",
@@ -286,7 +289,9 @@ fn what_cannot_be_read_is_reported() -> TestResult {
     let events = talk.take_events();
     let line = "Codex wrote a line that is not a message: Segmentation fault";
     assert_eq!(events[0], failed(line));
+    let line = r#"Codex wrote a line that is not a message: {"id":"3","result":{}}"#;
+    assert_eq!(events[1], failed(line));
     let item = "EvoMix cannot read item/started of Codex: missing field `id`";
-    assert_eq!(events[1], failed(item));
+    assert_eq!(events[2], failed(item));
     Ok(())
 }

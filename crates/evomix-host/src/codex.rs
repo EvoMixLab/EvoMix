@@ -51,8 +51,8 @@ pub enum ApprovalMode {
 
 /// The thread is what Codex calls a session.
 enum Thread {
-    /// Messages wait here until the thread is open.
-    Opening(Vec<String>),
+    /// Texts wait here with their numbers until the thread is open.
+    Opening(Vec<(u64, String)>),
     Open(String),
     Lost(String),
 }
@@ -75,26 +75,25 @@ impl Codex {
     }
 
     fn read(&mut self, line: &str) -> Step {
-        let Some(message) = message::read(line) else {
-            let start: String = line.chars().take(200).collect();
-            return message::failed(format!("Codex wrote a line that is not a message: {start}"));
+        let Ok(message) = serde_json::from_str::<Message>(line) else {
+            return message::unreadable(line);
         };
-        match &message.method {
-            Some(method) if message.id.is_some() => request::refuse(method, &message),
-            Some(method) => {
+        let request = message.id.as_ref().and_then(Value::as_u64);
+        match (&message.method, request) {
+            (Some(method), _) if message.id.is_some() => request::refuse(method, &message),
+            (Some(method), _) => {
                 let thread = match &self.thread {
                     Thread::Open(thread) => Some(thread.as_str()),
                     _ => None,
                 };
                 self.turns.notice(method, message.params, thread)
             }
-            None => self.response(message),
+            (None, Some(request)) => self.response(request, message),
+            (None, None) => message::unreadable(line),
         }
     }
 
-    fn response(&mut self, message: Message) -> Step {
-        // No request has the number 0.
-        let request = message.id.as_ref().and_then(Value::as_u64).unwrap_or(0);
+    fn response(&mut self, request: u64, message: Message) -> Step {
         match (request, message.error) {
             (INITIALIZE, None) => self.open_thread(),
             (OPEN, None) => self.thread_is_open(&message.result),
@@ -144,8 +143,8 @@ impl Codex {
         if let Thread::Opening(waiting) =
             std::mem::replace(&mut self.thread, Thread::Open(thread.clone()))
         {
-            for message in waiting {
-                step.lines.push(self.turn(&thread, &message));
+            for (number, text) in waiting {
+                step.lines.push(self.turn(&thread, number, &text));
             }
         }
         step
@@ -167,12 +166,14 @@ impl Codex {
         self.turns.start_again(reason)
     }
 
-    /// The line that gives Codex a message. It joins the running turn, if there is one.
-    fn turn(&mut self, thread: &str, message: &str) -> String {
+    /// The line that gives Codex a text. It joins the running turn, if there is one. Codex names the
+    /// text by its number when it adds it to its conversation.
+    fn turn(&mut self, thread: &str, number: u64, text: &str) -> String {
         self.last_id += 1;
-        self.turns.sent(self.last_id);
-        let input = json!([{ "type": "text", "text": message }]);
-        let mut params = json!({ "threadId": thread, "input": input });
+        self.turns.sent(number, self.last_id);
+        let input = json!([{ "type": "text", "text": text }]);
+        let name = number.to_string();
+        let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
         if let Some(effort) = &self.settings.effort {
             params["effort"] = json!(effort);
         }
@@ -215,17 +216,17 @@ impl Agent for Codex {
         }
     }
 
-    fn send(&mut self, message: &str) -> Step {
+    fn send(&mut self, number: u64, text: &str) -> Step {
         let thread = match &mut self.thread {
             Thread::Opening(waiting) => {
-                waiting.push(message.to_owned());
+                waiting.push((number, text.to_owned()));
                 return Step::default();
             }
             Thread::Lost(reason) => return self.turns.start_again(reason.clone()),
             Thread::Open(thread) => thread.clone(),
         };
         Step {
-            lines: vec![self.turn(&thread, message)],
+            lines: vec![self.turn(&thread, number, text)],
             ..Step::default()
         }
     }

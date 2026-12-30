@@ -10,11 +10,13 @@ use crate::{Event, Version};
 ///
 /// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
 ///   agent cannot open its session.
-/// - `Waiting` comes once at the end of a turn, and only when the agent has dealt with every text
-///   that it got.
+/// - `Waiting` comes once, when no turn runs any more and the agent has dealt with every text that it
+///   got.
 /// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
 ///   said.
-/// - A message that the agent writes right after another one begins with an empty line.
+/// - The conversation shows the messages of the agent as one answer until a tool call, `Failed`,
+///   `Waiting` or a text that the agent has taken ends it. Within an answer, every message but the
+///   first begins with an empty line.
 /// - Tool calls that run at the same time have different identifiers.
 pub trait Agent: Send + 'static {
     /// What people type in a terminal to start it.
@@ -30,8 +32,9 @@ pub trait Agent: Send + 'static {
     /// What to say first.
     fn start(&mut self, setup: &Setup) -> Step;
 
-    /// Passes on a message from a person.
-    fn send(&mut self, message: &str) -> Step;
+    /// Passes on a text from a person. Its number grows from text to text, and names it. It is the one
+    /// that its last message has in the session.
+    fn send(&mut self, number: u64, text: &str) -> Step;
 
     /// Reads a line that the agent wrote.
     fn receive(&mut self, line: &str) -> Step;

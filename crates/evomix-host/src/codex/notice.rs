@@ -61,9 +61,7 @@ struct ErrorParams {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
 struct ItemParams {
-    turn_id: String,
     item: Item,
 }
 
@@ -98,8 +96,12 @@ impl Turns {
             "turn/started" => read(method, params).map(|params| self.started(params)),
             "turn/completed" => read(method, params).map(|params| self.completed(params)),
             "error" => read(method, params).map(|params| self.error(params)),
-            "item/started" => read(method, params).map(|params| self.item_started(params)),
-            "item/completed" => read(method, params).map(|params| self.item_completed(params)),
+            "item/started" => {
+                read(method, params).map(|ItemParams { item }| self.item_started(item))
+            }
+            "item/completed" => {
+                read(method, params).map(|ItemParams { item }| self.item_completed(item))
+            }
             "item/agentMessage/delta" => read(method, params).map(|params| self.delta(params)),
             "thread/tokenUsage/updated" => read(method, params).map(|params| self.usage(params)),
             _ => Ok(Step::default()),
@@ -107,17 +109,17 @@ impl Turns {
         step.unwrap_or_else(failed)
     }
 
-    /// Codex gets a message with this request.
-    pub fn sent(&mut self, request: u64) {
-        self.given.add(request);
+    /// Codex gets the text with this number in this request.
+    pub fn sent(&mut self, number: u64, request: u64) {
+        self.given.add(number, request);
     }
 
-    /// Codex answers it with the turn that the message belongs to.
+    /// Codex answers the request with the turn that the text belongs to.
     pub fn accepted(&mut self, request: u64, answer: Value) -> Step {
         let params: TurnParams = match read("turn/start", answer) {
             Ok(params) => params,
             Err(reason) => {
-                self.given.lose(request);
+                self.given.refused(request);
                 return self.start_again(reason);
             }
         };
@@ -128,7 +130,7 @@ impl Turns {
     }
 
     pub fn refused(&mut self, request: u64, error: &str) -> Step {
-        self.given.lose(request);
+        self.given.refused(request);
         self.start_again(format!(
             "Codex refused the message.\nSend the message again.\n{error}"
         ))
@@ -185,17 +187,23 @@ impl Turns {
         failed(reason)
     }
 
-    fn item_started(&mut self, ItemParams { turn_id, item }: ItemParams) -> Step {
-        match item {
-            Item::UserMessage => Step {
-                taken: self.given.noted(turn_id),
-                ..Step::default()
-            },
-            item => reported(item.started()),
-        }
+    fn item_started(&mut self, item: Item) -> Step {
+        let Item::UserMessage { client_id } = item else {
+            return reported(item.started());
+        };
+        let Some(number) = client_id.and_then(|name| name.parse().ok()) else {
+            return Step::default();
+        };
+        let mut step = if self.given.reached(number) {
+            Step::default()
+        } else {
+            self.start_again(NOT_TAKEN.to_owned())
+        };
+        step.taken = usize::from(self.given.noted(number));
+        step
     }
 
-    fn item_completed(&mut self, ItemParams { item, .. }: ItemParams) -> Step {
+    fn item_completed(&mut self, item: Item) -> Step {
         reported(match item {
             Item::AgentMessage { id, text } => self.answer.whole(id, text).into_iter().collect(),
             item => item.completed(),

@@ -45,12 +45,21 @@ pub fn refuse(talk: &mut Talk, request: u64, reason: &str) {
     talk.receive(&json!({"id": request, "error": error}).to_string());
 }
 
-/// Codex adds the next message to its conversation.
-pub fn note(talk: &mut Talk, turn: &str) {
-    let message = json!({"type": "userMessage", "id": "message-0", "content": []});
+/// Codex adds the message with this number to its conversation.
+pub fn note(talk: &mut Talk, number: u64, turn: &str) {
+    let message = json!({"type": "userMessage", "id": "item-1", "clientId": number.to_string(),
+        "content": []});
     let params = json!({"threadId": "mine", "turnId": turn, "item": message});
     notify(talk, "item/started", params.clone());
     notify(talk, "item/completed", params);
+}
+
+/// Codex gets its first message, which is request 3, and begins a turn with it.
+pub fn first_message(talk: &mut Talk) {
+    talk.send("one");
+    accept(talk, 3, "turn-1");
+    start_turn(talk, "turn-1");
+    note(talk, 1, "turn-1");
 }
 
 pub fn item(talk: &mut Talk, method: &str, item: Value) {

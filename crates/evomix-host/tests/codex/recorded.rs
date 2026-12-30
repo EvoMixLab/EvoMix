@@ -1,5 +1,7 @@
 //! Sessions of a real Codex 0.179.0, recorded with a separate configuration in an empty folder.
-//! Identifiers, paths, names and account details were replaced, and noise was removed.
+//! Identifiers, paths, names and account details were replaced, and noise was removed. The numbers of
+//! the messages in `clientUserMessageId` and `clientId` were added later, because EvoMix did not send
+//! them yet.
 
 use evomix_host::{ApprovalMode, Codex, CodexSettings, Event};
 
