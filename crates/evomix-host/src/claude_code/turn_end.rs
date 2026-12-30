@@ -63,6 +63,8 @@ pub(crate) struct TurnState {
     hook_at: Option<Instant>,
     /// The last row read after the boundary.
     row: Option<EndKind>,
+    /// The terminal reported `state=working` since the turn began.
+    working: bool,
     done_at: Option<Instant>,
     unreadable: usize,
     ended: bool,
@@ -150,11 +152,25 @@ impl TurnState {
         Some(end)
     }
 
+    /// The terminal reported `state=working`: a `state=done` from now on belongs to this turn.
+    pub(crate) fn state_working(&mut self) {
+        if self.active && !self.ended {
+            self.working = true;
+        }
+    }
+
     /// The terminal reported `state=done`: a `Stop` turn whose last row is missing counts five
     /// seconds from here before it is `not_saved`. The report can be read before the hook
-    /// consumer has taken the `Stop` event, so it is kept until the hook says what ended.
+    /// consumer has taken the `Stop` event, so it is kept until the hook says what ended. A turn
+    /// that saw no `state=working` ignores the report: the `state=done` of the turn before can
+    /// arrive after the next turn began.
     pub(crate) fn state_done(&mut self, now: Instant) {
-        if self.active && !self.ended && self.row.is_none() && self.done_at.is_none() {
+        if self.active
+            && !self.ended
+            && self.row.is_none()
+            && self.done_at.is_none()
+            && self.working
+        {
             self.done_at = Some(now);
         }
     }

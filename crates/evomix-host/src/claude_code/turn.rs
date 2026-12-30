@@ -115,3 +115,39 @@ impl Drop for TurnGuard {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_second_turn_while_one_runs_is_refused() {
+        let turns = Arc::new(Turns::default());
+        let guard = match turns.begin() {
+            Ok(guard) => guard,
+            Err(_) => panic!("the first turn must start"),
+        };
+        assert!(turns.begin().is_err(), "only one turn runs at a time");
+        drop(guard);
+        assert!(
+            turns.begin().is_ok(),
+            "the slot is free after the turn is given up"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_turn_keeps_the_first_end_it_was_given() {
+        let turns = Arc::new(Turns::default());
+        let guard = match turns.begin() {
+            Ok(guard) => guard,
+            Err(_) => panic!("the turn must start"),
+        };
+        turns.end(TurnEnd::NotSaved { prompt_id: None });
+        turns.end(TurnEnd::AgentEnded("later".to_owned()));
+        let end = guard.wait().await;
+        assert!(
+            matches!(end, TurnEnd::NotSaved { .. }),
+            "the first end stands"
+        );
+    }
+}

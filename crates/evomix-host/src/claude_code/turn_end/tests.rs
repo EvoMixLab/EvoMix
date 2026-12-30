@@ -58,6 +58,7 @@ fn a_row_before_the_user_row_of_the_turn_ends_nothing() {
 fn a_stop_without_its_row_is_not_saved_five_seconds_after_state_done() {
     let mut turn = open_turn();
     let now = Instant::now();
+    turn.state_working();
     turn.hook_end(Some("p".to_owned()), stop(), now);
     assert_eq!(turn.deadline(), None, "state=done has not come");
     turn.state_done(now + Duration::from_millis(250));
@@ -76,6 +77,7 @@ fn a_stop_without_its_row_is_not_saved_five_seconds_after_state_done() {
 fn a_row_before_state_done_keeps_the_turn_from_not_saved() {
     let mut turn = open_turn();
     let now = Instant::now();
+    turn.state_working();
     turn.hook_end(None, stop(), now);
     assert!(turn.last_row(EndKind::Stop).is_some());
     turn.state_done(now);
@@ -121,6 +123,7 @@ fn a_row_of_another_kind_waits_for_its_own_hook() {
 fn a_state_done_report_before_its_stop_hook_still_counts() {
     let mut turn = open_turn();
     let now = Instant::now();
+    turn.state_working();
     turn.state_done(now);
     assert_eq!(turn.deadline(), None, "no hook says how the turn ends yet");
     turn.hook_end(None, stop(), now + Duration::from_millis(20));
@@ -131,6 +134,7 @@ fn a_state_done_report_before_its_stop_hook_still_counts() {
 fn a_state_done_report_counts_nothing_for_an_interrupt_or_a_new_turn() {
     let mut turn = open_turn();
     let now = Instant::now();
+    turn.state_working();
     turn.state_done(now);
     turn.hook_end(None, interrupt(), now);
     assert_eq!(turn.deadline(), Some(now + LAST_ROW_WAIT));
@@ -142,4 +146,35 @@ fn a_state_done_report_counts_nothing_for_an_interrupt_or_a_new_turn() {
     next.open_text();
     next.hook_end(None, stop(), now);
     assert_eq!(next.deadline(), None);
+}
+
+#[test]
+fn a_state_done_without_state_working_before_it_counts_for_nothing() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    // The done report of the turn before can arrive after this turn began.
+    turn.state_done(now);
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert_eq!(turn.deadline(), None, "the stale report set no limit");
+    assert!(turn.expire(now + Duration::from_secs(60)).is_none());
+
+    turn.state_working();
+    turn.state_done(now + Duration::from_millis(250));
+    assert_eq!(
+        turn.deadline(),
+        Some(now + Duration::from_millis(250) + NOT_SAVED_WAIT)
+    );
+}
+
+#[test]
+fn a_new_turn_forgets_the_state_working_of_the_one_before() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.state_working();
+    turn.abandon();
+    turn.begin();
+    assert!(turn.open_text());
+    turn.state_done(now);
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert_eq!(turn.deadline(), None);
 }

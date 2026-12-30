@@ -41,6 +41,23 @@ fn the_rest_of_an_answer_fills_a_message_that_missed_batches() {
 }
 
 #[test]
+fn the_rest_of_an_answer_goes_out_once() {
+    let t0 = Instant::now();
+    let mut messages = Messages::default();
+    messages.shown("m1", "Kept ");
+    messages.answer_text("msg1", "Kept lost text.", t0);
+    assert_eq!(
+        messages.turn_end(true, false),
+        [chunk_of("m1", "lost text.")]
+    );
+    assert!(messages.turn_end(true, false).is_empty(), "sent once");
+    assert!(
+        messages.shown("m1", " text.").is_empty(),
+        "a batch after the rest is ignored"
+    );
+}
+
+#[test]
 fn an_answer_without_a_message_goes_out_alone_after_a_second() {
     let t0 = Instant::now();
     let mut messages = Messages::default();

@@ -48,6 +48,8 @@ impl Messages {
             let answer = &self.answers[answer].text;
             if answer.len() > shown.len() && answer.starts_with(shown.as_str()) {
                 out.push(chunk(&self.shown[index].id, &answer[shown.len()..]));
+                // The rest is sent from the transcript: batches that come later are ignored.
+                self.shown[index].state = ShownState::Ignored;
             }
         }
         out
