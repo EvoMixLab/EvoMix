@@ -1,3 +1,4 @@
+mod messages;
 mod protocol;
 mod real;
 mod recorded;

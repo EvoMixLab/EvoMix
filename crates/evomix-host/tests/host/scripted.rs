@@ -6,6 +6,8 @@ pub struct Scripted;
 impl Agent for Scripted {
     const PROGRAM: &'static str = "scripted-agent";
     const LOWEST_VERSION: Version = Version::new(1, 10, 0);
+    const TAKES_MESSAGES_WHILE_WORKING: bool = true;
+    const LONGEST_TEXT: usize = usize::MAX;
 
     fn arguments(&self, setup: &Setup) -> Vec<String> {
         setup.resume.iter().cloned().collect()

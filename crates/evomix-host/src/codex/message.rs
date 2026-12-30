@@ -29,9 +29,13 @@ pub fn request(id: u64, method: &str, params: &Value) -> String {
     json!({ "id": id, "method": method, "params": params }).to_string()
 }
 
-pub fn failed(reason: String) -> Step {
+pub fn reported(events: Vec<Event>) -> Step {
     Step {
-        events: vec![Event::Failed(reason)],
+        events,
         ..Step::default()
     }
+}
+
+pub fn failed(reason: String) -> Step {
+    reported(vec![Event::Failed(reason)])
 }

@@ -1,14 +1,16 @@
 //! What Codex tells about its turns.
 
-use std::collections::HashSet;
-
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
+use super::answer::Answer;
+use super::given::Given;
 use super::items::Item;
-use super::message::failed;
+use super::message::{failed, reported};
 use crate::{Event, Step};
+
+const NOT_TAKEN: &str = "Codex did not take the message.\nSend the message again.";
 
 /// What is known about the turns of this run.
 #[derive(Default)]
@@ -17,8 +19,8 @@ pub struct Turns {
     turn: Option<String>,
     running: bool,
     reported: Option<String>,
-    /// The messages that arrived in pieces and are not finished yet.
-    streamed: HashSet<String>,
+    given: Given,
+    pub answer: Answer,
     /// The tokens of the thread that were already reported, or that older turns used.
     counted: Option<Tokens>,
 }
@@ -59,7 +61,9 @@ struct ErrorParams {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct ItemParams {
+    turn_id: String,
     item: Item,
 }
 
@@ -90,77 +94,123 @@ impl Turns {
         if other.is_some() && thread.is_some() && other != thread {
             return Step::default();
         }
-        let events = match method {
+        let step = match method {
             "turn/started" => read(method, params).map(|params| self.started(params)),
             "turn/completed" => read(method, params).map(|params| self.completed(params)),
             "error" => read(method, params).map(|params| self.error(params)),
-            "item/started" => read(method, params).map(|ItemParams { item }| item.started()),
-            "item/completed" => {
-                read(method, params).map(|ItemParams { item }| item.completed(&mut self.streamed))
-            }
+            "item/started" => read(method, params).map(|params| self.item_started(params)),
+            "item/completed" => read(method, params).map(|params| self.item_completed(params)),
             "item/agentMessage/delta" => read(method, params).map(|params| self.delta(params)),
             "thread/tokenUsage/updated" => read(method, params).map(|params| self.usage(params)),
-            _ => Ok(Vec::new()),
+            _ => Ok(Step::default()),
         };
-        match events {
-            Ok(events) => Step {
-                events,
-                ..Step::default()
-            },
-            Err(reason) => failed(reason),
-        }
+        step.unwrap_or_else(failed)
     }
 
-    /// Codex did not take a message. A running turn goes on, and otherwise Codex waits.
-    pub fn refused(&mut self, error: &str) -> Step {
-        let mut step = failed(format!("Codex refused the message: {error}"));
-        if !self.running {
-            step.events.push(Event::Waiting);
+    /// Codex gets a message with this request.
+    pub fn sent(&mut self, request: u64) {
+        self.given.add(request);
+    }
+
+    /// Codex answers it with the turn that the message belongs to.
+    pub fn accepted(&mut self, request: u64, answer: Value) -> Step {
+        let params: TurnParams = match read("turn/start", answer) {
+            Ok(params) => params,
+            Err(reason) => {
+                self.given.lose(request);
+                return self.start_again(reason);
+            }
+        };
+        if self.given.accepted(request, params.turn.id) {
+            return Step::default();
         }
+        self.start_again(NOT_TAKEN.to_owned())
+    }
+
+    pub fn refused(&mut self, request: u64, error: &str) -> Step {
+        self.given.lose(request);
+        self.start_again(format!(
+            "Codex refused the message.\nSend the message again.\n{error}"
+        ))
+    }
+
+    /// For a failure that Codex does not get over by itself.
+    pub fn start_again(&self, reason: String) -> Step {
+        let mut step = failed(reason);
+        step.start_again = true;
+        step.events.extend(self.waiting());
         step
     }
 
-    fn started(&mut self, params: TurnParams) -> Vec<Event> {
+    /// A message that arrives when a turn ends gets the next turn, so Codex does not wait yet.
+    fn waiting(&self) -> Option<Event> {
+        (!self.running && self.given.is_empty()).then_some(Event::Waiting)
+    }
+
+    fn started(&mut self, params: TurnParams) -> Step {
         self.turn = Some(params.turn.id);
         self.running = true;
         self.reported = None;
-        Vec::new()
+        Step::default()
     }
 
-    fn completed(&mut self, params: TurnParams) -> Vec<Event> {
+    fn completed(&mut self, TurnParams { turn }: TurnParams) -> Step {
         self.running = false;
-        let mut events = Vec::new();
-        if params.turn.status.as_deref() == Some("failed") {
-            let reason = params.turn.error.map(TurnError::explain);
+        let has_all = self.given.ended(&turn.id);
+        let signed_out = turn.error.as_ref().is_some_and(TurnError::signed_out);
+        let mut step = Step {
+            start_again: !has_all || signed_out,
+            ..Step::default()
+        };
+        if turn.status.as_deref() == Some("failed") {
+            let reason = turn.error.map(TurnError::explain);
             let reason = reason.unwrap_or_else(|| "Codex failed and gave no reason".to_owned());
             if self.reported.as_ref() != Some(&reason) {
-                events.push(Event::Failed(reason));
+                step.events.push(Event::Failed(reason));
             }
+        } else if !has_all {
+            step.events.push(Event::Failed(NOT_TAKEN.to_owned()));
         }
-        events.push(Event::Waiting);
-        events
+        step.events.extend(self.waiting());
+        step
     }
 
     /// Errors that Codex retries on its own are not the end, so they are left out.
-    fn error(&mut self, params: ErrorParams) -> Vec<Event> {
-        if params.will_retry {
-            return Vec::new();
+    fn error(&mut self, ErrorParams { error, will_retry }: ErrorParams) -> Step {
+        if will_retry {
+            return Step::default();
         }
-        let reason = params.error.explain();
+        let reason = error.explain();
         self.reported = Some(reason.clone());
-        vec![Event::Failed(reason)]
+        failed(reason)
     }
 
-    fn delta(&mut self, params: DeltaParams) -> Vec<Event> {
-        self.streamed.insert(params.item_id);
-        vec![Event::Text(params.delta)]
+    fn item_started(&mut self, ItemParams { turn_id, item }: ItemParams) -> Step {
+        match item {
+            Item::UserMessage => Step {
+                taken: self.given.noted(turn_id),
+                ..Step::default()
+            },
+            item => reported(item.started()),
+        }
+    }
+
+    fn item_completed(&mut self, ItemParams { item, .. }: ItemParams) -> Step {
+        reported(match item {
+            Item::AgentMessage { id, text } => self.answer.whole(id, text).into_iter().collect(),
+            item => item.completed(),
+        })
+    }
+
+    fn delta(&mut self, params: DeltaParams) -> Step {
+        reported(vec![self.answer.piece(params.item_id, params.delta)])
     }
 
     /// Codex tells the totals of the whole thread. On resumption it also repeats those of an older
     /// turn.
-    fn usage(&mut self, params: UsageParams) -> Vec<Event> {
+    fn usage(&mut self, params: UsageParams) -> Step {
         if self.turn.as_ref() != Some(&params.turn_id) {
-            return Vec::new();
+            return Step::default();
         }
         let TokenUsage { total, last } = params.token_usage;
         let before = self
@@ -169,12 +219,12 @@ impl Turns {
             .unwrap_or_else(|| total.since(last));
         let used = total.since(before);
         if used == Tokens::default() {
-            return Vec::new();
+            return Step::default();
         }
-        vec![Event::Usage {
+        reported(vec![Event::Usage {
             input_tokens: used.input_tokens,
             output_tokens: used.output_tokens,
-        }]
+        }])
     }
 }
 
@@ -188,21 +238,25 @@ impl Tokens {
 }
 
 impl TurnError {
-    fn explain(self) -> String {
-        let signed_out = self.codex_error_info == "unauthorized"
+    fn signed_out(&self) -> bool {
+        self.codex_error_info == "unauthorized"
             || self.codex_error_info.as_object().is_some_and(|kinds| {
                 kinds
                     .values()
                     .any(|details| details["httpStatusCode"] == 401)
-            });
+            })
+    }
+
+    fn explain(self) -> String {
+        let signed_out = self.signed_out();
         let mut reason = self.message;
         if let Some(details) = self.additional_details {
             reason = format!("{reason}\n{details}");
         }
         if signed_out {
-            reason.push_str(
-                "\nCheck that Codex is signed in, for example with `codex login`, \
-                 or that the key of its provider is right.",
+            reason = format!(
+                "Codex could not sign in.\nRun \"codex login\" in a terminal, or check the key \
+                 of your provider. Then send the message again.\n{reason}"
             );
         }
         reason

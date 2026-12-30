@@ -73,6 +73,7 @@ async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
     let setup = Setup {
         folder: programs(),
         resume: None,
+        model: None,
     };
     let session = Session::start(Scripted, &program, &setup, &store).await?;
 
@@ -92,6 +93,7 @@ async fn a_folder_that_cannot_be_opened_is_reported() -> TestResult {
         let setup = Setup {
             folder: folder.into(),
             resume: None,
+            model: None,
         };
         let result = Session::start(Scripted, &program().await?, &setup, &store).await;
         let Err(StartError::Folder { path, reason }) = result else {
@@ -113,6 +115,7 @@ async fn an_agent_that_was_removed_in_the_meantime_is_reported() -> TestResult {
     let setup = Setup {
         folder: programs(),
         resume: None,
+        model: None,
     };
 
     let result = Session::start(Scripted, &program, &setup, &store).await;

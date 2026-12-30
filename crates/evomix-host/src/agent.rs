@@ -5,10 +5,25 @@ use crate::{Event, Version};
 /// One kind of agent: its program, and the lines that it reads and writes.
 ///
 /// It does no input or output of its own, so that a test can play back a recorded session.
+///
+/// What the host relies on:
+///
+/// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
+///   agent cannot open its session.
+/// - `Waiting` comes once at the end of a turn, and only when the agent has dealt with every text
+///   that it got.
+/// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
+///   said.
+/// - A message that the agent writes right after another one begins with an empty line.
+/// - Tool calls that run at the same time have different identifiers.
 pub trait Agent: Send + 'static {
     /// What people type in a terminal to start it.
     const PROGRAM: &'static str;
     const LOWEST_VERSION: Version;
+    /// Whether it takes a text while it works on another one.
+    const TAKES_MESSAGES_WHILE_WORKING: bool;
+    /// The most characters that it takes in one text.
+    const LONGEST_TEXT: usize;
 
     fn arguments(&self, setup: &Setup) -> Vec<String>;
 
@@ -22,12 +37,14 @@ pub trait Agent: Send + 'static {
     fn receive(&mut self, line: &str) -> Step;
 }
 
-/// Where an agent works, and which earlier session it goes on with.
+/// Where an agent works, which earlier session it goes on with, and its model.
 #[derive(Debug, Clone)]
 pub struct Setup {
     pub folder: PathBuf,
     /// The identifier from [`Event::Ready`].
     pub resume: Option<String>,
+    /// Without one, the agent's own configuration decides.
+    pub model: Option<String>,
 }
 
 /// What follows from a message or a line.
@@ -36,4 +53,10 @@ pub struct Step {
     /// Lines for the agent to read.
     pub lines: Vec<String>,
     pub events: Vec<Event>,
+    /// How many more texts the agent has taken into its conversation, in the order in which it got
+    /// them. It says so with the first event of the answer at the latest. Texts after one that it
+    /// has dropped do not count.
+    pub taken: usize,
+    /// It has to be started again before it can go on.
+    pub start_again: bool,
 }

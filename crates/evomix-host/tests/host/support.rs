@@ -36,6 +36,7 @@ pub async fn start_in(store: &Store, resume: Option<&str>) -> TestResult<Session
     let setup = Setup {
         folder: programs(),
         resume: resume.map(ToOwned::to_owned),
+        model: None,
     };
     Ok(Session::start(Scripted, &program().await?, &setup, store).await?)
 }

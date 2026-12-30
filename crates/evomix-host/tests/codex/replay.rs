@@ -10,19 +10,25 @@ pub struct Talk {
     codex: Codex,
     lines: VecDeque<String>,
     events: Vec<Event>,
+    /// How many messages Codex has taken so far.
+    pub taken: usize,
+    pub start_again: bool,
 }
 
 impl Talk {
-    pub fn start(mut codex: Codex, resume: Option<&str>) -> Self {
+    pub fn start(mut codex: Codex, resume: Option<&str>, model: Option<&str>) -> Self {
         let setup = Setup {
             folder: "/work".into(),
             resume: resume.map(ToOwned::to_owned),
+            model: model.map(ToOwned::to_owned),
         };
         let first = codex.start(&setup);
         let mut talk = Self {
             codex,
             lines: VecDeque::new(),
             events: Vec::new(),
+            taken: 0,
+            start_again: false,
         };
         talk.apply(first);
         talk
@@ -41,6 +47,8 @@ impl Talk {
     fn apply(&mut self, step: Step) {
         self.lines.extend(step.lines);
         self.events.extend(step.events);
+        self.taken += step.taken;
+        self.start_again |= step.start_again;
     }
 
     /// The lines that Codex has not read yet.
