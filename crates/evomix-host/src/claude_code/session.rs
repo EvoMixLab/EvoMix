@@ -16,8 +16,9 @@ use crate::claude_code::launch::{self, Guard};
 use crate::claude_code::ready::{self, Startup};
 use crate::claude_code::runtime::Runtime;
 use crate::claude_code::state::Shared;
+use crate::claude_code::text::CleanedText;
 use crate::claude_code::transcript::Tailer;
-use crate::claude_code::turn::{self, TurnEnd};
+use crate::claude_code::turn::TurnEnd;
 use crate::claude_code::writer::Writer;
 use crate::process::Process;
 
@@ -109,7 +110,7 @@ pub(crate) async fn start(
 impl DriverSession for ClaudeSession {
     fn prompt(&self, blocks: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
         Box::pin(async move {
-            let text = turn::prompt_text(&blocks)?;
+            let text = CleanedText::from_blocks(&blocks)?;
             if let Some(reason) = self.shared.fault() {
                 return Err(failure("session_fault", reason));
             }

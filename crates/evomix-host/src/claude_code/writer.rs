@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
 use crate::claude_code::failure;
+use crate::claude_code::text::CleanedText;
 use crate::pty::Pty;
 
 /// The start and end of a bracketed paste: Claude Code takes the text between them as one message.
@@ -53,7 +54,7 @@ impl Writer {
     }
 
     /// Writes `text` as one paste, then Enter; resolves when the Enter went out.
-    pub(crate) async fn prompt(&self, text: &str) -> Result<(), DriverError> {
+    pub(crate) async fn prompt(&self, text: &CleanedText) -> Result<(), DriverError> {
         let steps = vec![
             Write::Bytes(paste(text)),
             Write::Wait(PROMPT_SETTLE),
@@ -80,10 +81,11 @@ fn closed() -> DriverError {
     )
 }
 
-fn paste(text: &str) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(PASTE_START.len() + text.len() + PASTE_END.len());
+fn paste(text: &CleanedText) -> Vec<u8> {
+    let bytes_of_text = text.as_str().as_bytes();
+    let mut bytes = Vec::with_capacity(PASTE_START.len() + bytes_of_text.len() + PASTE_END.len());
     bytes.extend_from_slice(PASTE_START);
-    bytes.extend_from_slice(text.as_bytes());
+    bytes.extend_from_slice(bytes_of_text);
     bytes.extend_from_slice(PASTE_END);
     bytes
 }

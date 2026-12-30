@@ -56,48 +56,6 @@ async fn a_multi_line_prompt_reaches_claude_unchanged() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_slash_command_is_refused() -> TestResult {
-    let session = open().await?;
-    for command in ["/status", " /status", "/status now", "/clear\nmore"] {
-        let reply = session.prompt(command).await?;
-        assert_eq!(error_code(&reply), Some(-32602), "{command}: {reply}");
-    }
-    assert!(
-        session.fake.events("prompt").is_empty(),
-        "a command never reaches the terminal"
-    );
-    session.client.shutdown_and_join().await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_path_that_starts_with_a_slash_is_a_plain_message() -> TestResult {
-    let session = open().await?;
-
-    let reply = session.prompt("/usr/bin/env").await?;
-
-    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
-    assert_eq!(session.fake.events("prompt")[0]["text"], "/usr/bin/env");
-    session.client.shutdown_and_join().await??;
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_shell_command_is_refused() -> TestResult {
-    let session = open().await?;
-    for command in ["!ls", "  !echo hi"] {
-        let reply = session.prompt(command).await?;
-        assert_eq!(error_code(&reply), Some(-32602), "{command}: {reply}");
-    }
-    assert!(session.fake.events("prompt").is_empty());
-    // An exclamation mark that is not at the start is plain text.
-    let reply = session.prompt("say !hello").await?;
-    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
-    session.client.shutdown_and_join().await??;
-    Ok(())
-}
-
-#[tokio::test]
 async fn batches_that_arrive_out_of_order_are_shown_in_order() -> TestResult {
     let session = open().await?;
 

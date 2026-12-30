@@ -11,6 +11,7 @@ mod runtime;
 mod session;
 mod state;
 mod tail;
+mod text;
 mod transcript;
 mod turn;
 mod writer;

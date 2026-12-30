@@ -1,13 +1,12 @@
-//! One running turn: who it waits for, and what a message may say.
+//! One running turn: who it waits for, and how it ends.
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use agent_client_protocol::v1::schema::ContentBlock;
 use tokio::sync::watch;
 
 use crate::acp::driver::DriverError;
-use crate::acp::turn::{TurnEndSignal, format_prompt_text};
+use crate::acp::turn::TurnEndSignal;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -100,38 +99,4 @@ impl Drop for TurnGuard {
             *slot = None;
         }
     }
-}
-
-/// The text sent to Claude Code for one prompt, or why the message is refused.
-pub(crate) fn prompt_text(blocks: &[ContentBlock]) -> Result<String, DriverError> {
-    let text = format_prompt_text(blocks);
-    let start = text.trim_start();
-    if start.starts_with('!') {
-        return Err(DriverError::invalid_params(
-            "A message that starts with ! would run as a shell command in Claude Code. Remove the ! to send it as a message.",
-        ));
-    }
-    if is_slash_command(start) {
-        return Err(DriverError::invalid_params(
-            "A message that starts with a slash command is not supported yet. Send it as plain text without the command.",
-        ));
-    }
-    Ok(text)
-}
-
-/// Whether Claude Code would take this text as one of its own slash commands.
-fn is_slash_command(text: &str) -> bool {
-    let Some(rest) = text.strip_prefix('/') else {
-        return false;
-    };
-    let name_end = rest
-        .find(|character: char| {
-            !(character.is_ascii_alphanumeric() || matches!(character, ':' | '_' | '-'))
-        })
-        .unwrap_or(rest.len());
-    name_end > 0
-        && rest[name_end..]
-            .chars()
-            .next()
-            .is_none_or(char::is_whitespace)
 }

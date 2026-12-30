@@ -116,6 +116,7 @@ sub take_prompt {
     return undef if $after >= length($$input);
     my $enter = substr($$input, $after, 1);
     my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
+    utf8::decode($text);
     record({ event => "prompt", text => $text, enter => ($enter eq "\r" ? "cr" : sprintf("%02x", ord($enter))) });
     substr($$input, 0, $after + 1, "");
     return $text;
