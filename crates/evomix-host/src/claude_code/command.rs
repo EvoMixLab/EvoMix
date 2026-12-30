@@ -1,5 +1,7 @@
 //! The command line that starts Claude Code for a session.
 
+use std::ffi::{OsStr, OsString};
+
 use semver::Version;
 use tokio::process::Command;
 
@@ -57,5 +59,62 @@ pub(crate) fn new_session(program: &Program, spec: &SessionSpec) -> Command {
     if let Some(mode) = &spec.permission_mode {
         command.arg("--permission-mode").arg(mode);
     }
+    terminal_environment(&mut command);
     command
+}
+
+/// Gives the program the terminal it runs on: `TERM` and `COLORTERM`, and none of what another
+/// terminal left behind. Everything else stays as the person's profile set it.
+pub(crate) fn terminal_environment(command: &mut Command) {
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    let leftover: Vec<OsString> = command
+        .as_std()
+        .get_envs()
+        .map(|(name, _)| name.to_os_string())
+        .filter(|name| is_leftover_terminal(name))
+        .collect();
+    for name in leftover {
+        command.env_remove(name);
+    }
+}
+
+/// Variables that describe another terminal, which EvoMix is not.
+fn is_leftover_terminal(name: &OsStr) -> bool {
+    const NAMES: [&str; 20] = [
+        "TERM_PROGRAM",
+        "TERM_PROGRAM_VERSION",
+        "TERM_SESSION_ID",
+        "TERMINFO",
+        "TERMCAP",
+        "COLORFGBG",
+        "LINES",
+        "COLUMNS",
+        "WINDOWID",
+        "GPG_TTY",
+        "VTE_VERSION",
+        "TMUX",
+        "TMUX_PANE",
+        "STY",
+        "WINDOW",
+        "LC_TERMINAL",
+        "LC_TERMINAL_VERSION",
+        "TILIX_ID",
+        "WT_SESSION",
+        "WT_PROFILE_ID",
+    ];
+    const PREFIXES: [&str; 8] = [
+        "ITERM_",
+        "KITTY_",
+        "WEZTERM_",
+        "GHOSTTY_",
+        "ALACRITTY_",
+        "KONSOLE_",
+        "GNOME_TERMINAL_",
+        "ZELLIJ",
+    ];
+    let Some(name) = name.to_str() else {
+        return false;
+    };
+    NAMES.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
