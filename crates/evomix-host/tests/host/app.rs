@@ -110,7 +110,7 @@ async fn copy_of_this_program(folder: &Path, name: &str) -> TestResult<PathBuf> 
 }
 
 /// Starts an agent that cannot run, and returns what its conversation says about that.
-async fn failure() -> TestResult<String> {
+pub async fn failure() -> TestResult<String> {
     let data = tempfile::tempdir()?;
     let session = start_in(&database(data.path()).await?, None).await?;
     match &all_events(&session).await?[..] {
