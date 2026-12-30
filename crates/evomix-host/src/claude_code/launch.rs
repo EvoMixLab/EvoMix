@@ -76,11 +76,8 @@ pub(crate) fn spawn_reader(
                     if *signs.borrow() != shown {
                         let _ = signs.send(shown);
                     }
-                    if fed.working {
-                        let _ = reports.send(TurnReport::Working);
-                    }
-                    if fed.done {
-                        let _ = reports.send(TurnReport::Done);
+                    for report in fed.reports {
+                        let _ = reports.send(report);
                     }
                 }
                 Err(error) => {

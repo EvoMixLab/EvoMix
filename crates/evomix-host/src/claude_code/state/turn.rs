@@ -66,9 +66,13 @@ impl Shared {
         }
     }
 
-    /// One line of the turn's transcript could not be read.
+    /// One line of the turn's transcript could not be read; the line can be the turn's `user`
+    /// row, which opens the turn's text.
     pub(crate) async fn unreadable_line(&self) {
-        self.turn.lock().await.unreadable_line();
+        let mut turn = self.turn.lock().await;
+        if turn.unreadable_line() {
+            self.changed.send_modify(|count| *count += 1);
+        }
     }
 
     /// The transcript file itself can no longer be read, so no turn can end at its last row.

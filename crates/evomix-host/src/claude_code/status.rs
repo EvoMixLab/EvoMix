@@ -19,10 +19,9 @@ pub(crate) struct Fed {
     pub(crate) answer: bool,
     /// The first `state=idle` report has now been seen.
     pub(crate) idle_now: bool,
-    /// A `state=working` report was seen: a turn is running.
-    pub(crate) working: bool,
-    /// A `state=done` report was seen: a turn is over, although its last row may still be missing.
-    pub(crate) done: bool,
+    /// The `state=working` and `state=done` reports of this read, in the order they came: one
+    /// read can hold the `done` of a turn and the `working` of the next.
+    pub(crate) reports: Vec<TurnReport>,
 }
 
 /// A report of Claude Code's state on the terminal that the running turn cares about.
@@ -97,9 +96,9 @@ impl Status {
             self.idle = true;
             fed.idle_now = true;
         } else if is_state(payload, b"working") {
-            fed.working = true;
+            fed.reports.push(TurnReport::Working);
         } else if is_state(payload, b"done") {
-            fed.done = true;
+            fed.reports.push(TurnReport::Done);
         }
     }
 }
@@ -204,14 +203,40 @@ mod tests {
 
     #[test]
     fn a_done_report_is_noticed_in_any_pair_order_and_every_time() {
-        assert!(fed(b"\x1b]7501;state=done:app=claude-code\x07").done);
-        assert!(fed(b"\x1b]7501;app=claude-code:state=done\x1b\\").done);
-        assert!(!fed(b"\x1b]7501;state=idle:app=claude-code\x07").done);
+        assert_eq!(
+            fed(b"\x1b]7501;state=done:app=claude-code\x07").reports,
+            [TurnReport::Done]
+        );
+        assert_eq!(
+            fed(b"\x1b]7501;app=claude-code:state=done\x1b\\").reports,
+            [TurnReport::Done]
+        );
+        assert!(
+            fed(b"\x1b]7501;state=idle:app=claude-code\x07")
+                .reports
+                .is_empty()
+        );
 
         let mut status = Status::new();
         status.feed(b"\x1b]7501;state=idle\x07");
-        assert!(status.feed(b"\x1b]7501;state=done\x07").done);
-        assert!(status.feed(b"\x1b]7501;state=done\x07").done);
+        assert_eq!(
+            status.feed(b"\x1b]7501;state=done\x07").reports,
+            [TurnReport::Done]
+        );
+        assert_eq!(
+            status.feed(b"\x1b]7501;state=done\x07").reports,
+            [TurnReport::Done]
+        );
+    }
+
+    #[test]
+    fn the_reports_of_one_read_keep_the_order_they_came_in() {
+        let got =
+            fed(b"\x1b]7501;state=done\x07\x1b]7501;state=working\x07\x1b]7501;state=done\x07");
+        assert_eq!(
+            got.reports,
+            [TurnReport::Done, TurnReport::Working, TurnReport::Done]
+        );
     }
 
     #[test]
