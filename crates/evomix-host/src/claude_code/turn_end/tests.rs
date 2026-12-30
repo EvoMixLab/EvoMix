@@ -178,3 +178,28 @@ fn a_new_turn_forgets_the_state_working_of_the_one_before() {
     turn.hook_end(Some("p".to_owned()), stop(), now);
     assert_eq!(turn.deadline(), None);
 }
+
+#[test]
+fn an_unreadable_line_opens_the_turn_when_its_user_row_could_not_be_read() {
+    let mut turn = TurnState::default();
+    turn.begin();
+    assert!(
+        turn.unreadable_line(),
+        "the unreadable line may be the turn's user row"
+    );
+    assert!(turn.text_open(), "rows after it belong to the turn");
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert!(
+        turn.last_row(EndKind::Stop).is_some(),
+        "the turn ends at its last row"
+    );
+    assert_eq!(turn.finish(), 1, "the line is counted");
+}
+
+#[test]
+fn an_unreadable_line_after_the_user_row_only_counts() {
+    let mut turn = open_turn();
+    assert!(!turn.unreadable_line());
+    assert_eq!(turn.finish(), 1);
+}

@@ -104,10 +104,18 @@ impl TurnState {
         self.active && self.boundary
     }
 
-    pub(crate) fn unreadable_line(&mut self) {
-        if self.active {
-            self.unreadable += 1;
+    /// Returns whether the line opened the turn's text: the unreadable line can be the turn's
+    /// `user` row, and the turn goes on without it.
+    pub(crate) fn unreadable_line(&mut self) -> bool {
+        if !self.active {
+            return false;
         }
+        self.unreadable += 1;
+        if self.boundary || self.ended {
+            return false;
+        }
+        self.boundary = true;
+        true
     }
 
     /// An end hook arrived. The turn ends now only if its last row was read already.
