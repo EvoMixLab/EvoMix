@@ -41,6 +41,7 @@ mod subagent_hooks;
 mod tools;
 mod turn;
 mod turn_end_updates;
+mod wedged_close;
 mod wire_frames;
 mod wire_harness;
 mod wire_pump;

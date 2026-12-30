@@ -166,7 +166,10 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     let prepared = flow
         .tools
         .prepare_permission(&hook.session_id, &hook.tool_name, &hook.tool_input)
-        .await;
+        .await
+        .inspect_err(|error| {
+            tracing::warn!(%error, "permission request could not be shown as a tool call");
+        });
     let Ok((tool_id, tool_update)) = prepared else {
         guard.finished = true;
         return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));

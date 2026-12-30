@@ -63,6 +63,8 @@ pub(crate) struct SessionEntry {
     pub turn: Mutex<Option<Arc<TurnControl>>>,
     pub closed: AtomicBool,
     pub close_started: AtomicBool,
+    /// Turns to `true` when the driver's close ends, so a caller that finds the close already started can wait for it.
+    pub close_finished: watch::Sender<bool>,
     /// Carries the session's first hook fault, which stays for the life of the session.
     pub hook_faults: watch::Receiver<Option<String>>,
 }
@@ -70,6 +72,11 @@ pub(crate) struct SessionEntry {
 impl SessionEntry {
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the driver is still running; a session whose driver close is in flight keeps its id held.
+    pub fn driver_running(&self) -> bool {
+        !*self.close_finished.borrow()
     }
 
     /// The first hook fault recorded for this session, if any.
@@ -149,16 +156,29 @@ impl SessionEntry {
     pub async fn close_wedged(&self, close_deadline: Duration) {
         self.closed.store(true, Ordering::SeqCst);
         self.hooks.close();
-        if let Err(error) = self.close_driver_once(close_deadline).await {
+        if !self.claim_driver_close() {
+            self.wait_driver_close_finished().await;
+            return;
+        }
+        if let Err(error) = self.run_driver_close(close_deadline).await {
             tracing::warn!(%error, "driver close failed");
         }
     }
 
-    /// Runs the driver's close at most once; a call that finds it already started has nothing to report.
-    async fn close_driver_once(&self, close_deadline: Duration) -> Result<(), DriverError> {
-        if self.close_started.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
+    /// Whether this caller is the first to start the driver's close, and so must run it.
+    fn claim_driver_close(&self) -> bool {
+        !self.close_started.swap(true, Ordering::SeqCst)
+    }
+
+    /// Waits until the driver's close, which another caller started, has ended.
+    async fn wait_driver_close_finished(&self) {
+        let mut finished = self.close_finished.subscribe();
+        let _ = finished.wait_for(|done| *done).await;
+    }
+
+    /// Runs the driver's close for the caller that claimed it, bounded by `close_deadline`.
+    async fn run_driver_close(&self, close_deadline: Duration) -> Result<(), DriverError> {
+        let _finished = DriverCloseFinished(&self.close_finished);
         match tokio::time::timeout(close_deadline, self.driver_session.close()).await {
             Ok(result) => result,
             Err(_elapsed) => Err(DriverError::general(format!(
@@ -197,13 +217,26 @@ impl Drop for SessionEntry {
     }
 }
 
-/// Closes one session's driver runtime once, bounded by `close_deadline`; a repeated close reports nothing.
+/// Marks the driver's close as finished when dropped, so a close that is cancelled still wakes its waiters.
+struct DriverCloseFinished<'entry>(&'entry watch::Sender<bool>);
+
+impl Drop for DriverCloseFinished<'_> {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+    }
+}
+
+/// Closes one session's driver runtime once, bounded by `close_deadline`; a repeated close waits for that close to end.
 pub(crate) async fn close_driver_entry(
     entry: &Arc<SessionEntry>,
     close_deadline: Duration,
 ) -> Result<(), DriverError> {
+    if !entry.claim_driver_close() {
+        entry.wait_driver_close_finished().await;
+        return Ok(());
+    }
     entry.close_sync();
-    entry.close_driver_once(close_deadline).await
+    entry.run_driver_close(close_deadline).await
 }
 
 /// For a close that no client awaits, so a failure can only be logged.

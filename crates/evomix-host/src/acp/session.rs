@@ -165,7 +165,7 @@ impl ConnectionState {
         let mut starting = lock(&state.starting);
         let open = state
             .get_session(session_id)
-            .is_some_and(|entry| !entry.is_closed());
+            .is_some_and(|entry| entry.driver_running());
         if open || starting.contains_key(session_id) {
             return Err(session_already_open(session_id));
         }
@@ -184,7 +184,7 @@ impl ConnectionState {
     fn counted_sessions(&self, starting: &HashMap<String, Hold>) -> usize {
         let open = lock(&self.sessions)
             .values()
-            .filter(|entry| !entry.is_closed())
+            .filter(|entry| entry.driver_running())
             .count();
         open + starting.len()
     }

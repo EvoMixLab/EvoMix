@@ -143,6 +143,7 @@ fn build_entry(
         turn: std::sync::Mutex::new(None),
         closed: std::sync::atomic::AtomicBool::new(false),
         close_started: std::sync::atomic::AtomicBool::new(false),
+        close_finished: watch::channel(false).0,
         hook_faults,
     })
 }

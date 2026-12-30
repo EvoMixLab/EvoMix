@@ -20,7 +20,7 @@ pub struct AcpServerConfig {
     pub pairing_wait: Duration,
     /// Backstop for a wedged driver: how long a cancelled prompt may take to stop before its driver is closed.
     pub cancel_fallback: Duration,
-    /// How long to wait for a driver's `close`; longer than the driver's own 10-second answer, so its reason arrives first.
+    /// Bounds each driver `close` and the writer's final flush at shutdown; longer than the driver's own 10-second answer, so its reason arrives first.
     pub close_deadline: Duration,
     /// Bounds updates waiting for the forwarder. Frames queued for the client are bounded in bytes by the outbound budget, not by this count.
     pub update_queue_capacity: usize,

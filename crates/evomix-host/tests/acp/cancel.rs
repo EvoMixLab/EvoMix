@@ -112,7 +112,7 @@ async fn dollar_cancel_request_for_prompt_returns_cancelled_not_32800() -> TestR
 }
 
 /// A driver whose first turn ignores cancels, as Claude Code does while it retries after a 401.
-fn driver_ignoring_cancel() -> Arc<MockDriver> {
+pub(crate) fn driver_ignoring_cancel() -> Arc<MockDriver> {
     MockDriver::with_prompt(|_ctx, index, _blocks| {
         Box::pin(async move {
             if index == 0 {
