@@ -75,7 +75,7 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
     // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
     job.entry.hooks.settle_tool_actions().await;
     let ends_at_start = job.entry.tools.turn_ends();
-    let phase = run_driver_phase(job, config, &mut cancel_rx).await;
+    let (phase, answered_turn) = run_driver_phase(job, config, &mut cancel_rx).await;
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
         // Otherwise the fault stays the reason, even when the server had to close the session of a driver that ignored
@@ -84,45 +84,65 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
         TurnPhase::Finished(_) => job.entry.is_closed(),
     };
 
-    flush_turn_updates(job, client_cancelled, ends_at_start).await;
+    flush_turn_updates(
+        job,
+        client_cancelled,
+        ends_at_start,
+        answered_turn.as_deref(),
+    )
+    .await;
     turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
 }
 
 /// Runs the driver prompt; a driver that ignores cancel past the fallback has its session closed.
+///
+/// Also returns the turn that the driver's answer names, when the answer arrives in time.
 async fn run_driver_phase(
     job: &PromptJob,
     config: &AcpServerConfig,
     cancel_rx: &mut watch::Receiver<bool>,
-) -> TurnPhase {
+) -> (TurnPhase, Option<String>) {
     // Checked before the driver is called: a refused hook never reached the session, so it cannot run another turn.
     if let Some(reason) = job.entry.hook_fault_reason() {
-        return TurnPhase::Faulted(reason);
+        return (TurnPhase::Faulted(reason), None);
     }
     let session = job.entry.driver_session.clone();
     let Some(prompt) = job
         .slot
         .start_driver_prompt(|| session.prompt(job.blocks.clone()))
     else {
-        return TurnPhase::Cancelled;
+        return (TurnPhase::Cancelled, None);
     };
     let mut prompt = Box::pin(prompt);
 
     let phase = select_turn_phase(job, cancel_rx, &mut prompt).await;
-    let healthy = if matches!(phase, TurnPhase::Finished(_)) {
-        settle_driver_cancel(job, config.cancel_fallback).await
+    let (healthy, answered) = if let TurnPhase::Finished(result) = &phase {
+        (
+            settle_driver_cancel(job, config.cancel_fallback).await,
+            answered_by(result),
+        )
     } else {
         // The prompt keeps being polled while cancel is delivered, since a driver may need it to accept cancel.
         let (cancel_settled, prompt_ended) = tokio::join!(
             settle_driver_cancel(job, config.cancel_fallback),
             tokio::time::timeout(config.cancel_fallback, &mut prompt),
         );
-        cancel_settled && prompt_ended.is_ok()
+        let answered = prompt_ended.as_ref().ok().and_then(answered_by);
+        (cancel_settled && prompt_ended.is_ok(), answered)
     };
     if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
         job.entry.close_unawaited(config.close_deadline).await;
     }
-    phase
+    (phase, answered)
+}
+
+/// The turn that a driver answer names, if it names one.
+fn answered_by(result: &Result<TurnOutcome, DriverError>) -> Option<String> {
+    match result {
+        Ok(outcome) => outcome.prompt_id().map(str::to_owned),
+        Err(error) => error.prompt_id().map(str::to_owned),
+    }
 }
 
 /// Waits until no driver cancel is in flight, so one cannot reach a later turn; false if the driver is too slow.
@@ -166,16 +186,26 @@ where
     }
 }
 
-async fn flush_turn_updates(job: &PromptJob, cancelled: bool, ends_at_start: u64) {
+async fn flush_turn_updates(
+    job: &PromptJob,
+    cancelled: bool,
+    ends_at_start: u64,
+    answered_turn: Option<&str>,
+) {
     // Queued tool actions are applied first, so a turn end that arrived in time is counted before the sweep decides.
     job.entry.hooks.settle_tool_actions().await;
-    // A turn that saw no turn-end hook closes all its open calls here.
-    if job.entry.tools.turn_ends() == ends_at_start {
-        let reason = if cancelled {
-            "Cancelled"
-        } else {
-            "Not completed"
-        };
+    let reason = if cancelled {
+        "Cancelled"
+    } else {
+        "Not completed"
+    };
+    if let Some(prompt_id) = answered_turn {
+        job.entry
+            .tools
+            .close_answered_prompt(prompt_id, reason)
+            .await;
+    } else if job.entry.tools.turn_ends() == ends_at_start {
+        // A turn that saw no turn-end hook closes all its open calls here.
         job.entry.tools.sweep_open(reason).await;
     }
     job.entry.tools.clear_cancel();

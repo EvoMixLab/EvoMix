@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use agent_client_protocol::v1::schema::ToolCallStatus;
 
-use super::{ToolHandle, ToolStates, TrackedTool, lock_states};
+use super::{ToolHandle, ToolStates, TrackedTool, TrackerInner, lock_states};
 
 impl ToolHandle {
     /// Fails the calls a turn left open, then retires every call of the turn; late hooks for them are refused.
@@ -16,6 +16,12 @@ impl ToolHandle {
     /// Closes the open calls of one ended prompt and retires them; calls of other prompts stay open.
     pub(crate) async fn end_prompt_turn(&self, prompt_id: &str) -> usize {
         let (open, reason) = self.retire_prompt(prompt_id);
+        self.fail_open(&open, reason).await
+    }
+
+    /// Closes the open calls of the turn that a driver answer names, whether or not a turn-end hook came.
+    pub(crate) async fn close_answered_prompt(&self, prompt_id: &str, reason: &str) -> usize {
+        let open = retire_calls_of(&self.inner, &mut lock_states(&self.inner), prompt_id);
         self.fail_open(&open, reason).await
     }
 
@@ -81,19 +87,24 @@ impl ToolHandle {
     /// Retires the calls of one prompt under one lock; returns the ones still open and the reason to fail them with.
     fn retire_prompt(&self, prompt_id: &str) -> (Vec<String>, &'static str) {
         let mut guard = lock_states(&self.inner);
-        let states = &mut *guard;
-        states.turn_ends += 1;
-        let reason = if states.cancel_requested {
+        guard.turn_ends += 1;
+        let reason = if guard.cancel_requested {
             "Cancelled"
         } else {
             "Not completed"
         };
-        let owned = calls_of_prompt(states, prompt_id);
-        let open = take_open(states, &owned);
-        let calls = forget_calls(states, &owned);
-        self.inner.pool.retire(&calls);
+        let open = retire_calls_of(&self.inner, &mut guard, prompt_id);
         (open, reason)
     }
+}
+
+/// Retires the calls of one prompt, and returns the ones that were still open.
+fn retire_calls_of(inner: &TrackerInner, states: &mut ToolStates, prompt_id: &str) -> Vec<String> {
+    let owned = calls_of_prompt(states, prompt_id);
+    let open = take_open(states, &owned);
+    let calls = forget_calls(states, &owned);
+    inner.pool.retire(&calls);
+    open
 }
 
 impl TrackedTool {

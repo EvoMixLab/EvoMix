@@ -50,62 +50,75 @@ pub struct DriverError {
     pub message: String,
     pub detail: String,
     pub hook_kind: Option<String>,
+    /// The turn that this error ends; it never reaches the client.
+    prompt_id: Option<String>,
 }
 
 impl DriverError {
-    pub fn general(message: impl Into<String>) -> Self {
+    /// Builds an error from its parts; `label` is the `error.data.kind` that the client sees.
+    pub fn new(
+        kind: DriverErrorKind,
+        message: impl Into<String>,
+        detail: impl Into<String>,
+        label: Option<String>,
+    ) -> Self {
         Self {
-            kind: DriverErrorKind::General,
+            kind,
             message: message.into(),
-            detail: String::new(),
-            hook_kind: None,
+            detail: detail.into(),
+            hook_kind: label,
+            prompt_id: None,
         }
+    }
+
+    pub fn general(message: impl Into<String>) -> Self {
+        Self::new(DriverErrorKind::General, message, String::new(), None)
     }
 
     pub fn rate_limit(detail: impl Into<String>) -> Self {
-        Self {
-            kind: DriverErrorKind::RateLimit,
-            message: "Model API error: rate_limit".into(),
-            detail: detail.into(),
-            hook_kind: Some("rate_limit".into()),
-        }
+        Self::new(
+            DriverErrorKind::RateLimit,
+            "Model API error: rate_limit",
+            detail,
+            Some("rate_limit".into()),
+        )
     }
 
     pub fn auth_required(detail: impl Into<String>) -> Self {
-        Self {
-            kind: DriverErrorKind::Authentication,
-            message: "Authentication required".into(),
-            detail: detail.into(),
-            hook_kind: Some("authentication_failed".into()),
-        }
+        Self::new(
+            DriverErrorKind::Authentication,
+            "Authentication required",
+            detail,
+            Some("authentication_failed".into()),
+        )
     }
 
     pub fn session_not_found(detail: impl Into<String>) -> Self {
-        Self {
-            kind: DriverErrorKind::SessionNotFound,
-            message: "Session not found".into(),
-            detail: detail.into(),
-            hook_kind: None,
-        }
+        Self::new(
+            DriverErrorKind::SessionNotFound,
+            "Session not found",
+            detail,
+            None,
+        )
     }
 
     pub fn cancelled(message: impl Into<String>) -> Self {
-        Self {
-            kind: DriverErrorKind::Cancelled,
-            message: message.into(),
-            detail: String::new(),
-            hook_kind: None,
-        }
+        Self::new(DriverErrorKind::Cancelled, message, String::new(), None)
     }
 
     /// Refuses a request whose parameters the driver does not support; the client gets JSON-RPC -32602.
     pub fn invalid_params(message: impl Into<String>) -> Self {
-        Self {
-            kind: DriverErrorKind::InvalidParams,
-            message: message.into(),
-            detail: String::new(),
-            hook_kind: None,
-        }
+        Self::new(DriverErrorKind::InvalidParams, message, String::new(), None)
+    }
+
+    /// Names the turn that this error ends, so only the open calls of that turn are closed with it.
+    pub fn with_prompt_id(mut self, prompt_id: impl Into<String>) -> Self {
+        self.prompt_id = Some(prompt_id.into());
+        self
+    }
+
+    pub(crate) fn prompt_id(&self) -> Option<&str> {
+        self.prompt_id.as_deref()
     }
 
     /// Builds the error for a `StopFailure` `error` field value from Claude Code hooks.
@@ -113,12 +126,12 @@ impl DriverError {
         match hook_kind {
             "rate_limit" => Self::rate_limit(detail.to_owned()),
             "authentication_failed" => Self::auth_required(detail.to_owned()),
-            other => Self {
-                kind: DriverErrorKind::General,
-                message: format!("Model API error: {other}"),
-                detail: detail.to_owned(),
-                hook_kind: Some(other.to_owned()),
-            },
+            other => Self::new(
+                DriverErrorKind::General,
+                format!("Model API error: {other}"),
+                detail.to_owned(),
+                Some(other.to_owned()),
+            ),
         }
     }
 }
