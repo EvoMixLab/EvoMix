@@ -64,14 +64,21 @@ pub(crate) async fn start(
         })?;
     let pty = Arc::new(terminal.master);
     let output = launch::output_tail();
-    let reader = launch::spawn_reader(pty.clone(), output.clone());
+    let (reader, mut idle) = launch::spawn_reader(pty.clone(), output.clone());
     let mut guard = Guard::new(process, terminal.stop, reader);
     let session_id = spec.session_id.0.to_string();
     let mut hook_events = spec.hook_events;
     let Some(process) = guard.process_mut() else {
         return Err(launch::lost_process());
     };
-    let outcome = ready::wait(process, &pty, &mut hook_events, &session_id, ready_timeout).await;
+    let outcome = ready::wait(
+        process,
+        &mut hook_events,
+        &mut idle,
+        &session_id,
+        ready_timeout,
+    )
+    .await;
     match outcome {
         Startup::Ready { transcript_path } => {
             let Some(transcript_path) = transcript_path else {

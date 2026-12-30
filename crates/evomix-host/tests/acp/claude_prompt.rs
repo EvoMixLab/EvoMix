@@ -32,6 +32,18 @@ async fn a_prompt_is_written_as_one_paste_and_answered() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_prompt_sent_right_after_session_new_is_answered() -> TestResult {
+    let session = open().await?;
+
+    let reply = session.prompt("hello").await?;
+
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(session.fake.events("prompt")[0]["send"], "ctrl-x-cr");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_text_of_a_turn_is_shown_once_byte_for_byte() -> TestResult {
     let session = open().await?;
 

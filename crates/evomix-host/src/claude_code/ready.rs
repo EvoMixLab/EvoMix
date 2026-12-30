@@ -1,79 +1,65 @@
-//! Waiting until Claude Code can take a message: its start hook arrived and its terminal left line mode.
+//! Waiting until Claude Code can take a message: its start hook arrived and it reported `state=idle`.
 
 use std::time::Duration;
 
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
 
 use crate::acp::HookEventStream;
 use crate::acp::driver::DriverError;
 use crate::acp::hook_types::HookEvent;
 use crate::claude_code::failure;
 use crate::process::{End, Process};
-use crate::pty::Pty;
-
-/// How often the terminal's mode is read while a start waits; this never runs while a session is idle.
-const MODE_CHECK: Duration = Duration::from_millis(20);
 
 /// What the start of a session came to.
 pub(crate) enum Startup {
-    /// The start hook arrived and the terminal left line mode.
+    /// The start hook arrived and the terminal reported `state=idle`.
     Ready {
         /// Where Claude Code writes the session's transcript, as its start hook named it.
         transcript_path: Option<String>,
     },
     /// The process ended before it was ready.
     Exited,
-    /// The process still runs, but it did not start or its terminal stayed in line mode.
+    /// The process still runs, but it did not start or never reported that it can take a message.
     NotReady { session_started: bool },
 }
 
-/// What waiting for the terminal to leave line mode came to.
-enum RawMode {
-    Ready,
-    Exited,
-    TimedOut,
-}
-
-/// Waits until `hooks` delivers this session's start and the terminal left line mode, or until `timeout`.
+/// Waits until `hooks` delivers this session's start and `idle` turns true, in either order, or
+/// until `timeout`.
 pub(crate) async fn wait(
     process: &mut Process,
-    pty: &Pty,
     hooks: &mut HookEventStream,
+    idle: &mut watch::Receiver<bool>,
     session_id: &str,
     timeout: Duration,
 ) -> Startup {
     let deadline = Instant::now() + timeout;
-    let started = tokio::select! {
-        () = process.ended() => return Startup::Exited,
-        started = session_start(hooks, session_id, deadline) => started,
-    };
-    let Some(transcript_path) = started else {
-        return Startup::NotReady {
-            session_started: false,
-        };
-    };
-    match wait_raw_mode(process, pty, deadline).await {
-        RawMode::Ready => Startup::Ready { transcript_path },
-        RawMode::Exited => Startup::Exited,
-        RawMode::TimedOut => Startup::NotReady {
-            session_started: true,
-        },
-    }
-}
-
-/// This session's SessionStart and where its transcript is, or `None` when the deadline passed.
-async fn session_start(
-    hooks: &mut HookEventStream,
-    session_id: &str,
-    deadline: Instant,
-) -> Option<Option<String>> {
+    let mut started: Option<Option<String>> = None;
+    let mut idle_seen = false;
+    let mut idle_gone = false;
     loop {
-        let event = tokio::select! {
-            () = sleep_until(deadline) => return None,
-            event = hooks.recv() => event?,
-        };
-        if let Some(transcript_path) = our_start(&event, session_id) {
-            return Some(transcript_path);
+        if let (Some(transcript_path), true) = (&started, idle_seen) {
+            return Startup::Ready {
+                transcript_path: transcript_path.clone(),
+            };
+        }
+        tokio::select! {
+            () = process.ended() => return Startup::Exited,
+            () = sleep_until(deadline) => {
+                return Startup::NotReady { session_started: started.is_some() };
+            }
+            event = hooks.recv(), if started.is_none() => match event {
+                Some(event) => {
+                    if let Some(transcript_path) = our_start(&event, session_id) {
+                        started = Some(transcript_path);
+                    }
+                }
+                None => return Startup::NotReady { session_started: false },
+            },
+            changed = idle.changed(), if !idle_seen && !idle_gone => match changed {
+                Ok(()) => idle_seen = *idle.borrow(),
+                Err(_) => idle_gone = true,
+            },
         }
     }
 }
@@ -89,20 +75,6 @@ fn our_start(event: &HookEvent, session_id: &str) -> Option<Option<String>> {
         return None;
     }
     Some(start.transcript_path.clone())
-}
-
-/// Waits until the terminal is out of line mode, where a long message would be lost without an error.
-async fn wait_raw_mode(process: &mut Process, pty: &Pty, deadline: Instant) -> RawMode {
-    loop {
-        if matches!(pty.in_line_mode(), Ok(false)) {
-            return RawMode::Ready;
-        }
-        tokio::select! {
-            () = process.ended() => return RawMode::Exited,
-            () = sleep_until(deadline) => return RawMode::TimedOut,
-            () = sleep(MODE_CHECK) => {}
-        }
-    }
 }
 
 /// The error for a start whose process ended before it was ready.
@@ -124,7 +96,7 @@ pub(crate) fn not_ready(session_started: bool, timeout: Duration) -> DriverError
     let waited = seconds(timeout);
     let message = if session_started {
         format!(
-            "Claude Code started but its terminal stayed in line mode for {waited}, so it cannot take a message. Try again."
+            "Claude Code started but did not report that it can take a message within {waited}. A screen may be waiting for an answer; run `claude` once in this folder and answer its prompts, then try again."
         )
     } else {
         format!(

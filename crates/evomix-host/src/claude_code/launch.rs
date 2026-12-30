@@ -3,10 +3,12 @@
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::net::unix::OwnedWriteHalf;
+use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
 use crate::claude_code::runtime::Runtime;
+use crate::claude_code::status::{self, Status};
 use crate::process::Process;
 use crate::pty::Pty;
 
@@ -35,24 +37,43 @@ pub(crate) fn output_tail() -> Arc<Mutex<OutputTail>> {
     Arc::new(Mutex::new(OutputTail::default()))
 }
 
-/// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last bytes.
-pub(crate) fn spawn_reader(pty: Arc<Pty>, output: Arc<Mutex<OutputTail>>) -> JoinHandle<()> {
-    tokio::spawn(async move {
+/// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last
+/// bytes. It answers the status protocol's question, and the watch turns true when Claude Code
+/// first reports `state=idle`.
+pub(crate) fn spawn_reader(
+    pty: Arc<Pty>,
+    output: Arc<Mutex<OutputTail>>,
+) -> (JoinHandle<()>, watch::Receiver<bool>) {
+    let (idle, idle_rx) = watch::channel(false);
+    let task = tokio::spawn(async move {
+        let mut status = Status::new();
         let mut buffer = [0_u8; 4096];
         loop {
             match pty.read(&mut buffer).await {
                 Ok(0) => break,
-                Ok(count) => output
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push(&buffer[..count]),
+                Ok(count) => {
+                    output
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .push(&buffer[..count]);
+                    let fed = status.feed(&buffer[..count]);
+                    if fed.answer
+                        && let Err(error) = pty.write_all(status::ANSWER).await
+                    {
+                        tracing::debug!(%error, "the answer to Claude Code's status question did not go out");
+                    }
+                    if fed.idle_now {
+                        let _ = idle.send(true);
+                    }
+                }
                 Err(error) => {
                     tracing::debug!(%error, "reading Claude Code's terminal ended");
                     break;
                 }
             }
         }
-    })
+    });
+    (task, idle_rx)
 }
 
 /// The readable text of what the terminal showed.

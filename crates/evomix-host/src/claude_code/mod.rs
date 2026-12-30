@@ -10,6 +10,7 @@ mod ready;
 mod runtime;
 mod session;
 mod state;
+mod status;
 mod tail;
 mod text;
 mod transcript;

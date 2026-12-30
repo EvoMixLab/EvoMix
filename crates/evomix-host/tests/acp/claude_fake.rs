@@ -27,6 +27,11 @@ pub(crate) async fn call(client: &WireClient, method: &str, params: Value) -> Te
         .await
 }
 
+/// The settings file the fake `claude` was started with.
+pub(crate) fn settings_path(start: &Value) -> &str {
+    start["options"]["settings"].as_str().unwrap_or_default()
+}
+
 /// The three variables the product must never set; a test environment leaves them out.
 pub(crate) const NOT_SET_BY_PRODUCT: [&str; 3] = [
     "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC",
@@ -138,6 +143,18 @@ impl FakeClaude {
             .into_iter()
             .filter(|entry| entry["event"] == name)
             .collect()
+    }
+
+    /// Waits until the fake has recorded that it reported `state=idle`.
+    pub(crate) async fn wait_ready(&self) -> TestResult {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        while self.events("ready").is_empty() {
+            if tokio::time::Instant::now() >= deadline {
+                return Err("the fake never recorded that it was ready".into());
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        Ok(())
     }
 
     /// The process number the fake wrote down when it started.
