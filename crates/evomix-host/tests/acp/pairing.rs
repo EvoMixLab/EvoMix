@@ -113,6 +113,42 @@ fn orphan_synthetic_ids_bind_once_in_fifo_to_real_ids() -> TestResult {
     Ok(())
 }
 
+/// A `PreToolUse` hook of the person can change the input after ours has seen it.
+#[tokio::test(start_paused = true)]
+async fn a_changed_input_takes_the_oldest_unfinished_call_of_the_same_tool() -> TestResult {
+    let pool = PairingPool::new();
+    let wait = Duration::from_millis(50);
+    pool.record_pre_tool("s1", "Read", &json!({"file_path": "/a"}), "toolu_read");
+    pool.record_pre_tool("s2", "Bash", &json!({"command": "ls"}), "toolu_elsewhere");
+    for (command, id) in [
+        ("ls", "toolu_done"),
+        ("make", "toolu_1"),
+        ("make test", "toolu_2"),
+    ] {
+        pool.record_pre_tool("s1", "Bash", &json!({"command": command}), id);
+    }
+    pool.mark_ended("toolu_done");
+
+    // The exact input comes first, even when an older call of the tool is open.
+    let exact = json!({"command": "make test"});
+    let matched = pool.pair_or_fallback("s1", "Bash", &exact, wait).await?;
+    assert_eq!(matched.tool_call_id, "toolu_2");
+
+    // `ls` is also the input of a call that has finished, and that call is not the one that asks.
+    let changed = json!({"command": "ls"});
+    let matched = pool.pair_or_fallback("s1", "Bash", &changed, wait).await?;
+    assert_eq!(matched.tool_call_id, "toolu_1");
+    assert!(matched.paired_pre_tool);
+
+    let other = json!({"command": "pwd"});
+    let matched = pool.pair_or_fallback("s1", "Bash", &other, wait).await?;
+    assert!(
+        matched.tool_call_id.starts_with("call_"),
+        "no call of this tool is open any more: {matched:?}"
+    );
+    Ok(())
+}
+
 #[test]
 fn zero_wait_still_pairs_a_pre_tool_use_that_is_already_recorded() -> TestResult {
     let rt = tokio::runtime::Builder::new_current_thread()

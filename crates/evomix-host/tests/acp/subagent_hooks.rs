@@ -128,6 +128,21 @@ async fn a_subagent_permission_pairs_only_with_its_own_agent() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_subagent_call_that_another_hook_has_changed_keeps_its_id() -> TestResult {
+    let setup = ReceiverSetup::start("s-subagent-changed", LONG_EXPIRY).await?;
+    subagent_pre_tool(&setup, "s-subagent-changed", "agent-2", "toolu_two", "ls").await?;
+    subagent_pre_tool(&setup, "s-subagent-changed", "agent-1", "toolu_one", "ls").await?;
+    let (request, _) =
+        answer_subagent_permission(&setup, "s-subagent-changed", "agent-1", "wrapped ls").await?;
+    assert_eq!(
+        request["toolCall"]["toolCallId"],
+        json!("toolu_one"),
+        "{request}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_finished_subagent_call_does_not_answer_a_later_permission() -> TestResult {
     let setup = ReceiverSetup::start("s-subagent-done", LONG_EXPIRY).await?;
     subagent_pre_tool(&setup, "s-subagent-done", "agent-1", "toolu_done", "ls").await?;
