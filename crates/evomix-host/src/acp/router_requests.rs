@@ -21,7 +21,7 @@ use crate::acp::prompt_rules;
 use crate::acp::session::ConnectionState;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::start_session;
-use crate::acp::turn::format_prompt_text;
+use crate::acp::turn::{format_prompt_text, has_control_character};
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
 pub(crate) fn respond(
@@ -160,6 +160,20 @@ fn valid_prompt_blocks(blocks: &[ContentBlock]) -> bool {
             .all(|block| matches!(block, ContentBlock::Text(_) | ContentBlock::ResourceLink(_)))
 }
 
+/// The reason a prompt is not passed on, or `None` when Claude Code can take it as one message.
+fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
+    if !valid_prompt_blocks(blocks) {
+        let reason = "Only non-empty text and resource_link prompt blocks are supported";
+        return Some(reason.to_owned());
+    }
+    let reason = if has_control_character(blocks) {
+        "the path of a linked file has a line break or another control character"
+    } else {
+        prompt_rules::refusal(&format_prompt_text(blocks))?
+    };
+    Some(format!("prompt refused: {reason}"))
+}
+
 fn handle_prompt_request(
     state: &Arc<ConnectionState>,
     params: &Value,
@@ -169,19 +183,8 @@ fn handle_prompt_request(
         Ok(request) => request,
         Err(error) => return respond_error(&state.outbound, responder, error),
     };
-    if !valid_prompt_blocks(&request.prompt) {
-        return respond_error(
-            &state.outbound,
-            responder,
-            invalid_params("Only non-empty text and resource_link prompt blocks are supported"),
-        );
-    }
-    if let Some(reason) = prompt_rules::refusal(&format_prompt_text(&request.prompt)) {
-        return respond_error(
-            &state.outbound,
-            responder,
-            invalid_params(&format!("prompt refused: {reason}")),
-        );
+    if let Some(reason) = prompt_refusal(&request.prompt) {
+        return respond_error(&state.outbound, responder, invalid_params(&reason));
     }
     let session_key = request.session_id.0.to_string();
     let Some(entry) = state

@@ -32,7 +32,7 @@ fn without_invisible(text: &str) -> String {
         .collect()
 }
 
-fn is_invisible(character: char) -> bool {
+pub(crate) fn is_invisible(character: char) -> bool {
     character.is_control()
         || INVISIBLE_RANGES
             .iter()
