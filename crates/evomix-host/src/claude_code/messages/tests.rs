@@ -309,7 +309,7 @@ fn a_diverging_display_does_not_cut_into_a_character_of_the_answer() {
 }
 
 #[test]
-fn an_unfinished_message_without_an_answer_is_withdrawn_at_a_normal_end() {
+fn an_unfinished_message_that_does_not_match_its_answer_is_withdrawn_at_a_normal_end() {
     let t0 = Instant::now();
     let mut messages = Messages::default();
     messages.shown("m1", "Hx");
@@ -318,5 +318,19 @@ fn an_unfinished_message_without_an_answer_is_withdrawn_at_a_normal_end() {
         messages.turn_end(true, false),
         [withdrawn("m1"), chunk_of("msg1", "Héllo")],
         "the message never completed and the transcript does not begin with it"
+    );
+}
+
+#[test]
+fn a_contradicted_display_stays_when_a_line_is_unreadable() {
+    let t0 = Instant::now();
+    let mut messages = Messages::default();
+    messages.shown("m1", "Hel");
+    assert!(messages.answer_text("msg1", "Hello", t0).is_empty());
+    messages.shown("m1", "p");
+    assert_eq!(
+        messages.turn_end(true, true),
+        [chunk_of("msg1", "Hello")],
+        "the missing line can be the message's answer, so the display stays"
     );
 }

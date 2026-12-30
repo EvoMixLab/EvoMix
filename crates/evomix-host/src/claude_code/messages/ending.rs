@@ -37,13 +37,14 @@ impl Messages {
                 out.push(chunk(&self.answers[index].id, &self.answers[index].text()));
             }
         }
-        self.settle_matched(&mut out);
+        self.settle_matched(unreadable, &mut out);
         out
     }
 
     /// Sends what a matched message still misses from its answer, and takes the message back
-    /// when the display went another way than the transcript.
-    fn settle_matched(&mut self, out: &mut Vec<Outgoing>) {
+    /// when the display went another way than the transcript. A turn with an unreadable line
+    /// takes no message back: the missing line can be its answer.
+    fn settle_matched(&mut self, unreadable: bool, out: &mut Vec<Outgoing>) {
         for index in 0..self.shown.len() {
             let ShownState::Matched { answer } = self.shown[index].state else {
                 continue;
@@ -60,12 +61,14 @@ impl Messages {
             } else if !shown.starts_with(written.as_str()) {
                 // The display went another way than the transcript, and the transcript counts.
                 self.answers[answer].state = AnswerState::Emitted;
-                out.push(withdrawn(&self.shown[index].id));
+                if !unreadable {
+                    out.push(withdrawn(&self.shown[index].id));
+                    self.shown[index].state = ShownState::Withdrawn;
+                }
                 out.push(chunk(
                     &self.answers[answer].id,
                     &self.answers[answer].text(),
                 ));
-                self.shown[index].state = ShownState::Withdrawn;
             }
         }
     }
