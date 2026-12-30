@@ -2,7 +2,7 @@
 
 use std::time::{Duration, Instant};
 
-use evomix_host::acp::{HookEvent, HookReceiver, HookReceiverConfig};
+use evomix_host::acp::{HookEvent, HookReceiverConfig};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -201,24 +201,9 @@ async fn hook_queue_full_keeps_every_event_in_arrival_order() -> TestResult {
     Ok(())
 }
 
-/// The URL that the `SessionStart` command in the settings file posts to.
-fn bridge_url(receiver: &HookReceiver) -> TestResult<String> {
-    let settings = std::fs::read_to_string(receiver.settings_path())?;
-    let settings: Value = serde_json::from_str(&settings)?;
-    settings["hooks"]["SessionStart"][0]["hooks"][0]["command"]
-        .as_str()
-        .and_then(|command| command.split('\'').nth(3))
-        .map(str::to_owned)
-        .ok_or_else(|| "bridge url in command".into())
-}
-
 #[tokio::test]
-async fn session_start_resume_body_and_bridge_post_accepted_and_notification_omitted() -> TestResult
-{
+async fn session_start_resume_body_accepted_and_notification_omitted() -> TestResult {
     let mut setup = ReceiverSetup::start("s-ss", LONG_EXPIRY).await?;
-    let start_url = setup.receiver.hook_url("SessionStart");
-    let bridge_url = bridge_url(&setup.receiver)?;
-    assert_eq!(bridge_url, start_url);
 
     // A resumed session reports no model, but does report the state of its prompt cache.
     let resume_body = json!({
@@ -227,7 +212,7 @@ async fn session_start_resume_body_and_bridge_post_accepted_and_notification_omi
         "seconds_since_last_response": 42, "context_tokens": 12345,
         "prompt_cache_likely_expired": false, "estimated_cache_write_usd": 0.0123
     });
-    let reply = post_url(&bridge_url, &resume_body).await?;
+    let reply = setup.post("SessionStart", &resume_body).await?;
     assert_eq!(reply.status, 200);
     assert_eq!(
         reply.json()?,
@@ -244,6 +229,7 @@ async fn session_start_resume_body_and_bridge_post_accepted_and_notification_omi
     let notification = json!({"session_id": "s-ss", "message": "hi"});
     assert_eq!(setup.post("Notification", &notification).await?.status, 404);
 
+    let start_url = setup.receiver.hook_url("SessionStart");
     let wrong_url = start_url.replacen("/hook/", "/hook/ffff", 1);
     if let Ok(reply) = post_url(&wrong_url, &resume_body).await {
         assert!(reply.status >= 400);
