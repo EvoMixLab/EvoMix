@@ -172,23 +172,29 @@ fn a_message_whose_pictures_stand_in_front_is_recognized() {
     assert!(same_message(&sent(photo), "[Image #1] what is this"));
     assert!(same_message(&sent(photo), "[Image #1]\nwhat is this\n"));
     assert!(same_message(&sent(photo), "  [Image #12]what is this"));
-    let two = "look at /work/a.png and /work/b.jpeg please";
+    let two = "what is this\n/work/photo.jpg\n/work/noise.png";
     assert!(same_message(
         &sent(two),
-        "[Image #1][Image #2] look at and please"
+        "[Image #1] [Image #2] what is this"
     ));
-    assert!(same_message(
-        &sent(two),
-        "[Image #1] [Image #2]look at and please"
-    ));
-    let quoted = "describe \"/work/photo.jpg\" please";
-    assert!(same_message(&sent(quoted), "[Image #1]describe please"));
-    let single = "describe '/work/photo.jpg' please";
-    assert!(same_message(&sent(single), "[Image #1]describe please"));
+    assert!(same_message(&sent(two), "[Image #1][Image #2]what is this"));
+    let quoted = "\"/work/a.png\" \"/work/photo.jpg\"";
+    assert!(same_message(&sent(quoted), "[Image #1] [Image #2]"));
+    let spaced = "/work/a.png /work/photo.jpg";
+    assert!(same_message(&sent(spaced), "[Image #1] [Image #2]"));
+    let screenshot = "what is this\n/work/Screenshot 2026-12-30 at 4.40.01\u{202f}PM.png";
+    assert!(same_message(&sent(screenshot), "[Image #1] what is this"));
+    let space = "what is this\n/work/my photo.jpg";
+    assert!(same_message(&sent(space), "[Image #1] what is this"));
+    let space_quoted = "what is this\n\"/work/my photo.jpg\"";
+    assert!(same_message(&sent(space_quoted), "[Image #1] what is this"));
     assert!(same_message(&sent("/work/photo.png"), "[Image #1]"));
-    let wrapped =
-        "see <pasted_content id=\"a1b2\">/work/photo.jpg</pasted_content id=\"a1b2\"> now";
-    assert!(same_message(&sent(wrapped), "[Image #1]see now"));
+    let words = "words of a long message. ".repeat(260);
+    let long = format!("{words}\n/work/photo.jpg\nand the end");
+    let wrapped = format!(
+        "[Image #1] \n\n<pasted_content id=\"ad8c\">\n{words}and the end\n</pasted_content id=\"ad8c\">\n"
+    );
+    assert!(same_message(&sent(&long), &wrapped));
 }
 
 #[test]
@@ -196,8 +202,11 @@ fn every_picture_extension_counts_in_any_case() {
     for name in [
         "a.png", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.PNG", "a.JpEg", "a.WebP",
     ] {
-        let photo = format!("what is /tmp/{name}");
-        assert!(same_message(&sent(&photo), "[Image #1]what is"), "{name}");
+        let photo = format!("what is this\n/tmp/{name}");
+        assert!(
+            same_message(&sent(&photo), "[Image #1] what is this"),
+            "{name}"
+        );
     }
 }
 
@@ -208,25 +217,29 @@ fn marks_without_a_picture_missing_or_with_other_words_are_not_ours() {
         "[Image #1]what is this"
     ));
     assert!(!same_message(
-        &sent("what is this /work/notes.txt"),
-        "[Image #1]what is this"
+        &sent("what is this\n/work/notes.txt"),
+        "[Image #1] what is this"
     ));
     assert!(!same_message(
-        &sent("what is this /work/photo.jpg"),
-        "[Image #1]something else"
+        &sent("what is this\n/work/photo.jpg"),
+        "[Image #1] something else"
     ));
     assert!(!same_message(
-        &sent("what is this /work/photo.jpg"),
-        "[Image #1]what is this and more"
+        &sent("what is this\n/work/photo.jpg"),
+        "[Image #1] what is this and more"
     ));
     assert!(!same_message(
-        &sent("what is this /work/photo.jpg"),
+        &sent("what is this\n/work/photo.jpg"),
         "look [Image #1]what is this"
+    ));
+    assert!(!same_message(
+        &sent("Analyze this image: /work/a.png"),
+        "[Image #1] Analyze this image: /work/a.png"
     ));
     assert!(!same_message(&sent("hello"), "[Image #1]"));
     assert!(!same_message(&sent("hello"), "check the build"));
     assert!(!same_message(
-        &sent("hello /work/photo.jpg"),
+        &sent("hello\n/work/photo.jpg"),
         "<task-notification>\nhello\n</task-notification>"
     ));
 }
@@ -234,15 +247,15 @@ fn marks_without_a_picture_missing_or_with_other_words_are_not_ours() {
 #[test]
 fn the_words_after_the_marks_must_stand_in_the_sent_order() {
     assert!(same_message(
-        &sent("first /work/a.png second"),
-        "[Image #1]first second"
+        &sent("first\n/work/photo.jpg\nsecond"),
+        "[Image #1] first second"
     ));
     assert!(!same_message(
-        &sent("first /work/a.png second"),
-        "[Image #1]second first"
+        &sent("first\n/work/photo.jpg\nsecond"),
+        "[Image #1] second first"
     ));
     assert!(same_message(
-        &sent("photo /work/a.png and /work/b.png done"),
-        "[Image #1][Image #2]photo and done"
+        &sent("compare\n/work/a.png\n/work/photo.jpg\ndone"),
+        "[Image #1] [Image #2] compare done"
     ));
 }
