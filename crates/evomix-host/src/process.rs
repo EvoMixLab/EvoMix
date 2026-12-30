@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind};
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream as BlockingStream;
 use std::os::unix::process::ExitStatusExt;
-use std::process::ExitStatus;
+use std::process::{ExitStatus, Stdio};
 
 use rustix::net::sockopt::set_socket_send_buffer_size;
 use rustix::process::{Pid, Signal, kill_process_group};
@@ -13,6 +13,7 @@ use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
 use tokio::process::{Child, Command};
 
 use crate::output::{in_time, last_errors};
+use crate::pty::Pty;
 use crate::watcher::{self, Order, Report, SOMETHING_LEFT};
 
 /// More than a pipe holds, so that the watcher does not slow down a long message.
@@ -31,6 +32,8 @@ pub struct Process {
     reports: BufReader<OwnedReadHalf>,
     /// The number of the agent, and of the process group that it leads.
     agent: i32,
+    /// For an agent on a terminal: closing it asks the watcher to end the agent.
+    stop: Option<OwnedWriteHalf>,
 }
 
 /// The ends of an agent's streams that belong to the host.
@@ -43,17 +46,59 @@ pub struct Streams {
     pub errors: File,
 }
 
+/// The host's ends of an agent that runs on a terminal.
+pub struct Terminal {
+    /// The master of the agent's terminal. The host reads and writes here, and goes on reading
+    /// while the agent stops. Keep it open until the process has stopped: closing it hangs the
+    /// agent up, which counts as the agent ending by itself.
+    pub master: Pty,
+    /// A file, so that nobody has to read it while the agent runs.
+    pub errors: File,
+}
+
 impl Process {
     /// Starts an agent. It gets the variables that the command sets, and no others.
     pub async fn start(command: &Command) -> io::Result<(Self, Streams)> {
         let (output, agent_output) = io::pipe()?;
         let output = pipe::Receiver::from_owned_fd(output.into())?;
         let errors = tempfile::tempfile()?;
+        let order = Order::new(command.as_std());
+        let (process, input) = Self::spawn(&order, agent_output, errors.try_clone()?).await?;
+        let streams = Streams {
+            input,
+            output,
+            errors,
+        };
+        Ok((process, streams))
+    }
+
+    /// Starts an agent on a terminal of `rows` by `cols`. The watcher gets the slave as its standard
+    /// output, so the terminal does not pass through it.
+    pub async fn start_terminal(
+        command: &Command,
+        rows: u16,
+        cols: u16,
+    ) -> io::Result<(Self, Terminal)> {
+        let (master, slave) = Pty::open(rows, cols)?;
+        let errors = tempfile::tempfile()?;
+        let order = Order::terminal(command.as_std());
+        let (mut process, stop) = Self::spawn(&order, slave, errors.try_clone()?).await?;
+        process.stop = Some(stop);
+        let terminal = Terminal { master, errors };
+        Ok((process, terminal))
+    }
+
+    /// Sends the order to a new watcher, and returns once the watcher reports that the agent runs.
+    async fn spawn(
+        order: &Order,
+        output: impl Into<Stdio>,
+        errors: File,
+    ) -> io::Result<(Self, OwnedWriteHalf)> {
         let (lifeline, far_end) = socket()?;
         let (reports, mut input) = UnixStream::from_std(lifeline)?.into_split();
         let mut reports = BufReader::new(reports);
-        let mut watcher = start_watcher(far_end, agent_output, errors.try_clone()?)?;
-        let order = watcher::line(&Order::new(command.as_std()))?;
+        let mut watcher = start_watcher(far_end, output, errors.try_clone()?)?;
+        let order = watcher::line(order)?;
         let answer = async {
             // This fails when the watcher has failed, and its answer says why.
             let _ = input.write_all(&order).await;
@@ -72,13 +117,9 @@ impl Process {
             watcher,
             reports,
             agent,
+            stop: None,
         };
-        let streams = Streams {
-            input,
-            output,
-            errors,
-        };
-        Ok((process, streams))
+        Ok((process, input))
     }
 
     /// Returns when the agent has ended by itself or closed its input, or when nothing watches it any
@@ -87,9 +128,10 @@ impl Process {
         let _ = self.reports.fill_buf().await;
     }
 
-    /// Returns once the agent and everything that it started are gone. Without the end of its input,
-    /// that can take forever.
+    /// Returns once the agent and everything that it started are gone. For an agent on a terminal
+    /// this closes the stop half first: without that, a running agent never ends.
     pub async fn stop(mut self) -> io::Result<End> {
+        drop(self.stop.take());
         let mut by_itself = false;
         let last = loop {
             match next_report(&mut self.reports).await {
@@ -131,7 +173,7 @@ fn not_watched(status: ExitStatus, errors: &str) -> io::Error {
 
 fn start_watcher(
     lifeline: BlockingStream,
-    output: io::PipeWriter,
+    output: impl Into<Stdio>,
     errors: File,
 ) -> io::Result<Child> {
     let mut command = watcher::command()?;
