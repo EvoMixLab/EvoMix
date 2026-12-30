@@ -1,0 +1,44 @@
+import { ArrowLeft } from "lucide";
+import { Scroll, signal, Text, View } from "nsh";
+import { t } from "nsh/i18n";
+import { Button } from "../ui/button";
+import { Buttons } from "./Buttons";
+import { Composers } from "./Composers";
+import { Dialogs } from "./Dialogs";
+import { Lists } from "./Lists";
+import { Menus } from "./Menus";
+import { Messages } from "./Messages";
+import { TabsDemo } from "./TabsDemo";
+import { TextFields } from "./TextFields";
+
+/** Every control of `src/ui` in every state, for looking at them in a development build. */
+export function Gallery(props: { onBack: () => void }) {
+  const chosen = signal("");
+  return (
+    <Scroll class="w-full flex-1" contentClass="gap-8 p-6">
+      <View class="flex-row items-start justify-between">
+        <View class="gap-1">
+          <Text class="text-xl font-semibold text-foreground">{t("gallery.title")}</Text>
+          <Text class="text-sm text-muted-foreground">
+            {chosen() ? t("gallery.chosen", { name: chosen() }) : ""}
+          </Text>
+        </View>
+        <Button
+          label={t("gallery.back")}
+          icon={ArrowLeft}
+          variant="outline"
+          size="small"
+          onPress={() => props.onBack()}
+        />
+      </View>
+      <Buttons onChoose={(name) => chosen.set(name)} />
+      <TextFields onChoose={(name) => chosen.set(name)} />
+      <Menus onChoose={(name) => chosen.set(name)} />
+      <Dialogs onChoose={(name) => chosen.set(name)} />
+      <TabsDemo />
+      <Lists />
+      <Messages />
+      <Composers onChoose={(name) => chosen.set(name)} />
+    </Scroll>
+  );
+}

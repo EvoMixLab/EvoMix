@@ -3,7 +3,8 @@
 use std::ffi::{CString, OsStr};
 use std::{fs, io};
 
-use rustix::process::{Pid, getpid, set_child_subreaper};
+use rustix::io::Errno;
+use rustix::process::{Pid, WaitId, WaitIdOptions, getpid, set_child_subreaper, waitid};
 use rustix::thread::set_name;
 
 use super::NAME;
@@ -26,6 +27,16 @@ pub fn running() -> io::Result<Vec<Running>> {
         }
     }
     Ok(running)
+}
+
+/// Leaves it to `wait` to take leave of the program, because the system tells only once how it ended.
+pub fn has_ended(id: Pid) -> io::Result<bool> {
+    let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+    match waitid(WaitId::Pid(id), options) {
+        Ok(status) => Ok(status.is_some()),
+        Err(Errno::CHILD) => Ok(true),
+        Err(error) => Err(error.into()),
+    }
 }
 
 /// Reads a line such as `42 (sleep) S 1 42 42 0 -1`, which proc_pid_stat(5) describes.

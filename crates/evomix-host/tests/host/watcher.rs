@@ -20,6 +20,12 @@ async fn send_until_refused(session: &Session) -> TestResult {
     in_time(sending).await
 }
 
+/// Returns whether the program was there.
+async fn send_signal(signal: &str, program: &str) -> TestResult<bool> {
+    let mut command = Command::new("kill");
+    Ok(command.args([signal, program]).status().await?.success())
+}
+
 #[tokio::test]
 async fn a_signal_that_asks_a_watcher_to_end_has_no_effect() -> TestResult {
     let session = start(None).await?;
@@ -27,12 +33,31 @@ async fn a_signal_that_asks_a_watcher_to_end_has_no_effect() -> TestResult {
     let watcher = watcher_of(agent).await?.to_string();
 
     for signal in ["-HUP", "-INT", "-TERM"] {
-        let mut command = Command::new("kill");
-        assert!(command.args([signal, &watcher]).status().await?.success());
+        assert!(send_signal(signal, &watcher).await?);
     }
     assert_eq!(ask(&session, "say something").await?, "something");
     in_time(session.stop()).await?;
     assert_eq!(all_events(&session).await?.last(), Some(&Event::Stopped));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_that_is_paused_gets_its_messages_later() -> TestResult {
+    let session = start(None).await?;
+    let agent = ask_for_process(&session, "give your number").await?;
+    let agent = agent.to_string();
+
+    assert!(send_signal("-STOP", &agent).await?);
+    // Both the pause and the message take a moment to arrive.
+    sleep(Duration::from_millis(200)).await;
+    say(&session, "say hi").await?;
+    sleep(Duration::from_millis(200)).await;
+    assert!(send_signal("-CONT", &agent).await?);
+    in_time(session.stop()).await?;
+
+    let rest = [text("hi"), Event::Waiting, text("bye"), Event::Stopped];
+    let events = agent_events(&session).await?;
+    assert_eq!(events[events.len().saturating_sub(4)..], rest);
     Ok(())
 }
 
@@ -133,7 +158,8 @@ async fn messages_just_before_the_stop_reach_the_agent() -> TestResult {
     let session = start(None).await?;
     assert_eq!(ask(&session, "measure messages").await?, "measuring");
     // The host first stores what the agent notes, and more comes than all buffers on the way hold.
-    // So the stop is noticed before everything is passed on.
+    // So the stop is noticed before everything is passed on. The agent reads only when it is asked
+    // to end.
     say(
         &session,
         &format!("note this and {}", "x".repeat(3_000_000)),
@@ -158,6 +184,40 @@ async fn an_agent_that_reads_no_further_is_stopped() -> TestResult {
     assert_gone(&[agent]).await
 }
 
+/// How much a program that the agent has left behind can read of what was meant for the agent.
+async fn read_by_another_program(command: &str, end: Event) -> TestResult<usize> {
+    let session = start(None).await?;
+    say(&session, &format!("{command}\n{}", "x".repeat(3_000_000))).await?;
+    if end == Event::Stopped {
+        in_time(session.stop()).await?;
+    }
+    let events = agent_events(&session).await?;
+    assert_eq!(events.last(), Some(&end));
+    let read = events.iter().rev().find_map(|event| match event {
+        Event::Text(read) => read.parse().ok(),
+        _ => None,
+    });
+    Ok(read.ok_or("it has read nothing")?)
+}
+
+#[tokio::test]
+async fn nothing_is_written_once_the_agent_has_ended() -> TestResult {
+    let end = Event::Ended {
+        status: "exit status: 0".to_owned(),
+        errors: String::new(),
+    };
+    let (stopped, ended) = (
+        read_by_another_program("leave a reader behind when stopped", Event::Stopped),
+        read_by_another_program("leave a reader behind", end),
+    );
+    let (stopped, ended) = tokio::try_join!(stopped, ended)?;
+
+    // The input held this much already when the agent ended.
+    assert!(stopped <= 64 * 1024, "{stopped}");
+    assert!(ended <= 64 * 1024, "{ended}");
+    Ok(())
+}
+
 /// Without a free descriptor, it cannot list the running programs.
 #[cfg(target_os = "linux")]
 #[tokio::test]
@@ -168,10 +228,14 @@ async fn a_watcher_that_sees_nothing_any_more_still_ends_the_agent() -> TestResu
     let mut limit = Command::new("prlimit");
     limit.args(["--pid", &watcher, "--nofile=3"]);
     assert!(limit.status().await?.success());
+    let cause = "Too many open files (os error 24)";
+    let ended = Event::Ended {
+        status: format!("some programs that the agent started may still be running: {cause}"),
+        errors: String::new(),
+    };
 
     in_time(session.stop()).await?;
-    let last = all_events(&session).await?.pop();
-    assert_eq!(last, Some(crate::support::something_left()));
+    assert_eq!(all_events(&session).await?.last(), Some(&ended));
     assert_gone(&[agent]).await
 }
 

@@ -5,18 +5,18 @@
 
 mod ending;
 mod family;
+mod input;
 mod message;
+mod stdio;
 #[cfg_attr(target_os = "linux", path = "watcher/linux.rs")]
 #[cfg_attr(target_os = "macos", path = "watcher/macos.rs")]
 mod system;
 
 use std::collections::VecDeque;
 use std::ffi::OsStr;
-use std::fs::File;
 use std::mem::take;
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream as BlockingStream;
-use std::os::unix::process::CommandExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use std::{env, io};
@@ -26,7 +26,6 @@ use rustix::process::{
     Pid, Signal, WaitOptions, WaitStatus, getpid, getppid, kill_process_group,
     test_kill_process_group, wait,
 };
-use rustix::stdio::dup2_stdout;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::UnixStream;
 use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf, pipe};
@@ -36,7 +35,9 @@ use tokio::time::sleep;
 
 use self::ending::end_all;
 use self::family::{Running, family};
-pub use self::message::{Order, Report, line};
+use self::message::report_for;
+pub use self::message::{Order, Report, SOMETHING_LEFT, line};
+use self::stdio::{attach, end, forward};
 
 /// Only a watcher has this variable.
 const STAGE: &str = "EVOMIX_WATCHER";
@@ -45,8 +46,6 @@ const NAME: &str = "agent-watcher";
 
 /// How often to look whether the host is still there.
 const HOST_PAUSE: Duration = Duration::from_secs(5);
-
-pub const SOMETHING_LEFT: &str = "some programs that the agent started may still be running";
 
 /// Calls the function before `main`, so that a copy of the app never opens a window.
 #[expect(unsafe_code, reason = "the system calls whatever this section holds")]
@@ -95,17 +94,18 @@ async fn run(stage: &OsStr) -> io::Result<()> {
     lifeline.set_nonblocking(true)?;
     let (lifeline, mut host) = UnixStream::from_std(lifeline)?.into_split();
     let mut lifeline = BufReader::new(lifeline);
-    let (mut watcher, mut input) = match Watcher::start(stage, &mut lifeline).await {
+    let (mut watcher, input) = match Watcher::start(stage, &mut lifeline).await {
         Ok(started) => started,
         Err(error) => return tell(&mut host, &Report::Failed(error.to_string())).await,
     };
     // A host that has died does not need the answer, but the agent still has to go.
     let _ = tell(&mut host, &Report::Started(watcher.agent.as_raw_pid())).await;
-    if watcher.pass_on(&mut lifeline, &mut input).await {
+    let ended = watcher.pass_on(&mut lifeline, input.as_ref()).await;
+    if !matches!(ended, Ok(false)) {
         // The host takes no more messages now, although the removal can take seconds.
         let _ = tell(&mut host, &Report::Ended).await;
     }
-    let last = watcher.finish(input).await;
+    let last = watcher.finish(input, ended.err()).await;
     tell(&mut host, &last).await
 }
 
@@ -153,21 +153,22 @@ struct Watcher {
 }
 
 impl Watcher {
-    /// Starts the agent that the host orders.
-    async fn start(stage: &OsStr, lifeline: &mut Lifeline) -> io::Result<(Self, pipe::Sender)> {
+    /// Starts the agent that the host orders; the input is none when the agent runs on a terminal,
+    /// which the host writes to itself.
+    async fn start(
+        stage: &OsStr,
+        lifeline: &mut Lifeline,
+    ) -> io::Result<(Self, Option<pipe::Sender>)> {
         system::take_charge(stage)?;
         let host = find_host()?;
         outlive_signals()?;
         let children = signal(SignalKind::child())?;
         let mut order = Vec::new();
         lifeline.read_until(b'\n', &mut order).await?;
-        let mut command = serde_json::from_slice::<Order>(&order)?.command();
-        let (agent_input, input) = io::pipe()?;
-        let input = pipe::Sender::from_owned_fd(input.into())?;
-        // The host waits for the end of the output, so only the agent may hold it open.
-        let output = io::stdout().as_fd().try_clone_to_owned()?;
-        dup2_stdout(File::options().write(true).open("/dev/null")?)?;
-        command.stdin(agent_input).stdout(output).process_group(0);
+        let order = serde_json::from_slice::<Order>(&order)?;
+        let terminal = order.terminal;
+        let mut command = order.command();
+        let input = attach(&mut command, terminal)?;
         // Nothing may fail after this, because the agent would go on without a watcher.
         let agent = Pid::from_child(&command.spawn()?);
         let watcher = Self {
@@ -183,21 +184,31 @@ impl Watcher {
     }
 
     /// Hands the agent what the host sends, until the host closes the socket or dies. Returns whether
-    /// the agent has ended or closed its input before that.
-    async fn pass_on(&mut self, lifeline: &mut Lifeline, input: &mut pipe::Sender) -> bool {
+    /// the agent has ended or closed its input before that, and an error when a message could not be
+    /// passed on. A terminal has no input to pass on.
+    async fn pass_on(
+        &mut self,
+        lifeline: &mut Lifeline,
+        input: Option<&pipe::Sender>,
+    ) -> io::Result<bool> {
+        let agent = self.agent;
         while self.status.is_none() {
             tokio::select! {
                 read = lifeline.fill_buf() => match read {
                     Ok(bytes) if !bytes.is_empty() => {
-                        self.unread.extend(bytes);
+                        if input.is_some() {
+                            self.unread.extend(bytes);
+                        }
                         let length = bytes.len();
                         lifeline.consume(length);
                     }
                     _ => break,
                 },
-                written = input.write_buf(&mut self.unread), if !self.unread.is_empty() => {
-                    if written.is_err() {
-                        return true;
+                written = forward(input, &mut self.unread, agent),
+                    if input.is_some() && !self.unread.is_empty() =>
+                {
+                    if !written? {
+                        return Ok(true);
                     }
                 }
                 _ = self.children.recv() => {
@@ -211,21 +222,20 @@ impl Watcher {
         }
         // The agent may have ended at the same moment.
         self.reap();
-        self.status.is_some()
+        Ok(self.status.is_some())
     }
 
-    /// Removes everything that is left of the agent.
-    async fn finish(mut self, mut input: pipe::Sender) -> Report {
+    /// Removes everything that is left of the agent. An error from `pass_on` goes into the report.
+    async fn finish(mut self, input: Option<pipe::Sender>, error: Option<io::Error>) -> Report {
         // The end of the input makes the agent go, and it may take with it what leads to the others.
         let _ = self.look();
-        // The agent still gets what it has not read, but nothing waits for that.
-        let mut unread = take(&mut self.unread);
-        tokio::spawn(async move { input.write_all_buf(&mut unread).await });
-        let all_gone = end_all(|| self.look()).await.unwrap_or(false);
-        if !all_gone && self.status.is_none() {
+        let (unread, agent, running) = (take(&mut self.unread), self.agent, self.status.is_none());
+        let (all_gone, written) = end(input, unread, agent, running, end_all(|| self.look())).await;
+        if !matches!(all_gone, Ok(true)) && self.status.is_none() {
             let _ = kill_process_group(self.agent, Signal::KILL);
         }
-        report_for(all_gone, self.status.map(|status| status.as_raw()))
+        let status = self.status.map(|status| status.as_raw());
+        report_for(all_gone, status, error.or(written.err()))
     }
 
     /// Finds what is left of the agent. Returns nothing when there is no sign of it.
@@ -257,28 +267,9 @@ impl Watcher {
     }
 }
 
-/// What to tell the host when the removal is over: a failure if anything may still be running.
-fn report_for(all_gone: bool, status: Option<i32>) -> Report {
-    match (all_gone, status) {
-        (true, Some(status)) => Report::Removed(status),
-        _ => Report::Failed(SOMETHING_LEFT.to_owned()),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn leftovers_are_reported_even_when_the_agent_has_ended() {
-        for status in [None, Some(0)] {
-            assert!(matches!(
-                report_for(false, status),
-                Report::Failed(message) if message == SOMETHING_LEFT
-            ));
-        }
-        assert!(matches!(report_for(true, Some(0)), Report::Removed(0)));
-    }
 
     fn watcher(host: Option<Pid>) -> io::Result<Watcher> {
         Ok(Watcher {
@@ -295,12 +286,12 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_dead_host_is_noticed_even_if_the_socket_stays_open() -> io::Result<()> {
         let (_open, lifeline) = UnixStream::pair()?;
-        let (mut input, _agent_input) = pipe::pipe()?;
+        let (input, _agent_input) = pipe::pipe()?;
         let mut watcher = watcher(Pid::from_raw(i32::MAX))?;
 
         let mut lifeline = BufReader::new(lifeline.into_split().0);
-        let passing_on = watcher.pass_on(&mut lifeline, &mut input);
-        let agent_has_ended = tokio::time::timeout(Duration::from_secs(60), passing_on).await?;
+        let passing_on = watcher.pass_on(&mut lifeline, Some(&input));
+        let agent_has_ended = tokio::time::timeout(Duration::from_secs(60), passing_on).await??;
         assert!(!agent_has_ended);
         Ok(())
     }
