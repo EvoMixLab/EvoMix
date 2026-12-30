@@ -1,6 +1,7 @@
 mod error;
 mod journal;
 mod list;
+mod news;
 mod open;
 mod state;
 
@@ -19,6 +20,7 @@ use crate::{Event, MessageId, SessionEvent, SessionId};
 pub use error::StoreError;
 pub(crate) use journal::{Journal, Progress};
 use list::List;
+use news::News;
 
 /// How many events one read returns at most, so that it holds the connection only briefly.
 const PAGE: u32 = 1000;
@@ -35,9 +37,10 @@ type Events = QueryAs<'static, Sqlite, (u64, String), SqliteArguments>;
 pub struct Store {
     pool: SqlitePool,
     list: List,
+    news: News,
     path: Arc<Path>,
     /// Keeps other hosts away until the last clone is gone.
-    _lock: Arc<open::Lock>,
+    lock: Arc<open::Lock>,
 }
 
 impl Store {
@@ -50,14 +53,25 @@ impl Store {
             Ok(list) => Ok(Self {
                 pool,
                 list,
+                news: News::default(),
                 path: path.into(),
-                _lock: Arc::new(lock),
+                lock: Arc::new(lock),
             }),
             Err(error) => {
                 pool.close().await;
                 Err(StoreError::from_sqlite(path, error))
             }
         }
+    }
+
+    /// Closes the database for all clones, so that another host can open it.
+    pub(crate) async fn close(&self) {
+        self.pool.close().await;
+        self.lock.release();
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     /// Waits for sessions with a higher revision than this, and returns them.
@@ -82,6 +96,15 @@ impl Store {
             .bind(integer(number))
             .bind(PAGE);
         self.events(session, query).await
+    }
+
+    /// Waits until this host has stored an event with a higher number, or has failed to store one.
+    pub(crate) async fn written_after(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<(), StoreError> {
+        self.news.after(session, number).await
     }
 
     /// The last stored events with a lower number than this, the oldest first. There are at most

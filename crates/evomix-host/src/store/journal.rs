@@ -45,6 +45,7 @@ impl Journal {
             .await
             .map_err(|error| store.broken(error))?;
         store.list.add(new, &standing);
+        store.news.add(&new.id, Ok(number));
         let progress = Progress { number, end: None };
         Ok(Self {
             store: store.clone(),
@@ -112,29 +113,28 @@ impl Journal {
         }
         let has_changed = is_over || self.standing != before;
         let written = self.write(has_changed, !is_over).await;
+        let written = written.map_err(|error| self.store.broken(error));
         self.events.clear();
         // The list comes first, so that it is up to date for whoever learns of the events.
-        let (list, standing) = (&self.store.list, &self.standing);
-        match written {
-            Ok(number) => {
-                list.change(&self.session, |summary| {
-                    summary.title.clone_from(&standing.title);
-                    summary.state = standing.state;
-                    summary.last_message = standing.last_message;
-                    summary.running = !is_over;
-                });
-                self.progress
-                    .send_modify(|progress| progress.number = number);
-                Ok(number)
+        let (store, standing) = (&self.store, &self.standing);
+        store.list.change(&self.session, |summary| {
+            if written.is_err() {
+                summary.state = SessionState::Failed;
+                return;
             }
-            Err(error) => {
-                list.change(&self.session, |summary| {
-                    summary.state = SessionState::Failed;
-                });
-                let failure = self.store.broken(error);
-                Err(self.failure.insert(failure).clone())
-            }
+            summary.title.clone_from(&standing.title);
+            summary.state = standing.state;
+            summary.last_message = standing.last_message;
+            summary.running = !is_over;
+        });
+        store.news.add(&self.session, written.clone());
+        match &written {
+            Ok(number) => self
+                .progress
+                .send_modify(|progress| progress.number = *number),
+            Err(failure) => self.failure = Some(failure.clone()),
         }
+        written
     }
 
     /// Stores the events and what they change in their session, or nothing. Returns the number of the

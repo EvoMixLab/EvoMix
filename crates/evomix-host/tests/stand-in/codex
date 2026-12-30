@@ -1,0 +1,69 @@
+#!/usr/bin/perl
+# Stands in for Codex. It speaks the lines of `codex app-server`, and contacts nobody.
+use strict;
+use warnings;
+use Cwd;
+use JSON::PP;
+
+$| = 1;
+if (@ARGV && $ARGV[0] eq '--version') {
+    print 'codex-cli ', $ENV{STAND_IN_VERSION} // '0.160.0+stand-in', "\n";
+    exit;
+}
+# Codex would take `~/.codex`, which belongs to a person.
+my $home = $ENV{CODEX_HOME} or die "CODEX_HOME is not set\n";
+
+my $is_initialized;
+while (my $line = <STDIN>) {
+    my $message = decode_json $line;
+    my ($id, $method) = ($message->{id}, $message->{method} // '');
+    if ($method eq 'initialize') {
+        note('starts', "$$ " . getcwd());
+        answer($id, {userAgent => 'stand-in', codexHome => $home});
+    } elsif ($method eq 'initialized') {
+        $is_initialized = 1;
+    } elsif (!$is_initialized) {
+        refuse($id, 'Not initialized');
+    } elsif ($method eq 'model/list') {
+        models($id, $message->{params}{cursor});
+    }
+}
+
+# Two pages. `STAND_IN_MODELS` can be `refuse`, `babble` or `say nothing`.
+sub models {
+    my ($id, $cursor) = @_;
+    my $mode = $ENV{STAND_IN_MODELS} // '';
+    return if $mode eq 'say nothing';
+    return print "no JSON\n" if $mode eq 'babble';
+    return refuse($id, 'the list is not there') if $mode eq 'refuse';
+    # Codex counts its own requests, so one of them can have the same number.
+    print encode_json({method => 'account/updated', params => {}}), "\n";
+    print encode_json({id => $id, method => 'attestation/generate', params => {}}), "\n";
+    return answer($id, {data => [model('large', 'Large'), model('small', 'Small')], nextCursor => '2'})
+        if !defined $cursor;
+    return refuse($id, "invalid cursor: $cursor") if $cursor ne '2';
+    answer($id, {data => [model('old', 'Old One')], nextCursor => undef});
+}
+
+sub model {
+    my ($name, $title) = @_;
+    return {id => "id-$name", model => "gpt-$name", displayName => $title, hidden => JSON::PP::false};
+}
+
+sub answer {
+    my ($id, $result) = @_;
+    print encode_json({id => $id, result => $result}), "\n";
+}
+
+sub refuse {
+    my ($id, $reason) = @_;
+    print encode_json({id => $id, error => {code => -32600, message => $reason}}), "\n";
+}
+
+# Adds a line to a file, so that a test can read what has happened.
+sub note {
+    my ($name, $text) = @_;
+    open my $file, '>>', "$home/$name" or die "$name: $!\n";
+    print $file "$text\n";
+    close $file or die "$name: $!\n";
+}
