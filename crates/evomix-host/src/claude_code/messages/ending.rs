@@ -61,7 +61,10 @@ impl Messages {
             } else if !shown.starts_with(written.as_str()) {
                 // The display went another way than the transcript, and the transcript counts.
                 self.answers[answer].state = AnswerState::Emitted;
-                if !unreadable {
+                if unreadable {
+                    // The display stays, and the answer is out: a later end sends nothing again.
+                    self.shown[index].state = ShownState::Ignored;
+                } else {
                     out.push(withdrawn(&self.shown[index].id));
                     self.shown[index].state = ShownState::Withdrawn;
                 }

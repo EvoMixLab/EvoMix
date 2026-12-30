@@ -333,4 +333,8 @@ fn a_contradicted_display_stays_when_a_line_is_unreadable() {
         [chunk_of("msg1", "Hello")],
         "the missing line can be the message's answer, so the display stays"
     );
+    assert!(
+        messages.turn_end(false, false).is_empty(),
+        "a later end, as when Claude Code has ended, sends the answer once"
+    );
 }
