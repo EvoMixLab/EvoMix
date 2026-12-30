@@ -241,6 +241,14 @@ my %SCENARIOS = (
         main::interrupt($c->{prompt_id});
         $LATE_ROW = assistant_row("row-late-stop-1", "msg_late_stop_1", [{ type => "text", text => "Late answer." }]);
     },
+    "stop then late thought" => sub {
+        my ($c) = @_;
+        main::interrupt($c->{prompt_id});
+        $LATE_ROW = assistant_row("row-late-thought-1", "msg_late_thought_1", [
+            { type => "thinking", thinking => "A late thought." },
+            { type => "tool_use", id => "toolu_late", name => "Read", input => { file_path => "/tmp/late.txt" } },
+        ]);
+    },
     "unreadable line" => sub {
         my ($c) = @_;
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-unreadable-1", 0, "Shown answer.", 1);

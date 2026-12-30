@@ -87,6 +87,34 @@ async fn a_late_answer_of_a_stopped_turn_does_not_count_for_the_next_turn() -> T
 }
 
 #[tokio::test]
+async fn a_late_thought_and_tool_call_of_a_stopped_turn_do_not_count_for_the_next_turn()
+-> TestResult {
+    let session = open().await?;
+
+    let reply = session.prompt("stop then late thought").await?;
+    assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
+
+    let next = session.prompt("hello").await?;
+    assert_eq!(next["result"]["stopReason"], "end_turn", "{next}");
+    assert_eq!(session.spoken(), "Hello from the fake.");
+    let updates = session.updates();
+    assert!(
+        !updates
+            .iter()
+            .any(|update| update["sessionUpdate"] == "agent_thought_chunk"),
+        "the late thought is not shown: {updates:?}"
+    );
+    assert!(
+        !updates
+            .iter()
+            .any(|update| update["sessionUpdate"] == "tool_call"),
+        "the late tool call is not shown: {updates:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_turn_with_an_unreadable_line_keeps_its_shown_message() -> TestResult {
     let session = open().await?;
 
