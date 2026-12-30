@@ -12,8 +12,8 @@ pub struct Given {
     over: Vec<String>,
     /// The first text that Codex has dropped.
     dropped: Option<u64>,
-    /// The last text that the person's hooks have looked at.
-    looked_at: u64,
+    /// The text that the person's hooks look at. None if it did not come from here.
+    shown: Option<u64>,
     /// Whether they have begun with it, and none of them is done yet.
     hooks_begin: bool,
 }
@@ -22,6 +22,8 @@ struct Text {
     number: u64,
     request: u64,
     turn: Option<String>,
+    /// Whether hooks have looked at it.
+    is_seen: bool,
     /// Why a hook has blocked it. That the turn leaves it out shows only later.
     blocked: Option<String>,
     /// `Taken` or `Blocked`, as soon as that is known.
@@ -34,6 +36,7 @@ impl Given {
             number,
             request,
             turn: None,
+            is_seen: false,
             blocked: None,
             fate: None,
         });
@@ -61,25 +64,25 @@ impl Given {
         match hook {
             Hook::Begins(turn) => {
                 if !replace(&mut self.hooks_begin, true) {
-                    self.look_at_next(&turn);
+                    self.shown = self.show_next(&turn);
                 }
             }
             Hook::IsDone(blocked) => {
                 self.hooks_begin = false;
-                let last = self.looked_at;
-                if let Some(text) = self.texts.iter_mut().find(|text| text.number == last) {
+                let mut texts = self.texts.iter_mut();
+                if let Some(text) = texts.find(|text| Some(text.number) == self.shown) {
                     text.blocked = text.blocked.take().or(blocked);
                 }
             }
         }
     }
 
-    fn look_at_next(&mut self, turn: &str) {
-        let mut texts = self.texts.iter();
-        let next = texts.find(|text| {
-            text.number > self.looked_at && text.fate.is_none() && text.may_be_in(turn)
-        });
-        self.looked_at = next.map_or(self.looked_at, |text| text.number);
+    fn show_next(&mut self, turn: &str) -> Option<u64> {
+        let is_next =
+            |text: &&mut Text| !text.is_seen && text.fate.is_none() && text.may_be_in(turn);
+        let next = self.texts.iter_mut().find(is_next)?;
+        next.is_seen = true;
+        Some(next.number)
     }
 
     pub fn refused(&mut self, request: u64) {
