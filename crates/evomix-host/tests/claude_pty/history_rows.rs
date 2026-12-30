@@ -293,3 +293,80 @@ fn a_cut_line_does_not_let_a_taken_back_answer_through() {
         ]
     );
 }
+
+#[test]
+fn a_half_emoji_does_not_lose_the_chain() {
+    // Claude Code cut a text in the middle of an emoji: the reader repairs it and the row counts.
+    let mut lines = bytes(&[
+        user("u1", None, "First"),
+        assistant("a1", Some("u1"), "msg_1", "One."),
+        user("ut", Some("a1"), "Taken back"),
+        assistant("at", Some("ut"), "msg_2", "Taken-back answer."),
+    ]);
+    lines.extend_from_slice(
+        b"{\"type\":\"user\",\"uuid\":\"u2\",\"parentUuid\":\"a1\",\"message\":{\"role\":\"user\",\"content\":\"Second \\ud83d\"}}\n",
+    );
+    lines.extend(bytes(&[assistant("a2", Some("u2"), "msg_3", "Two.")]));
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 0);
+    assert_eq!(
+        texts(&history.records),
+        [
+            "user: First",
+            "assistant: One.",
+            "user: Second \u{fffd}",
+            "assistant: Two."
+        ]
+    );
+}
+
+#[test]
+fn a_row_after_a_hidden_row_of_a_cut_line_stays_hidden() {
+    let mut lines = bytes(&[
+        user("u1", None, "First"),
+        assistant("a1", Some("u1"), "msg_1", "One."),
+    ]);
+    // The user row of a taken-back message, cut off while Claude Code wrote it.
+    lines.extend_from_slice(
+        b"{\"type\":\"user\",\"uuid\":\"ut\",\"parentUuid\":\"a1\",\"message\":{\"role\":\"user\",\"content\":\"Taken back\"}\n",
+    );
+    lines.extend(bytes(&[
+        assistant("at", Some("ut"), "msg_2", "Taken-back answer."),
+        assistant("at2", Some("at"), "msg_2", "More of the taken-back answer."),
+        user("u2", Some("a1"), "Second"),
+        assistant("a2", Some("u2"), "msg_3", "Two."),
+    ]));
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        [
+            "user: First",
+            "assistant: One.",
+            "user: Second",
+            "assistant: Two."
+        ]
+    );
+}
+
+#[test]
+fn a_row_beside_a_cut_row_of_the_message_stays() {
+    // A damaged line on the chain takes nothing back; a readable row beside it still counts.
+    let mut lines = bytes(&[user("u1", None, "Hello")]);
+    lines.extend_from_slice(
+        b"{\"type\":\"assistant\",\"uuid\":\"x1\",\"parentUuid\":\"u1\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-test\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t1\",\"name\":\"Read\"}]}}\n",
+    );
+    lines.extend(bytes(&[
+        assistant("a2", Some("u1"), "msg_1", "Beside."),
+        assistant("a3", Some("x1"), "msg_1", "Last."),
+    ]));
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        ["user: Hello", "assistant: Beside.", "assistant: Last."]
+    );
+}

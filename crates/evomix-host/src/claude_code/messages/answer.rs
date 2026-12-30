@@ -55,7 +55,7 @@ impl Answer {
 }
 
 pub(super) enum AnswerState {
-    /// No message has taken it yet; it waits [`ANSWER_WAIT`] from `since` to go out alone.
+    /// No message has taken it yet; it waits for a message from `since` to go out alone.
     Free {
         since: Instant,
     },

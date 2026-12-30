@@ -42,14 +42,22 @@ impl Messages {
                 continue;
             };
             let shown = &self.shown[index].text;
-            let answer = &self.answers[answer];
-            if answer.written().starts_with(shown.as_str()) {
-                let rest = answer.rest_after(shown.len());
+            let written = self.answers[answer].written();
+            if written.starts_with(shown.as_str()) {
+                let rest = self.answers[answer].rest_after(shown.len());
                 if !rest.is_empty() {
                     out.push(chunk(&self.shown[index].id, &rest));
                     // The rest is sent from the transcript: batches that come later are ignored.
                     self.shown[index].state = ShownState::Ignored;
                 }
+            } else if !shown.starts_with(written.as_str()) {
+                // The display went another way than the transcript, and the transcript counts.
+                self.answers[answer].state = AnswerState::Emitted;
+                out.push(chunk(
+                    &self.answers[answer].id,
+                    &self.answers[answer].text(),
+                ));
+                self.shown[index].state = ShownState::Ignored;
             }
         }
         out

@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use super::pasted::unwrap_pasted;
 use super::transcript::{Record, Transcript};
+use super::unreadable::without_half_characters;
 
 /// The part of a row that places it in the chain of the conversation, and what tells whether a
 /// row that cannot be read would have started a message.
@@ -103,7 +104,7 @@ impl Link {
 
 /// The rows of the conversation that count, and the identifiers the file names.
 struct Chain {
-    /// The rows on the chain from the last message row back, and the damaged rows it passed.
+    /// The rows on the chain from the last message row back.
     on_chain: HashSet<String>,
     /// Every uuid the file names: the rows it holds and the damaged rows the chain passed.
     named: HashSet<String>,
@@ -125,17 +126,20 @@ pub struct History {
 /// Reads the history out of the bytes of a transcript file.
 pub fn read(bytes: &[u8]) -> History {
     let (lines, offset) = complete_lines(bytes);
-    let links: Vec<Option<Link>> = lines
-        .iter()
-        .map(|line| serde_json::from_slice(line).ok())
-        .collect();
+    let links: Vec<Option<Link>> = lines.iter().map(|line| parse_link(line)).collect();
     let chain = chain(&links);
     let mut reader = Transcript::default();
     let mut records = Vec::new();
     let mut unreadable = 0usize;
     // `None` before the first message; then whether the message being read counts.
     let mut shown: Option<bool> = None;
+    // Rows that hang off a line that cannot be read and that the chain never passed.
+    let mut detached: HashSet<String> = HashSet::new();
     for (line, link) in lines.iter().zip(&links) {
+        let row_detached = detached_row(link.as_ref(), &chain, &detached);
+        if row_detached && let Some(uuid) = link.as_ref().and_then(|link| link.uuid.as_deref()) {
+            detached.insert(uuid.to_owned());
+        }
         match reader.take(line) {
             Err(_) => {
                 unreadable += 1;
@@ -145,7 +149,7 @@ pub fn read(bytes: &[u8]) -> History {
             }
             Ok(None) | Ok(Some(Record::TurnEnd(_))) => {}
             Ok(Some(record)) => {
-                if counts(&record, link.as_ref(), &chain, &mut shown) {
+                if counts(&record, row_detached, &chain, &mut shown) {
                     records.push(record);
                 }
             }
@@ -161,10 +165,10 @@ pub fn read(bytes: &[u8]) -> History {
 
 /// Whether `record` counts, and whether the message it belongs to counts. A message starts at a
 /// row that yields what the person wrote and counts when its `user` row is on the chain. A row
-/// that starts none belongs to the message before it, unless its parent is a damaged line the
-/// chain never passed: then it hangs off that line. A row on the chain itself still counts, so
-/// what came after the rewind stays.
-fn counts(record: &Record, link: Option<&Link>, chain: &Chain, shown: &mut Option<bool>) -> bool {
+/// that starts none belongs to the message before it, unless it hangs off a line that cannot be
+/// read and that the chain never passed: then it is hidden with that line, and so are the rows
+/// that hang off it. A row on the chain itself still counts, so what came after the rewind stays.
+fn counts(record: &Record, detached: bool, chain: &Chain, shown: &mut Option<bool>) -> bool {
     let starts_message = match record {
         Record::User { uuid, .. } => Some(uuid),
         Record::ToolResults {
@@ -180,14 +184,27 @@ fn counts(record: &Record, link: Option<&Link>, chain: &Chain, shown: &mut Optio
             *shown = Some(counts);
             counts
         }
-        None => {
-            let attached = link.is_none_or(|link| {
-                link.parent()
-                    .is_none_or(|parent| chain.named.contains(parent))
-            });
-            (attached && *shown == Some(true)) || on_chain(record, chain)
-        }
+        None => (!detached && *shown == Some(true)) || on_chain(record, chain),
     }
+}
+
+/// Whether the row hangs off a line that cannot be read and that the chain never passed. Such a
+/// row is hidden with that line, and the rows that hang off it as well.
+fn detached_row(link: Option<&Link>, chain: &Chain, detached: &HashSet<String>) -> bool {
+    let Some(parent) = link.and_then(Link::parent) else {
+        return false;
+    };
+    !chain.named.contains(parent) || detached.contains(parent)
+}
+
+/// The link of a line; a character Claude Code cut in half is repaired the way the reader
+/// repairs it, so that a row it can read keeps its place in the chain.
+fn parse_link(line: &[u8]) -> Option<Link> {
+    if let Ok(link) = serde_json::from_slice(line) {
+        return Some(link);
+    }
+    let text = String::from_utf8_lossy(line);
+    serde_json::from_str(&without_half_characters(&text)).ok()
 }
 
 /// A row that could not be read still says whether its message counts, when a readable row like

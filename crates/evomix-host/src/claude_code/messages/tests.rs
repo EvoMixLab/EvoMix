@@ -299,7 +299,11 @@ fn a_diverging_display_does_not_cut_into_a_character_of_the_answer() {
     let mut messages = Messages::default();
     messages.shown("m1", "H");
     assert!(messages.answer_text("msg1", "Héllo", t0).is_empty());
-    // The display goes on differently from the transcript, so the rest of the answer is not sent.
+    // The display goes on differently from the transcript: the transcript answer goes out.
     messages.shown("m1", "x");
-    assert!(messages.turn_end(true, false).is_empty());
+    assert_eq!(
+        messages.turn_end(true, false),
+        [chunk_of("msg1", "Héllo")],
+        "the transcript counts, and the display is only faster"
+    );
 }
