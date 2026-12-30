@@ -51,14 +51,14 @@ impl Shared {
         self.interrupts.load(Ordering::SeqCst)
     }
 
-    /// Where the running turn stands for a cancel.
+    /// Where the running turn stands for a cancel. A prompt that holds its slot but has not
+    /// begun its turn yet is Pending, before the state the turn before it left behind.
     pub(crate) async fn cancel_phase(&self) -> CancelPhase {
-        let phase = self.turn.lock().await.cancel_phase();
-        if phase == CancelPhase::Idle && self.turns().is_starting() {
-            // The prompt holds its slot, but its first poll has not begun the turn yet.
+        let turn = self.turn.lock().await;
+        if self.turns().is_starting() {
             return CancelPhase::Pending;
         }
-        phase
+        turn.cancel_phase()
     }
 
     /// Claude Code accepted the turn's message, so a cancel may press keys from now on.

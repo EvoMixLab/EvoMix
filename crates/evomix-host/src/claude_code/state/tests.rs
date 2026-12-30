@@ -6,6 +6,7 @@ use super::*;
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::outgoing::{UpdateSender, UpdateSink};
 use crate::acp::tools::ToolHandle;
+use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::turn::TurnEnd;
 use crate::claude_code::turn_end::CancelPhase;
 use crate::claude_code::writer::Writer;
@@ -136,5 +137,45 @@ async fn a_prompt_dropped_before_it_begins_leaves_no_cancel_waiting() -> std::io
     let guard = fixture.shared.turns().begin().ok();
     drop(guard);
     assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Idle);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_for_the_next_prompt_after_a_stopped_turn_waits_for_it() -> std::io::Result<()> {
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let stopped = fixture.shared.turns().begin().ok();
+    fixture.shared.begin_turn().await;
+    fixture.shared.message_accepted().await;
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Interrupt {
+                source: "user".to_owned(),
+                reason: "stop".to_owned(),
+                via: Some("terminal".to_owned()),
+            },
+        )
+        .await;
+    fixture.shared.finish_turn(false).await;
+    drop(stopped);
+    assert_eq!(
+        fixture.shared.cancel_phase().await,
+        CancelPhase::Over,
+        "a cancel after the stopped turn still clears the draft"
+    );
+
+    let Ok(next) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    assert_eq!(
+        fixture.shared.cancel_phase().await,
+        CancelPhase::Pending,
+        "the next prompt holds its slot and its turn has not begun yet"
+    );
+    fixture.shared.begin_turn().await;
+    fixture.shared.message_accepted().await;
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Live);
+    drop(next);
     Ok(())
 }
