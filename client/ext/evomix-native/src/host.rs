@@ -5,7 +5,7 @@ use evomix_host::StoreError;
 use nsh_core::prelude::*;
 use tokio::sync::oneshot;
 
-use crate::background::in_background;
+use crate::background::{attempt, in_background};
 use crate::problem::{Problem, ProblemCode};
 use crate::types::SessionSummary;
 
@@ -38,7 +38,7 @@ impl Host {
             let reason = "there is no folder for the data of EvoMix".to_owned();
             return Some(Problem::new(ProblemCode::Database, None, Some(reason)));
         };
-        match in_background(open(folder, login_shell())).await {
+        match attempt(open(folder, login_shell())).await {
             Ok(host) => {
                 global::<Opened>().set(Opened(Some(host)));
                 None

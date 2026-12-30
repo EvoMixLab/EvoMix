@@ -127,6 +127,19 @@ describe("the icon of a session", () => {
     expect(app.count("id:s1-icon")).toBe(0);
   });
 
+  test("it keeps the mark when something else happens", async () => {
+    const other = session({ id: "s2", title: "Another one" });
+    const { app, tell } = await openScreens({ sessions: [session({ state: "working" }), other] });
+    await tell([session({ state: "finished" })]);
+
+    await tell([{ ...other, state: "working" }]);
+    await app.press("role:treeitem[/^Another one/]");
+    // Its own agent ends, too.
+    await tell([session({ state: "finished", running: false })]);
+
+    expect(app.count("id:s1-icon")).toBe(1);
+  });
+
   test("a session that finishes while it is open gets no mark", async () => {
     const { app, tell } = await openScreens({ sessions: [session({ state: "working" })] });
 
