@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use super::blocks::{Row, assistant_block, user_blocks};
-use super::jsonl::{RawAssistant, RawLine, RawUsage, RawUser, UserContent};
+use super::jsonl::{RawAssistant, RawLine, RawSystem, RawUsage, RawUser, UserContent};
 use super::pasted::unwrap_pasted;
 pub use super::unreadable::Unreadable;
 use super::unreadable::parse;
@@ -43,6 +43,20 @@ pub enum Record {
         results: Vec<ToolResult>,
         text: Option<String>,
     },
+    /// The last row of a turn, after the `user` row of its message: everything the turn wrote
+    /// stands before it, and nothing after it.
+    TurnEnd(RowEnd),
+}
+
+/// The row that ends a turn, one kind for each way a turn ends.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowEnd {
+    /// A `system` row with `subtype: "turn_duration"`: Claude has finished.
+    Stop,
+    /// An `assistant` row with `isApiErrorMessage`: the turn ended with an error.
+    Error,
+    /// A `user` row with `rowSource: "harness"` and without `isMeta`: the turn was stopped.
+    Interrupt,
 }
 
 /// One block of an assistant message.
@@ -96,6 +110,7 @@ impl Transcript {
                 self.user_record(user)
             }
             RawLine::Assistant(assistant) => self.assistant_record(assistant),
+            RawLine::System(system) => Ok(self.system_record(system)),
             RawLine::Other => Ok(None),
         }
     }
@@ -106,11 +121,30 @@ impl Transcript {
         self.usages.get(message_id).copied()
     }
 
-    fn assistant_record(&mut self, assistant: RawAssistant) -> Result<Option<Record>, Unreadable> {
-        if assistant.is_sidechain == Some(true)
-            || assistant.is_api_error_message == Some(true)
-            || assistant.is_synthetic()
+    fn system_record(&mut self, system: RawSystem) -> Option<Record> {
+        if system.is_sidechain == Some(true) || system.subtype.as_deref() != Some("turn_duration") {
+            return None;
+        }
+        if let Some(uuid) = system.uuid
+            && !self.seen.insert(uuid)
         {
+            return None;
+        }
+        Some(Record::TurnEnd(RowEnd::Stop))
+    }
+
+    fn assistant_record(&mut self, assistant: RawAssistant) -> Result<Option<Record>, Unreadable> {
+        if assistant.is_sidechain == Some(true) {
+            return Ok(None);
+        }
+        // The error message is written by Claude Code, under the synthetic model name; it ends
+        // the turn and is not an answer.
+        if assistant.is_api_error_message == Some(true) {
+            return Ok((!self.seen.contains(&assistant.uuid)
+                && self.seen.insert(assistant.uuid.clone()))
+            .then_some(Record::TurnEnd(RowEnd::Error)));
+        }
+        if assistant.is_synthetic() {
             return Ok(None);
         }
         let RawAssistant { uuid, message, .. } = assistant;
@@ -143,11 +177,16 @@ impl Transcript {
 
     fn user_record(&mut self, user: RawUser) -> Result<Option<Record>, Unreadable> {
         let person = user.is_person();
+        let harness = user.is_harness_marker();
         let RawUser { uuid, message, .. } = user;
         if self.seen.contains(&uuid) {
             return Ok(None);
         }
         let record = match message.content {
+            UserContent::Text(_) if harness => Some(Record::TurnEnd(RowEnd::Interrupt)),
+            UserContent::Blocks(blocks) if harness && !has_tool_result(&blocks) => {
+                Some(Record::TurnEnd(RowEnd::Interrupt))
+            }
             UserContent::Text(text) if person => {
                 let text = unwrap_pasted(&text);
                 (!text.is_empty()).then_some(Record::User {
@@ -179,6 +218,12 @@ impl Transcript {
         self.seen.insert(uuid);
         Ok(record)
     }
+}
+
+fn has_tool_result(blocks: &[super::jsonl::RawBlock]) -> bool {
+    blocks
+        .iter()
+        .any(|block| block.kind == "tool_result" || block.kind.ends_with("_tool_result"))
 }
 
 impl From<RawUsage> for Usage {

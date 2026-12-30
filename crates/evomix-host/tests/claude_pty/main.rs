@@ -1,8 +1,10 @@
-#[path = "../../src/claude_pty/mod.rs"]
-mod claude_pty;
+use evomix_host::claude_pty;
 
 mod blocks;
 mod common;
+mod display;
+mod display_limits;
+mod display_turns;
 mod lines;
 mod parts;
 mod pasted;

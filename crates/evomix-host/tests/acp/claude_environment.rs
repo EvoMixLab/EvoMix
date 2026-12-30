@@ -3,7 +3,8 @@
 use serde_json::json;
 
 use crate::TestResult;
-use crate::claude_fake::{FakeClaude, call, config, error_message, new_session};
+use crate::claude_fake::{FakeClaude, call, config};
+use crate::claude_session::{error_message, new_session};
 use crate::wire_frames::error_code;
 use crate::wire_harness::WireClient;
 

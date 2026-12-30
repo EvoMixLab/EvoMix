@@ -1,0 +1,174 @@
+//! What the tasks of one Claude Code session share: updates, tools, shown text and turns.
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use agent_client_protocol::v1::schema::{
+    ContentBlock, ContentChunk, MessageId, SessionUpdate, TextContent,
+};
+use tokio::sync::watch;
+
+use crate::acp::driver::DriverErrorKind;
+use crate::acp::outgoing::UpdateSender;
+use crate::acp::tools::ToolHandle;
+use crate::claude_pty::display::DisplayOrder;
+use crate::claude_pty::transcript::ToolResult;
+
+use crate::claude_code::messages::Outgoing;
+use crate::claude_code::transcript::Tailer;
+use crate::claude_code::turn::{Fault, TurnEnd, Turns};
+use crate::claude_code::turn_end::TurnState;
+use crate::claude_code::writer::Writer;
+
+pub(super) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the hook consumer, the transcript tailer, the timers and a prompt share.
+pub(crate) struct Shared {
+    pub(crate) updates: UpdateSender,
+    pub(crate) tools: ToolHandle,
+    pub(crate) writer: Writer,
+    transcript_path: PathBuf,
+    display: Mutex<DisplayOrder>,
+    /// The text and the end of the running turn; one lock keeps their pieces in order on the wire.
+    turn: tokio::sync::Mutex<TurnState>,
+    /// Turns every time the turn state changes, to wake the timers.
+    changed: watch::Sender<u64>,
+    turns: Arc<Turns>,
+    tailer: Mutex<Option<Tailer>>,
+    fault: Mutex<Option<Fault>>,
+    ended: Mutex<Option<String>>,
+    end_signal: watch::Sender<Option<String>>,
+}
+
+impl Shared {
+    pub(crate) fn new(
+        updates: UpdateSender,
+        tools: ToolHandle,
+        writer: Writer,
+        transcript_path: PathBuf,
+    ) -> Self {
+        let (end_signal, _) = watch::channel(None);
+        let (changed, _) = watch::channel(0_u64);
+        Self {
+            updates,
+            tools,
+            writer,
+            transcript_path,
+            display: Mutex::new(DisplayOrder::default()),
+            turn: tokio::sync::Mutex::new(TurnState::default()),
+            changed,
+            turns: Arc::new(Turns::default()),
+            tailer: Mutex::new(None),
+            fault: Mutex::new(None),
+            ended: Mutex::new(None),
+            end_signal,
+        }
+    }
+
+    pub(crate) fn turns(&self) -> &Arc<Turns> {
+        &self.turns
+    }
+
+    pub(crate) fn attach_tailer(&self, tailer: Tailer) {
+        *lock(&self.tailer) = Some(tailer);
+    }
+
+    pub(crate) fn transcript_path(&self) -> &Path {
+        &self.transcript_path
+    }
+
+    pub(crate) fn set_fault(&self, kind: &str, message: String) {
+        let mut fault = lock(&self.fault);
+        if fault.is_none() {
+            *fault = Some(Fault {
+                kind: kind.to_owned(),
+                message,
+            });
+        }
+    }
+
+    /// Ends the running turn with a fault that stays for the life of the session.
+    pub(crate) fn fail(&self, kind: &str, message: String) {
+        self.set_fault(kind, message.clone());
+        self.turns().end(TurnEnd::Fault(Fault {
+            kind: kind.to_owned(),
+            message,
+        }));
+    }
+
+    /// Wakes the hook consumer to end the session because Claude Code has ended.
+    pub(crate) fn announce_end(&self, detail: String) {
+        let _ = self.end_signal.send(Some(detail));
+    }
+
+    /// A watch that turns to how Claude Code ended once it has.
+    pub(crate) fn end_watch(&self) -> watch::Receiver<Option<String>> {
+        self.end_signal.subscribe()
+    }
+
+    pub(crate) fn is_ended(&self) -> bool {
+        lock(&self.ended).is_some()
+    }
+
+    pub(crate) fn fault(&self) -> Option<Fault> {
+        lock(&self.fault).clone()
+    }
+
+    pub(super) async fn emit(&self, outgoing: Vec<Outgoing>) {
+        for item in outgoing {
+            let mut content = ContentChunk::new(ContentBlock::Text(TextContent::new(item.text)));
+            content = content.message_id(MessageId::new(item.message_id));
+            if item.withdrawn {
+                let mut meta = serde_json::Map::new();
+                meta.insert("evomix/withdrawn".to_owned(), serde_json::Value::Bool(true));
+                content = content.meta(meta);
+            }
+            self.send(SessionUpdate::AgentMessageChunk(content)).await;
+        }
+    }
+
+    /// Tells the client about something that went wrong without failing the session. The one
+    /// place to switch once `UpdateSender::problem` lands with the ACP server's next pull request.
+    pub(super) fn problem(&self, kind: &str, detail: String) {
+        tracing::warn!(kind, %detail, "the client cannot be told about this problem yet");
+    }
+
+    pub(super) async fn thought(&self, text: &str) {
+        self.send(SessionUpdate::AgentThoughtChunk(chunk(text)))
+            .await;
+    }
+
+    pub(super) async fn complete(&self, result: &ToolResult) {
+        self.tools
+            .complete_tool(&result.tool_use_id, result.is_error, &result.text, None)
+            .await;
+    }
+
+    pub(super) async fn send(&self, update: SessionUpdate) {
+        if let Err(error) = self.updates.send(update).await {
+            if matches!(error.kind, DriverErrorKind::Cancelled) {
+                // The connection is closed, so nobody is left to tell.
+                return;
+            }
+            self.fail(
+                "session_fault",
+                format!("a session update could not be sent: {}", error.message),
+            );
+        }
+    }
+}
+
+pub(super) fn chunk(text: &str) -> ContentChunk {
+    ContentChunk::new(ContentBlock::Text(TextContent::new(text)))
+}
+
+mod text;
+mod timers;
+mod turn;
+
+pub(crate) use timers::{answer_timer, state_done_reports, turn_timer};
+
+#[cfg(test)]
+mod tests;

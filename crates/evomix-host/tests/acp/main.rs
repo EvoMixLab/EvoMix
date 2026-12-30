@@ -1,9 +1,16 @@
 mod cancel;
 mod cancelled_turn;
+mod claude_broken;
 mod claude_close;
+mod claude_end;
 mod claude_environment;
 mod claude_fake;
+mod claude_prompt;
+mod claude_session;
 mod claude_startup;
+mod claude_status;
+mod claude_text;
+mod claude_turn_end;
 mod client_sdk;
 mod client_sdk_cancel;
 mod config_defaults;
