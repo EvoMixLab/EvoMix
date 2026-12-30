@@ -1,6 +1,7 @@
 //! Runs coding agents as programs of their own, and stores their sessions. It has no user
 //! interface.
 
+pub mod acp;
 mod agent;
 #[doc(hidden)]
 pub mod claude_pty;

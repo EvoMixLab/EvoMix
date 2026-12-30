@@ -1,0 +1,214 @@
+//! In-memory mock `Driver`/`DriverSession` — never spawns a process or touches Claude credentials.
+
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
+use evomix_host::acp::{
+    BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec, TurnOutcome,
+};
+use tokio::sync::watch;
+
+use crate::TestResult;
+use crate::mock_session::{MockDriverSession, PromptBehavior, lock};
+pub use crate::mock_session::{MockSessionCtx, MockSessionRecord};
+
+pub struct MockDriver {
+    pub records: Mutex<Vec<Arc<MockSessionRecord>>>,
+    pub load_ids: Mutex<Vec<String>>,
+    pub resume_ids: Mutex<Vec<String>>,
+    pub load_history: Mutex<Vec<SessionUpdate>>,
+    pub load_not_found: AtomicBool,
+    pub resume_not_found: AtomicBool,
+    pub hang_startup: AtomicBool,
+    pub create_error: Mutex<Option<DriverError>>,
+    pub attempted_settings: Mutex<Vec<PathBuf>>,
+    pub next_prompt_error: Arc<Mutex<Option<DriverError>>>,
+    behavior: Mutex<Arc<PromptBehavior>>,
+    forwarder_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+    startup_gate: Mutex<Option<watch::Receiver<bool>>>,
+}
+
+impl MockDriver {
+    pub fn new() -> Arc<Self> {
+        Self::with_prompt(|_ctx, _index, _blocks| Box::pin(async { Ok(TurnOutcome::end_turn()) }))
+    }
+
+    pub fn with_prompt<F>(prompt: F) -> Arc<Self>
+    where
+        F: Fn(
+                MockSessionCtx,
+                usize,
+                Vec<ContentBlock>,
+            ) -> BoxFuture<'static, Result<TurnOutcome, DriverError>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        Arc::new(Self {
+            records: Mutex::new(Vec::new()),
+            load_ids: Mutex::new(Vec::new()),
+            resume_ids: Mutex::new(Vec::new()),
+            load_history: Mutex::new(Vec::new()),
+            load_not_found: AtomicBool::new(false),
+            resume_not_found: AtomicBool::new(false),
+            hang_startup: AtomicBool::new(false),
+            create_error: Mutex::new(None),
+            attempted_settings: Mutex::new(Vec::new()),
+            next_prompt_error: Arc::new(Mutex::new(None)),
+            behavior: Mutex::new(Arc::new(prompt)),
+            forwarder_tasks: Mutex::new(Vec::new()),
+            startup_gate: Mutex::new(None),
+        })
+    }
+
+    pub fn count(&self) -> usize {
+        lock(&self.records).len()
+    }
+
+    /// Holds every later `load_session` until the returned sender sends `true`.
+    pub fn hold_startups(&self) -> watch::Sender<bool> {
+        let (release, gate) = watch::channel(false);
+        *lock(&self.startup_gate) = Some(gate);
+        release
+    }
+
+    pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
+        lock(&self.records)
+            .get(index)
+            .cloned()
+            .ok_or_else(|| format!("no session record at index {index}").into())
+    }
+
+    pub fn find_record(&self, session_id: &str) -> Option<Arc<MockSessionRecord>> {
+        lock(&self.records)
+            .iter()
+            .find(|record| record.session_id.0.as_ref() == session_id)
+            .cloned()
+    }
+
+    fn build_session(
+        &self,
+        spec: SessionSpec,
+        is_load: bool,
+        is_resume: bool,
+    ) -> Result<(MockDriverSession, Vec<SessionUpdate>), DriverError> {
+        if is_resume {
+            lock(&self.resume_ids).push(spec.session_id.0.to_string());
+        }
+        if is_load {
+            lock(&self.load_ids).push(spec.session_id.0.to_string());
+        }
+        lock(&self.attempted_settings).push(spec.settings_path.clone());
+        if !is_load
+            && !is_resume
+            && let Some(error) = lock(&self.create_error).clone()
+        {
+            return Err(error);
+        }
+        let (record, forwarder) = MockSessionRecord::start(spec);
+        lock(&self.forwarder_tasks).push(forwarder);
+        lock(&self.records).push(record.clone());
+        let history = if is_load {
+            lock(&self.load_history).clone()
+        } else {
+            Vec::new()
+        };
+        Ok((
+            MockDriverSession {
+                record,
+                behavior: lock(&self.behavior).clone(),
+                create_error_on_prompt: self.next_prompt_error.clone(),
+            },
+            history,
+        ))
+    }
+}
+
+/// Waits until a test releases the start or close it holds; without a gate it returns at once.
+pub(crate) async fn pass_gate(gate: Option<watch::Receiver<bool>>) {
+    let Some(mut gate) = gate else {
+        return;
+    };
+    while !*gate.borrow() {
+        if gate.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
+impl Driver for MockDriver {
+    fn create_session(
+        &self,
+        spec: SessionSpec,
+    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+        if self.hang_startup.load(Ordering::SeqCst) {
+            lock(&self.attempted_settings).push(spec.settings_path.clone());
+            return Box::pin(async move {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                Err(DriverError::general("startup sleep finished"))
+            });
+        }
+        let built = self.build_session(spec, false, false);
+        Box::pin(
+            async move { built.map(|(session, _)| Box::new(session) as Box<dyn DriverSession>) },
+        )
+    }
+
+    fn load_session(&self, spec: SessionSpec) -> BoxFuture<'_, Result<LoadedSession, DriverError>> {
+        let fail_not_found = self.load_not_found.load(Ordering::SeqCst);
+        let session_id = spec.session_id.0.to_string();
+        if fail_not_found {
+            lock(&self.attempted_settings).push(spec.settings_path.clone());
+            let msg = format!("No conversation found with session ID: {session_id}");
+            return Box::pin(async move { Err(DriverError::session_not_found(msg)) });
+        }
+        if self.hang_startup.load(Ordering::SeqCst) {
+            lock(&self.attempted_settings).push(spec.settings_path.clone());
+            return Box::pin(async move {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                Err(DriverError::general("startup sleep finished"))
+            });
+        }
+        let gate = lock(&self.startup_gate).clone();
+        Box::pin(async move {
+            pass_gate(gate).await;
+            self.build_session(spec, true, false)
+                .map(|(session, history)| LoadedSession {
+                    session: Box::new(session) as Box<dyn DriverSession>,
+                    history,
+                })
+                .map_err(|mut err| {
+                    if matches!(err.kind, evomix_host::acp::DriverErrorKind::SessionNotFound) {
+                        err.detail = format!("missing {session_id}");
+                    }
+                    err
+                })
+        })
+    }
+
+    fn resume_session(
+        &self,
+        spec: SessionSpec,
+    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+        if self.resume_not_found.load(Ordering::SeqCst) {
+            let session_id = spec.session_id.0.to_string();
+            lock(&self.attempted_settings).push(spec.settings_path.clone());
+            let msg = format!("No conversation found with session ID: {session_id}");
+            return Box::pin(async move { Err(DriverError::session_not_found(msg)) });
+        }
+        if self.hang_startup.load(Ordering::SeqCst) {
+            lock(&self.attempted_settings).push(spec.settings_path.clone());
+            return Box::pin(async move {
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                Err(DriverError::general("startup sleep finished"))
+            });
+        }
+        let built = self.build_session(spec, false, true);
+        Box::pin(
+            async move { built.map(|(session, _)| Box::new(session) as Box<dyn DriverSession>) },
+        )
+    }
+}

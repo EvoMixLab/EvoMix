@@ -1,0 +1,190 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::SessionId;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::acp::driver::{DriverError, DriverSession};
+use crate::acp::hooks::HookReceiver;
+use crate::acp::outgoing::UpdateSender;
+use crate::acp::tools::ToolHandle;
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Driver-side state of a turn, under one lock so prompt start, cancel and prompt end order against each other.
+#[derive(Default)]
+struct DriverPrompt {
+    running: bool,
+    /// A cancel accepted while the prompt ran; the prompt ends only after the caller has awaited it.
+    pending_cancel: Option<JoinHandle<()>>,
+}
+
+pub(crate) struct TurnControl {
+    pub cancel_tx: watch::Sender<bool>,
+    pub cancel_started: AtomicBool,
+    /// Orders prompt start against cancel, so the driver only receives cancel for a prompt it was given.
+    driver: Mutex<DriverPrompt>,
+}
+
+impl TurnControl {
+    /// Starts the driver prompt unless cancel already arrived; the prompt is created before cancel can see it running.
+    pub fn start_driver_prompt<F>(&self, start: impl FnOnce() -> F) -> Option<F> {
+        let mut driver = lock(&self.driver);
+        if *self.cancel_tx.borrow() {
+            return None;
+        }
+        let prompt = start();
+        driver.running = true;
+        Some(prompt)
+    }
+
+    /// Ends the prompt when no cancel is in flight; otherwise returns that cancel for the caller to await first.
+    pub fn finish_driver_prompt(&self) -> Option<JoinHandle<()>> {
+        let mut driver = lock(&self.driver);
+        if let Some(cancel) = driver.pending_cancel.take() {
+            return Some(cancel);
+        }
+        driver.running = false;
+        None
+    }
+}
+
+pub(crate) struct SessionEntry {
+    pub session_id: SessionId,
+    pub hooks: HookReceiver,
+    pub tools: ToolHandle,
+    pub updates: UpdateSender,
+    pub driver_session: Arc<dyn DriverSession>,
+    pub forwarder_task: Mutex<Option<JoinHandle<()>>>,
+    pub turn: Mutex<Option<Arc<TurnControl>>>,
+    pub closed: AtomicBool,
+    pub close_started: AtomicBool,
+}
+
+impl SessionEntry {
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    pub fn start_turn(&self) -> Option<(Arc<TurnControl>, watch::Receiver<bool>)> {
+        let mut guard = lock(&self.turn);
+        if self.is_closed() || guard.is_some() {
+            return None;
+        }
+        self.hooks.begin_turn();
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let slot = Arc::new(TurnControl {
+            cancel_tx,
+            cancel_started: AtomicBool::new(false),
+            driver: Mutex::new(DriverPrompt::default()),
+        });
+        *guard = Some(slot.clone());
+        Some((slot, cancel_rx))
+    }
+
+    pub fn finish_turn(&self, slot: &Arc<TurnControl>) {
+        let mut guard = lock(&self.turn);
+        if guard
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            *guard = None;
+        }
+    }
+
+    pub fn active_turn(&self) -> Option<Arc<TurnControl>> {
+        lock(&self.turn).clone()
+    }
+
+    /// Sets the cancel flag; forwards `driver.cancel()` once, and only while the driver prompt runs.
+    pub fn trigger_cancel(&self, slot: &Arc<TurnControl>) {
+        let mut driver = lock(&slot.driver);
+        slot.cancel_tx.send_replace(true);
+        if slot.cancel_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.hooks.cancel_pending_permissions();
+        if driver.running {
+            driver.pending_cancel = self.spawn_driver_cancel();
+        }
+    }
+
+    /// Spawned under the driver lock, so a prompt that ends next cannot miss the handle.
+    fn spawn_driver_cancel(&self) -> Option<JoinHandle<()>> {
+        // No runtime means no task for `cancel`; the driver's `Drop` must end its process group.
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let session = self.driver_session.clone();
+        Some(runtime.spawn(async move {
+            if let Err(error) = session.cancel().await {
+                tracing::warn!(%error, "driver did not accept cancel");
+            }
+        }))
+    }
+
+    pub fn cancel_if_turn_active(&self) {
+        if self.is_closed() {
+            return;
+        }
+        if let Some(slot) = self.active_turn() {
+            self.trigger_cancel(&slot);
+        }
+    }
+
+    /// Ends a session whose driver ignored cancel: later prompts see it as gone, and the driver is closed once.
+    pub async fn close_wedged(&self, cancel_fallback: Duration) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.hooks.close();
+        if !self.close_started.swap(true, Ordering::SeqCst) {
+            log_close_outcome(
+                tokio::time::timeout(cancel_fallback, self.driver_session.close()).await,
+            );
+        }
+    }
+
+    /// Idempotent synchronous teardown of hooks, forwarder and turn cancellation.
+    pub fn close_sync(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Some(slot) = self.active_turn() {
+            self.trigger_cancel(&slot);
+        }
+        self.hooks.close();
+        if let Some(task) = lock(&self.forwarder_task).take() {
+            task.abort();
+        }
+        *lock(&self.turn) = None;
+    }
+}
+
+impl Drop for SessionEntry {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.hooks.close();
+        if let Ok(slot) = self.forwarder_task.get_mut()
+            && let Some(task) = slot.take()
+        {
+            task.abort();
+        }
+    }
+}
+
+/// Closes one session's driver runtime once, bounded by `cancel_fallback`.
+pub(crate) async fn close_driver_entry(entry: &Arc<SessionEntry>, cancel_fallback: Duration) {
+    entry.close_sync();
+    if !entry.close_started.swap(true, Ordering::SeqCst) {
+        log_close_outcome(
+            tokio::time::timeout(cancel_fallback, entry.driver_session.close()).await,
+        );
+    }
+}
+
+fn log_close_outcome(outcome: Result<Result<(), DriverError>, tokio::time::error::Elapsed>) {
+    match outcome {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => tracing::warn!(%error, "driver close failed"),
+        Err(_elapsed) => tracing::warn!("driver close timed out"),
+    }
+}
