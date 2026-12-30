@@ -66,7 +66,8 @@ impl MadeUp {
 
     fn work(&mut self) {
         let event = match self.random.u8(..100) {
-            0..45 => text(&format!("{},", self.number())),
+            0..5 => text(""),
+            5..45 => text(&format!("{},", self.number())),
             45..57 => self.start_a_tool(),
             57..70 => self.finish_a_tool(),
             70..73 => Event::Usage {
@@ -130,7 +131,7 @@ fn read_in_parts(random: &mut Rng, events: &[SessionEvent]) -> Vec<Row> {
     let mut first = random.usize(..=events.len());
     let mut end = first;
     while first > 0 || end < events.len() {
-        let step = random.usize(1..20);
+        let step = random.usize(1..=20);
         if first > 0 && (end == events.len() || random.bool()) {
             let start = first.saturating_sub(step);
             let mut part = transcript.earlier(events[start..first].to_vec());

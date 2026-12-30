@@ -70,7 +70,7 @@ pub struct News {
 pub struct Transcript {
     /// Events of a row that may have begun before them.
     incomplete: Vec<SessionEvent>,
-    /// What the events of all rows have left behind. None until there are rows.
+    /// What the events of all rows have left behind. None until the beginning of a row was found.
     known: Option<Fold>,
     taken: Option<u64>,
 }
@@ -81,9 +81,9 @@ impl Transcript {
         Self::default()
     }
 
-    /// Takes the events right before those it knows, the oldest first. Returns the rows that are
-    /// complete now, and keeps the events of a row that began earlier until the next call. The first
-    /// event of the session completes everything.
+    /// Takes the events right before those it knows, the oldest first. Returns the rows whose
+    /// beginning is known now, which later events can still change. Keeps the events of a row that
+    /// began earlier until the next call. The first event of the session is always a beginning.
     pub fn earlier(&mut self, mut events: Vec<SessionEvent>) -> Vec<Row> {
         events.append(&mut self.incomplete);
         let part = events.split_off(beginning(&events));

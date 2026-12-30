@@ -45,6 +45,8 @@ fn a_part_begins_where_no_answer_can_go_on() {
         (vec![usage, message("a")], 0),
         (vec![Event::Waiting], 0),
         (vec![finished("t", false), failed("x")], 0),
+        (vec![failed("x"), text(""), failed("x")], 0),
+        (vec![text("1"), message("a"), text(""), Event::Waiting], 1),
         (vec![text("1"), message("a"), Event::Waiting], 1),
         (vec![text("1"), message("a"), started("t", "ls")], 2),
         (vec![text("1"), Event::Waiting, text("2")], 1),
@@ -103,6 +105,26 @@ fn results_do_not_go_past_the_end_of_an_agent() {
     for beginnings in [&[1][..], &[6, 1], &[6, 3, 1], &[6, 3, 2, 1]] {
         assert_eq!(in_parts(&events, beginnings), expected, "{beginnings:?}");
     }
+}
+
+#[test]
+fn a_result_after_the_end_of_its_agent_comes_too_late() {
+    let call = [message("a"), started("t", "a")];
+    let end = [started("u", "b"), Event::Stopped, finished("t", false)];
+    let expected = [
+        said("a", false),
+        tool("a", ToolStatus::Stopped, None),
+        tool("b", ToolStatus::Stopped, None),
+        Content::Stopped,
+    ];
+    assert_eq!(in_parts(&[&call[..], &end].concat(), &[3, 1]), expected);
+
+    let expected = News {
+        tools: vec![(2, ToolStatus::Stopped, None)],
+        rows: vec![row(3, Content::Stopped)],
+        ..News::default()
+    };
+    assert_eq!(news(&call, &end[1..]), expected);
 }
 
 #[test]
@@ -204,6 +226,19 @@ fn news_know_what_was_shown_last() {
         news(&known, &[failed("x"), Event::Stopped]),
         News::default()
     );
+}
+
+#[test]
+fn an_answer_stays_whole_when_it_is_followed_before_it_is_shown() {
+    let mut transcript = Transcript::default();
+    for number in [2, 3] {
+        let news = transcript.later(numbered(number, &[text("x")]));
+        assert_eq!(news, News::default());
+    }
+
+    let shown = transcript.earlier(numbered(1, &[message("a")]));
+
+    assert_eq!(shown, [row(1, said("a", false)), row(2, answer("xx"))]);
 }
 
 #[test]

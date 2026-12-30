@@ -12,17 +12,23 @@ pub fn beginning(events: &[SessionEvent]) -> usize {
     for (index, SessionEvent { event, .. }) in events.iter().enumerate() {
         match event {
             Event::ToolStarted { .. } => return index,
-            Event::Text(_) | Event::Message { .. } if answer_is_over => return index,
+            Event::Message { .. } if answer_is_over => return index,
             Event::Message { .. } if !answer_can_go_on(&events[index..]) => return index,
+            event if answer_is_over && has_text(event) => return index,
             _ => answer_is_over |= ends_answer(event),
         }
     }
     events.len()
 }
 
+/// An empty text shows nothing.
+fn has_text(event: &Event) -> bool {
+    matches!(event, Event::Text(text) if !text.is_empty())
+}
+
 /// Whether the answer from before these events goes on in them, or still can after them.
 fn answer_can_go_on(events: &[SessionEvent]) -> bool {
-    let is_decisive = |event: &&Event| matches!(event, Event::Text(_)) || ends_answer(event);
+    let is_decisive = |event: &&Event| has_text(event) || ends_answer(event);
     let decisive = events.iter().map(|event| &event.event).find(is_decisive);
     !decisive.is_some_and(ends_answer)
 }

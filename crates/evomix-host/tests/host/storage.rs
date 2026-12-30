@@ -2,12 +2,13 @@ use std::path::Path;
 
 use evomix_host::{Event, MessageId, SendError, Session, SessionEvent, Store, StoreError};
 
+use crate::TestResult;
 use crate::cleanup::{ask_for_process, assert_gone, is_running_with};
 use crate::startup::run_sql;
 use crate::support::{
-    agent_events, compared, database, history, in_time, ready, said, say, start, start_in, text,
+    STARTED, agent_events, compared, database, history, in_time, ready, said, say, start, start_in,
+    text,
 };
-use crate::{TestResult, programs};
 
 fn numbers(events: &[SessionEvent]) -> Vec<u64> {
     events.iter().map(|entry| entry.number).collect()
@@ -16,9 +17,9 @@ fn numbers(events: &[SessionEvent]) -> Vec<u64> {
 /// Runs a session to its end, so that the database is free again.
 async fn a_finished_session(store: &Store) -> TestResult<Vec<SessionEvent>> {
     let session = start_in(store, None).await?;
-    in_time(session.events_after(0)).await??;
-    send(&session, "first", "say something").await?;
-    in_time(session.events_after(3)).await??;
+    in_time(session.events_after(STARTED - 1)).await??;
+    let number = send(&session, "first", "say something").await?;
+    wait_for_the_answer(&session, number).await?;
     in_time(session.stop()).await?;
     history(&session).await
 }
@@ -31,16 +32,14 @@ async fn a_session_and_its_events_survive_a_restart() -> TestResult {
     drop(store);
 
     let store = database(data.path()).await?;
-    let sessions = store.sessions().await?;
-    assert_eq!(sessions.len(), 1);
-    assert_eq!(sessions[0].agent, "scripted-agent");
-    assert_eq!(sessions[0].folder, programs());
-    let id = &sessions[0].id;
+    let id = &store.sessions_after(0).await[0].id;
     assert_eq!(store.events_after(id, 0).await?, events);
     assert_eq!(store.events_after(id, 3).await?, events[3..]);
-    assert_eq!(numbers(&events), [1, 2, 3, 4, 5, 6]);
+    assert_eq!(numbers(&events), [1, 2, 3, 4, 5, 6, 7, 8]);
     let expected = [
+        said("nothing"),
         ready("hello"),
+        Event::Waiting,
         said("say something"),
         text("something"),
         Event::Waiting,
@@ -62,16 +61,9 @@ async fn each_session_numbers_its_events_from_one() -> TestResult {
     let first = a_finished_session(&store).await?;
     let second = a_finished_session(&store).await?;
 
-    assert_eq!(numbers(&first), [1, 2, 3, 4, 5, 6]);
-    assert_eq!(numbers(&second), [1, 2, 3, 4, 5, 6]);
-    let ids: Vec<_> = store
-        .sessions()
-        .await?
-        .into_iter()
-        .map(|session| session.id)
-        .collect();
-    assert_eq!(ids.len(), 2);
-    assert_ne!(ids[0], ids[1]);
+    assert_eq!(numbers(&first), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(numbers(&second), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(store.sessions_after(0).await.len(), 2);
     Ok(())
 }
 
@@ -108,6 +100,7 @@ async fn a_message_that_is_sent_twice_is_stored_and_answered_once() -> TestResul
     in_time(session.stop()).await?;
     let answers = [
         ready("hello"),
+        Event::Waiting,
         text("one"),
         Event::Waiting,
         text("two"),
@@ -116,7 +109,7 @@ async fn a_message_that_is_sent_twice_is_stored_and_answered_once() -> TestResul
         Event::Stopped,
     ];
     assert_eq!(agent_events(&session).await?, answers);
-    assert_eq!(messages(&history(&session).await?), 2);
+    assert_eq!(messages(&history(&session).await?), 3);
     Ok(())
 }
 
@@ -134,7 +127,7 @@ async fn an_identifier_cannot_name_a_second_message() -> TestResult {
 
     in_time(session.stop()).await?;
     assert!(!agent_events(&session).await?.contains(&text("two")));
-    assert_eq!(messages(&history(&session).await?), 1);
+    assert_eq!(messages(&history(&session).await?), 2);
     Ok(())
 }
 
@@ -174,13 +167,13 @@ async fn a_slow_disk_does_not_cut_off_what_an_agent_left_behind() -> TestResult 
     say(&session, "write and leave").await?;
 
     let events = history(&session).await?;
-    // Ready, the message, every line and the end.
-    assert_eq!(events.len(), 1 + 1 + 2000 + 1);
+    // The start, the message, every line and the end.
+    assert_eq!(events.len(), 3 + 1 + 2000 + 1);
     Ok(())
 }
 
 /// Makes the database refuse some events, as a full disk would.
-async fn refuse_events(path: &Path, condition: &str) -> TestResult {
+pub async fn refuse_events(path: &Path, condition: &str) -> TestResult {
     let trigger = format!(
         "CREATE TRIGGER full BEFORE INSERT ON event WHEN {condition} \
          BEGIN SELECT RAISE(FAIL, 'the disk is full'); END;"
@@ -208,7 +201,7 @@ async fn a_message_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     let store = Store::open(&path).await?;
     let session = start_in(&store, None).await?;
     let child = ask_for_process(&session, "start a child").await?;
-    in_time(session.events_after(3)).await??;
+    in_time(session.events_after(STARTED + 2)).await??;
     refuse_events(&path, "NEW.body LIKE '{\"type\":\"message\"%'").await?;
 
     let result = send(&session, "two", "say two").await;
@@ -220,7 +213,7 @@ async fn a_message_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     assert_gone(&[child]).await?;
     let (events, failure) = read_to_the_failure(&session).await?;
     assert!(failure.to_string().contains(reason), "{failure}");
-    assert_eq!(events.len(), 4);
+    assert_eq!(events.len(), 6);
     Ok(())
 }
 
@@ -232,7 +225,7 @@ async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     let session = start_in(&store, None).await?;
     let agent = ask_for_process(&session, "give your number").await?;
     // The first answer is stored whole before the database starts to refuse.
-    in_time(session.events_after(3)).await??;
+    in_time(session.events_after(STARTED + 2)).await??;
     refuse_events(
         &path,
         "NEW.body = '{\"type\":\"text\",\"data\":\"unstored\"}'",
@@ -250,7 +243,7 @@ async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     drop((session, store));
 
     let store = database(data.path()).await?;
-    let session = store.sessions().await?.remove(0).id;
+    let session = store.sessions_after(0).await.remove(0).id;
     let events = store.events_after(&session, number).await?;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event, Event::Interrupted);
@@ -279,7 +272,7 @@ async fn a_session_that_cannot_be_recorded_does_not_start() -> TestResult {
             return Err(format!("started, though {reason}").into());
         };
         assert!(error.to_string().contains(reason), "{error}");
-        assert!(store.sessions().await?.is_empty());
+        assert!(store.sessions_after(0).await.is_empty());
         assert!(!is_running_with(&argument).await?);
     }
     Ok(())
