@@ -63,11 +63,18 @@ pub(crate) struct SessionEntry {
     pub turn: Mutex<Option<Arc<TurnControl>>>,
     pub closed: AtomicBool,
     pub close_started: AtomicBool,
+    /// Carries the session's first hook fault, which stays for the life of the session.
+    pub hook_faults: watch::Receiver<Option<String>>,
 }
 
 impl SessionEntry {
     pub fn is_closed(&self) -> bool {
         self.closed.load(Ordering::SeqCst)
+    }
+
+    /// The first hook fault recorded for this session, if any.
+    pub fn hook_fault_reason(&self) -> Option<String> {
+        self.hook_faults.borrow().clone()
     }
 
     pub fn start_turn(&self) -> Option<(Arc<TurnControl>, watch::Receiver<bool>)> {
@@ -93,6 +100,8 @@ impl SessionEntry {
             .is_some_and(|current| Arc::ptr_eq(current, slot))
         {
             *guard = None;
+            // Under the turn lock, so the next turn cannot start before the cancel state is cleared.
+            self.hooks.end_turn();
         }
     }
 
@@ -135,12 +144,12 @@ impl SessionEntry {
     }
 
     /// Ends a session whose driver ignored cancel: later prompts see it as gone, and the driver is closed once.
-    pub async fn close_wedged(&self, cancel_fallback: Duration) {
+    pub async fn close_wedged(&self, close_deadline: Duration) {
         self.closed.store(true, Ordering::SeqCst);
         self.hooks.close();
         if !self.close_started.swap(true, Ordering::SeqCst) {
             log_close_outcome(
-                tokio::time::timeout(cancel_fallback, self.driver_session.close()).await,
+                tokio::time::timeout(close_deadline, self.driver_session.close()).await,
             );
         }
     }
@@ -171,13 +180,11 @@ impl Drop for SessionEntry {
     }
 }
 
-/// Closes one session's driver runtime once, bounded by `cancel_fallback`.
-pub(crate) async fn close_driver_entry(entry: &Arc<SessionEntry>, cancel_fallback: Duration) {
+/// Closes one session's driver runtime once, bounded by `close_deadline`.
+pub(crate) async fn close_driver_entry(entry: &Arc<SessionEntry>, close_deadline: Duration) {
     entry.close_sync();
     if !entry.close_started.swap(true, Ordering::SeqCst) {
-        log_close_outcome(
-            tokio::time::timeout(cancel_fallback, entry.driver_session.close()).await,
-        );
+        log_close_outcome(tokio::time::timeout(close_deadline, entry.driver_session.close()).await);
     }
 }
 

@@ -86,6 +86,12 @@ pub(crate) fn parse_non_permission_event(event: &str, body: &[u8]) -> Option<Hoo
     }
 }
 
+/// Hooks fired inside a subagent carry its `agent_id`; only the subagent lifecycle events are session content.
+pub(crate) fn is_subagent_content(event: &str, body: &Value) -> bool {
+    !matches!(event, "SubagentStart" | "SubagentStop")
+        && body.get("agent_id").is_some_and(|id| !id.is_null())
+}
+
 /// Enqueues one non-permission event without blocking. The tool slot is reserved before the event is
 /// delivered, so `false` (HTTP 503, with a session fault recorded) leaves neither an event nor a tool
 /// behind; an event that does not fit the stream waits in the ordered overflow instead.

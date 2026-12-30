@@ -146,3 +146,32 @@ async fn driver_error_messages_never_leak_hook_token_on_wire() -> TestResult {
     session.client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn driver_refusal_with_invalid_params_is_32602_and_keeps_the_session() -> TestResult {
+    let driver = MockDriver::with_prompt(move |_ctx, index, _blocks| {
+        let outcome = if index == 0 {
+            Err(DriverError::invalid_params(
+                "/compact is not supported here",
+            ))
+        } else {
+            Ok(TurnOutcome::end_turn())
+        };
+        Box::pin(async move { outcome })
+    });
+    let session = WireSession::start(driver).await?;
+
+    let refused = session.prompt("/compact").await?;
+    assert_eq!(error_code(&refused), Some(-32602), "{refused}");
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .is_some_and(|message| message.contains("/compact is not supported here")),
+        "the refusal reason reaches the client: {refused}"
+    );
+
+    let after = session.prompt("hello").await?;
+    assert_eq!(after["result"]["stopReason"], json!("end_turn"));
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}

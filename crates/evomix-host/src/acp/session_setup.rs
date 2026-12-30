@@ -6,6 +6,7 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::{Client, Error as AcpError, RequestCancellation};
 use serde_json::Value;
+use tokio::sync::watch;
 
 use crate::acp::driver::{DriverError, DriverSession, SessionSpec};
 use crate::acp::error::from_driver_error;
@@ -13,7 +14,7 @@ use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
 use crate::acp::session::ConnectionState;
 use crate::acp::session_entry::{SessionEntry, close_driver_entry};
-use crate::acp::session_parts::{SessionKind, SessionParts, parse_parts};
+use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
 use crate::acp::tools::ToolHandle;
 use crate::acp::{hook_event_channel, token};
 
@@ -41,7 +42,7 @@ async fn prepare_env(
         session_id.clone(),
         cx.clone(),
         state.config.update_queue_capacity,
-        state.update_budget.clone(),
+        state.outbound.clone(),
     );
     let (hook_tx, hook_rx) = hook_event_channel(state.config.hook_queue_capacity);
     let tools = ToolHandle::new(
@@ -126,6 +127,7 @@ fn build_entry(
     session_id: SessionId,
     env: PreparedEnv,
     session: Box<dyn DriverSession>,
+    hook_faults: watch::Receiver<Option<String>>,
 ) -> Arc<SessionEntry> {
     let driver_session: Arc<dyn DriverSession> = Arc::from(session);
     Arc::new(SessionEntry {
@@ -138,6 +140,7 @@ fn build_entry(
         turn: std::sync::Mutex::new(None),
         closed: std::sync::atomic::AtomicBool::new(false),
         close_started: std::sync::atomic::AtomicBool::new(false),
+        hook_faults,
     })
 }
 
@@ -168,7 +171,11 @@ pub(crate) async fn start_session(
     if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AcpError::request_cancelled());
     }
-    let (mcp_servers, model, permission_mode) = parse_parts(&parts)?;
+    let ParsedParts {
+        mcp_servers,
+        model,
+        permission_mode,
+    } = parse_parts(&parts)?;
     let kind = parts.kind;
     let session_id = match parts.requested_id.clone() {
         Some(id) => id,
@@ -177,6 +184,8 @@ pub(crate) async fn start_session(
     let guard = ConnectionState::begin_start(state, &session_id.0)?;
     let mut env = prepare_env(state, &session_id, cx).await?;
     let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
+    // Taken before the stream moves into the driver, which owns it from then on.
+    let hook_faults = hook_events.fault_watch();
     let spec = SessionSpec {
         session_id: session_id.clone(),
         cwd: parts.cwd,
@@ -197,15 +206,15 @@ pub(crate) async fn start_session(
         }
         started = startup => started?,
     };
-    let entry = build_entry(session_id.clone(), env, session);
+    let entry = build_entry(session_id.clone(), env, session, hook_faults);
     match guard.publish(entry.clone()) {
         Ok(Some(old)) => {
-            let fallback = state.config.cancel_fallback;
-            tokio::spawn(async move { close_driver_entry(&old, fallback).await });
+            let deadline = state.config.close_deadline;
+            tokio::spawn(async move { close_driver_entry(&old, deadline).await });
         }
         Ok(None) => {}
         Err(error) => {
-            close_driver_entry(&entry, state.config.cancel_fallback).await;
+            close_driver_entry(&entry, state.config.close_deadline).await;
             return Err(error);
         }
     }

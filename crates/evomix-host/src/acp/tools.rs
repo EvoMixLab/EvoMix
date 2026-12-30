@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -18,6 +18,9 @@ pub use crate::acp::tool_format::{tool_kind_and_title, tool_response_text};
 
 mod binding;
 mod refusal;
+mod retirement;
+#[cfg(test)]
+mod tests;
 
 struct TrackedTool {
     status: ToolCallStatus,
@@ -112,7 +115,7 @@ impl ToolHandle {
         status: ToolCallStatus,
     ) -> Option<ToolCall> {
         let mut states = lock_states(&self.inner);
-        if states.tools.contains_key(canonical) {
+        if states.tools.contains_key(canonical) || self.inner.pool.is_retired(canonical) {
             return None;
         }
         let (kind, title) = tool_kind_and_title(tool_name, input);
@@ -204,9 +207,9 @@ impl ToolHandle {
                 return false;
             }
             tool.status = new_status;
+            self.inner.pool.mark_ended(raw_id);
             id
         };
-        self.inner.pool.mark_ended(raw_id);
         self.emit_status(&canonical, new_status, Some(content_text), raw_output)
             .await
             .is_ok()
@@ -236,50 +239,5 @@ impl ToolHandle {
     /// Waits until queued tool updates reach the outgoing session queue.
     pub async fn flush(&self) -> Result<(), DriverError> {
         self.inner.updates.flush().await
-    }
-
-    pub async fn sweep_open(&self, reason: &str) -> usize {
-        let (open, raw_ids) = self.fail_open_tools();
-        for raw_id in &raw_ids {
-            self.inner.pool.mark_ended(raw_id);
-        }
-        self.inner.pool.forget_ended();
-        for canonical in &open {
-            if let Err(error) = self
-                .emit_status(canonical, ToolCallStatus::Failed, Some(reason), None)
-                .await
-            {
-                tracing::warn!(%error, "failed tool status was not emitted during sweep");
-            }
-        }
-        open.len()
-    }
-
-    /// Marks open calls failed; returns their canonical ids and every raw id (hook or JSONL) that maps to them.
-    fn fail_open_tools(&self) -> (Vec<String>, Vec<String>) {
-        let mut states = lock_states(&self.inner);
-        let mut ids = Vec::new();
-        let ordered = states.order.clone();
-        for canonical in &ordered {
-            if let Some(tool) = states.tools.get_mut(canonical)
-                && matches!(
-                    tool.status,
-                    ToolCallStatus::Pending | ToolCallStatus::InProgress
-                )
-            {
-                tool.status = ToolCallStatus::Failed;
-                ids.push(canonical.clone());
-            }
-        }
-        let raw_ids: Vec<String> = {
-            let failed: HashSet<&str> = ids.iter().map(String::as_str).collect();
-            states
-                .aliases
-                .iter()
-                .filter(|(_, canonical)| failed.contains(canonical.as_str()))
-                .map(|(raw, _)| raw.clone())
-                .collect()
-        };
-        (ids, raw_ids)
     }
 }

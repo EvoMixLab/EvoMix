@@ -2,13 +2,13 @@
 
 use std::time::Duration;
 
-use evomix_host::acp::permissions::{CANCELLED_MESSAGE, EXPIRED_MESSAGE};
+use evomix_host::acp::permissions::EXPIRED_MESSAGE;
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
-use crate::permission_hook::{decision_of, denied};
+use crate::permission_hook::denied;
 use crate::wire_frames::{has_method, written_frames};
 use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
@@ -102,24 +102,24 @@ async fn approval_expiry_denies_http_sends_cancel_request_and_ignores_late_reply
 }
 
 #[tokio::test]
-async fn client_cancel_settles_the_permission_hook_and_ignores_a_late_answer() -> TestResult {
+async fn client_cancel_naming_a_permission_id_leaves_the_hook_waiting() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
     let hook = session.post_permission("Bash", json!({"command": "pwd"}), json!([]))?;
     let permission = session.client.next_permission_request().await?;
 
+    // The id names a request the agent made, which the client cannot cancel, so the hook keeps waiting.
     session
         .client
         .send_notification("$/cancel_request", json!({"requestId": permission["id"]}))
         .await?;
-    let reply = hook.reply_within(Duration::from_secs(2)).await?;
-    assert_eq!(decision_of(&reply)?, denied(CANCELLED_MESSAGE));
-
     tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         session.client.cancel_request_notifications().is_empty(),
         "a cancel the client sent is not echoed back to it"
     );
+
     session.select_option(&permission, "allow-once").await?;
+    assert_eq!(hook.decision().await?["behavior"], json!("allow"));
     let prompt_after = session.prompt("still alive").await?;
     assert_eq!(prompt_after["result"]["stopReason"], json!("end_turn"));
     session.client.shutdown_and_join().await??;

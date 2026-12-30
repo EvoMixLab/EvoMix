@@ -9,8 +9,10 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::acp::driver::{DriverError, DriverErrorKind, TurnOutcome};
-use crate::acp::error::from_driver_error;
+use crate::acp::error::{from_driver_error, hook_fault};
+use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::router::AcpServerConfig;
+use crate::acp::router_requests::respond;
 use crate::acp::session_entry::{SessionEntry, TurnControl};
 
 pub(crate) struct PromptJob {
@@ -24,6 +26,8 @@ pub(crate) struct PromptJob {
 enum TurnPhase {
     Finished(Result<TurnOutcome, DriverError>),
     Cancelled,
+    /// The session recorded a hook fault while the turn ran, so the turn ends with that reason.
+    Faulted(String),
 }
 
 async fn wait_cancel_flag(cancel_rx: &mut watch::Receiver<bool>) {
@@ -34,13 +38,28 @@ async fn wait_cancel_flag(cancel_rx: &mut watch::Receiver<bool>) {
     }
 }
 
-pub(crate) fn spawn_prompt(job: PromptJob, responder: Responder<Value>, config: AcpServerConfig) {
+/// Resolves with the session's hook fault; once the hook stream is gone no fault can arrive, so it never resolves.
+async fn wait_fault(fault_rx: &mut watch::Receiver<Option<String>>) -> String {
+    loop {
+        if let Some(reason) = fault_rx.borrow_and_update().clone() {
+            return reason;
+        }
+        if fault_rx.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
+pub(crate) fn spawn_prompt(
+    job: PromptJob,
+    responder: Responder<Value>,
+    config: AcpServerConfig,
+    outbound: OutboundBudget,
+) {
     tokio::spawn(async move {
         let response = run_turn(&job, &config).await;
         job.entry.finish_turn(&job.slot);
-        if let Err(error) = responder.respond_with_result(response) {
-            tracing::debug!(%error, "turn response not sent; the client connection closed");
-        }
+        respond(&outbound, responder, response);
     });
 }
 
@@ -49,7 +68,7 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
     let phase = run_driver_phase(job, config, &mut cancel_rx).await;
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
-        TurnPhase::Finished(_) => job.entry.is_closed(),
+        TurnPhase::Finished(_) | TurnPhase::Faulted(_) => job.entry.is_closed(),
     };
 
     flush_turn_updates(job, config, client_cancelled).await;
@@ -62,6 +81,10 @@ async fn run_driver_phase(
     config: &AcpServerConfig,
     cancel_rx: &mut watch::Receiver<bool>,
 ) -> TurnPhase {
+    // Checked before the driver is called: a refused hook never reached the session, so it cannot run another turn.
+    if let Some(reason) = job.entry.hook_fault_reason() {
+        return TurnPhase::Faulted(reason);
+    }
     let session = job.entry.driver_session.clone();
     let Some(prompt) = job
         .slot
@@ -72,19 +95,19 @@ async fn run_driver_phase(
     let mut prompt = Box::pin(prompt);
 
     let phase = select_turn_phase(job, cancel_rx, &mut prompt).await;
-    let healthy = if matches!(phase, TurnPhase::Cancelled) {
+    let healthy = if matches!(phase, TurnPhase::Finished(_)) {
+        settle_driver_cancel(job, config.cancel_fallback).await
+    } else {
         // The prompt keeps being polled while cancel is delivered, since a driver may need it to accept cancel.
         let (cancel_settled, prompt_ended) = tokio::join!(
             settle_driver_cancel(job, config.cancel_fallback),
             tokio::time::timeout(config.cancel_fallback, &mut prompt),
         );
         cancel_settled && prompt_ended.is_ok()
-    } else {
-        settle_driver_cancel(job, config.cancel_fallback).await
     };
     if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
-        job.entry.close_wedged(config.cancel_fallback).await;
+        job.entry.close_wedged(config.close_deadline).await;
     }
     phase
 }
@@ -109,6 +132,7 @@ async fn select_turn_phase<F>(
 where
     F: Future<Output = Result<TurnOutcome, DriverError>> + Unpin,
 {
+    let mut fault_rx = job.entry.hook_faults.clone();
     tokio::select! {
         biased;
         _ = wait_cancel_flag(cancel_rx) => {
@@ -118,6 +142,10 @@ where
         _ = job.cancellation.cancelled() => {
             job.entry.trigger_cancel(&job.slot);
             TurnPhase::Cancelled
+        }
+        reason = wait_fault(&mut fault_rx) => {
+            job.entry.trigger_cancel(&job.slot);
+            TurnPhase::Faulted(reason)
         }
         result = prompt_future => TurnPhase::Finished(result),
     }
@@ -155,6 +183,7 @@ fn turn_result(
             Ok(TurnOutcome::cancelled())
         }
         TurnPhase::Finished(Err(err)) => Err(from_driver_error(&err, session_id)),
+        TurnPhase::Faulted(reason) => Err(hook_fault(&reason, session_id)),
         TurnPhase::Cancelled => Ok(TurnOutcome::cancelled()),
     }
 }

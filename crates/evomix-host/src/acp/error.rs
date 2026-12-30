@@ -41,6 +41,15 @@ pub fn concurrent_prompt(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
+/// A refused hook event never reached the session, so its prompts fail with the reason instead of running on partial state.
+pub(crate) fn hook_fault(reason: &str, session_id: &str) -> AcpError {
+    AcpError::new(
+        ErrorCode::INTERNAL_ERROR,
+        redact_hook_urls(&format!("Session hook fault: {reason}")),
+    )
+    .data(Some(json!({"kind": "hook_fault", "sessionId": session_id})))
+}
+
 fn first_non_empty(values: [&str; 2]) -> String {
     let raw = values
         .into_iter()
@@ -141,6 +150,9 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
             ErrorCode::REQUEST_CANCELLED,
             non_empty_message(&error.message, "Request cancelled"),
         ),
+        DriverErrorKind::InvalidParams => {
+            invalid_params(&non_empty_message(&error.message, "Invalid params"))
+        }
     }
 }
 

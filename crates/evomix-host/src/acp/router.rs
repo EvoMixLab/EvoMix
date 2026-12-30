@@ -18,11 +18,15 @@ use crate::acp::transport::budgeted_byte_streams;
 pub struct AcpServerConfig {
     pub approval_expiry: Duration,
     pub pairing_wait: Duration,
+    /// Backstop for a wedged driver: how long a cancelled prompt may take to stop before its driver is closed.
     pub cancel_fallback: Duration,
-    /// Bounds updates waiting for the forwarder; the ACP SDK's writer queue behind it is unbounded.
+    /// How long a driver's `close` may take before the session is abandoned.
+    pub close_deadline: Duration,
+    /// Bounds updates waiting for the forwarder. Frames queued for the client are bounded in bytes by the outbound budget, not by this count.
     pub update_queue_capacity: usize,
     pub turn_end_grace: Duration,
     pub hook_queue_capacity: usize,
+    /// Backstop behind the driver's own 10 s readiness error, so it must fire later than that.
     pub session_ready_timeout: Duration,
 }
 
@@ -31,11 +35,12 @@ impl Default for AcpServerConfig {
         Self {
             approval_expiry: Duration::from_secs(1800),
             pairing_wait: Duration::from_millis(50),
-            cancel_fallback: Duration::from_secs(3),
+            cancel_fallback: Duration::from_secs(5),
+            close_deadline: Duration::from_secs(10),
             update_queue_capacity: 1024,
             turn_end_grace: Duration::from_millis(200),
             hook_queue_capacity: 1024,
-            session_ready_timeout: Duration::from_secs(10),
+            session_ready_timeout: Duration::from_secs(15),
         }
     }
 }
@@ -76,7 +81,7 @@ impl AcpServer {
                 agent_client_protocol::on_receive_dispatch!(),
             )
             .connect_with(
-                budgeted_byte_streams(incoming, outgoing, state.update_budget.clone()),
+                budgeted_byte_streams(incoming, outgoing, state.outbound.clone()),
                 async move |cx: ConnectionTo<Client>| {
                     eof_state.ensure_connection(&cx);
                     cx.incoming_closed().await;
@@ -117,8 +122,6 @@ async fn route_incoming(
                         "session/cancel without a valid sessionId was ignored"
                     ),
                 }
-            } else if notification.method() == "$/cancel_request" {
-                cancel_client_request(state, notification.params());
             }
         }
         Dispatch::Request(message, responder) => {
@@ -127,17 +130,6 @@ async fn route_incoming(
     }
     // Never pass notifications or requests to default handlers (no retry parking, no echo).
     Ok(agent_client_protocol::Handled::Yes)
-}
-
-/// A requestId can also name the client's own prompt, so a waiting permission under the same id is denied, which is the safe outcome.
-fn cancel_client_request(state: &ConnectionState, params: &serde_json::Value) {
-    let Some(request_id) = params.get("requestId") else {
-        tracing::warn!("$/cancel_request without a requestId was ignored");
-        return;
-    };
-    if !state.client_cancels.cancel(request_id) {
-        tracing::debug!("$/cancel_request matched no waiting permission request");
-    }
 }
 
 fn route_request(
@@ -156,6 +148,6 @@ fn route_request(
         return handle_unknown_or_uninit(state, responder);
     }
     if let Some(unhandled) = route_session_method(state, cx, method, params, responder) {
-        handle_unrecognized_method(unhandled);
+        handle_unrecognized_method(&state.outbound, unhandled);
     }
 }

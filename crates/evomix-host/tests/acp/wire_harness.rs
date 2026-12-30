@@ -20,6 +20,7 @@ pub fn fast_config() -> AcpServerConfig {
         approval_expiry: Duration::from_secs(60),
         pairing_wait: Duration::from_millis(30),
         cancel_fallback: Duration::from_secs(2),
+        close_deadline: Duration::from_secs(2),
         update_queue_capacity: 256,
         turn_end_grace: Duration::ZERO,
         hook_queue_capacity: 1024,

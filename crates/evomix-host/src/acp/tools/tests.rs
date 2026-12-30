@@ -1,0 +1,198 @@
+//! Bookkeeping over a long session: finished calls leave the tables when their turn ends.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::{SessionId, SessionUpdate};
+use serde_json::{Value, json};
+use tokio::sync::mpsc;
+
+use super::{ToolHandle, lock_states};
+use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
+use crate::acp::outgoing::UpdateSender;
+use crate::acp::pairing::PoolCounts;
+use crate::acp::retired::RETIRED_IDS_CAP;
+
+const TURNS: usize = 100;
+const CALLS_PER_TURN: usize = 100;
+const CALLS: usize = TURNS * CALLS_PER_TURN;
+const PADDING_BYTES: usize = 1024;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TrackerCounts {
+    tools: usize,
+    order: usize,
+    aliases: usize,
+}
+
+fn tracker_counts(handle: &ToolHandle) -> TrackerCounts {
+    let states = lock_states(&handle.inner);
+    TrackerCounts {
+        tools: states.tools.len(),
+        order: states.order.len(),
+        aliases: states.aliases.len(),
+    }
+}
+
+/// Drains the updates in the background and counts the `tool_call` announcements.
+fn spawn_announce_counter() -> (UpdateSender, Arc<AtomicUsize>, tokio::task::JoinHandle<()>) {
+    let (sender, mut receiver) = mpsc::channel::<SessionUpdate>(64);
+    let announced = Arc::new(AtomicUsize::new(0));
+    let counter = announced.clone();
+    let drain = tokio::spawn(async move {
+        while let Some(update) = receiver.recv().await {
+            if matches!(update, SessionUpdate::ToolCall(_)) {
+                counter.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+    });
+    (UpdateSender::from_channel(sender), announced, drain)
+}
+
+fn assert_bounded_after_turn(handle: &ToolHandle, turn: usize) {
+    assert_eq!(
+        tracker_counts(handle),
+        TrackerCounts::default(),
+        "turn {turn}: finished calls leave the tool tables"
+    );
+    let pool: PoolCounts = handle.inner.pool.counts();
+    assert_eq!(pool.known, 0, "turn {turn}: no pairing id stays live");
+    assert_eq!(pool.queued, 0, "turn {turn}: no pre-tool id stays queued");
+    assert_eq!(pool.orphans, 0, "turn {turn}: no orphan stays queued");
+    assert_eq!(pool.aliases, 0, "turn {turn}: no pairing alias stays live");
+    assert!(
+        pool.retired <= RETIRED_IDS_CAP,
+        "turn {turn}: retired ids are capped: {pool:?}"
+    );
+}
+
+#[tokio::test]
+async fn ten_thousand_calls_leave_only_bounded_bookkeeping()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-bounded"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    for turn in 0..TURNS {
+        for call in 0..CALLS_PER_TURN {
+            let tool_use_id = format!("toolu_{turn}_{call}");
+            handle
+                .record_pre_tool("hook-session", &tool_use_id, "Bash", &input)
+                .await;
+            handle.complete_tool(&tool_use_id, false, "ok", None).await;
+        }
+        handle.sweep_open("Turn ended").await;
+        assert_bounded_after_turn(&handle, turn);
+    }
+
+    let last_call = format!("toolu_{}_{}", TURNS - 1, CALLS_PER_TURN - 1);
+    handle
+        .record_pre_tool("hook-session", &last_call, "Bash", &input)
+        .await;
+    assert_eq!(
+        handle.inner.pool.counts().queued,
+        0,
+        "a late replay of a finished call is not queued for pairing"
+    );
+    assert_eq!(tracker_counts(&handle), TrackerCounts::default());
+
+    drop(handle);
+    drain.await?;
+    assert_eq!(
+        announced.load(Ordering::SeqCst),
+        CALLS,
+        "one announcement per call, and the late replay adds none"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_tool_use_that_arrives_after_its_turn_binds_the_permission_call()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-late"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    let (permission_id, _update) = handle
+        .prepare_permission("hook-session", "Bash", &input)
+        .await?;
+    handle.sweep_open("Turn ended").await;
+    let bound = handle.bind_tool_use("toolu_late", "Bash", &input).await;
+    assert_eq!(
+        &*bound.0, permission_id,
+        "the late tool use names the permission's call"
+    );
+    drop(handle);
+    drain.await?;
+    assert_eq!(
+        announced.load(Ordering::SeqCst),
+        1,
+        "the late tool use adds no second announcement"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-window"), updates, Duration::ZERO);
+    let mut first: Option<Value> = None;
+    let mut last: Option<(String, Value)> = None;
+    for turn in 0..TURNS {
+        for call in 0..CALLS_PER_TURN {
+            let padding = "x".repeat(PADDING_BYTES);
+            let input = json!({"command": format!("ls {turn} {call} {padding}")});
+            let (permission_id, _update) = handle
+                .prepare_permission("hook-session", "Bash", &input)
+                .await?;
+            if first.is_none() {
+                first = Some(input.clone());
+            }
+            last = Some((permission_id, input));
+        }
+        handle.sweep_open("Turn ended").await;
+    }
+
+    let pool = handle.inner.pool.counts();
+    assert_eq!(pool.orphans, 0, "no live orphan outlives its turn");
+    assert_eq!(pool.known, 0, "no pairing id stays live");
+    assert!(
+        pool.retired <= RETIRED_IDS_CAP,
+        "retired ids are capped: {pool:?}"
+    );
+    assert!(
+        pool.late > 0 && pool.late < CALLS,
+        "the late window keeps some unbound orphans, not all: {pool:?}"
+    );
+    assert!(
+        pool.late_bytes <= LATE_ORPHAN_BYTE_BUDGET,
+        "the late window stays within its byte budget: {pool:?}"
+    );
+
+    let (newest_id, newest_input) = last.ok_or("no call ran")?;
+    let newest = handle
+        .bind_tool_use("toolu_newest", "Bash", &newest_input)
+        .await;
+    assert_eq!(
+        &*newest.0, newest_id,
+        "the newest call's late tool use binds to its permission id"
+    );
+
+    let oldest_input = first.ok_or("no call ran")?;
+    let oldest = handle
+        .bind_tool_use("toolu_oldest", "Bash", &oldest_input)
+        .await;
+    assert_eq!(
+        &*oldest.0, "toolu_oldest",
+        "an orphan that left the window is announced again"
+    );
+
+    drop(handle);
+    drain.await?;
+    assert_eq!(
+        announced.load(Ordering::SeqCst),
+        CALLS + 1,
+        "one announcement per permission, plus the evicted orphan"
+    );
+    Ok(())
+}

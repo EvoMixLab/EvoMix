@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use evomix_host::acp::HookReceiver;
-use evomix_host::acp::permissions::PERMISSION_UNREADABLE_MESSAGE;
+use evomix_host::acp::permissions::{INVALID_REQUEST_MESSAGE, PERMISSION_UNREADABLE_MESSAGE};
 use evomix_host::acp::settings::{HOOK_EVENTS, build_settings_json};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -229,21 +229,7 @@ async fn oversized_permission_request_is_denied_and_shown_as_a_failed_tool_call(
         setup.mock.sent_permissions().is_empty(),
         "an unreadable request never reaches the client"
     );
-    // The update forwarder runs as a task, so the refusal is awaited rather than read at once.
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
-    let failed = loop {
-        let failed: Vec<Value> = lock(&setup.mock.updates)
-            .iter()
-            .map(serde_json::to_value)
-            .collect::<Result<Vec<Value>, _>>()?
-            .into_iter()
-            .filter(|update| update.get("status") == Some(&json!("failed")))
-            .collect();
-        if !failed.is_empty() || tokio::time::Instant::now() >= deadline {
-            break failed;
-        }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    let failed = failed_tool_calls(&setup).await?;
     assert_eq!(
         failed.len(),
         1,
@@ -252,6 +238,79 @@ async fn oversized_permission_request_is_denied_and_shown_as_a_failed_tool_call(
     assert_eq!(
         failed[0]["content"][0]["content"]["text"],
         json!(PERMISSION_UNREADABLE_MESSAGE)
+    );
+    Ok(())
+}
+
+/// Failed tool calls the client has received; the update forwarder runs as a task, so this waits briefly.
+async fn failed_tool_calls(setup: &ReceiverSetup) -> TestResult<Vec<Value>> {
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    loop {
+        let failed: Vec<Value> = lock(&setup.mock.updates)
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<Value>, _>>()?
+            .into_iter()
+            .filter(|update| update.get("status") == Some(&json!("failed")))
+            .collect();
+        if !failed.is_empty() || tokio::time::Instant::now() >= deadline {
+            return Ok(failed);
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test]
+async fn invalid_permission_request_is_denied_and_shown_as_failed() -> TestResult {
+    let setup = ReceiverSetup::start("s-no-tool-name", LONG_EXPIRY).await?;
+    let hook = setup.post_permission("", json!({"command": "ls"}), json!([]));
+    assert_eq!(hook.decision().await?, denied(INVALID_REQUEST_MESSAGE));
+    assert!(
+        setup.mock.sent_permissions().is_empty(),
+        "an invalid request never reaches the client"
+    );
+    let failed = failed_tool_calls(&setup).await?;
+    assert_eq!(
+        failed.len(),
+        1,
+        "the refusal is shown once, as a failed tool call"
+    );
+    assert_eq!(
+        failed[0]["content"][0]["content"]["text"],
+        json!(INVALID_REQUEST_MESSAGE)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn oversized_non_permission_hook_is_refused_and_recorded_as_fault() -> TestResult {
+    const OVER_LIMIT_BYTES: usize = 33 * 1024 * 1024;
+    let setup = ReceiverSetup::start("s-huge-stop", LONG_EXPIRY).await?;
+    let path = path_of(&setup.receiver.hook_url("Stop"))?;
+    let reply =
+        raw_http_unread_body(setup.receiver.port(), &path, vec![b' '; OVER_LIMIT_BYTES]).await?;
+    assert_eq!(reply.status, 413);
+    assert!(
+        setup
+            .events
+            .fault_reason()
+            .is_some_and(|reason| reason.contains("Stop")),
+        "a dropped Stop hook is recorded as a session fault that names it"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn non_object_hook_body_is_refused_and_recorded_as_fault() -> TestResult {
+    let setup = ReceiverSetup::start("s-array-body", LONG_EXPIRY).await?;
+    let reply = setup.post("Stop", &json!([1, 2, 3])).await?;
+    assert_eq!(reply.status, 400);
+    assert!(
+        setup
+            .events
+            .fault_reason()
+            .is_some_and(|reason| reason.contains("Stop")),
+        "a dropped Stop hook is recorded as a session fault that names it"
     );
     Ok(())
 }
@@ -271,6 +330,13 @@ async fn pre_tool_use_without_a_tool_use_id_is_refused_and_announces_nothing() -
     assert!(
         lock(&setup.mock.updates).is_empty(),
         "no tool_call is announced for it"
+    );
+    assert!(
+        setup
+            .events
+            .fault_reason()
+            .is_some_and(|reason| reason.contains("PreToolUse")),
+        "a refused PreToolUse is recorded as a session fault that names it"
     );
     Ok(())
 }

@@ -40,6 +40,7 @@ pub enum DriverErrorKind {
     Authentication,
     SessionNotFound,
     Cancelled,
+    InvalidParams,
 }
 
 /// An actionable backend error. Never carries secrets or tokens.
@@ -97,6 +98,16 @@ impl DriverError {
         }
     }
 
+    /// Refuses a request whose parameters the driver does not support; the client gets JSON-RPC -32602.
+    pub fn invalid_params(message: impl Into<String>) -> Self {
+        Self {
+            kind: DriverErrorKind::InvalidParams,
+            message: message.into(),
+            detail: String::new(),
+            hook_kind: None,
+        }
+    }
+
     /// Builds the error for a `StopFailure` `error` field value from Claude Code hooks.
     pub fn model_error(hook_kind: &str, detail: &str) -> Self {
         match hook_kind {
@@ -128,8 +139,8 @@ pub struct SessionSpec {
     pub cwd: PathBuf,
     /// From `_meta["evomix/model"]`.
     pub model: Option<String>,
-    /// From `_meta["evomix/permissionMode"]`; defaults to `"manual"`.
-    pub permission_mode: String,
+    /// From `_meta["evomix/permissionMode"]`; `None` when the client chose no mode, and then the driver passes no mode flag.
+    pub permission_mode: Option<String>,
     /// Stdio servers only.
     pub mcp_servers: Vec<McpServerStdio>,
     /// Existing `0600` hook settings file to pass to the backend.

@@ -1,28 +1,44 @@
-use tokio::sync::{mpsc, watch};
+use std::sync::Arc;
 
-use crate::acp::hook_overflow::HookOverflow;
+use tokio::sync::{Semaphore, mpsc, watch};
+
+use crate::acp::hook_overflow::{Delivery, HookOverflow};
 use crate::acp::hook_types::{
     InterruptHook, MessageDisplayHook, PostToolUseFailureHook, PostToolUseHook, PreToolUseHook,
     SessionStartHook, StopFailureHook, StopHook, SubagentStartHook, SubagentStopHook,
     UserPromptSubmitHook,
 };
 
+/// Payload bytes of hook events that may be in flight: queued, waiting in the overflow, or not yet taken.
+///
+/// Counted as received, so the parsed form of an event can take more memory than its payload.
+pub(crate) const HOOK_BYTE_BUDGET: usize = 64 * 1024 * 1024;
+/// Bytes charged for each event on top of its payload, so many small events are bounded as well.
+pub(crate) const EVENT_OVERHEAD_BYTES: usize = 1024;
+pub(crate) const BUDGET_FULL: &str = "the in-flight hook events exceed their byte budget";
+
 /// Non-blocking sender for non-permission hook events; HTTP handlers never await queue capacity.
 ///
 /// Events that do not fit the queue wait in an ordered overflow, so none is dropped or reordered.
-/// Only an overflow past its byte cap, or a closed stream, refuses an event: the caller answers
-/// HTTP 503 and the fault is reported through the stream's fault watch channel.
+/// Only a delivery past the in-flight byte budget, or a closed stream, refuses an event: the caller
+/// answers HTTP 503 and the fault is reported through the stream's fault watch channel.
 #[derive(Clone)]
 pub struct HookEventSender {
-    pub(crate) sender: mpsc::Sender<HookEvent>,
+    pub(crate) sender: mpsc::Sender<Delivery>,
     pub(crate) fault_tx: watch::Sender<Option<String>>,
     pub(crate) overflow: HookOverflow,
+    pub(crate) budget: Arc<Semaphore>,
 }
 
 impl HookEventSender {
-    /// `bytes` is the event's payload size, counted against the overflow cap.
+    /// `bytes` is the event's payload size; it stays charged against the byte budget until the stream takes the event.
     pub fn try_send(&self, event: HookEvent, bytes: usize) -> Result<(), &'static str> {
-        self.overflow.deliver(&self.sender, event, bytes)
+        let cost =
+            u32::try_from(bytes.saturating_add(EVENT_OVERHEAD_BYTES)).map_err(|_| BUDGET_FULL)?;
+        let permit = Arc::clone(&self.budget)
+            .try_acquire_many_owned(cost)
+            .map_err(|_| BUDGET_FULL)?;
+        self.overflow.deliver(&self.sender, event, permit)
     }
 
     /// Records an ingress fault once so the owning driver can abort the affected session.
@@ -111,17 +127,18 @@ impl HookEvent {
 /// Receiving end of [`HookEvent`] delivered for one session, with its ingress fault watch.
 #[derive(Debug)]
 pub struct HookEventStream {
-    pub(crate) receiver: mpsc::Receiver<HookEvent>,
+    pub(crate) receiver: mpsc::Receiver<Delivery>,
     pub(crate) fault_rx: watch::Receiver<Option<String>>,
 }
 
 impl HookEventStream {
     pub async fn recv(&mut self) -> Option<HookEvent> {
-        self.receiver.recv().await
+        // The budget permit is released as the event leaves the stream.
+        self.receiver.recv().await.map(|(event, _budget)| event)
     }
 
     pub fn try_recv(&mut self) -> Result<HookEvent, mpsc::error::TryRecvError> {
-        self.receiver.try_recv()
+        self.receiver.try_recv().map(|(event, _budget)| event)
     }
 
     /// Non-None once a non-droppable hook event could not be delivered to this stream.
@@ -136,6 +153,14 @@ impl HookEventStream {
 
 /// Creates a bounded hook event stream pair with room for `capacity` pending events.
 pub fn hook_event_channel(capacity: usize) -> (HookEventSender, HookEventStream) {
+    hook_event_channel_with_budget(capacity, HOOK_BYTE_BUDGET)
+}
+
+/// [`hook_event_channel`] with an explicit in-flight byte budget.
+pub(crate) fn hook_event_channel_with_budget(
+    capacity: usize,
+    budget_bytes: usize,
+) -> (HookEventSender, HookEventStream) {
     let (sender, receiver) = mpsc::channel(capacity.max(1));
     let (fault_tx, fault_rx) = watch::channel(None);
     (
@@ -143,7 +168,35 @@ pub fn hook_event_channel(capacity: usize) -> (HookEventSender, HookEventStream)
             sender,
             fault_tx,
             overflow: HookOverflow::default(),
+            budget: Arc::new(Semaphore::new(budget_bytes)),
         },
         HookEventStream { receiver, fault_rx },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BUDGET_FULL, HookEvent, hook_event_channel_with_budget};
+    use crate::acp::hook_types::StopHook;
+
+    fn stop(session: &str) -> HookEvent {
+        HookEvent::Stop(StopHook {
+            session_id: session.to_owned(),
+            ..StopHook::default()
+        })
+    }
+
+    #[tokio::test]
+    async fn a_delivery_past_the_byte_budget_is_refused_until_one_is_taken()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Each event costs its payload plus the per-event overhead, so two fit a 4 KiB budget and a third does not.
+        let (sender, mut stream) = hook_event_channel_with_budget(8, 4096);
+        sender.try_send(stop("first"), 1000)?;
+        sender.try_send(stop("second"), 1000)?;
+        assert_eq!(sender.try_send(stop("third"), 1000), Err(BUDGET_FULL));
+        let taken = stream.recv().await.ok_or("first event")?;
+        assert_eq!(taken.session_id(), "first");
+        sender.try_send(stop("third"), 1000)?;
+        Ok(())
+    }
 }

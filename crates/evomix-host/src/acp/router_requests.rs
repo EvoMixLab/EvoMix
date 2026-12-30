@@ -14,28 +14,40 @@ use crate::acp::capabilities::initialize_response;
 use crate::acp::error::{
     concurrent_prompt, invalid_params, invalid_request, method_not_found, session_not_found,
 };
+use crate::acp::outbound_budget::{OutboundBudget, frame_cost};
 use crate::acp::prompt::{PromptJob, spawn_prompt};
 use crate::acp::session::ConnectionState;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::start_session;
 
-pub(crate) fn respond(responder: Responder<Value>, result: Result<Value, AcpError>) {
+/// Charges the response before it is queued, so a client that stops reading pauses new requests.
+pub(crate) fn respond(
+    outbound: &OutboundBudget,
+    responder: Responder<Value>,
+    result: Result<Value, AcpError>,
+) {
+    let cost = match &result {
+        Ok(value) => frame_cost(value),
+        Err(error) => frame_cost(error),
+    };
+    outbound.charge_now(cost);
     if let Err(error) = responder.respond_with_result(result) {
+        outbound.close();
         tracing::debug!(%error, "response not sent; the client connection closed");
     }
 }
 
-fn respond_error(responder: Responder<Value>, error: AcpError) {
-    respond(responder, Err(error));
+fn respond_error(outbound: &OutboundBudget, responder: Responder<Value>, error: AcpError) {
+    respond(outbound, responder, Err(error));
 }
 
-fn spawn_json_task<F>(responder: Responder<Value>, task: F)
+fn spawn_json_task<F>(outbound: OutboundBudget, responder: Responder<Value>, task: F)
 where
     F: Future<Output = Result<Value, AcpError>> + Send + 'static,
 {
     tokio::spawn(async move {
         let result = task.await;
-        respond(responder, result);
+        respond(&outbound, responder, result);
     });
 }
 
@@ -46,6 +58,7 @@ pub(crate) fn handle_initialize(
 ) {
     if !params.is_object() && !params.is_null() {
         respond_error(
+            &state.outbound,
             responder,
             invalid_params("initialize params must be an object"),
         );
@@ -53,7 +66,7 @@ pub(crate) fn handle_initialize(
     }
     let response =
         serde_json::to_value(initialize_response()).map_err(AcpError::into_internal_error);
-    respond(responder, response);
+    respond(&state.outbound, responder, response);
     state
         .initialized
         .store(true, std::sync::atomic::Ordering::SeqCst);
@@ -96,11 +109,11 @@ fn spawn_session_start(
             let state = state.clone();
             let cx = cx.clone();
             let cancellation = responder.cancellation();
-            spawn_json_task(responder, async move {
+            spawn_json_task(state.outbound.clone(), responder, async move {
                 start_session(&state, &cx, parts, cancellation).await
             });
         }
-        Err(error) => respond_error(responder, error),
+        Err(error) => respond_error(&state.outbound, responder, error),
     }
 }
 
@@ -108,13 +121,13 @@ fn handle_close(state: &Arc<ConnectionState>, params: &Value, responder: Respond
     match decode_params::<CloseSessionRequest>(params, "session/close") {
         Ok(request) => {
             let state = state.clone();
-            spawn_json_task(responder, async move {
+            spawn_json_task(state.outbound.clone(), responder, async move {
                 state.close_session(&request.session_id.0).await;
                 serde_json::to_value(CloseSessionResponse::new())
                     .map_err(AcpError::into_internal_error)
             });
         }
-        Err(error) => respond_error(responder, error),
+        Err(error) => respond_error(&state.outbound, responder, error),
     }
 }
 
@@ -132,10 +145,11 @@ fn handle_prompt_request(
 ) {
     let request: PromptRequest = match decode_params(params, "session/prompt") {
         Ok(request) => request,
-        Err(error) => return respond_error(responder, error),
+        Err(error) => return respond_error(&state.outbound, responder, error),
     };
     if !valid_prompt_blocks(&request.prompt) {
         return respond_error(
+            &state.outbound,
             responder,
             invalid_params("Only non-empty text and resource_link prompt blocks are supported"),
         );
@@ -145,7 +159,7 @@ fn handle_prompt_request(
         .get_session(&session_key)
         .filter(|entry| !entry.is_closed())
     else {
-        return respond_error(responder, session_not_found(&session_key));
+        return respond_error(&state.outbound, responder, session_not_found(&session_key));
     };
     match entry.start_turn() {
         Some((slot, cancel_rx)) => {
@@ -157,10 +171,12 @@ fn handle_prompt_request(
                 cancellation,
                 blocks: request.prompt,
             };
-            spawn_prompt(job, responder, state.config.clone());
+            spawn_prompt(job, responder, state.config.clone(), state.outbound.clone());
         }
-        None if entry.is_closed() => respond_error(responder, session_not_found(&session_key)),
-        None => respond_error(responder, concurrent_prompt(&session_key)),
+        None if entry.is_closed() => {
+            respond_error(&state.outbound, responder, session_not_found(&session_key));
+        }
+        None => respond_error(&state.outbound, responder, concurrent_prompt(&session_key)),
     }
 }
 
@@ -203,14 +219,15 @@ pub(crate) fn route_session_method(
 pub(crate) fn handle_unknown_or_uninit(state: &ConnectionState, responder: Responder<Value>) {
     if !state.initialized.load(std::sync::atomic::Ordering::SeqCst) {
         respond_error(
+            &state.outbound,
             responder,
             invalid_request("initialize must be called before other requests"),
         );
     } else {
-        respond_error(responder, AcpError::request_cancelled());
+        respond_error(&state.outbound, responder, AcpError::request_cancelled());
     }
 }
 
-pub(crate) fn handle_unrecognized_method(responder: Responder<Value>) {
-    respond_error(responder, method_not_found());
+pub(crate) fn handle_unrecognized_method(outbound: &OutboundBudget, responder: Responder<Value>) {
+    respond_error(outbound, responder, method_not_found());
 }

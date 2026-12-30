@@ -15,7 +15,7 @@ use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
 
 /// A driver that reports a normal end of the turn, but holds the first prompt until it is cancelled.
-fn driver_waiting_for_cancel() -> Arc<MockDriver> {
+pub(crate) fn driver_waiting_for_cancel() -> Arc<MockDriver> {
     MockDriver::with_prompt(|ctx, index, _blocks| {
         Box::pin(async move {
             if index == 0 {
@@ -360,9 +360,27 @@ async fn permission_in_the_turn_after_a_cancel_is_asked_again() -> TestResult {
     Ok(())
 }
 
+/// A driver whose cancelled turn ends `delay` after cancel, so a hook posted meanwhile belongs to that turn.
+fn driver_ending_after_cancel(delay: Duration) -> Arc<MockDriver> {
+    MockDriver::with_prompt(move |ctx, index, _blocks| {
+        Box::pin(async move {
+            if index == 0 {
+                let mut cancel_rx = ctx.cancel_rx.clone();
+                tokio::select! {
+                    _ = cancel_rx.changed() => {},
+                    _ = tokio::time::sleep(Duration::from_secs(30)) => {},
+                }
+                tokio::time::sleep(delay).await;
+            }
+            Ok(TurnOutcome::end_turn())
+        })
+    })
+}
+
 #[tokio::test]
 async fn permission_hook_after_cancel_is_denied_without_a_client_prompt() -> TestResult {
-    let session = WireSession::start(driver_waiting_for_cancel()).await?;
+    let session =
+        WireSession::start(driver_ending_after_cancel(Duration::from_millis(500))).await?;
     let pending_prompt = session.start_prompt("run tool", 1).await?;
 
     session.cancel().await?;

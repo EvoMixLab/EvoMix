@@ -6,10 +6,9 @@ use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{Client, Error as AcpError};
 use tokio::task::JoinSet;
 
-use crate::acp::client_cancel::ClientCancels;
 use crate::acp::driver::Driver;
 use crate::acp::error::session_already_open;
-use crate::acp::outbound_budget::UpdateBudget;
+use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::permission_channel::AcpPermissionChannel;
 use crate::acp::permissions::PermissionChannel;
 use crate::acp::router::AcpServerConfig;
@@ -71,15 +70,13 @@ pub(crate) struct ConnectionState {
     starting: Mutex<HashMap<String, bool>>,
     connection: OnceLock<ConnectionTo<Client>>,
     permission_channel: OnceLock<Arc<dyn PermissionChannel>>,
-    /// Outgoing permission requests the client may cancel, shared by every session of this connection.
-    pub(crate) client_cancels: Arc<ClientCancels>,
-    /// Bounds the `session/update` frames that wait in the SDK's outbound queue.
-    pub(crate) update_budget: UpdateBudget,
+    /// Byte budget for every frame queued for the client; see `outbound_budget`.
+    pub(crate) outbound: OutboundBudget,
 }
 
 impl ConnectionState {
     pub fn new(driver: Arc<dyn Driver>, config: AcpServerConfig) -> Self {
-        let update_budget = UpdateBudget::new(config.update_queue_capacity);
+        let outbound = OutboundBudget::new();
         Self {
             driver,
             config,
@@ -89,8 +86,7 @@ impl ConnectionState {
             starting: Mutex::new(HashMap::new()),
             connection: OnceLock::new(),
             permission_channel: OnceLock::new(),
-            client_cancels: Arc::new(ClientCancels::default()),
-            update_budget,
+            outbound,
         }
     }
 
@@ -107,10 +103,8 @@ impl ConnectionState {
             .get()
             .cloned()
             .ok_or_else(AcpError::internal_error)?;
-        let created: Arc<dyn PermissionChannel> = Arc::new(AcpPermissionChannel::new(
-            connection,
-            self.client_cancels.clone(),
-        ));
+        let created: Arc<dyn PermissionChannel> =
+            Arc::new(AcpPermissionChannel::new(connection, self.outbound.clone()));
         let _ = self.permission_channel.set(created);
         self.permission_channel
             .get()
@@ -153,7 +147,7 @@ impl ConnectionState {
             starting: &self.starting,
             session_id: session_id.to_owned(),
         };
-        close_driver_entry(&entry, self.config.cancel_fallback).await;
+        close_driver_entry(&entry, self.config.close_deadline).await;
     }
 
     /// Takes a session out of the map and reserves its id; an in-flight start is only marked for close.
@@ -181,14 +175,14 @@ impl ConnectionState {
             return;
         }
         for entry in drained {
-            let fallback = self.config.cancel_fallback;
-            tokio::spawn(async move { close_driver_entry(&entry, fallback).await });
+            let deadline = self.config.close_deadline;
+            tokio::spawn(async move { close_driver_entry(&entry, deadline).await });
         }
     }
 
     fn drain_and_close_sync(&self) -> Vec<Arc<SessionEntry>> {
         self.closed.store(true, Ordering::SeqCst);
-        self.update_budget.close();
+        self.outbound.close();
         let drained: Vec<Arc<SessionEntry>> = {
             let mut map = lock(&self.sessions);
             map.drain().map(|(_, entry)| entry).collect()
@@ -201,7 +195,7 @@ impl ConnectionState {
 
     pub async fn shutdown_async(&self) {
         self.closed.store(true, Ordering::SeqCst);
-        self.update_budget.close();
+        self.outbound.close();
         let drained: Vec<Arc<SessionEntry>> = {
             let mut map = lock(&self.sessions);
             map.drain().map(|(_, entry)| entry).collect()
@@ -209,8 +203,8 @@ impl ConnectionState {
         let mut set = JoinSet::new();
         for entry in drained {
             entry.close_sync();
-            let fallback = self.config.cancel_fallback;
-            set.spawn(async move { close_driver_entry(&entry, fallback).await });
+            let deadline = self.config.close_deadline;
+            set.spawn(async move { close_driver_entry(&entry, deadline).await });
         }
         while set.join_next().await.is_some() {}
     }

@@ -97,7 +97,7 @@ async fn build_entry_with(
     let (updates_sender, _updates_receiver) = mpsc::channel(8);
     let updates = UpdateSender::from_channel(updates_sender);
     let tools = ToolHandle::new(session_id.clone(), updates.clone(), Duration::ZERO);
-    let (hook_events, _hook_stream) = hook_event_channel(8);
+    let (hook_events, hook_stream) = hook_event_channel(8);
     let config = HookReceiverConfig {
         session_id: session_id.clone(),
         approval_expiry: Duration::from_secs(30),
@@ -120,6 +120,7 @@ async fn build_entry_with(
         turn: Mutex::new(None),
         closed: AtomicBool::new(false),
         close_started: AtomicBool::new(false),
+        hook_faults: hook_stream.fault_watch(),
     }))
 }
 
@@ -229,5 +230,58 @@ fn dropping_connection_after_runtime_stopped_cancels_turn_without_panicking()
     drop(state);
 
     assert!(*cancel_receiver.borrow());
+    Ok(())
+}
+
+/// Its close finishes 300 ms later and records that it ran to the end.
+struct SlowClose {
+    closed: Arc<AtomicBool>,
+}
+
+impl DriverSession for SlowClose {
+    fn prompt(
+        &self,
+        _prompt: Vec<ContentBlock>,
+    ) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
+        Box::pin(std::future::pending::<Result<TurnOutcome, DriverError>>())
+    }
+
+    fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok::<(), DriverError>(()) })
+    }
+
+    fn close(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        let closed = self.closed.clone();
+        Box::pin(async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            closed.store(true, Ordering::SeqCst);
+            Ok::<(), DriverError>(())
+        })
+    }
+}
+
+#[tokio::test]
+async fn closing_a_session_waits_for_close_deadline_not_cancel_fallback()
+-> Result<(), Box<dyn std::error::Error>> {
+    let closed = Arc::new(AtomicBool::new(false));
+    let entry = build_entry_with(Arc::new(SlowClose {
+        closed: closed.clone(),
+    }))
+    .await?;
+    let session_id = entry.session_id.0.to_string();
+    let config = AcpServerConfig {
+        cancel_fallback: Duration::from_millis(100),
+        close_deadline: Duration::from_secs(2),
+        ..AcpServerConfig::default()
+    };
+    let state = ConnectionState::new(Arc::new(UnusedDriver), config);
+    state.register_session(entry);
+
+    state.close_session(&session_id).await;
+
+    assert!(
+        closed.load(Ordering::SeqCst),
+        "close runs to completion within close_deadline; cancel_fallback does not bound it"
+    );
     Ok(())
 }

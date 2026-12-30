@@ -1,4 +1,3 @@
-use std::collections::{HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -7,6 +6,10 @@ use serde_json::{Map, Value};
 use tokio::sync::watch;
 
 use crate::acp::token;
+
+mod state;
+
+use state::PoolState;
 
 /// Serializes JSON with object keys sorted recursively at every depth.
 pub fn canonical_json(value: &Value) -> String {
@@ -43,51 +46,6 @@ fn lock_unpoison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-#[derive(Debug, Default)]
-struct PoolState {
-    pre_tools: HashMap<String, VecDeque<String>>,
-    known_ids: HashSet<String>,
-    orphans: HashMap<String, VecDeque<String>>,
-    aliases: HashMap<String, String>,
-    ended: HashSet<String>,
-}
-
-impl PoolState {
-    /// Prefers an unfinished call, so a finished one answers only when nothing else is queued (and a late permission for it is denied).
-    fn take_fifo(&mut self, key: &str) -> Option<String> {
-        let queue = self.pre_tools.get_mut(key)?;
-        let position = queue
-            .iter()
-            .position(|id| !self.ended.contains(id))
-            .unwrap_or(0);
-        let id = queue.remove(position)?;
-        if queue.is_empty() {
-            self.pre_tools.remove(key);
-        }
-        Some(id)
-    }
-
-    /// Drops finished calls from the queues; their ids stay in `known_ids` so replayed hooks are still ignored.
-    fn forget_ended(&mut self) {
-        let ended = std::mem::take(&mut self.ended);
-        self.pre_tools.retain(|_, queue| {
-            queue.retain(|id| !ended.contains(id));
-            !queue.is_empty()
-        });
-    }
-
-    fn insert_id(&mut self, key: &str, tool_use_id: &str) -> bool {
-        if !self.known_ids.insert(tool_use_id.to_owned()) {
-            return false;
-        }
-        self.pre_tools
-            .entry(key.to_owned())
-            .or_default()
-            .push_back(tool_use_id.to_owned());
-        true
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairMatch {
     pub tool_call_id: String,
@@ -104,7 +62,33 @@ pub struct PairingPool {
     changed: watch::Sender<u64>,
 }
 
+#[cfg(test)]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct PoolCounts {
+    pub(crate) known: usize,
+    pub(crate) queued: usize,
+    pub(crate) orphans: usize,
+    pub(crate) aliases: usize,
+    pub(crate) retired: usize,
+    pub(crate) late: usize,
+    pub(crate) late_bytes: usize,
+}
+
 impl PairingPool {
+    #[cfg(test)]
+    pub(crate) fn counts(&self) -> PoolCounts {
+        let state = lock_unpoison(&self.state);
+        PoolCounts {
+            known: state.known_ids.len(),
+            queued: state.pre_tools.values().map(|queue| queue.len()).sum(),
+            orphans: state.orphans.values().map(|queue| queue.len()).sum(),
+            aliases: state.aliases.len(),
+            retired: state.retired.len(),
+            late: state.late.entries(),
+            late_bytes: state.late.bytes(),
+        }
+    }
+
     pub fn new() -> Self {
         let (changed, _receiver) = watch::channel(0_u64);
         Self {
@@ -212,7 +196,7 @@ impl PairingPool {
         if let Some(existing) = state.aliases.get(real_id) {
             return Some(existing.clone());
         }
-        let orphan = state.orphans.get_mut(&key)?.pop_front()?;
+        let orphan = state.take_orphan(&key)?;
         state.aliases.insert(real_id.to_owned(), orphan.clone());
         Some(orphan)
     }
@@ -233,9 +217,21 @@ impl PairingPool {
             .insert(tool_use_id.to_owned());
     }
 
-    /// Drops finished calls from the queues once their turn has been swept.
-    pub fn forget_ended(&self) {
-        lock_unpoison(&self.state).forget_ended();
+    /// Retires the calls of a finished turn as `(id, canonical id)` pairs; see `PoolState::retire`.
+    pub(crate) fn retire(&self, calls: &[(String, String)]) {
+        lock_unpoison(&self.state).retire(calls);
+    }
+
+    pub(crate) fn is_retired(&self, tool_use_id: &str) -> bool {
+        lock_unpoison(&self.state).retired.contains(tool_use_id)
+    }
+
+    /// The ACP `toolCallId` of a retired raw id, so a late JSONL event still names the same call.
+    pub(crate) fn retired_canonical(&self, raw_id: &str) -> Option<String> {
+        lock_unpoison(&self.state)
+            .retired
+            .canonical_of(raw_id)
+            .map(str::to_owned)
     }
 }
 

@@ -9,7 +9,7 @@ use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::{BoxFuture, DriverError};
-use crate::acp::outbound_budget::UpdateBudget;
+use crate::acp::outbound_budget::{OutboundBudget, frame_cost};
 
 /// Sink for ordered `session/update` notifications plus an outgoing flush barrier.
 pub trait UpdateSink: Send + Sync {
@@ -113,10 +113,10 @@ impl AcpUpdateQueue {
         session_id: SessionId,
         connection: ConnectionTo<Client>,
         capacity: usize,
-        budget: UpdateBudget,
+        outbound: OutboundBudget,
     ) -> (UpdateSender, JoinHandle<()>) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
-        let handle = tokio::spawn(run_forwarder(session_id, connection, receiver, budget));
+        let handle = tokio::spawn(run_forwarder(session_id, connection, receiver, outbound));
         (UpdateSender::new(ChannelQueueSink { sender }), handle)
     }
 }
@@ -125,12 +125,12 @@ async fn run_forwarder(
     session_id: SessionId,
     connection: ConnectionTo<Client>,
     mut receiver: mpsc::Receiver<QueueItem>,
-    budget: UpdateBudget,
+    outbound: OutboundBudget,
 ) {
     while let Some(item) = receiver.recv().await {
         match item {
             QueueItem::Update(update) => {
-                if !send_update_now(&connection, &session_id, update.as_ref(), &budget).await {
+                if !send_update_now(&connection, &session_id, update.as_ref(), &outbound).await {
                     tracing::debug!("session update forwarder stopped: transport closed");
                     return;
                 }
@@ -160,7 +160,7 @@ async fn send_update_now(
     connection: &ConnectionTo<Client>,
     session_id: &SessionId,
     update: &SessionUpdate,
-    budget: &UpdateBudget,
+    outbound: &OutboundBudget,
 ) -> bool {
     if !is_allowed_m1_update(update) {
         tracing::warn!("session update outside the M1 set was dropped");
@@ -173,13 +173,13 @@ async fn send_update_now(
             return true;
         }
     };
-    let Some(slot) = budget.reserve().await else {
+    if outbound.reserve(frame_cost(&notification)).await.is_none() {
         return false;
-    };
+    }
     // A failed enqueue means the client connection already closed; its EOF handler cleans up.
-    match connection.send_notification(notification) {
-        Ok(()) => slot.forget(),
-        Err(error) => tracing::debug!(%error, "session update not sent"),
+    if let Err(error) = connection.send_notification(notification) {
+        outbound.close();
+        tracing::debug!(%error, "session update not sent");
     }
     true
 }

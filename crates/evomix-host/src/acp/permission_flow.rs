@@ -6,8 +6,8 @@ use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId};
 use serde_json::Value;
 use tokio::sync::watch;
 
-use crate::acp::driver::BoxFuture;
 use crate::acp::hook_types::PermissionRequestHook;
+use crate::acp::permission_race::{RaceResult, race_request};
 use crate::acp::permissions::{
     CANCELLED_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionChannel, PermissionContext,
     PermissionTicket, TOOL_CLOSED_MESSAGE, TicketOutcome, deny_decision, is_unsupported_ask_user,
@@ -55,7 +55,7 @@ pub(crate) struct FlowInner {
     approval_expiry: Duration,
     cancel_epoch: watch::Sender<u64>,
     active_count: AtomicUsize,
-    /// Set by a turn cancel and cleared when the next turn starts, so later hooks of the cancelled turn are denied.
+    /// Set by a turn cancel and cleared when that turn ends, so its late hooks are denied and later ones are asked.
     turn_cancelled: AtomicBool,
     pub closed: AtomicBool,
 }
@@ -92,6 +92,10 @@ impl FlowInner {
     }
 
     pub(crate) fn begin_turn(&self) {
+        self.turn_cancelled.store(false, Ordering::SeqCst);
+    }
+
+    pub(crate) fn end_turn(&self) {
         self.turn_cancelled.store(false, Ordering::SeqCst);
     }
 }
@@ -134,34 +138,6 @@ impl Drop for TicketGuard {
                 }
             });
         }
-    }
-}
-
-enum RaceResult<R> {
-    Response(R),
-    Cancelled,
-    Expired,
-}
-
-fn expiry_future(expiry: Duration) -> BoxFuture<'static, ()> {
-    if expiry.is_zero() {
-        Box::pin(std::future::pending::<()>())
-    } else {
-        Box::pin(tokio::time::sleep(expiry))
-    }
-}
-
-async fn race_request<T>(
-    expiry: Duration,
-    response: &mut BoxFuture<'static, Result<T, agent_client_protocol::Error>>,
-    cancel_rx: &mut watch::Receiver<u64>,
-) -> RaceResult<Result<T, agent_client_protocol::Error>> {
-    let timer = expiry_future(expiry);
-    tokio::pin!(timer);
-    tokio::select! {
-        result = response.as_mut() => RaceResult::Response(result),
-        _ = cancel_rx.changed() => RaceResult::Cancelled,
-        _ = &mut timer => RaceResult::Expired,
     }
 }
 

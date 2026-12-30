@@ -39,7 +39,7 @@ pub struct MockSessionRecord {
     pub session_id: SessionId,
     pub cwd: PathBuf,
     pub model: Option<String>,
-    pub permission_mode: String,
+    pub permission_mode: Option<String>,
     pub mcp_servers: Vec<McpServerStdio>,
     pub settings_path: PathBuf,
     pub settings_existed_at_create: bool,

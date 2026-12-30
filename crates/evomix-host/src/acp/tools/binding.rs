@@ -36,10 +36,16 @@ impl ToolHandle {
         ToolCallId::new(tool_use_id.to_owned())
     }
 
-    /// Returns the canonical ACP `toolCallId` for a tracked raw id.
+    /// Returns the canonical ACP `toolCallId` for a tracked raw id, or for a finished call that was retired.
     pub fn lookup_tool_id(&self, raw_id: &str) -> Option<ToolCallId> {
         let states = lock_states(&self.inner);
-        let canonical = states.aliases.get(raw_id)?;
+        let Some(canonical) = states.aliases.get(raw_id) else {
+            return self
+                .inner
+                .pool
+                .retired_canonical(raw_id)
+                .map(ToolCallId::new);
+        };
         states
             .tools
             .contains_key(canonical)
@@ -58,7 +64,7 @@ impl ToolHandle {
         }
         let synthetic = self.inner.pool.bind_orphan(tool_name, input, tool_use_id)?;
         let mut states = lock_states(&self.inner);
-        if states.tools.contains_key(&synthetic) {
+        if states.tools.contains_key(&synthetic) || self.inner.pool.is_retired(&synthetic) {
             states
                 .aliases
                 .insert(tool_use_id.to_owned(), synthetic.clone());
