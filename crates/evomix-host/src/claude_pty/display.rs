@@ -129,7 +129,7 @@ impl DisplayOrder {
     }
 
     /// The session ended: gives out every waiting message as [`Chunk::Incomplete`] and ignores
-    /// all later batches.
+    /// later batches of the prompts that showed a batch.
     pub fn flush_all(&mut self) -> Vec<Chunk> {
         let chunks = self.give_out_all();
         for seen in std::mem::take(&mut self.seen_prompts) {

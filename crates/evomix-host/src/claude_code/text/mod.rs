@@ -243,24 +243,22 @@ fn check(text: &str) -> Result<(), DriverError> {
     Ok(())
 }
 
-/// Whether Claude Code would take this text as one of its own commands, or as a lone slash that
-/// waits for a path.
+/// Whether Claude Code would take this text as one of its own commands: a slash, a command name
+/// of letters, digits, `:`, `_` or `-`, then white space or the end, or a lone slash.
 fn is_command(text: &str) -> bool {
     let Some(rest) = text.strip_prefix('/') else {
         return false;
     };
-    if rest.chars().next().is_none_or(char::is_whitespace) {
-        return true;
-    }
     let name_end = rest
         .find(|character: char| {
             !(character.is_ascii_alphanumeric() || matches!(character, ':' | '_' | '-'))
         })
         .unwrap_or(rest.len());
-    rest[name_end..]
-        .chars()
-        .next()
-        .is_none_or(char::is_whitespace)
+    let (name, after) = rest.split_at(name_end);
+    if !(after.is_empty() || after.starts_with(char::is_whitespace)) {
+        return false;
+    }
+    !name.is_empty() || after.trim().is_empty()
 }
 
 #[cfg(test)]

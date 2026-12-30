@@ -121,6 +121,8 @@ fn a_slash_command_or_a_lone_slash_is_refused() {
         "/status\u{200B}",
         "/sta\u{200D}tus",
         "/\u{200B}",
+        "/a:b-c_1",
+        "  /  ",
     ] {
         assert!(refused(raw), "{raw:?}");
     }
@@ -131,6 +133,9 @@ fn a_slash_command_or_a_lone_slash_is_refused() {
         "see /status\u{200B}",
         "@src/main.rs",
         "\u{200B}/usr/bin/env",
+        "/ is the root",
+        "/ 2 apples",
+        "/\tplease",
     ] {
         assert!(!refused(raw), "{raw:?}");
     }
