@@ -35,6 +35,7 @@ mod session_faults;
 mod session_load;
 mod session_meta;
 mod session_reservation;
+mod session_start_bridge;
 mod session_startup;
 mod settings;
 mod slow_client;

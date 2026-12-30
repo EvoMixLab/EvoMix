@@ -65,6 +65,20 @@ impl SubagentCalls {
         self.calls.remove(position).map(|call| call.tool_use_id)
     }
 
+    /// Takes the oldest unfinished call of the same subagent and tool, because a `PreToolUse` hook of the person can
+    /// change the input after ours has seen it.
+    pub(super) fn take_with_other_input(
+        &mut self,
+        agent_id: &str,
+        tool_name: &str,
+    ) -> Option<String> {
+        let position = self
+            .calls
+            .iter()
+            .position(|call| call.agent_id == agent_id && call.tool_name == tool_name)?;
+        self.calls.remove(position).map(|call| call.tool_use_id)
+    }
+
     /// A finished call never answers a later permission request.
     pub(super) fn end(&mut self, tool_use_id: &str) {
         self.calls.retain(|call| call.tool_use_id != tool_use_id);
@@ -106,18 +120,20 @@ impl PairingPool {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let change = receiver.changed();
-            let taken = lock_unpoison(&self.state)
-                .subagents
-                .take(agent_id, tool_name, input);
-            if taken.is_some() {
+            let waited = tokio::time::Instant::now() >= deadline;
+            let taken = {
+                let subagents = &mut lock_unpoison(&self.state).subagents;
+                match subagents.take(agent_id, tool_name, input) {
+                    None if waited => subagents.take_with_other_input(agent_id, tool_name),
+                    exact => exact,
+                }
+            };
+            if taken.is_some() || waited {
                 return taken;
             }
-            if tokio::time::Instant::now() >= deadline {
-                return None;
-            }
             tokio::select! {
-                _ = change => continue,
-                () = tokio::time::sleep_until(deadline) => return None,
+                _ = change => {}
+                () = tokio::time::sleep_until(deadline) => {}
             }
         }
     }
