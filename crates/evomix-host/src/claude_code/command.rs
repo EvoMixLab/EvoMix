@@ -139,3 +139,49 @@ fn is_leftover_terminal(name: &OsStr) -> bool {
     };
     NAMES.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
+
+/// Refuses to start when the person's environment holds a variable that takes away what EvoMix
+/// needs from Claude Code, whatever its version.
+pub(crate) fn refuse_environment(environment: &Environment) -> Result<(), DriverError> {
+    if is_set(environment, "CLAUDE_CODE_SKIP_PROMPT_HISTORY") {
+        return Err(failure_advice(
+            "claude_environment",
+            "CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code would keep no transcript. EvoMix needs the transcript to show and continue the session.".to_owned(),
+            "Unset it and try again.",
+        ));
+    }
+    if is_set(environment, "CLAUDE_CODE_DISABLE_TERMINAL_TITLE") {
+        return Err(failure_advice(
+            "claude_environment",
+            "CLAUDE_CODE_DISABLE_TERMINAL_TITLE is set, so Claude Code would not report its state and EvoMix could not tell when it is ready.".to_owned(),
+            "Unset it and try again.",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses to start when a variable keeps Claude Code from saving the transcript before 2.1.337.
+pub(crate) fn refuse_child_session(
+    environment: &Environment,
+    program: &Program,
+) -> Result<(), DriverError> {
+    if program.version < CHILD_SESSION_SAVED_FROM
+        && is_set(environment, "CLAUDE_CODE_CHILD_SESSION")
+    {
+        return Err(failure_advice(
+            "claude_environment",
+            format!(
+                "CLAUDE_CODE_CHILD_SESSION is set, and Claude Code {} does not save a session that was started inside another one, so EvoMix would have no transcript.",
+                program.version
+            ),
+            &format!(
+                "Unset it, or update Claude Code to {CHILD_SESSION_SAVED_FROM} or later, and try again."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn is_set(environment: &Environment, name: &str) -> bool {
+    environment.get(name).is_some_and(|value| !value.is_empty())
+}

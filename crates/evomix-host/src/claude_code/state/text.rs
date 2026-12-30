@@ -16,6 +16,7 @@ impl Shared {
     pub(crate) async fn begin_turn(&self) {
         let mut turn = self.turn.lock().await;
         turn.begin();
+        self.turns().mark_begun();
         self.changed.send_modify(|count| *count += 1);
     }
 

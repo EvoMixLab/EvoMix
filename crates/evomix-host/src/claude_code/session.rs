@@ -5,8 +5,6 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
 
-use crate::Environment;
-use crate::Program;
 use crate::acp::driver::{BoxFuture, DriverError, DriverSession, SessionSpec, TurnOutcome};
 use crate::acp::turn::{TurnEndSignal, map_turn_end};
 use crate::claude_code::ClaudeCode;
@@ -85,9 +83,9 @@ async fn start_with(
             "MCP servers are not supported yet; configure them in Claude Code's own settings instead",
         ));
     }
-    refuse_environment(&driver.environment)?;
+    command::refuse_environment(&driver.environment)?;
     let program = command::find(&driver.environment).await?;
-    refuse_child_session(&driver.environment, &program)?;
+    command::refuse_child_session(&driver.environment, &program)?;
     let launch_command = match start {
         Start::New => command::new_session(&program, &spec),
         Start::Resume | Start::Load => command::resume(&program, &spec),
@@ -128,56 +126,32 @@ async fn start_with(
     }
 }
 
-/// Refuses to start when the person's environment holds a variable that takes away what EvoMix
-/// needs from Claude Code, whatever its version.
-fn refuse_environment(environment: &Environment) -> Result<(), DriverError> {
-    if is_set(environment, "CLAUDE_CODE_SKIP_PROMPT_HISTORY") {
-        return Err(failure_advice(
-            "claude_environment",
-            "CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code would keep no transcript. EvoMix needs the transcript to show and continue the session.".to_owned(),
-            "Unset it and try again.",
-        ));
-    }
-    if is_set(environment, "CLAUDE_CODE_DISABLE_TERMINAL_TITLE") {
-        return Err(failure_advice(
-            "claude_environment",
-            "CLAUDE_CODE_DISABLE_TERMINAL_TITLE is set, so Claude Code would not report its state and EvoMix could not tell when it is ready.".to_owned(),
-            "Unset it and try again.",
-        ));
-    }
-    Ok(())
-}
-
-/// Refuses to start when a variable keeps Claude Code from saving the transcript before 2.1.337.
-fn refuse_child_session(environment: &Environment, program: &Program) -> Result<(), DriverError> {
-    if program.version < command::CHILD_SESSION_SAVED_FROM
-        && is_set(environment, "CLAUDE_CODE_CHILD_SESSION")
-    {
-        return Err(failure_advice(
-            "claude_environment",
-            format!(
-                "CLAUDE_CODE_CHILD_SESSION is set, and Claude Code {} does not save a session that was started inside another one, so EvoMix would have no transcript.",
-                program.version
-            ),
-            &format!(
-                "Unset it, or update Claude Code to {} or later, and try again.",
-                command::CHILD_SESSION_SAVED_FROM
-            ),
-        ));
-    }
-    Ok(())
-}
-
-fn is_set(environment: &Environment, name: &str) -> bool {
-    environment.get(name).is_some_and(|value| !value.is_empty())
-}
-
 impl ClaudeSession {
+    /// Checks the message and takes the turn's slot before the future is polled, so a cancel
+    /// that the server sends right after it starts the prompt still finds the turn.
+    fn start_prompt(
+        &self,
+        blocks: &[ContentBlock],
+    ) -> Result<(CleanedText, TurnGuard), DriverError> {
+        if self.shared.is_ended() {
+            return Err(DriverError::session_not_found(ENDED));
+        }
+        let text = CleanedText::from_blocks(blocks)?;
+        if let Some(fault) = self.shared.fault() {
+            return Err(failure(&fault.kind, fault.message));
+        }
+        let turn = self.shared.turns().begin()?;
+        Ok((text, turn))
+    }
+
     /// Sends the message and waits for the end of the turn it starts. A turn that ends before
     /// Claude Code accepted the message ends the prompt with that end; a turn that ends in the
     /// same tick as the send's failure does not hide the failure.
-    async fn run_prompt(&self, text: &CleanedText) -> Result<TurnOutcome, DriverError> {
-        let mut turn = self.shared.turns().begin()?;
+    async fn run_prompt(
+        &self,
+        text: &CleanedText,
+        mut turn: TurnGuard,
+    ) -> Result<TurnOutcome, DriverError> {
         self.shared.begin_turn().await;
         self.shared.expect_prompt(text);
         let deadline = tokio::time::Instant::now() + self.accept_timeout;
@@ -272,15 +246,10 @@ impl ClaudeSession {
 
 impl DriverSession for ClaudeSession {
     fn prompt(&self, blocks: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
+        let started = self.start_prompt(&blocks);
         Box::pin(async move {
-            if self.shared.is_ended() {
-                return Err(DriverError::session_not_found(ENDED));
-            }
-            let text = CleanedText::from_blocks(&blocks)?;
-            if let Some(fault) = self.shared.fault() {
-                return Err(failure(&fault.kind, fault.message));
-            }
-            self.run_prompt(&text).await
+            let (text, turn) = started?;
+            self.run_prompt(&text, turn).await
         })
     }
 

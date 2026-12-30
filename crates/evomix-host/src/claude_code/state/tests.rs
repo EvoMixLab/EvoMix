@@ -7,6 +7,7 @@ use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::outgoing::{UpdateSender, UpdateSink};
 use crate::acp::tools::ToolHandle;
 use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::turn_end::CancelPhase;
 use crate::claude_code::writer::Writer;
 use crate::claude_pty::display::Batch;
 use crate::pty::Pty;
@@ -106,5 +107,34 @@ async fn an_update_after_the_connection_closed_is_not_a_fault() -> std::io::Resu
     assert!(fixture.shared.fault().is_none(), "nobody is left to tell");
     let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;
     assert!(waited.is_err(), "the turn goes on");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_right_after_the_prompt_takes_its_slot_waits_for_the_turn() -> std::io::Result<()>
+{
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let Ok(guard) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    assert_eq!(
+        fixture.shared.cancel_phase().await,
+        CancelPhase::Pending,
+        "the turn has not begun yet, but the prompt holds its slot"
+    );
+    fixture.shared.begin_turn().await;
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Pending);
+    fixture.shared.message_accepted().await;
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Live);
+    drop(guard);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_dropped_before_it_begins_leaves_no_cancel_waiting() -> std::io::Result<()> {
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let guard = fixture.shared.turns().begin().ok();
+    drop(guard);
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Idle);
     Ok(())
 }

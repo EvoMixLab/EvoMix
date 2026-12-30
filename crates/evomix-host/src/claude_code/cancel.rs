@@ -156,9 +156,9 @@ impl Canceller {
         Ok(())
     }
 
-    /// The turn did not stop in time: Claude Code is ended as the supervisor ends it, and the turn
-    /// ends with that reason, so the prompt still answers `cancelled`. The end is announced here
-    /// because a stop asked for aborts the hook consumer before it can pass the end on.
+    /// The turn did not stop in time: the end is told here, because a stop asked for aborts the
+    /// hook consumer before it can pass the end on, and the supervisor then ends Claude Code.
+    /// The prompt still answers `cancelled`.
     async fn fall_back(&self) {
         let detail = format!(
             "Claude Code did not stop within {:.1} seconds of a cancel, so EvoMix ended it",

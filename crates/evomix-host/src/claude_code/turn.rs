@@ -1,6 +1,6 @@
 //! One running turn: who it waits for, and how it ends.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::watch;
@@ -46,6 +46,8 @@ struct Slot {
 pub(crate) struct Turns {
     slot: Mutex<Option<Slot>>,
     next_generation: AtomicU64,
+    /// A prompt holds the slot, but its first poll has not begun the turn yet.
+    starting: AtomicBool,
 }
 
 /// A running turn that the prompt holds; dropping it gives the slot up without an outcome.
@@ -65,11 +67,23 @@ impl Turns {
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
         let (end, rx) = watch::channel(None);
         *slot = Some(Slot { generation, end });
+        self.starting.store(true, Ordering::SeqCst);
         Ok(TurnGuard {
             turns: self.clone(),
             generation,
             rx,
         })
+    }
+
+    /// Whether a prompt holds the slot but its turn has not begun yet: a cancel that comes
+    /// before the first poll must still find the turn.
+    pub(crate) fn is_starting(&self) -> bool {
+        self.starting.load(Ordering::SeqCst)
+    }
+
+    /// The turn began, so the turn state speaks for it from now on.
+    pub(crate) fn mark_begun(&self) {
+        self.starting.store(false, Ordering::SeqCst);
     }
 
     /// Ends the running turn with `end`; a turn that already ended stays as it ended.
@@ -112,6 +126,7 @@ impl Drop for TurnGuard {
             .is_some_and(|current| current.generation == self.generation)
         {
             *slot = None;
+            self.turns.starting.store(false, Ordering::SeqCst);
         }
     }
 }

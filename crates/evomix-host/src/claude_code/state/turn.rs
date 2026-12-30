@@ -53,7 +53,12 @@ impl Shared {
 
     /// Where the running turn stands for a cancel.
     pub(crate) async fn cancel_phase(&self) -> CancelPhase {
-        self.turn.lock().await.cancel_phase()
+        let phase = self.turn.lock().await.cancel_phase();
+        if phase == CancelPhase::Idle && self.turns().is_starting() {
+            // The prompt holds its slot, but its first poll has not begun the turn yet.
+            return CancelPhase::Pending;
+        }
+        phase
     }
 
     /// Claude Code accepted the turn's message, so a cancel may press keys from now on.
