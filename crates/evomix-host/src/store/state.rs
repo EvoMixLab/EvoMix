@@ -8,12 +8,11 @@ pub(crate) struct Standing {
     /// The first line of the first message that has text.
     pub title: String,
     pub state: SessionState,
-    /// The agent does not get the messages up to this number again. It has them in the conversation
-    /// that it goes on with, or a hook has blocked them. As long as there is no such conversation,
-    /// later messages can be blocked too, and [`for_a_fresh_start`] finds them.
+    /// The last message in the conversation that the agent goes on with. The agent does not get the
+    /// messages up to it again.
     pub taken: u64,
-    /// The agent's own identifier of the session. None until an agent has answered, because there may
-    /// be nothing to go on with.
+    /// The agent's own identifier of that conversation. None until an agent has answered, because
+    /// there may be nothing to go on with.
     pub resume: Option<String>,
     /// When the last message was stored, in milliseconds since 1970.
     pub last_message: u64,
@@ -25,8 +24,7 @@ pub(crate) struct Standing {
 struct Run {
     /// The identifier in the last `Ready`.
     ready: Option<String>,
-    /// The number in the last `Taken` or `Blocked` since the agent has taken the first message of this
-    /// run.
+    /// The number in the last `Taken` of this run.
     taken: Option<u64>,
     /// Whether there was an error that the agent has not got over yet.
     has_failed: bool,
@@ -62,9 +60,7 @@ impl Standing {
                 self.run.ready = Some(session.clone());
                 self.run.taken = None;
             }
-            // The conversation of this run may not exist yet.
-            Event::Blocked { through, .. } if self.run.taken.is_none() => self.taken = *through,
-            Event::Taken { through } | Event::Blocked { through, .. } => {
+            Event::Taken { through } => {
                 self.run.taken = Some(*through);
                 if self.resume.is_some() {
                     self.go_on();
@@ -110,9 +106,7 @@ impl Standing {
     }
 }
 
-/// The messages for an agent that starts without an earlier conversation, which are all that no hook
-/// has blocked. `events` are those after [`Standing::taken`]. They are few, because no agent has
-/// answered yet.
+/// The messages for the next agent when it starts. `events` are those after [`Standing::taken`].
 #[cfg_attr(
     not(test),
     expect(
@@ -120,19 +114,16 @@ impl Standing {
         reason = "nothing starts an agent again before task 7 of #13"
     )
 )]
-pub(crate) fn for_a_fresh_start(
+pub(crate) fn for_the_next_agent(
     events: impl IntoIterator<Item = SessionEvent>,
 ) -> Vec<(u64, String)> {
     let mut messages = Vec::new();
-    // An agent deals with its texts in order, so a blocked one begins after the one before it.
-    let mut last = 0;
     for SessionEvent { number, event } in events {
         match event {
             Event::Message { text, .. } => messages.push((number, text)),
-            Event::Taken { through } => last = through,
-            Event::Blocked { through, .. } => {
-                messages.retain(|(number, _)| *number <= last || *number > through);
-                last = through;
+            // The hook would block them again, and everything else that is in the same text.
+            Event::Blocked { first, through, .. } => {
+                messages.retain(|(number, _)| !(first..=through).contains(number));
             }
             _ => {}
         }
@@ -186,9 +177,12 @@ mod tests {
         Event::Taken { through }
     }
 
-    fn blocked(through: u64) -> Event {
-        let reason = "it has a password".to_owned();
-        Event::Blocked { through, reason }
+    fn blocked(first: u64, through: u64) -> Event {
+        Event::Blocked {
+            first,
+            through,
+            reason: "it has a password".to_owned(),
+        }
     }
 
     fn after(events: &[Event]) -> Standing {
@@ -199,8 +193,8 @@ mod tests {
         standing
     }
 
-    /// The last message that the agent does not get again, and the conversation that it goes on with.
-    /// The first one is called "a".
+    /// The last message in the conversation that the agent goes on with, and the name of it. The
+    /// first one is called "a".
     fn next_start(events: &[Event]) -> (u64, Option<String>) {
         let standing = after(&[&[ready("a")], events].concat());
         (standing.taken, standing.resume)
@@ -231,7 +225,7 @@ mod tests {
             (text(), goes_on),
             (started(), goes_on),
             (failed(), has_error),
-            (blocked(1), has_error),
+            (blocked(1, 1), has_error),
             (
                 Event::Waiting,
                 [Finished, Finished, Finished, Stopped, Failed],
@@ -264,7 +258,7 @@ mod tests {
             (vec![failed(), Event::Waiting], Failed),
             (vec![failed(), message("go on"), Event::Waiting], Finished),
             (vec![text(), failed(), Event::Waiting], Failed),
-            (vec![text(), blocked(3), Event::Waiting], Failed),
+            (vec![text(), blocked(3, 3), Event::Waiting], Failed),
         ] {
             assert_eq!(after(&events).state, expected, "{events:?}");
         }
@@ -288,72 +282,91 @@ mod tests {
     }
 
     #[test]
-    fn a_blocked_message_counts_like_a_taken_one_where_there_is_an_answer() {
+    fn a_blocked_message_is_in_no_conversation() {
         for (events, taken, resume) in [
-            // It does not need an answer when nothing came before it.
-            (vec![blocked(1)], 1, None),
-            (vec![blocked(1), taken(3), text()], 3, Some("a")),
-            (vec![taken(1), blocked(3)], 0, None),
-            (vec![taken(1), blocked(3), text()], 3, Some("a")),
-            (vec![taken(1), text(), blocked(3)], 3, Some("a")),
+            (vec![blocked(1, 1)], 0, None),
+            (vec![blocked(1, 1), taken(3), text()], 3, Some("a")),
+            (vec![taken(1), blocked(3, 3), text()], 1, Some("a")),
+            (vec![taken(1), text(), blocked(3, 3)], 1, Some("a")),
             // There may be nothing to go on with under the new name.
-            (vec![taken(1), text(), ready("b"), blocked(3)], 3, Some("a")),
+            (
+                vec![taken(1), text(), ready("b"), blocked(3, 3)],
+                1,
+                Some("a"),
+            ),
         ] {
             let (through, name) = next_start(&events);
             assert_eq!((through, name.as_deref()), (taken, resume), "{events:?}");
         }
     }
 
+    /// The messages for the agent that starts after these events, which have the numbers from 1 on.
+    fn given_after(events: &[Event]) -> Vec<u64> {
+        let standing = after(events);
+        let entries = (1..).zip(events).map(|(number, event)| SessionEvent {
+            number,
+            event: event.clone(),
+        });
+        let entries = entries.filter(|entry| entry.number > standing.taken);
+        let messages = for_the_next_agent(entries);
+        messages.into_iter().map(|(number, _)| number).collect()
+    }
+
     #[test]
-    fn a_fresh_start_leaves_out_what_a_hook_has_blocked() {
-        let (ready, said) = (ready("a"), message("go on"));
+    fn the_next_agent_gets_what_the_last_one_has_not_taken() {
+        let said = || message("go on");
         for (events, expected) in [
-            (vec![&said, &ready, &taken(1), &Event::Waiting], vec![1]),
-            (vec![&said, &ready, &blocked(1), &said], vec![4]),
-            // The hook has let the first message through once.
-            (
-                vec![&said, &ready, &taken(1), &ready, &blocked(1), &said],
-                vec![6],
-            ),
-            (
-                vec![&said, &ready, &taken(1), &said, &blocked(4), &said],
-                vec![1, 6],
-            ),
+            (vec![said()], vec![1]),
+            // Nothing shows that there is a conversation to go on with.
+            (vec![said(), ready("a"), taken(1), Event::Waiting], vec![1]),
+            (vec![said(), ready("a"), taken(1), text()], vec![]),
+            (vec![said(), ready("a"), taken(1), text(), said()], vec![5]),
+        ] {
+            assert_eq!(given_after(&events), expected, "{events:?}");
+        }
+    }
+
+    #[test]
+    fn the_next_agent_gets_nothing_that_a_hook_has_blocked() {
+        let said = || message("go on");
+        for (events, expected) in [
+            (vec![said(), ready("a"), blocked(1, 1), said()], vec![4]),
             // One text can have several messages.
             (
-                vec![&said, &ready, &taken(1), &said, &said, &blocked(5)],
+                vec![said(), ready("a"), taken(1), said(), said(), blocked(4, 5)],
                 vec![1],
             ),
-            // The next agent got the first message again, and then the hook has looked at the third.
+            // The hook has let the messages through once.
             (
                 vec![
-                    &said,
-                    &ready,
-                    &taken(1),
-                    &said,
-                    &blocked(4),
-                    &ready,
-                    &taken(1),
-                    &said,
-                    &said,
-                    &blocked(8),
+                    said(),
+                    said(),
+                    ready("a"),
+                    taken(2),
+                    ready("b"),
+                    blocked(1, 2),
+                    said(),
                 ],
-                vec![1, 9],
+                vec![7],
+            ),
+            // The hook has looked at the second message in a run whose conversation is lost.
+            (
+                vec![
+                    said(),
+                    said(),
+                    ready("a"),
+                    taken(1),
+                    blocked(2, 2),
+                    Event::Stopped,
+                    said(),
+                    ready("b"),
+                    taken(1),
+                    text(),
+                ],
+                vec![7],
             ),
         ] {
-            let mut standing = Standing::new(Working);
-            events.iter().for_each(|event| standing.add(event, 0));
-            let entries = (1..).zip(&events).map(|(number, event)| SessionEvent {
-                number,
-                event: Event::clone(event),
-            });
-
-            let entries = entries.filter(|entry| entry.number > standing.taken);
-            let given = for_a_fresh_start(entries);
-
-            let numbers: Vec<_> = given.iter().map(|(number, _)| *number).collect();
-            assert_eq!(numbers, expected, "{events:?}");
-            assert_eq!(standing.resume, None);
+            assert_eq!(given_after(&events), expected, "{events:?}");
         }
     }
 

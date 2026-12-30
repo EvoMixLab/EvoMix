@@ -1,6 +1,15 @@
 //! The hooks that people set up in their settings of Codex.
 
+use std::ops::RangeInclusive;
+
 use serde::Deserialize;
+
+use crate::Event;
+
+const ONE: &str = "A hook in your Codex settings has blocked the message.\n\
+    Change the message or the hook.";
+const SEVERAL: &str = "A hook in your Codex settings has blocked several messages.\n\
+    Codex got them as one text. Send them one by one, or change the hook.";
 
 /// A hook has begun or is done.
 #[derive(Deserialize)]
@@ -28,7 +37,7 @@ struct Entry {
 pub enum Hook {
     /// It begins to look at the next text of this turn.
     Begins(String),
-    /// It is done with the text. If it has blocked it, this is what a person should know about that.
+    /// It is done with the text. If it has blocked it, this is what it says about that.
     IsDone(Option<String>),
 }
 
@@ -40,19 +49,29 @@ impl HookParams {
         }
         match self.run.status.as_str() {
             "running" => self.turn_id.map(Hook::Begins),
-            "blocked" | "stopped" => Some(Hook::IsDone(Some(explain(self.run.entries)))),
+            "blocked" | "stopped" => Some(Hook::IsDone(Some(said(self.run.entries)))),
             _ => Some(Hook::IsDone(None)),
         }
     }
 }
 
-fn explain(entries: Vec<Entry>) -> String {
-    let reason = "A hook in your Codex settings has blocked the message.\n\
-        Change the message or the hook.";
+fn said(entries: Vec<Entry>) -> String {
     let mut entries = entries.into_iter();
     let said = entries.rfind(|entry| ["feedback", "stop"].contains(&entry.kind.as_str()));
-    said.map_or_else(
-        || reason.to_owned(),
-        |said| format!("{reason}\n{}", said.text),
-    )
+    said.map(|entry| entry.text).unwrap_or_default()
+}
+
+/// A hook has blocked the text with these messages, and said this.
+pub fn blocked(messages: &RangeInclusive<u64>, said: &str) -> Event {
+    let (first, through) = (*messages.start(), *messages.end());
+    let mut reason = if first == through { ONE } else { SEVERAL }.to_owned();
+    if !said.is_empty() {
+        reason.push('\n');
+        reason.push_str(said);
+    }
+    Event::Blocked {
+        first,
+        through,
+        reason,
+    }
 }

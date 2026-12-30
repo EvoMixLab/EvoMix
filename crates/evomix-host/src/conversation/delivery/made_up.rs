@@ -6,11 +6,12 @@
 mod agent;
 
 use std::collections::HashSet;
+use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender};
 
 use self::agent::{Adapter, Computer, Conversation, Program, Text};
 use super::{Delivery, Reaction};
-use crate::store::state::{Standing, for_a_fresh_start};
+use crate::store::state::{Standing, for_the_next_agent};
 use crate::{Agent, Event, MessageId, SessionEvent, SessionState, Step};
 
 /// The hook of the person lets no text with these words through.
@@ -19,7 +20,7 @@ const SECRET: &str = "my password";
 struct Run<const WHILE_WORKING: bool> {
     delivery: Delivery<Adapter<WHILE_WORKING>>,
     steps: Sender<Step>,
-    texts: Receiver<(u64, String)>,
+    texts: Receiver<(RangeInclusive<u64>, String)>,
     /// The messages that the agent still has to get.
     waiting: Vec<(u64, String)>,
     program: Program,
@@ -82,13 +83,8 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         let resume = self.standing.resume.as_ref();
         let earlier = resume.and_then(|name| name.parse().ok());
         let last = self.standing.taken;
-        let waiting = if earlier.is_some() {
-            let messages = self.messages.iter().filter(|(number, _)| *number > last);
-            messages.cloned().collect()
-        } else {
-            let events = self.events.iter().filter(|entry| entry.number > last);
-            for_a_fresh_start(events.cloned())
-        };
+        let events = self.events.iter().filter(|entry| entry.number > last);
+        let waiting = for_the_next_agent(events.cloned());
         let (adapter, steps, texts) = Adapter::new();
         self.runs += 1;
         self.run = Some(Run {
@@ -105,25 +101,25 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         for event in &reaction.events {
             self.store(event);
         }
-        for (number, text) in run.texts.try_iter() {
-            let messages = run
-                .waiting
-                .extract_if(.., |(message, _)| *message <= number);
-            let (numbers, mut parts): (Vec<_>, Vec<_>) = messages.unzip();
+        for (range, text) in run.texts.try_iter() {
+            let last = *range.end();
+            let given = run.waiting.extract_if(.., |(number, _)| *number <= last);
+            let (messages, mut parts): (Vec<_>, Vec<_>) = given.unzip();
             parts.dedup();
             assert_eq!(text, parts.join("\n\n"));
+            assert_eq!(Some(range.start()), messages.first());
+            assert_eq!(Some(range.end()), messages.last());
             assert!(
                 text.len() <= Adapter::<WHILE_WORKING>::LONGEST_TEXT,
                 "{text}"
             );
             let is_blocked = text.contains(SECRET);
-            let messages = numbers;
             let text = Text {
                 messages,
                 is_blocked,
             };
             self.computer.give(&mut run.program, text);
-            run.last = number;
+            run.last = last;
         }
         self.run = Some(run);
         if reaction.stop {
@@ -159,8 +155,8 @@ fn live<const WHILE_WORKING: bool>(seed: u64) -> History<WHILE_WORKING> {
         let text = history.computer.random.usize(..texts.len());
         match history.computer.random.u8(..100) {
             0..16 => history.say(Some(texts[text])),
-            16..19 => history.say(None),
-            19 => history.say(Some(SECRET)),
+            16..18 => history.say(None),
+            18..20 => history.say(Some(SECRET)),
             20..23 => history.is_installed ^= true,
             23..26 => history.computer.is_signed_in ^= true,
             26..29 => history.computer.is_configured ^= true,

@@ -67,7 +67,9 @@ impl Fold {
             Event::Failed(reason) => self.problem(number, reason),
             Event::Waiting => self.is_at_work = false,
             Event::Taken { through } => self.news.taken = self.news.taken.max(Some(through)),
-            Event::Blocked { through, reason } => {
+            Event::Blocked {
+                through, reason, ..
+            } => {
                 self.news.taken = self.news.taken.max(Some(through));
                 self.problem(number, reason);
             }

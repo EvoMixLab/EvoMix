@@ -1,4 +1,5 @@
 use std::collections::VecDeque;
+use std::ops::RangeInclusive;
 
 use evomix_host::{Agent, Event, Setup, Step, Version};
 
@@ -57,12 +58,12 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         line("hello")
     }
 
-    fn send(&mut self, number: u64, text: &str) -> Step {
+    fn send(&mut self, numbers: RangeInclusive<u64>, text: &str) -> Step {
         if !self.is_ready || !(WHILE_WORKING || self.open.is_empty()) {
             return self.about_text(Some(Event::Text(format!("too early: {text}"))));
         }
         let messages: Vec<_> = text.split("\n\n").collect();
-        self.open.push_back((number, messages.len()));
+        self.open.push_back((*numbers.end(), messages.len()));
         let mut step = Step::default();
         for message in messages {
             let rest = message.strip_prefix("note this and ");

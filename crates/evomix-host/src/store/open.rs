@@ -13,8 +13,9 @@ use super::StoreError;
 /// A program that a killed host was starting holds a copy of its lock until it runs.
 const LOCK_WAIT: Duration = Duration::from_secs(1);
 
-/// SQLite closes a dropped database on a thread of its own, and a slow disk can hold it up there while
-/// the next host already opens the file. After 30 seconds sqlx would give up without this reason.
+/// SQLite closes a dropped database on a thread of its own, and a slow disk can hold it up there
+/// while the next host already opens the file. The pool gives up after 30 seconds, and then it does
+/// not say that the file is locked.
 const BUSY_WAIT: Duration = Duration::from_secs(20);
 
 /// Keeps other hosts away from a database until it is released or dropped.

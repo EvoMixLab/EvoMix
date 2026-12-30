@@ -1,6 +1,7 @@
 //! A made-up agent with its adapter, which keeps the promises of `Agent`, and the computer it is on.
 
 use std::collections::{HashSet, VecDeque};
+use std::ops::RangeInclusive;
 use std::sync::mpsc::{Receiver, Sender, channel};
 
 use fastrand::Rng;
@@ -10,12 +11,12 @@ use crate::{Agent, Event, Setup, Step, Version};
 /// Hands everything on to a program that the test plays.
 pub struct Adapter<const WHILE_WORKING: bool> {
     steps: Receiver<Step>,
-    texts: Sender<(u64, String)>,
+    texts: Sender<(RangeInclusive<u64>, String)>,
 }
 
 impl<const WHILE_WORKING: bool> Adapter<WHILE_WORKING> {
     /// Returns what sends the steps, and what receives the texts.
-    pub fn new() -> (Self, Sender<Step>, Receiver<(u64, String)>) {
+    pub fn new() -> (Self, Sender<Step>, Receiver<(RangeInclusive<u64>, String)>) {
         let (sender, steps) = channel();
         let (texts, receiver) = channel();
         (Self { steps, texts }, sender, receiver)
@@ -36,8 +37,8 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         Step::default()
     }
 
-    fn send(&mut self, number: u64, text: &str) -> Step {
-        let _ = self.texts.send((number, text.to_owned()));
+    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
+        let _ = self.texts.send((messages, text.to_owned()));
         Step::default()
     }
 
@@ -174,13 +175,17 @@ impl<const WHILE_WORKING: bool> Computer<WHILE_WORKING> {
     }
 
     fn block(&mut self, program: &Program, text: Vec<u64>, host_dies: bool) -> Step {
-        let through = text[text.len() - 1];
+        let (first, through) = (text[0], text[text.len() - 1]);
         if !(host_dies || program.has_dropped) {
             self.gone.extend(&text);
         }
         self.blocked.extend(text);
         let reason = "it has a password".to_owned();
-        let blocked = Event::Blocked { through, reason };
+        let blocked = Event::Blocked {
+            first,
+            through,
+            reason,
+        };
         let mut step = Step::default();
         step.events
             .extend((!program.has_dropped).then_some(blocked));

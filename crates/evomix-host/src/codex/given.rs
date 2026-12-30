@@ -1,6 +1,7 @@
 use std::mem::replace;
+use std::ops::RangeInclusive;
 
-use super::hook::Hook;
+use super::hook::{Hook, blocked};
 use crate::Event;
 
 /// The texts that Codex got, in the order in which it got them.
@@ -19,21 +20,22 @@ pub struct Given {
 }
 
 struct Text {
-    number: u64,
+    /// The numbers of its messages. The last one names it.
+    messages: RangeInclusive<u64>,
     request: u64,
     turn: Option<String>,
     /// Whether hooks have looked at it.
     is_seen: bool,
-    /// Why a hook has blocked it. That the turn leaves it out shows only later.
+    /// What a hook said when it blocked it. That the turn leaves it out shows only later.
     blocked: Option<String>,
     /// `Taken` or `Blocked`, as soon as that is known.
     fate: Option<Event>,
 }
 
 impl Given {
-    pub fn add(&mut self, number: u64, request: u64) {
+    pub fn add(&mut self, messages: RangeInclusive<u64>, request: u64) {
         self.texts.push(Text {
-            number,
+            messages,
             request,
             turn: None,
             is_seen: false,
@@ -70,7 +72,7 @@ impl Given {
             Hook::IsDone(blocked) => {
                 self.hooks_begin = false;
                 let mut texts = self.texts.iter_mut();
-                if let Some(text) = texts.find(|text| Some(text.number) == self.shown) {
+                if let Some(text) = texts.find(|text| Some(text.number()) == self.shown) {
                     text.blocked = text.blocked.take().or(blocked);
                 }
             }
@@ -82,7 +84,7 @@ impl Given {
             |text: &&mut Text| !text.is_seen && text.fate.is_none() && text.may_be_in(turn);
         let next = self.texts.iter_mut().find(is_next)?;
         next.is_seen = true;
-        Some(next.number)
+        Some(next.number())
     }
 
     pub fn refused(&mut self, request: u64) {
@@ -92,11 +94,11 @@ impl Given {
     /// A turn adds this text to the conversation of Codex. False if it has dropped others, because a
     /// turn goes through its texts in order.
     pub fn noted(&mut self, number: u64, turn: &str) -> bool {
-        let Some(text) = self.texts.iter_mut().find(|text| text.number == number) else {
+        let Some(text) = self.texts.iter_mut().find(|text| text.number() == number) else {
             return true;
         };
         text.fate = Some(Event::Taken { through: number });
-        self.leave_out(|text| text.number < number && text.is_in(turn))
+        self.leave_out(|text| text.number() < number && text.is_in(turn))
     }
 
     /// A turn is over. False if it has dropped one of its texts.
@@ -117,7 +119,7 @@ impl Given {
         let settled = texts.take_while(|text| text.fate.is_some()).count();
         let settled = self.texts.drain(..settled);
         let dropped = self.dropped.unwrap_or(u64::MAX);
-        let settled = settled.filter(|text| text.number < dropped);
+        let settled = settled.filter(|text| text.number() < dropped);
         settled.filter_map(|text| text.fate).collect()
     }
 
@@ -125,9 +127,8 @@ impl Given {
     fn leave_out(&mut self, is_left_out: impl Fn(&Text) -> bool) -> bool {
         let is_open = |text: &&mut Text| text.fate.is_none() && is_left_out(text);
         for text in self.texts.iter_mut().filter(is_open) {
-            let through = text.number;
-            let blocked = text.blocked.take();
-            text.fate = blocked.map(|reason| Event::Blocked { through, reason });
+            let said = text.blocked.take();
+            text.fate = said.map(|said| blocked(&text.messages, &said));
         }
         self.drop_all(is_left_out)
     }
@@ -136,13 +137,17 @@ impl Given {
     fn drop_all(&mut self, is_dropped: impl Fn(&Text) -> bool) -> bool {
         let is_dropped = |text: &mut Text| text.fate.is_none() && is_dropped(text);
         let dropped = self.texts.extract_if(.., is_dropped);
-        let first = dropped.map(|text| text.number).min();
+        let first = dropped.map(|text| text.number()).min();
         self.dropped = self.dropped.into_iter().chain(first).min();
         first.is_none()
     }
 }
 
 impl Text {
+    fn number(&self) -> u64 {
+        *self.messages.end()
+    }
+
     fn is_in(&self, turn: &str) -> bool {
         self.turn.as_deref() == Some(turn)
     }

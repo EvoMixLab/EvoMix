@@ -1,5 +1,7 @@
 //! What Codex tells about its turns.
 
+use std::ops::RangeInclusive;
+
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -116,9 +118,9 @@ impl Turns {
         step.unwrap_or_else(failed)
     }
 
-    /// Codex gets the text with this number in this request.
-    pub fn sent(&mut self, number: u64, request: u64) {
-        self.given.add(number, request);
+    /// Codex gets a text with these messages in this request.
+    pub fn sent(&mut self, messages: RangeInclusive<u64>, request: u64) {
+        self.given.add(messages, request);
     }
 
     /// Codex answers the request with the turn that the text belongs to.

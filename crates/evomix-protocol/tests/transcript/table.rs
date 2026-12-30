@@ -128,8 +128,11 @@ fn an_agent_is_at_work_from_its_first_sign_on() {
 }
 
 fn blocked(through: u64, reason: &str) -> Event {
-    let reason = reason.to_owned();
-    Event::Blocked { through, reason }
+    Event::Blocked {
+        first: through,
+        through,
+        reason: reason.to_owned(),
+    }
 }
 
 #[test]

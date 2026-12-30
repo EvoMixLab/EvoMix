@@ -39,9 +39,13 @@ pub enum Event {
     Waiting,
     /// The agent has taken the messages up to this number into its own conversation.
     Taken { through: u64 },
-    /// A hook in the person's settings of the agent has blocked the messages up to this number. The
-    /// agent never gets them, and the session goes on.
-    Blocked { through: u64, reason: String },
+    /// A hook in the person's settings of the agent has blocked every message from the first of
+    /// these numbers to the other. The agent never gets them, and the session goes on.
+    Blocked {
+        first: u64,
+        through: u64,
+        reason: String,
+    },
     /// Somebody stopped the agent, and nothing that it started could be found afterwards. This is the
     /// last event of its run.
     Stopped,
@@ -83,6 +87,7 @@ mod tests {
             session: owned("s1"),
         };
         let blocked = Event::Blocked {
+            first: 3,
             through: 4,
             reason: owned("it has a password"),
         };
@@ -104,7 +109,7 @@ mod tests {
             ),
             (
                 blocked,
-                r#"{"type":"blocked","data":{"through":4,"reason":"it has a password"}}"#,
+                r#"{"type":"blocked","data":{"first":3,"through":4,"reason":"it has a password"}}"#,
             ),
             (Event::Stopped, r#"{"type":"stopped"}"#),
             (

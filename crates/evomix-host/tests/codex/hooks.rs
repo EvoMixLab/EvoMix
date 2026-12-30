@@ -14,8 +14,11 @@ use crate::thread::{
 fn blocked(through: u64, said: &str) -> Event {
     let blocked = "A hook in your Codex settings has blocked the message.\n\
         Change the message or the hook.";
-    let reason = format!("{blocked}{said}");
-    Event::Blocked { through, reason }
+    Event::Blocked {
+        first: through,
+        through,
+        reason: format!("{blocked}{said}"),
+    }
 }
 
 /// Codex goes on with a turn that has several messages.
@@ -29,7 +32,6 @@ fn talk_with(messages: &[&str]) -> TestResult<Talk> {
     Ok(talk)
 }
 
-/// Codex skips such a message, and the hook would block it again after a new start.
 #[test]
 fn a_message_that_a_hook_blocks_is_reported_with_the_reason() -> TestResult {
     let warning = json!({"kind": "warning", "text": "it took long"});
@@ -52,6 +54,30 @@ fn a_message_that_a_hook_blocks_is_reported_with_the_reason() -> TestResult {
         assert_eq!(talk.take_events(), [blocked(1, said), Event::Waiting]);
         assert_eq!((talk.taken, talk.start_again), (0, false), "{status}");
     }
+    Ok(())
+}
+
+/// The hook has looked at them together, so nobody knows which of them it does not like.
+#[test]
+fn messages_in_one_text_are_blocked_together() -> TestResult {
+    let mut talk = ready()?;
+    talk.send_together(&["one", "two"]);
+    accept(&mut talk, 3, "turn-1");
+    start_turn(&mut talk, "turn-1");
+
+    let entries = json!([{"kind": "feedback", "text": "it has a password"}]);
+    hook(&mut talk, "turn-1", "blocked", &entries);
+    end_turn(&mut talk, "turn-1");
+
+    let reason = "A hook in your Codex settings has blocked several messages.\n\
+        Codex got them as one text. Send them one by one, or change the hook.\n\
+        it has a password";
+    let blocked = Event::Blocked {
+        first: 1,
+        through: 2,
+        reason: reason.to_owned(),
+    };
+    assert_eq!(talk.take_events(), [blocked, Event::Waiting]);
     Ok(())
 }
 

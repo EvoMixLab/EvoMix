@@ -5,6 +5,7 @@ mod tests;
 
 use std::collections::VecDeque;
 use std::mem::take;
+use std::ops::RangeInclusive;
 
 use crate::{Agent, Event, Setup, Step};
 
@@ -122,22 +123,27 @@ impl<A: Agent> Delivery<A> {
 
     /// Gives the agent the messages that wait, as soon as it takes them.
     fn give(&mut self, reaction: &mut Reaction) {
-        while self.is_ready
-            && !self.is_over
-            && (A::TAKES_MESSAGES_WHILE_WORKING || !self.is_working)
-            && let Some((number, text)) = self.next_text()
+        while self.takes_messages()
+            && let Some((messages, text)) = self.next_text()
         {
-            self.given.push(number);
+            self.given.push(*messages.end());
             self.is_working = true;
-            let step = self.agent.send(number, &text);
+            let step = self.agent.send(messages, &text);
             self.take_in(step, reaction);
         }
     }
 
+    /// An agent whose turn fails is about to wait, or to go.
+    fn takes_messages(&self) -> bool {
+        let while_working = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
+        self.is_ready && !self.is_over && (while_working || !self.is_working)
+    }
+
     /// The messages that wait, with an empty line between them, as far as they fit into one text. Of
-    /// equal messages in a row, it has one. Returns the number of the last one with it.
-    fn next_text(&mut self) -> Option<(u64, String)> {
-        let (mut last, mut text) = self.waiting.pop_front()?;
+    /// equal messages in a row, it has one. Returns their numbers with it.
+    fn next_text(&mut self) -> Option<(RangeInclusive<u64>, String)> {
+        let (first, mut text) = self.waiting.pop_front()?;
+        let mut last = first;
         let mut length = text.chars().count();
         let mut beginning_of_last = 0;
         while let Some((number, message)) = self.waiting.front() {
@@ -153,6 +159,6 @@ impl<A: Agent> Delivery<A> {
             last = *number;
             self.waiting.pop_front();
         }
-        Some((last, text))
+        Some((first..=last, text))
     }
 }

@@ -38,8 +38,15 @@ impl Talk {
     }
 
     pub fn send(&mut self, message: &str) {
-        self.sent += 1;
-        let step = self.codex.send(self.sent, message);
+        self.send_together(&[message]);
+    }
+
+    /// Messages that have waited go to Codex as one text.
+    pub fn send_together(&mut self, messages: &[&str]) {
+        let first = self.sent + 1;
+        self.sent += messages.len() as u64;
+        let text = messages.join("\n\n");
+        let step = self.codex.send(first..=self.sent, &text);
         self.apply(step);
     }
 

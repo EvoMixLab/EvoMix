@@ -6,7 +6,7 @@ use crate::Version;
 #[derive(Default)]
 struct Small<const WHILE_WORKING: bool> {
     /// The texts that it has not dealt with.
-    open: VecDeque<u64>,
+    open: VecDeque<RangeInclusive<u64>>,
 }
 
 impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
@@ -23,17 +23,17 @@ impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
         step(["hello"], [])
     }
 
-    fn send(&mut self, number: u64, text: &str) -> Step {
-        self.open.push_back(number);
+    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
+        self.open.push_back(messages);
         step([text], [])
     }
 
     fn receive(&mut self, line: &str) -> Step {
         let mut all = Step::default();
         for word in line.split(", ") {
-            let mut next = || self.open.pop_front().unwrap_or_default();
+            let mut next = || self.open.pop_front().unwrap_or(0..=0);
             all.events.push(match word {
-                "taken" => taken(next()),
+                "taken" => taken(*next().end()),
                 "blocked" => blocked(next()),
                 "ready" => ready(),
                 "failed" => failed(),
@@ -89,9 +89,12 @@ fn taken(through: u64) -> Event {
     Event::Taken { through }
 }
 
-fn blocked(through: u64) -> Event {
-    let reason = "it has a password".to_owned();
-    Event::Blocked { through, reason }
+fn blocked(messages: RangeInclusive<u64>) -> Event {
+    Event::Blocked {
+        first: *messages.start(),
+        through: *messages.end(),
+        reason: "it has a password".to_owned(),
+    }
 }
 
 /// An agent that has not got these messages yet. They have the numbers from 1 on.
@@ -273,9 +276,37 @@ fn an_agent_gets_the_message_after_a_blocked_one_at_once() {
 
     let next = delivery.receive("blocked, waiting");
 
-    assert_eq!(next, reaction(["b"], [blocked(1)]));
+    assert_eq!(next, reaction(["b"], [blocked(1..=1)]));
     let end = delivery.receive("taken, x, waiting");
     assert_eq!(end, reaction([], [taken(2), text("x"), Event::Waiting]));
+}
+
+#[test]
+fn an_adapter_knows_every_message_of_a_text() {
+    let mut delivery = begun::<true>(&["a", "a", "b"]);
+    delivery.receive("ready");
+    delivery.message(4, "c".to_owned());
+
+    let next = delivery.receive("blocked, blocked");
+
+    assert_eq!(next, reaction([], [blocked(1..=3), blocked(4..=4)]));
+}
+
+/// The agent would have to go because of such a message, which would then wait for the next one.
+#[test]
+fn a_message_waits_while_a_turn_fails() {
+    let mut delivery = asked::<true>("a");
+    delivery.receive("taken, x, failed");
+    assert_eq!(delivery.message(2, "b".to_owned()), Reaction::default());
+    assert_eq!(delivery.receive("waiting"), reaction(["b"], []));
+
+    delivery.receive("failed");
+    assert_eq!(delivery.message(3, "c".to_owned()), Reaction::default());
+    assert_eq!(delivery.receive("y"), reaction(["c"], [text("y")]));
+
+    // Between two turns, nothing else would bring it to the agent.
+    delivery.receive("waiting, failed");
+    assert_eq!(delivery.message(4, "d".to_owned()), reaction(["d"], []));
 }
 
 #[test]

@@ -9,6 +9,7 @@ mod models;
 mod notice;
 mod request;
 
+use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use serde_json::{Value, json};
@@ -179,17 +180,17 @@ impl Agent for Codex {
         }
     }
 
-    /// The text joins the running turn, if there is one. Codex names it by its number when it adds it
-    /// to its conversation.
-    fn send(&mut self, number: u64, text: &str) -> Step {
+    /// The text joins the running turn, if there is one. Codex names it by its last number when it
+    /// adds it to its conversation.
+    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
         let Some(thread) = &self.thread else {
             let reason = "Codex has not opened a session yet.\nSend the message again.";
             return self.turns.start_again(reason.to_owned());
         };
         self.last_id += 1;
-        self.turns.sent(number, self.last_id);
+        let name = messages.end().to_string();
+        self.turns.sent(messages, self.last_id);
         let input = json!([{ "type": "text", "text": text }]);
-        let name = number.to_string();
         let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
         if let Some(effort) = &self.settings.effort {
             params["effort"] = json!(effort);
