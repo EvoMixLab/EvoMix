@@ -12,6 +12,9 @@ mod session;
 #[allow(dead_code)]
 mod messages;
 mod status;
+// The transcript follower is wired into the session in the next slice of this stack.
+#[allow(dead_code)]
+mod tail;
 #[allow(dead_code)]
 mod turn;
 #[allow(dead_code)]
