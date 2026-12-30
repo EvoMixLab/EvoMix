@@ -38,6 +38,15 @@ pub(crate) async fn start(
     spec: SessionSpec,
     ready_timeout: Duration,
 ) -> Result<ClaudeSession, DriverError> {
+    if environment
+        .get("CLAUDE_CODE_SKIP_PROMPT_HISTORY")
+        .is_some_and(|value| !value.is_empty())
+    {
+        return Err(failure(
+            "claude_environment",
+            "CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code would keep no transcript. EvoMix needs the transcript to show and continue the session. Unset it and try again.".to_owned(),
+        ));
+    }
     if !spec.mcp_servers.is_empty() {
         return Err(DriverError::invalid_params(
             "MCP servers are not supported yet; configure them in Claude Code's own settings instead",

@@ -52,15 +52,26 @@ sub record {
 
 my $transcript_dir = $ENV{FAKE_CLAUDE_TRANSCRIPT_DIR};
 my $transcript = defined $transcript_dir ? "$transcript_dir/$session.jsonl" : "";
-my %environment = map { $_ => (exists $ENV{$_} ? $TRUE : $FALSE) } qw(
+my @watched = qw(
     DISABLE_AUTOUPDATER
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
     CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
+    TERM COLORTERM
+    TERM_PROGRAM TERM_PROGRAM_VERSION TERM_SESSION_ID TERMINFO TERMCAP COLORFGBG LINES COLUMNS
+    WINDOWID GPG_TTY VTE_VERSION TMUX TMUX_PANE STY WINDOW LC_TERMINAL LC_TERMINAL_VERSION
+    TILIX_ID WT_SESSION WT_PROFILE_ID
+    ITERM_SESSION_ID KITTY_WINDOW_ID WEZTERM_PANE GHOSTTY_RESOURCES_DIR ALACRITTY_WINDOW_ID
+    KONSOLE_VERSION GNOME_TERMINAL_SCREEN ZELLIJ ZELLIJ_SESSION_NAME
+    NO_COLOR FORCE_COLOR SSH_AUTH_SOCK
+    CLAUDE_CODE_ENTRYPOINT CLAUDECODE CLAUDE_CODE_CHILD_SESSION
+    CLAUDE_CODE_SKIP_PROMPT_HISTORY
 );
+my %environment = map { $_ => (exists $ENV{$_} ? $TRUE : $FALSE) } @watched;
+my %environment_values = map { $_ => $ENV{$_} } grep { exists $ENV{$_} } qw(TERM COLORTERM);
 
 record({
     event => "start", pid => $$, argv => \@argv, unknown => \@unknown, options => \%option,
-    cwd => $cwd, transcript => $transcript, env => \%environment,
+    cwd => $cwd, transcript => $transcript, env => \%environment, env_values => \%environment_values,
 });
 
 if ($mode eq "exit-early") {

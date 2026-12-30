@@ -1,4 +1,5 @@
 mod cancel;
+mod claude_environment;
 mod claude_fake;
 mod claude_prompt;
 mod claude_session;
