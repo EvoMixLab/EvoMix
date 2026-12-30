@@ -1,7 +1,7 @@
 //! In-memory mock `Driver`/`DriverSession` — never spawns a process or touches Claude credentials.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -29,6 +29,7 @@ pub struct MockDriver {
     behavior: Mutex<Arc<PromptBehavior>>,
     forwarder_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     startup_gate: Mutex<Option<watch::Receiver<bool>>>,
+    load_entries: AtomicUsize,
     close_failure: Mutex<Option<DriverError>>,
 }
 
@@ -62,12 +63,18 @@ impl MockDriver {
             behavior: Mutex::new(Arc::new(prompt)),
             forwarder_tasks: Mutex::new(Vec::new()),
             startup_gate: Mutex::new(None),
+            load_entries: AtomicUsize::new(0),
             close_failure: Mutex::new(None),
         })
     }
 
     pub fn count(&self) -> usize {
         lock(&self.records).len()
+    }
+
+    /// How many `load_session` calls have reached the driver, whether or not they are held.
+    pub fn load_entries(&self) -> usize {
+        self.load_entries.load(Ordering::SeqCst)
     }
 
     /// Holds every later `load_session` until the returned sender sends `true`.
@@ -184,6 +191,7 @@ impl Driver for MockDriver {
         }
         let gate = lock(&self.startup_gate).clone();
         Box::pin(async move {
+            self.load_entries.fetch_add(1, Ordering::SeqCst);
             pass_gate(gate).await;
             self.build_session(spec, true, false)
                 .map(|(session, history)| LoadedSession {

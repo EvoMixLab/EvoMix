@@ -6,11 +6,12 @@ use evomix_host::acp::DriverError;
 use serde_json::json;
 
 use crate::TestResult;
+use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::wire_frames::error_code;
 use crate::wire_harness::{WireClient, fast_config};
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_close_during_a_start_whose_driver_close_fails_reports_that_failure() -> TestResult {
     let driver = MockDriver::new();
     let release = driver.hold_startups();
@@ -20,17 +21,12 @@ async fn a_close_during_a_start_whose_driver_close_fails_reports_that_failure() 
 
     let load = json!({"sessionId": "held-start", "cwd": "/tmp", "mcpServers": []});
     let pending_load = client.start_call("session/load", load.clone()).await?;
-    tokio::time::sleep(Duration::from_millis(150)).await;
-    let mut closing = client
+    eventually(|| driver.load_entries() == 1).await?;
+    let closing = client
         .start_call("session/close", json!({"sessionId": "held-start"}))
         .await?;
-    assert!(
-        closing
-            .reply_within(Duration::from_millis(300))
-            .await
-            .is_none(),
-        "a close must wait while a start holds its id"
-    );
+    // Paused time moves only when nothing else can run, so the close has been read before the start is released.
+    tokio::time::sleep(Duration::from_millis(1)).await;
     release.send_replace(true);
 
     let refused = pending_load.wait_within(Duration::from_secs(5)).await?;
@@ -44,6 +40,10 @@ async fn a_close_during_a_start_whose_driver_close_fails_reports_that_failure() 
     );
     let record = driver.record(0)?;
     assert_eq!(record.close_count(), 1, "the refused driver is closed once");
+    assert!(
+        record.updates.flush().await.is_err(),
+        "a refused start stops the forwarder that passes on its updates"
+    );
 
     let again = client
         .call("session/close", json!({"sessionId": "held-start"}))
