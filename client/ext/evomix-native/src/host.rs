@@ -3,9 +3,8 @@ use std::{env, io};
 
 use evomix_host::StoreError;
 use nsh_core::prelude::*;
-use tokio::sync::oneshot;
 
-use crate::background::{attempt, in_background};
+use crate::background::{attempt, in_background, until_stopped};
 use crate::problem::{Problem, ProblemCode};
 use crate::types::{AgentKind, AgentsAnswer, ModelsAnswer, NewSession, SessionSummary};
 
@@ -53,14 +52,7 @@ impl Host {
         #[args(sessions)] listener: Callback<Vec<SessionSummary>>,
         cx: CallCx<'_>,
     ) -> Stop {
-        let (stop, stopped) = oneshot::channel::<()>();
-        cx.start(async move {
-            tokio::select! {
-                () = tell_sessions(listener) => {}
-                _ = stopped => {}
-            }
-        });
-        Stop::new(move || drop(stop))
+        until_stopped(tell_sessions(listener), cx)
     }
 
     /// Looks for every agent, with the variables that the person's shell has now.
@@ -99,7 +91,7 @@ impl Host {
 }
 
 /// Lets the host do this on the background threads.
-async fn ask<T, E, F>(work: impl FnOnce(evomix_host::Host) -> F) -> Result<T, Problem>
+pub async fn ask<T, E, F>(work: impl FnOnce(evomix_host::Host) -> F) -> Result<T, Problem>
 where
     F: Future<Output = Result<T, E>> + Send + 'static,
     T: Send + 'static,

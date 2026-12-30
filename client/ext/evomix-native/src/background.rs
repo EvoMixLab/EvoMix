@@ -1,7 +1,8 @@
 use std::any::Any;
 use std::panic::resume_unwind;
 
-use nsh_core::prelude::background;
+use nsh_core::prelude::*;
+use tokio::sync::oneshot;
 use tokio::task::AbortHandle;
 
 use crate::problem::{Problem, ProblemCode};
@@ -53,6 +54,18 @@ impl Drop for AbortOnDrop {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+/// Does this for a screen until it ends, or until the screen calls the returned function.
+pub fn until_stopped(work: impl Future<Output = ()> + 'static, cx: CallCx<'_>) -> Stop {
+    let (stop, stopped) = oneshot::channel::<()>();
+    cx.start(async move {
+        tokio::select! {
+            () = work => {}
+            _ = stopped => {}
+        }
+    });
+    Stop::new(move || drop(stop))
 }
 
 #[cfg(test)]
