@@ -21,6 +21,7 @@ use crate::claude_code::status::{Signs, TurnReport};
 use crate::claude_code::transcript::Tailer;
 use crate::claude_code::writer::Writer;
 use crate::claude_pty::history as transcript_history;
+use crate::claude_pty::history::History;
 use crate::claude_pty::transcript::{Record, Transcript};
 use crate::process::Process;
 use crate::pty::Pty;
@@ -32,13 +33,6 @@ const COLS: u16 = 200;
 /// What Claude Code prints when it has no conversation with the id it was told to resume.
 const NO_CONVERSATION: &str = "No conversation found";
 
-/// Where the live tailer of a resumed conversation starts: after what Claude Code wrote so far.
-fn resume_offset(transcript_path: &Path) -> Result<u64, DriverError> {
-    let metadata = std::fs::metadata(transcript_path)
-        .map_err(|error| record_error(transcript_path, &error))?;
-    Ok(metadata.len())
-}
-
 fn record_error(path: &Path, error: &std::io::Error) -> DriverError {
     failure(
         "startup_failed",
@@ -47,6 +41,42 @@ fn record_error(path: &Path, error: &std::io::Error) -> DriverError {
             path.display()
         ),
     )
+}
+
+fn missing_record(path: &Path) -> DriverError {
+    failure(
+        "startup_failed",
+        format!(
+            "EvoMix could not read Claude Code's transcript at {}: the file is missing",
+            path.display()
+        ),
+    )
+}
+
+/// Reads the history out of the transcript file, or out of its first `len` bytes when `len` is
+/// given, on a blocking thread: a long conversation is many megabytes. The reader it returns has
+/// taken those lines, so the live tailer skips them even when the file is replaced or cut.
+async fn read_history(path: &Path, len: Option<u64>) -> Result<History, DriverError> {
+    let bytes = tokio::fs::read(path)
+        .await
+        .map_err(|error| record_error(path, &error))?;
+    tokio::task::spawn_blocking(move || {
+        let bytes = match len {
+            Some(len) => {
+                let len = usize::try_from(len).unwrap_or(usize::MAX).min(bytes.len());
+                &bytes[..len]
+            }
+            None => &bytes[..],
+        };
+        transcript_history::read(bytes)
+    })
+    .await
+    .map_err(|error| {
+        failure(
+            "startup_failed",
+            format!("EvoMix could not read Claude Code's transcript: {error}"),
+        )
+    })
 }
 
 /// What a start owns until Claude Code is ready: the process, its terminal and what it showed.
@@ -110,25 +140,24 @@ impl Starting {
 
     /// Hands the ready process and its terminal to a running session. A conversation that
     /// exists already is read from its record first, so that its tailer goes on after what the
-    /// history shows and nothing is shown twice.
-    pub(crate) fn begin(
+    /// history shows and nothing is shown twice. A resumed conversation's tailer skips what the
+    /// file held when Claude Code started.
+    pub(crate) async fn begin(
         self,
         transcript_path: String,
+        transcript_len: Option<u64>,
         start: Start,
     ) -> Result<(ClaudeSession, Vec<Record>), DriverError> {
         let transcript_path = PathBuf::from(transcript_path);
         let (offset, reader, records, unreadable) = match start {
             Start::New => (0, Transcript::default(), Vec::new(), 0),
-            Start::Resume => (
-                resume_offset(&transcript_path)?,
-                Transcript::default(),
-                Vec::new(),
-                0,
-            ),
+            Start::Resume => {
+                let len = transcript_len.ok_or_else(|| missing_record(&transcript_path))?;
+                let history = read_history(&transcript_path, Some(len)).await?;
+                (history.offset, history.reader, Vec::new(), 0)
+            }
             Start::Load => {
-                let bytes = std::fs::read(&transcript_path)
-                    .map_err(|error| record_error(&transcript_path, &error))?;
-                let history = transcript_history::read(&bytes);
+                let history = read_history(&transcript_path, None).await?;
                 (
                     history.offset,
                     history.reader,

@@ -28,16 +28,16 @@ struct Link {
 }
 
 impl Link {
-    /// The row before this one in the chain; a compact summary leads back through
-    /// `logicalParentUuid`, every other row through `parentUuid`.
+    /// The row before this one in the chain: a row that names a `logicalParentUuid` (a compact
+    /// summary) leads back through it, every other row through `parentUuid`.
     fn parent(&self) -> Option<&str> {
         self.logical_parent_uuid
             .as_deref()
             .or(self.parent_uuid.as_deref())
     }
 
-    /// Whether the row is one that the chain can end at: a `user`, `assistant`, `system` or
-    /// `attachment` row. Other kinds, such as `progress`, stand outside the conversation.
+    /// Whether the chain can start at the row: a `user`, `assistant`, `system` or `attachment`
+    /// row. Other kinds, such as `progress`, stand outside the conversation and are passed over.
     fn is_message_row(&self) -> bool {
         matches!(
             self.kind.as_ref().and_then(Value::as_str),
@@ -72,29 +72,12 @@ pub fn read(bytes: &[u8]) -> History {
     let mut unreadable = 0usize;
     // `None` before the first message; then whether the message being read counts.
     let mut shown: Option<bool> = None;
-    for (line, _) in lines.iter().zip(&links) {
+    for line in &lines {
         match reader.take(line) {
             Err(_) => unreadable += 1,
             Ok(None) | Ok(Some(Record::TurnEnd(_))) => {}
             Ok(Some(record)) => {
-                let starts_message = match &record {
-                    Record::User { uuid, .. } => Some(uuid),
-                    Record::ToolResults {
-                        uuid,
-                        text: Some(_),
-                        ..
-                    } => Some(uuid),
-                    _ => None,
-                };
-                let visible = match starts_message {
-                    Some(uuid) => {
-                        let counts = chain.contains(uuid);
-                        shown = Some(counts);
-                        counts
-                    }
-                    None => shown.unwrap_or_else(|| on_chain(&record, &chain)),
-                };
-                if visible {
+                if counts(&record, &chain, &mut shown) {
                     records.push(record);
                 }
             }
@@ -105,6 +88,30 @@ pub fn read(bytes: &[u8]) -> History {
         offset,
         unreadable,
         reader,
+    }
+}
+
+/// Whether `record` counts, and whether the message it belongs to counts. A message starts at a
+/// row that yields what the person wrote and counts when its `user` row is on the chain. A row
+/// that starts none belongs to the message before it; when that message was taken back, a row
+/// that is on the chain itself still counts, so what came after the rewind stays.
+fn counts(record: &Record, chain: &HashSet<String>, shown: &mut Option<bool>) -> bool {
+    let starts_message = match record {
+        Record::User { uuid, .. } => Some(uuid),
+        Record::ToolResults {
+            uuid,
+            text: Some(_),
+            ..
+        } => Some(uuid),
+        _ => None,
+    };
+    match starts_message {
+        Some(uuid) => {
+            let counts = chain.contains(uuid);
+            *shown = Some(counts);
+            counts
+        }
+        None => *shown == Some(true) || on_chain(record, chain),
     }
 }
 
@@ -122,18 +129,24 @@ fn complete_lines(bytes: &[u8]) -> (Vec<&[u8]>, u64) {
     (lines, offset as u64)
 }
 
-/// The identifiers of the rows on the chain from the last message row back.
+/// The identifiers of the rows on the chain from the last message row back. A parent that is
+/// not in the file is the row of a line that could not be read: the walk goes on with the row
+/// before the child in the file, so the messages before a damaged line stay.
 fn chain(links: &[Option<Link>]) -> HashSet<String> {
-    let mut parents: HashMap<&str, Option<&str>> = HashMap::new();
+    // Each row's parent and its place in the file, and every row in the file's order.
+    let mut parents: HashMap<&str, (Option<&str>, usize)> = HashMap::new();
+    let mut rows: Vec<&str> = Vec::new();
     let mut last: Option<&str> = None;
-    for link in links.iter().flatten() {
+    for (index, link) in links.iter().enumerate() {
+        let Some(link) = link else { continue };
         if link.is_sidechain == Some(true) {
             continue;
         }
         let Some(uuid) = link.uuid.as_deref() else {
             continue;
         };
-        parents.insert(uuid, link.parent());
+        parents.insert(uuid, (link.parent(), index));
+        rows.push(uuid);
         if link.is_message_row() {
             last = Some(uuid);
         }
@@ -144,7 +157,18 @@ fn chain(links: &[Option<Link>]) -> HashSet<String> {
         if !on_chain.insert(uuid.to_owned()) {
             break;
         }
-        current = parents.get(uuid).copied().flatten();
+        let Some(&(parent, index)) = parents.get(uuid) else {
+            break;
+        };
+        current = match parent {
+            None => None,
+            Some(parent) if parents.contains_key(parent) => Some(parent),
+            Some(_) => rows[..index]
+                .iter()
+                .rev()
+                .copied()
+                .find(|row| !on_chain.contains(*row)),
+        };
     }
     on_chain
 }

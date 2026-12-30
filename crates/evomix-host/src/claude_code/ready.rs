@@ -18,6 +18,9 @@ pub(crate) enum Startup {
     Ready {
         /// Where Claude Code writes the session's transcript, as its start hook named it.
         transcript_path: Option<String>,
+        /// How long the transcript file was when the start hook arrived, before Claude Code
+        /// was ready: what a resumed conversation holds at spawn, which its tailer skips.
+        transcript_len: Option<u64>,
     },
     /// The process ended before it was ready.
     Exited,
@@ -52,13 +55,14 @@ pub(crate) async fn wait(
     timeout: Duration,
 ) -> Startup {
     let deadline = Instant::now() + timeout;
-    let mut started: Option<Option<String>> = None;
+    let mut started: Option<Started> = None;
     let mut idle_seen = signs.borrow().idle;
     let mut idle_gone = false;
     loop {
-        if let (Some(transcript_path), true) = (&started, idle_seen) {
+        if let (Some(started), true) = (&started, idle_seen) {
             return Startup::Ready {
-                transcript_path: transcript_path.clone(),
+                transcript_path: started.transcript_path.clone(),
+                transcript_len: started.transcript_len,
             };
         }
         tokio::select! {
@@ -69,7 +73,17 @@ pub(crate) async fn wait(
             event = hooks.recv(), if started.is_none() => match event {
                 Some(event) => {
                     if let Some(transcript_path) = our_start(&event, session_id) {
-                        started = Some(transcript_path);
+                        let transcript_len = match &transcript_path {
+                            Some(path) => tokio::fs::metadata(path)
+                                .await
+                                .ok()
+                                .map(|meta| meta.len()),
+                            None => None,
+                        };
+                        started = Some(Started {
+                            transcript_path,
+                            transcript_len,
+                        });
                     }
                 }
                 None => return Startup::not_ready(false, &signs.borrow()),
@@ -80,6 +94,12 @@ pub(crate) async fn wait(
             },
         }
     }
+}
+
+/// What the start hook of this session said, with the length of the transcript when it came.
+struct Started {
+    transcript_path: Option<String>,
+    transcript_len: Option<u64>,
 }
 
 /// The transcript path of this session's SessionStart, or `None` for another event or another session.

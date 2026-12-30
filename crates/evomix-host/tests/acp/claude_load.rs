@@ -1,17 +1,19 @@
 //! Loading a Claude Code session: its history is shown before the response, and once.
 
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::claude_fake::{ANSWER, FakeClaude, call, config, error_message};
 use crate::claude_session::{Session, load_params, open};
+use crate::claude_transcript::{
+    load_in, open_call_rows, taken_back_rows, unreadable_rows, write_lines, write_transcript,
+};
 use crate::wire_frames::{error_code, error_session_id};
 use crate::wire_harness::WireClient;
 
-#[tokio::test]
-async fn loading_shows_the_history_before_the_response_and_once() -> TestResult {
+/// Opens a session, runs two prompts and loads it again on the same connection. Returns the
+/// session, the number of updates shown before the load, and the load's request id.
+async fn reopened() -> TestResult<(Session, usize, Value)> {
     let session = open().await?;
     session.prompt("think").await?;
     session.prompt("use a tool").await?;
@@ -22,7 +24,6 @@ async fn loading_shows_the_history_before_the_response_and_once() -> TestResult 
     )
     .await?;
     assert!(closed.get("result").is_some(), "{closed}");
-
     let shown = session.updates().len();
     let pending = session
         .client
@@ -31,24 +32,20 @@ async fn loading_shows_the_history_before_the_response_and_once() -> TestResult 
     let request_id = pending.id();
     let reply = pending.wait_within(ANSWER).await?;
     assert!(reply.get("result").is_some(), "loading succeeds: {reply}");
+    Ok((session, shown, request_id))
+}
 
-    let lines = session.client.raw_lines();
-    let response_at = lines
+fn texts<'a>(updates: &'a [Value], kind: &str) -> Vec<&'a str> {
+    updates
         .iter()
-        .position(|line| {
-            serde_json::from_str::<Value>(line).is_ok_and(|frame| {
-                frame.get("id") == Some(&request_id) && frame.get("result").is_some()
-            })
-        })
-        .ok_or("the response line is missing")?;
-    let after = lines[response_at..]
-        .iter()
-        .filter(|line| line.contains("\"session/update\""))
-        .count();
-    assert_eq!(after, 0, "the history comes before the response");
+        .filter(|update| update["sessionUpdate"] == kind)
+        .filter_map(|update| update["content"]["text"].as_str())
+        .collect()
+}
 
-    let all = session.updates();
-    let replayed = &all[shown..];
+/// What the two prompts of [`reopened`] wrote in the transcript, in the shape the live session
+/// sends it.
+fn assert_replayed(replayed: &[Value]) {
     let kinds: Vec<&str> = replayed
         .iter()
         .filter_map(|update| update["sessionUpdate"].as_str())
@@ -66,16 +63,15 @@ async fn loading_shows_the_history_before_the_response_and_once() -> TestResult 
         ],
         "{replayed:?}"
     );
-    let texts = |kind: &str| -> Vec<&str> {
-        replayed
-            .iter()
-            .filter(|update| update["sessionUpdate"] == kind)
-            .filter_map(|update| update["content"]["text"].as_str())
-            .collect()
-    };
-    assert_eq!(texts("user_message_chunk"), ["think", "use a tool"]);
-    assert_eq!(texts("agent_thought_chunk"), ["Let me think."]);
-    assert_eq!(texts("agent_message_chunk"), ["The answer is 42.", "Done."]);
+    assert_eq!(
+        texts(replayed, "user_message_chunk"),
+        ["think", "use a tool"]
+    );
+    assert_eq!(texts(replayed, "agent_thought_chunk"), ["Let me think."]);
+    assert_eq!(
+        texts(replayed, "agent_message_chunk"),
+        ["The answer is 42.", "Done."]
+    );
     assert_eq!(replayed[2]["messageId"], "msg_think_1");
     assert_eq!(replayed[6]["messageId"], "msg_tool_2");
     let tool_call = &replayed[4];
@@ -89,16 +85,43 @@ async fn loading_shows_the_history_before_the_response_and_once() -> TestResult 
         replayed[5]["content"][0]["content"]["text"],
         "the file text"
     );
+}
+
+#[tokio::test]
+async fn loading_shows_the_history_before_the_response() -> TestResult {
+    let (session, shown, request_id) = reopened().await?;
+
+    let lines = session.client.raw_lines();
+    let response_at = lines
+        .iter()
+        .position(|line| {
+            serde_json::from_str::<Value>(line).is_ok_and(|frame| {
+                frame.get("id") == Some(&request_id) && frame.get("result").is_some()
+            })
+        })
+        .ok_or("the response line is missing")?;
+    let after = lines[response_at..]
+        .iter()
+        .filter(|line| line.contains("\"session/update\""))
+        .count();
+    assert_eq!(after, 0, "the history comes before the response");
+
+    let all = session.updates();
+    assert_replayed(&all[shown..]);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_after_load_goes_on_without_showing_the_history_again() -> TestResult {
+    let (session, shown, _) = reopened().await?;
 
     let reply = session.prompt("hello").await?;
+
     assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
     let all = session.updates();
     let after_load = &all[shown..];
-    let answers: String = after_load
-        .iter()
-        .filter(|update| update["sessionUpdate"] == "agent_message_chunk")
-        .filter_map(|update| update["content"]["text"].as_str())
-        .collect();
+    let answers = texts(after_load, "agent_message_chunk").concat();
     assert_eq!(
         answers, "The answer is 42.Done.Hello from the fake.",
         "nothing of the history is shown twice: {after_load:?}"
@@ -114,20 +137,24 @@ async fn loading_shows_the_history_before_the_response_and_once() -> TestResult 
 }
 
 #[tokio::test]
-async fn loading_leaves_out_messages_that_were_taken_back() -> TestResult {
+async fn loading_leaves_out_a_message_that_was_taken_back() -> TestResult {
     let fake = FakeClaude::new()?;
     let id = "00000000-0000-4000-8000-0000000000aa";
     write_transcript(&fake, id, &taken_back_rows(id))?;
     let session = load_in(fake, id).await?;
 
-    assert_eq!(session.texts("user_message_chunk"), ["Kept"]);
-    assert_eq!(session.texts("agent_message_chunk"), ["Kept answer."]);
-    let answer = session
+    assert_eq!(session.texts("user_message_chunk"), ["First", "Kept"]);
+    assert_eq!(
+        session.texts("agent_message_chunk"),
+        ["One.", "Kept answer."]
+    );
+    let ids: Vec<String> = session
         .updates()
-        .into_iter()
-        .find(|update| update["sessionUpdate"] == "agent_message_chunk")
-        .ok_or("no answer")?;
-    assert_eq!(answer["messageId"], "msg_kept");
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "agent_message_chunk")
+        .filter_map(|update| update["messageId"].as_str().map(str::to_owned))
+        .collect();
+    assert_eq!(ids, ["msg_first", "msg_kept"]);
     session.client.shutdown_and_join().await??;
     Ok(())
 }
@@ -203,112 +230,4 @@ async fn loading_a_conversation_claude_does_not_have_is_not_found() -> TestResul
     );
     client.shutdown_and_join().await??;
     Ok(())
-}
-
-/// Loads the conversation `id` of `fake`'s transcript folder on a new connection.
-async fn load_in(fake: FakeClaude, id: &str) -> TestResult<Session> {
-    let client = WireClient::start_with(fake.driver(), config());
-    client.initialize().await?;
-    let reply = call(
-        &client,
-        "session/load",
-        json!({"sessionId": id, "cwd": fake.cwd()?, "mcpServers": []}),
-    )
-    .await?;
-    assert!(reply.get("result").is_some(), "loading succeeds: {reply}");
-    Ok(Session {
-        fake,
-        client,
-        id: id.to_owned(),
-    })
-}
-
-fn transcript_path(fake: &FakeClaude, id: &str) -> PathBuf {
-    fake.transcripts.join(format!("{id}.jsonl"))
-}
-
-fn write_lines(fake: &FakeClaude, id: &str, lines: &[String]) -> TestResult {
-    std::fs::write(transcript_path(fake, id), format!("{}\n", lines.join("\n")))?;
-    Ok(())
-}
-
-fn write_transcript(fake: &FakeClaude, id: &str, rows: &[Value]) -> TestResult {
-    let lines: Vec<String> = rows.iter().map(Value::to_string).collect();
-    write_lines(fake, id, &lines)
-}
-
-fn user_row(id: &str, uuid: &str, parent: Option<&str>, text: &str) -> Value {
-    json!({"type": "user", "uuid": uuid, "parentUuid": parent, "sessionId": id,
-        "message": {"role": "user", "content": text}})
-}
-
-fn assistant_row(
-    id: &str,
-    uuid: &str,
-    parent: Option<&str>,
-    message_id: &str,
-    content: Value,
-) -> Value {
-    json!({"type": "assistant", "uuid": uuid, "parentUuid": parent, "sessionId": id,
-        "message": {"id": message_id, "model": "claude-fake", "content": content}})
-}
-
-fn taken_back_rows(id: &str) -> Vec<Value> {
-    vec![
-        user_row(id, "u1", None, "Taken back"),
-        assistant_row(
-            id,
-            "a1",
-            Some("u1"),
-            "msg_old",
-            json!([{"type": "text", "text": "Old answer."}]),
-        ),
-        user_row(id, "u2", None, "Kept"),
-        assistant_row(
-            id,
-            "a2",
-            Some("u2"),
-            "msg_kept",
-            json!([{"type": "text", "text": "Kept answer."}]),
-        ),
-    ]
-}
-
-fn open_call_rows(id: &str) -> Vec<Value> {
-    vec![
-        user_row(id, "u1", None, "Run it"),
-        assistant_row(
-            id,
-            "a1",
-            Some("u1"),
-            "msg_1",
-            json!([{"type": "tool_use", "id": "toolu_open", "name": "Bash",
-                "input": {"command": "sleep 100", "description": "List files"}}]),
-        ),
-        assistant_row(
-            id,
-            "a2",
-            Some("a1"),
-            "msg_2",
-            json!([{"type": "tool_use", "id": "toolu_done", "name": "Read",
-                "input": {"file_path": "/tmp/read-me.txt"}}]),
-        ),
-        json!({"type": "user", "uuid": "u2", "parentUuid": "a2", "sessionId": id,
-            "message": {"role": "user", "content": [{"type": "tool_result",
-                "tool_use_id": "toolu_done", "is_error": false, "content": "ok"}]}}),
-    ]
-}
-
-fn unreadable_rows(id: &str) -> Vec<String> {
-    vec![
-        user_row(id, "u1", None, "First").to_string(),
-        assistant_row(
-            id,
-            "a1",
-            Some("u1"),
-            "msg_1",
-            json!([{"type": "text", "text": "Answer."}]),
-        )
-        .to_string(),
-    ]
 }

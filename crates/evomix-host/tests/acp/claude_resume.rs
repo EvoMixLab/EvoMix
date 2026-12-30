@@ -7,8 +7,9 @@ use crate::claude_fake::{call, error_message};
 use crate::claude_session::{Session, open, resume_params};
 use crate::wire_frames::{error_code, error_session_id};
 
-#[tokio::test]
-async fn resuming_continues_the_conversation_without_showing_its_history_again() -> TestResult {
+/// Opens a session, sends one message, closes it and resumes it on the same connection. Returns
+/// the session and the number of updates shown before the resume.
+async fn resumed() -> TestResult<(Session, usize)> {
     let session = open().await?;
     let first = session.prompt("hello").await?;
     assert_eq!(first["result"]["stopReason"], "end_turn", "{first}");
@@ -20,7 +21,6 @@ async fn resuming_continues_the_conversation_without_showing_its_history_again()
     .await?;
     assert!(closed.get("result").is_some(), "{closed}");
     let shown = session.updates().len();
-
     let reply = call(
         &session.client,
         "session/resume",
@@ -28,13 +28,14 @@ async fn resuming_continues_the_conversation_without_showing_its_history_again()
     )
     .await?;
     assert!(reply.get("result").is_some(), "resuming succeeds: {reply}");
-    assert_eq!(
-        session.updates().len(),
-        shown,
-        "resuming shows no history: {:?}",
-        session.updates()
-    );
+    Ok((session, shown))
+}
 
+#[tokio::test]
+async fn resuming_starts_claude_code_with_the_resume_option_and_shows_no_history() -> TestResult {
+    let (session, shown) = resumed().await?;
+
+    assert_eq!(session.updates().len(), shown, "resuming shows no history");
     let starts = session.fake.events("start");
     assert_eq!(starts.len(), 2, "a second claude started: {starts:?}");
     assert_eq!(starts[1]["options"]["resume"], session.id.as_str());
@@ -50,8 +51,16 @@ async fn resuming_continues_the_conversation_without_showing_its_history_again()
         .map(|entry| entry["source"].clone())
         .collect();
     assert_eq!(sources, [json!("startup"), json!("resume")]);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_after_resume_appends_to_the_same_transcript() -> TestResult {
+    let (session, _) = resumed().await?;
 
     let again = session.prompt("hello").await?;
+
     assert_eq!(again["result"]["stopReason"], "end_turn", "{again}");
     assert_eq!(
         session.spoken(),
@@ -66,6 +75,29 @@ async fn resuming_continues_the_conversation_without_showing_its_history_again()
     assert_eq!(
         prompts, 2,
         "both runs append to the same transcript: {rows:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn resuming_skips_the_history_when_claude_code_replaces_the_transcript() -> TestResult {
+    let (session, shown) = resumed().await?;
+
+    let reply = session.prompt("rewrite transcript").await?;
+
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    let all = session.updates();
+    let chunks: Vec<&Value> = all[shown..]
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "agent_message_chunk")
+        .collect();
+    assert!(!chunks.is_empty(), "{:?}", &all[shown..]);
+    assert!(
+        chunks
+            .iter()
+            .all(|chunk| chunk["messageId"] == "display-hello-1"),
+        "the rows before the resume are not shown again: {chunks:?}"
     );
     session.client.shutdown_and_join().await??;
     Ok(())

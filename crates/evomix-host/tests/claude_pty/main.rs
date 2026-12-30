@@ -6,6 +6,7 @@ mod display;
 mod display_limits;
 mod display_turns;
 mod history;
+mod history_rows;
 mod lines;
 mod parts;
 mod pasted;

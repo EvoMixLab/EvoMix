@@ -13,6 +13,7 @@ mod claude_session;
 mod claude_startup;
 mod claude_status;
 mod claude_text;
+mod claude_transcript;
 mod claude_turn_end;
 mod client_sdk;
 mod client_sdk_cancel;

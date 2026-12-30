@@ -323,6 +323,16 @@ sub answer {
     my ($text) = @_;
     $prompts++;
     $FakeClaude::PROMPTS = $prompts;
+    if ($text eq "rewrite transcript") {
+        # Claude Code writes the conversation into a new file: the same rows, a new file.
+        open(my $old, "<", $transcript) or die "transcript: $!\n";
+        my @rows = <$old>;
+        close $old;
+        open(my $new, ">", "$transcript.tmp") or die "transcript: $!\n";
+        print {$new} @rows;
+        close $new;
+        rename("$transcript.tmp", $transcript) or die "transcript: $!\n";
+    }
     if ($pending_done) {
         done_report();
         $pending_done = 0;

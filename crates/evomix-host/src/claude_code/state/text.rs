@@ -160,7 +160,7 @@ impl Shared {
 }
 
 /// What the client is told when lines of the turn's transcript could not be read.
-pub(super) fn missing_lines_detail(count: usize) -> String {
+fn missing_lines_detail(count: usize) -> String {
     if count == 1 {
         "1 line of Claude Code's transcript could not be read; the turn went on without it."
             .to_owned()

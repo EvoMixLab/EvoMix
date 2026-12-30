@@ -1,0 +1,132 @@
+//! What a transcript holds for `session/load` besides the chain: unreadable lines, rows written
+//! twice, and where the live part begins.
+
+use serde_json::json;
+
+use crate::claude_pty::history;
+use crate::claude_pty::transcript::Record;
+use crate::history::{assistant, bytes, end_row, texts, user};
+
+#[test]
+fn an_unreadable_line_is_counted_and_left_out() {
+    let mut lines = bytes(&[
+        user("u1", None, "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+    ]);
+    lines.extend_from_slice(b"{this line cannot be read\n");
+    lines.extend(bytes(&[
+        user("u2", Some("a1"), "Again"),
+        assistant("a2", Some("u2"), "msg_2", "Yes."),
+    ]));
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        [
+            "user: Hello again",
+            "assistant: Hi.",
+            "user: Again",
+            "assistant: Yes."
+        ]
+    );
+}
+
+#[test]
+fn a_line_that_cannot_be_read_keeps_the_chain_together() {
+    let broken = json!({"type": "user", "uuid": "bad", "parentUuid": "u1",
+        "message": {"role": "user", "content": [{"type": "text"}]}});
+    let lines = bytes(&[
+        user("u1", None, "Hello again"),
+        broken,
+        assistant("a1", Some("bad"), "msg_1", "Hi."),
+    ]);
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        ["user: Hello again", "assistant: Hi."]
+    );
+}
+
+#[test]
+fn rows_before_the_first_message_count_only_on_the_chain() {
+    let apart = bytes(&[
+        assistant("a0", None, "msg_0", "Apart."),
+        user("u1", None, "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+    ]);
+    assert_eq!(
+        texts(&history::read(&apart).records),
+        ["user: Hello again", "assistant: Hi."]
+    );
+    let joined = bytes(&[
+        assistant("a0", None, "msg_0", "First."),
+        user("u1", Some("a0"), "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+    ]);
+    assert_eq!(
+        texts(&history::read(&joined).records),
+        ["assistant: First.", "user: Hello again", "assistant: Hi."]
+    );
+}
+
+#[test]
+fn a_row_read_twice_counts_once() {
+    let lines = bytes(&[
+        user("u1", None, "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+        user("u1", None, "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+        end_row("e1", Some("a1")),
+    ]);
+    let history = history::read(&lines);
+
+    assert_eq!(
+        texts(&history.records),
+        ["user: Hello again", "assistant: Hi."]
+    );
+}
+
+#[test]
+fn a_last_line_without_its_newline_waits_for_the_tailer() {
+    let complete = bytes(&[
+        user("u1", None, "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+    ]);
+    let partial = br#"{"type":"user","uuid":"u2","parentUuid":"a1","message":{"role":"user","content":"Later"}}"#;
+    let mut lines = complete.clone();
+    lines.extend_from_slice(partial);
+    let history = history::read(&lines);
+
+    assert_eq!(
+        texts(&history.records),
+        ["user: Hello again", "assistant: Hi."]
+    );
+    assert_eq!(history.offset, complete.len() as u64);
+}
+
+#[test]
+fn the_reader_goes_on_with_the_rows_it_has_read() {
+    let lines = bytes(&[
+        user("u1", None, "Hello again"),
+        assistant("a1", Some("u1"), "msg_1", "Hi."),
+    ]);
+    let mut history = history::read(&lines);
+
+    let again = history
+        .reader
+        .take(format!("{}\n", user("u1", None, "Hello again")).as_bytes());
+    assert!(
+        matches!(again, Ok(None)),
+        "a row already read is not read again"
+    );
+    let next = history
+        .reader
+        .take(format!("{}\n", user("u2", Some("a1"), "Again")).as_bytes());
+    assert!(
+        matches!(next, Ok(Some(Record::User { text, .. })) if text == "Again"),
+        "a new row is read"
+    );
+}
