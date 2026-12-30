@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
-use evomix_host::{AgentKind, Host, MessageId, NewSession, SessionId, SessionState};
+use evomix_host::{
+    AgentKind, Host, MessageId, NewSession, SessionId, SessionState, SessionSummary,
+};
 use evomix_native::LoginShell;
 use nsh_core::platform::Os;
 use nsh_engine::EngineConfig;
@@ -45,6 +47,16 @@ impl World {
     /// The parameters with which the stand-in has opened its conversations, a line of JSON for each.
     pub fn opened(&self) -> io::Result<String> {
         fs::read_to_string(self.0.path().join("codex-home/opened"))
+    }
+
+    /// The process of the stand-in that has started last.
+    pub fn last_agent(&self) -> TestResult<String> {
+        let starts = fs::read_to_string(self.0.path().join("codex-home/starts"))?;
+        let last = starts
+            .lines()
+            .last()
+            .and_then(|line| line.split(' ').next());
+        Ok(last.ok_or("no agent has started")?.to_owned())
     }
 
     /// What the stand-in knows of the person's only session, a line of JSON for each text.
@@ -117,10 +129,10 @@ impl World {
                     .map(|session| session.revision)
                     .max()
                     .unwrap_or(1);
-                if changed
-                    .iter()
-                    .any(|session| session.state != SessionState::Working)
-                {
+                let has_ended = |session: &SessionSummary| {
+                    session.id.0 == text && session.state != SessionState::Working
+                };
+                if changed.iter().any(has_ended) {
                     break;
                 }
             }
