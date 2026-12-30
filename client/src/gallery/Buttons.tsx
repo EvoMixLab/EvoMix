@@ -1,4 +1,4 @@
-import { Trash2 } from "lucide";
+import { Share, Trash2 } from "lucide";
 import { View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
@@ -41,6 +41,14 @@ export function Buttons(props: { onChoose: (name: string) => void }) {
           iconOnly
           variant="ghost"
           onPress={press(t("gallery.buttons.remove"))}
+        />
+        <Button
+          label={t("gallery.buttons.share")}
+          icon={Share}
+          iconOnly
+          variant="ghost"
+          tooltip={t("gallery.buttons.shareTip")}
+          onPress={press(t("gallery.buttons.share"))}
         />
         <Button
           label={t("gallery.buttons.disabled")}

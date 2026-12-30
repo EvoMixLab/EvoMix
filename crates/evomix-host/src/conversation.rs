@@ -51,14 +51,18 @@ pub struct Conversation<A> {
 }
 
 impl<A: Agent> Conversation<A> {
-    pub fn new(mut agent: A, setup: &Setup, journal: Journal) -> Self {
-        let first = agent.start(setup);
+    /// Begins with a message that the journal has stored already.
+    pub fn new(mut agent: A, setup: &Setup, journal: Journal, text: &str) -> Self {
+        let number = journal.progress().borrow().number;
+        let steps = [agent.start(setup), agent.send(number, text)];
         let mut conversation = Self {
             agent,
             unsent: VecDeque::new(),
             journal,
         };
-        conversation.apply(first);
+        for step in steps {
+            conversation.apply(step);
+        }
         conversation
     }
 
@@ -78,7 +82,7 @@ impl<A: Agent> Conversation<A> {
                     .unwrap_or_else(|error| error.to_string()),
             },
         };
-        self.journal.end(last).await;
+        self.journal.end(vec![last]).await;
     }
 
     /// Returns true when somebody stops the agent, and false when it ends by itself or when its
@@ -128,11 +132,14 @@ impl<A: Agent> Conversation<A> {
         answer: oneshot::Sender<Result<u64, SendError>>,
     ) {
         let accepted = self.accept(id, &text).await;
-        let new = matches!(accepted, Ok((_, true)));
+        let new = match &accepted {
+            Ok((number, true)) => Some(*number),
+            _ => None,
+        };
         // The caller may have stopped waiting.
         let _ = answer.send(accepted.map(|(number, _)| number));
-        if new {
-            let step = self.agent.send(&text);
+        if let Some(number) = new {
+            let step = self.agent.send(number, &text);
             self.apply(step);
         }
     }

@@ -1,9 +1,10 @@
 import { LoaderCircle } from "lucide";
 import type { IconNode } from "lucide";
 import { Text } from "nsh";
-import { Button as BaseButton } from "nsh/base";
+import type { JSX } from "nsh";
+import { Button as BaseButton, Tooltip } from "nsh/base";
 import { Icon } from "./icon";
-import { quick } from "./motion";
+import { appear, gone, quick } from "./motion";
 
 export type ButtonVariant = "primary" | "outline" | "secondary" | "ghost" | "destructive";
 export type ButtonSize = "default" | "small";
@@ -40,6 +41,7 @@ const SIZES: Record<ButtonSize, { labelled: string; square: string }> = {
 };
 
 const BASE = `max-w-full items-center justify-center rounded-md border ${quick} focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring disabled:opacity-60`;
+const BUBBLE = `rounded-md border border-border bg-popover px-2 py-1 shadow-lg ${appear}`;
 
 export interface ButtonProps {
   /** What the button says. A button that shows only its icon still says it to screen readers. */
@@ -50,6 +52,8 @@ export interface ButtonProps {
   /** The icon follows the label, as the arrow of a button that opens a menu does. */
   iconAtEnd?: boolean;
   iconOnly?: boolean;
+  /** Shows while the pointer rests on it. Without it, a button with only an icon shows its label. */
+  tooltip?: string;
   /** Its action is under way, so a press does nothing. A menu that it triggers still opens. */
   loading?: boolean;
   disabled?: boolean;
@@ -75,6 +79,7 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.label}
       disabled={props.disabled}
       busy={Boolean(props.loading)}
+      tooltip={hint(props)}
       onPress={() => {
         if (!props.loading) props.onPress?.();
       }}
@@ -96,5 +101,16 @@ export function Button(props: ButtonProps) {
         <Text class={`shrink truncate text-base font-medium ${ink().text}`}>{props.label}</Text>
       </If>
     </BaseButton>
+  );
+}
+
+/** The tooltip of a button: its own text, else the label of a button that has only an icon. */
+function hint(props: ButtonProps): JSX.Element | undefined {
+  const text = props.tooltip ?? (props.iconOnly ? props.label : undefined);
+  if (!text) return undefined;
+  return (
+    <Tooltip class={BUBBLE} startingClass={gone} endingClass={gone}>
+      <Text class="text-xs text-foreground">{text}</Text>
+    </Tooltip>
   );
 }

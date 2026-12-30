@@ -1,0 +1,149 @@
+//! What a conversation shows: the events of a session as rows.
+
+mod calls;
+mod fold;
+mod part;
+mod summary;
+
+use self::fold::Fold;
+use self::part::beginning;
+use crate::{MessageId, SessionEvent};
+
+/// One row of a conversation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Row {
+    /// The number of its first event, which never changes.
+    pub number: u64,
+    pub content: Content,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    /// From a person. `taken` says whether the agent has it in its own conversation.
+    Message {
+        id: MessageId,
+        text: String,
+        taken: bool,
+    },
+    Answer(String),
+    /// `summary` is one line about the input, and `output` the number of the event with the output.
+    Tool {
+        tool: String,
+        summary: String,
+        status: ToolStatus,
+        output: Option<u64>,
+    },
+    Problem(String),
+    Stopped,
+    Ended {
+        status: String,
+        errors: String,
+    },
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ToolStatus {
+    Running,
+    Done,
+    Failed,
+    /// Its agent has gone before it was done.
+    Stopped,
+}
+
+/// What new events change, in the order of these fields.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct News {
+    /// Goes on with the last answer, also if messages came after it.
+    pub text: String,
+    /// The agent has taken the messages up to this number.
+    pub taken: Option<u64>,
+    /// Tool calls that have ended: their row, how they ended, and the event with the output.
+    pub tools: Vec<(u64, ToolStatus, Option<u64>)>,
+    /// New rows at the end.
+    pub rows: Vec<Row>,
+}
+
+/// Turns the events of a session into rows. It starts at the end of the session, reads towards its
+/// beginning, and follows what is new. The rows do not depend on the size and order of these steps.
+#[derive(Default)]
+pub struct Transcript {
+    /// Events of a row that may have begun before them.
+    incomplete: Vec<SessionEvent>,
+    /// What the events of all rows have left behind. None until the beginning of a row was found.
+    known: Option<Fold>,
+    taken: Option<u64>,
+}
+
+impl Transcript {
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Takes the events right before those it knows, the oldest first. Returns the rows whose
+    /// beginning is known now, which later events can still change. Keeps the events of a row that
+    /// began earlier until the next call. The first event of the session is always a beginning.
+    pub fn earlier(&mut self, mut events: Vec<SessionEvent>) -> Vec<Row> {
+        events.append(&mut self.incomplete);
+        let part = events.split_off(beginning(&events));
+        self.incomplete = events;
+        if part.is_empty() {
+            return Vec::new();
+        }
+        let mut fold = Fold::default();
+        part.into_iter().for_each(|event| fold.add(event));
+        let mut news = self.news(&mut fold);
+        match &mut self.known {
+            Some(known) => {
+                for (row, status, output) in known.calls.join(fold.calls) {
+                    news.end_call(row, status, output);
+                }
+            }
+            None => self.known = Some(fold),
+        }
+        news.rows
+    }
+
+    /// Takes the events right after those it knows.
+    pub fn later(&mut self, events: Vec<SessionEvent>) -> News {
+        let Some(mut known) = self.known.take() else {
+            self.incomplete.extend(events);
+            let rows = self.earlier(Vec::new());
+            return News {
+                rows,
+                ..News::default()
+            };
+        };
+        events.into_iter().for_each(|event| known.add(event));
+        let news = self.news(&mut known);
+        self.known = Some(known);
+        news
+    }
+
+    /// The news of these events. Their messages are marked if any event so far says that they are
+    /// taken.
+    fn news(&mut self, fold: &mut Fold) -> News {
+        let mut news = fold.take_news();
+        self.taken = self.taken.max(news.taken);
+        for row in &mut news.rows {
+            if let Content::Message { taken, .. } = &mut row.content {
+                *taken = Some(row.number) <= self.taken;
+            }
+        }
+        news
+    }
+}
+
+impl News {
+    /// A tool call has ended. Its row is one of the new ones, or it is shown already.
+    fn end_call(&mut self, number: u64, end: ToolStatus, event: Option<u64>) {
+        let Ok(index) = self.rows.binary_search_by_key(&number, |row| row.number) else {
+            self.tools.push((number, end, event));
+            return;
+        };
+        if let Content::Tool { status, output, .. } = &mut self.rows[index].content {
+            (*status, *output) = (end, event);
+        }
+    }
+}

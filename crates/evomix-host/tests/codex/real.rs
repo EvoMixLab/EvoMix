@@ -2,8 +2,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use evomix_host::{
-    ApprovalMode, Codex, CodexSettings, Environment, Event, MessageId, Program, Session, Setup,
-    Store,
+    AgentKind, ApprovalMode, Codex, CodexSettings, Environment, Event, MessageId, NewSession,
+    Program, Session, SessionId, Store,
 };
 use tokio::time::timeout;
 
@@ -55,33 +55,30 @@ async fn database(folder: &Path) -> TestResult<Store> {
     Ok(Store::open(&folder.join("sessions.db")).await?)
 }
 
-/// Sends the only message of a session.
-async fn send(session: &Session, text: &str) -> TestResult {
-    session.send(MessageId("first".to_owned()), text).await?;
-    Ok(())
+/// A session with one message. The identifiers are the message, because no two are the same.
+fn new_session(folder: &Path, message: &str) -> TestResult<NewSession> {
+    Ok(NewSession {
+        id: SessionId(message.to_owned()),
+        agent: AgentKind::Codex,
+        folder: folder.canonicalize()?,
+        model: None,
+        message: MessageId(message.to_owned()),
+        text: message.to_owned(),
+    })
 }
 
-async fn codex(program: &Program, setup: &Setup, store: &Store) -> TestResult<Session> {
+async fn codex(
+    program: &Program,
+    new: &NewSession,
+    resume: Option<&str>,
+    store: &Store,
+) -> TestResult<Session> {
     let settings = CodexSettings {
         effort: Some("low".to_owned()),
         approval: Some(ApprovalMode::Auto),
-        ..CodexSettings::default()
     };
     let agent = Codex::new(settings);
-    Ok(Session::start(agent, program, setup, store).await?)
-}
-
-/// The text that answers one message, in a session of its own.
-async fn ask(program: &Program, setup: &Setup, store: &Store, message: &str) -> TestResult<String> {
-    let session = codex(program, setup, store).await?;
-    send(&session, message).await?;
-    let events = answer(&session).await?;
-    session.stop().await;
-    let text = events.iter().filter_map(|event| match event {
-        Event::Text(text) => Some(text.as_str()),
-        _ => None,
-    });
-    Ok(text.collect())
+    Ok(Session::start(agent, program, new, resume, store).await?)
 }
 
 /// The tests from here on run with the Codex and the login of the person who asks for them:
@@ -93,34 +90,33 @@ async fn a_real_task_runs_and_its_session_resumes() -> TestResult {
     let folder = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let store = database(data.path()).await?;
-    let mut setup = Setup {
-        folder: folder.path().canonicalize()?,
-        resume: None,
-    };
-
-    let session = codex(&program, &setup, &store).await?;
     let task = "Use apply_patch to create hello.txt that contains only the word hello. \
                 Then run `cat hello.txt`, and answer in one word.";
-    send(&session, task).await?;
+    let new = new_session(folder.path(), task)?;
+
+    let session = codex(&program, &new, None, &store).await?;
     let events = answer(&session).await?;
     session.stop().await;
 
-    let file = setup.folder.join("hello.txt");
+    let file = new.folder.join("hello.txt");
     assert!(events.contains(&Event::FileChanged { path: file.clone() }));
     assert_eq!(std::fs::read_to_string(file)?.trim(), "hello");
     assert!(events.iter().any(is_cat), "{events:?}");
     assert!(events.iter().any(is_usage), "{events:?}");
-    // The stored message can come before the agent is ready.
-    let first = events
-        .iter()
-        .find(|event| !matches!(event, Event::Message { .. }));
-    let Some(Event::Ready { session: id }) = first else {
+    let [Event::Message { .. }, Event::Ready { session: id }, ..] = &events[..] else {
         return Err(format!("not ready first: {events:?}").into());
     };
 
-    setup.resume = Some(id.clone());
     let question = "Which file did you create? Answer with its name only.";
-    let answered = ask(&program, &setup, &store, question).await?;
+    let new = new_session(folder.path(), question)?;
+    let session = codex(&program, &new, Some(id), &store).await?;
+    let events = answer(&session).await?;
+    session.stop().await;
+    let pieces = events.iter().filter_map(|event| match event {
+        Event::Text(text) => Some(text.as_str()),
+        _ => None,
+    });
+    let answered: String = pieces.collect();
 
     assert!(answered.contains("hello.txt"), "{answered}");
     Ok(())
@@ -147,13 +143,10 @@ async fn stopping_ends_what_a_command_left_in_the_background() -> TestResult {
     let folder = tempfile::tempdir()?;
     std::fs::write(folder.path().join("server.sh"), SERVER)?;
     let data = tempfile::tempdir()?;
-    let setup = Setup {
-        folder: folder.path().canonicalize()?,
-        resume: None,
-    };
+    let store = database(data.path()).await?;
+    let task = "Run `sh server.sh`, and answer in one word.";
 
-    let session = codex(&program, &setup, &database(data.path()).await?).await?;
-    send(&session, "Run `sh server.sh`, and answer in one word.").await?;
+    let session = codex(&program, &new_session(folder.path(), task)?, None, &store).await?;
     let events = answer(&session).await?;
     let pid = events.iter().find_map(|event| match event {
         Event::ToolFinished { output, .. } => {

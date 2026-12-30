@@ -74,7 +74,7 @@ async fn an_agent_that_closes_its_input_is_stopped() -> TestResult {
     send_until_refused(&session).await?;
     // It takes seconds to end the child.
     assert!(is_running(child).await?);
-    assert_eq!(agent_events(&session).await?[3..], [ended]);
+    assert_eq!(agent_events(&session).await?[4..], [ended]);
     assert_gone(&[child]).await
 }
 
@@ -169,7 +169,7 @@ async fn messages_just_before_the_stop_reach_the_agent() -> TestResult {
 
     in_time(session.stop()).await?;
     let rest = [text("noted"), text("3000000"), text("5"), Event::Stopped];
-    assert_eq!(agent_events(&session).await?[2..], rest);
+    assert_eq!(agent_events(&session).await?[3..], rest);
     Ok(())
 }
 

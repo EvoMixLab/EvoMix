@@ -20,18 +20,22 @@ pub struct ResponseError {
     pub message: String,
 }
 
-pub fn read(line: &str) -> Option<Message> {
-    let message: Message = serde_json::from_str(line).ok()?;
-    (message.id.is_some() || message.method.is_some()).then_some(message)
-}
-
 pub fn request(id: u64, method: &str, params: &Value) -> String {
     json!({ "id": id, "method": method, "params": params }).to_string()
 }
 
-pub fn failed(reason: String) -> Step {
+pub fn unreadable(line: &str) -> Step {
+    let start: String = line.chars().take(200).collect();
+    failed(format!("Codex wrote a line that is not a message: {start}"))
+}
+
+pub fn reported(events: Vec<Event>) -> Step {
     Step {
-        events: vec![Event::Failed(reason)],
+        events,
         ..Step::default()
     }
+}
+
+pub fn failed(reason: String) -> Step {
+    reported(vec![Event::Failed(reason)])
 }
