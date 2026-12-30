@@ -83,12 +83,12 @@ impl Shared {
             Record::Assistant {
                 message_id, blocks, ..
             } => {
-                if self.text_open().await {
+                if self.rows_count().await {
                     self.on_assistant(&message_id, blocks).await;
                 }
             }
             Record::ToolResults { results, .. } => {
-                if self.text_open().await {
+                if self.rows_count().await {
                     for result in results {
                         self.complete(&result).await;
                     }
@@ -99,9 +99,11 @@ impl Shared {
         }
     }
 
-    /// Whether rows now belong to the running turn: its `user` row stands before them.
-    async fn text_open(&self) -> bool {
-        self.turn.lock().await.text_open()
+    /// Whether rows now count: they belong to the running turn when its `user` row stands before
+    /// them, and without a running turn they belong to work that Claude Code started itself.
+    async fn rows_count(&self) -> bool {
+        let turn = self.turn.lock().await;
+        !turn.is_active() || turn.text_open()
     }
 
     async fn on_assistant(&self, message_id: &str, blocks: Vec<Block>) {

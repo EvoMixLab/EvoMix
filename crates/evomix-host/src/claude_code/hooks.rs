@@ -62,7 +62,7 @@ fn lost_event(reason: &str) -> String {
 
 async fn on_event(event: HookEvent, shared: &Shared) {
     match event {
-        HookEvent::UserPromptSubmit(_) => shared.prompt_accepted(),
+        HookEvent::UserPromptSubmit(hook) => shared.prompt_accepted(hook.prompt.as_deref()),
         HookEvent::MessageDisplay(hook) => {
             // A hook from a subagent carries its agent id; that text is not part of the conversation.
             if hook.extra.contains_key("agent_id") {

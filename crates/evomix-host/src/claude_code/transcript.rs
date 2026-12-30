@@ -16,8 +16,9 @@ use crate::claude_code::tail::Follower;
 /// How many catch-up requests may wait for the tailer.
 const QUEUE: usize = 4;
 
-/// How long to wait before looking again for a transcript folder Claude Code has not made yet.
-const FOLDER_WAIT: Duration = Duration::from_millis(100);
+/// How long to wait before looking again for a transcript folder Claude Code has not made yet;
+/// no timer of the driver looks again faster than once a second.
+const FOLDER_WAIT: Duration = Duration::from_secs(1);
 
 /// Asks the tailer to read what the transcript file holds now.
 #[derive(Clone)]
@@ -169,24 +170,32 @@ mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_transcript_folder_that_is_not_there_yet_is_waited_for()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let folder = dir.path().join("projects").join("demo");
-        let path = folder.join("session.jsonl");
+    fn shared_for(
+        path: &Path,
+    ) -> Result<(Arc<Shared>, std::os::fd::OwnedFd), Box<dyn std::error::Error>> {
         let updates = UpdateSender::new(AcceptingSink);
-        let (pty, _slave) = Pty::open(50, 200)?;
+        let (pty, slave) = Pty::open(50, 200)?;
         let (writer, _writer_task) = Writer::start(Arc::new(pty));
         let tools = ToolHandle::new(
             SessionId::new("test"),
             updates.clone(),
             Duration::from_secs(1),
         );
-        let shared = Arc::new(Shared::new(updates, tools, writer, path.clone()));
-        let (tailer, _task) = Tailer::start(path.clone(), 0, None, shared.clone(), Transcript::default());
+        let shared = Arc::new(Shared::new(updates, tools, writer, path.to_path_buf()));
+        Ok((shared, slave))
+    }
+
+    #[tokio::test]
+    async fn a_transcript_folder_that_is_not_there_yet_is_waited_for()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let folder = dir.path().join("projects").join("demo");
+        let path = folder.join("session.jsonl");
+        let (shared, _slave) = shared_for(&path)?;
+        let (tailer, _task) =
+            Tailer::start(path.clone(), 0, None, shared.clone(), Transcript::default());
         shared.attach_tailer(tailer);
-        let turn = shared.turns().begin()?;
+        let mut turn = shared.turns().begin()?;
         shared.begin_turn().await;
 
         tokio::time::sleep(Duration::from_millis(150)).await;

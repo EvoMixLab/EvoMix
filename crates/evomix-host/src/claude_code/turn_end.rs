@@ -104,6 +104,11 @@ impl TurnState {
         self.active && self.boundary
     }
 
+    /// Whether a turn runs now.
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
     /// Returns whether the line opened the turn's text: the unreadable line can be the turn's
     /// `user` row, and the turn goes on without it.
     pub(crate) fn unreadable_line(&mut self) -> bool {

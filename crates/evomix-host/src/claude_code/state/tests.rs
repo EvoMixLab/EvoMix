@@ -55,7 +55,7 @@ fn refusing(error: DriverError) -> std::io::Result<Fixture> {
 #[tokio::test]
 async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
     let fixture = refusing(DriverError::general("update kind not allowed"))?;
-    let Ok(turn) = fixture.shared.turns().begin() else {
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
         panic!("no turn runs yet");
     };
 
@@ -88,7 +88,7 @@ async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
 #[tokio::test]
 async fn an_update_after_the_connection_closed_is_not_a_fault() -> std::io::Result<()> {
     let fixture = refusing(DriverError::cancelled("session update queue closed"))?;
-    let Ok(turn) = fixture.shared.turns().begin() else {
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
         panic!("no turn runs yet");
     };
 

@@ -49,6 +49,8 @@ for (my $i = 0; $i < @argv; $i++) {
 my $mode = $ENV{FAKE_CLAUDE_MODE} // "";
 my $drop_keys = $ENV{FAKE_CLAUDE_DROP_KEYS} // 0;
 my $never_accept = $ENV{FAKE_CLAUDE_NEVER_ACCEPT} // 0;
+my $stray_prompt = $ENV{FAKE_CLAUDE_STRAY_PROMPT} // 0;
+my $exit_on_drop = $ENV{FAKE_CLAUDE_EXIT_ON_DROP} // 0;
 my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
@@ -187,6 +189,13 @@ while ($early =~ s/^[^\x1b]*\x1b\[200~([^\x1b]*)\x1b\[201~[^\x1b]*//) {
     record({ event => "held", text => $text });
 }
 
+if ($ENV{FAKE_CLAUDE_STOP_READING}) {
+    # Claude Code stops reading its terminal, so the input fills up and a paste waits.
+    record({ event => "stopped-reading" });
+    sleep 60;
+    exit 0;
+}
+
 my $prompts = 0;
 my $late_row;
 my $pending_done = 0;
@@ -220,6 +229,19 @@ sub take_prompt {
         $drop_keys-- if $drop_keys > 0;
         record({ event => "dropped-key" });
         substr($$input, $after, 2, "");
+        if ($stray_prompt) {
+            # Work that Claude Code started itself reports a prompt of its own.
+            hook("UserPromptSubmit", {
+                session_id => $session, transcript_path => $transcript, cwd => $cwd,
+                prompt_id => "prompt-stray", prompt => "A background task has finished.",
+                hook_event_name => "UserPromptSubmit",
+            });
+        }
+        if ($exit_on_drop) {
+            print "fake stopped\n";
+            record({ event => "exited" });
+            exit 3;
+        }
         return undef;
     }
     my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));

@@ -89,7 +89,7 @@ impl Turns {
 
 impl TurnGuard {
     /// Waits until the turn ends.
-    pub(crate) async fn wait(mut self) -> TurnEnd {
+    pub(crate) async fn wait(&mut self) -> TurnEnd {
         loop {
             if let Some(end) = self.rx.borrow().clone() {
                 return end;
@@ -138,7 +138,7 @@ mod tests {
     #[tokio::test]
     async fn a_turn_keeps_the_first_end_it_was_given() {
         let turns = Arc::new(Turns::default());
-        let guard = match turns.begin() {
+        let mut guard = match turns.begin() {
             Ok(guard) => guard,
             Err(_) => panic!("the turn must start"),
         };

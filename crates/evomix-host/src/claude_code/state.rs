@@ -15,6 +15,7 @@ use crate::claude_pty::display::DisplayOrder;
 use crate::claude_pty::transcript::ToolResult;
 
 use crate::claude_code::messages::Outgoing;
+use crate::claude_code::text::{CleanedText, same_message};
 use crate::claude_code::transcript::Tailer;
 use crate::claude_code::turn::{Fault, TurnEnd, Turns};
 use crate::claude_code::turn_end::TurnState;
@@ -42,6 +43,8 @@ pub(crate) struct Shared {
     end_signal: watch::Sender<Option<String>>,
     /// Counts the messages Claude Code has accepted with its `UserPromptSubmit`.
     accepted: watch::Sender<u64>,
+    /// The message a prompt has pasted and waits to be accepted, as it was sent.
+    pending: Mutex<Option<CleanedText>>,
 }
 
 impl Shared {
@@ -68,12 +71,31 @@ impl Shared {
             ended: Mutex::new(None),
             end_signal,
             accepted,
+            pending: Mutex::new(None),
         }
     }
 
-    /// Claude Code's `UserPromptSubmit` arrived: the message that was sent has been accepted.
-    pub(crate) fn prompt_accepted(&self) {
-        self.accepted.send_modify(|count| *count += 1);
+    /// A prompt pasted `text` and waits for Claude Code's `UserPromptSubmit` for it.
+    pub(crate) fn expect_prompt(&self, text: &CleanedText) {
+        *lock(&self.pending) = Some(text.clone());
+    }
+
+    /// The prompt is over, so no hook can accept it any more.
+    pub(crate) fn clear_prompt(&self) {
+        *lock(&self.pending) = None;
+    }
+
+    /// Claude Code's `UserPromptSubmit` arrived with the text it took. It accepts the message
+    /// that was sent only when the text is that message: work Claude Code started itself reports
+    /// a prompt of its own, and its hook must not stop the send key from being pressed.
+    pub(crate) fn prompt_accepted(&self, reported: Option<&str>) {
+        let pending = lock(&self.pending);
+        let Some(sent) = pending.as_ref() else {
+            return;
+        };
+        if reported.is_some_and(|text| same_message(sent, text)) {
+            self.accepted.send_modify(|count| *count += 1);
+        }
     }
 
     /// Counts the messages Claude Code has accepted so far; a prompt waits for the count to grow.

@@ -1,7 +1,7 @@
 //! One running Claude Code session: starting it on a terminal, its turns and its close.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
 
@@ -18,7 +18,7 @@ use crate::claude_code::runtime::Runtime;
 use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
-use crate::claude_code::turn::{TurnEnd, TurnGuard};
+use crate::claude_code::turn::TurnEnd;
 use crate::claude_pty::transcript::Record;
 
 /// A live Claude Code session.
@@ -159,30 +159,56 @@ fn is_set(environment: &Environment, name: &str) -> bool {
 }
 
 impl ClaudeSession {
-    /// Pastes the message and presses the key that sends it until Claude Code accepts it.
-    async fn send_prompt(&self, text: &CleanedText) -> Result<(), DriverError> {
-        self.shared.writer.paste(text).await?;
-        self.accept().await
+    /// Sends the message and waits for the end of the turn it starts. A turn that ends before
+    /// Claude Code accepted the message ends the prompt with that end.
+    async fn run_prompt(&self, text: &CleanedText) -> Result<TurnOutcome, DriverError> {
+        let mut turn = self.shared.turns().begin()?;
+        self.shared.begin_turn().await;
+        self.shared.expect_prompt(text);
+        let deadline = tokio::time::Instant::now() + self.accept_timeout;
+        let sent = tokio::select! {
+            result = self.send_prompt(text, deadline) => result,
+            end = turn.wait() => {
+                self.shared.clear_prompt();
+                return self.finish(end).await;
+            }
+        };
+        self.shared.clear_prompt();
+        match sent {
+            Ok(()) => self.finish(turn.wait().await).await,
+            Err(error) => {
+                self.shared.abandon_turn().await;
+                Err(error)
+            }
+        }
     }
 
-    /// Presses the send key until Claude Code's `UserPromptSubmit` arrives: the first key right
-    /// after the paste, then one every 250 ms. Claude Code drops the key while it reads a picture
-    /// in the message, and a key too many does nothing.
-    async fn accept(&self) -> Result<(), DriverError> {
+    /// Pastes the message and presses the key that sends it until Claude Code accepts it: the
+    /// first key right after the paste, then one every 250 ms. Claude Code drops the key while it
+    /// reads a picture in the message, and a key too many does nothing. A message Claude Code has
+    /// not accepted by `deadline` ends Claude Code.
+    async fn send_prompt(
+        &self,
+        text: &CleanedText,
+        deadline: tokio::time::Instant,
+    ) -> Result<(), DriverError> {
         let mut accepted = self.shared.acceptance();
         let seen = *accepted.borrow();
-        let started = Instant::now();
+        match tokio::time::timeout_at(deadline, self.shared.writer.paste(text)).await {
+            Ok(result) => result?,
+            Err(_) => return Err(self.not_accepted().await),
+        }
         loop {
             if *accepted.borrow() != seen {
                 return Ok(());
             }
-            if started.elapsed() >= self.accept_timeout {
+            if tokio::time::Instant::now() >= deadline {
                 return Err(self.not_accepted().await);
             }
             self.shared.writer.send_key().await?;
-            let left = self.accept_timeout.saturating_sub(started.elapsed());
+            let next = (tokio::time::Instant::now() + KEY_REPEAT).min(deadline);
             tokio::select! {
-                () = tokio::time::sleep(KEY_REPEAT.min(left)) => {}
+                () = tokio::time::sleep_until(next) => {}
                 changed = accepted.changed() => {
                     if changed.is_err() {
                         return Err(DriverError::session_not_found(ENDED));
@@ -204,9 +230,9 @@ impl ClaudeSession {
         failure("message_not_accepted", detail)
     }
 
-    /// Waits for the running turn to end and turns its end into the prompt's answer.
-    async fn answer(&self, turn: TurnGuard) -> Result<TurnOutcome, DriverError> {
-        match turn.wait().await {
+    /// Turns the end of the running turn into the prompt's answer.
+    async fn finish(&self, end: TurnEnd) -> Result<TurnOutcome, DriverError> {
+        match end {
             TurnEnd::Fault(fault) => {
                 self.shared.finish_turn(false).await;
                 let _ = self.shared.updates.flush().await;
@@ -250,13 +276,7 @@ impl DriverSession for ClaudeSession {
             if let Some(fault) = self.shared.fault() {
                 return Err(failure(&fault.kind, fault.message));
             }
-            let turn = self.shared.turns().begin()?;
-            self.shared.begin_turn().await;
-            if let Err(error) = self.send_prompt(&text).await {
-                self.shared.abandon_turn().await;
-                return Err(error);
-            }
-            self.answer(turn).await
+            self.run_prompt(&text).await
         })
     }
 
