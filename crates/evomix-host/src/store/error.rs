@@ -17,7 +17,7 @@ pub enum StoreError {
 }
 
 impl StoreError {
-    pub(super) fn failed(path: &Path, reason: impl fmt::Display) -> Self {
+    pub(crate) fn failed(path: &Path, reason: impl fmt::Display) -> Self {
         Self::Failed {
             path: path.to_owned(),
             reason: reason.to_string(),

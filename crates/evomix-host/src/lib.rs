@@ -16,10 +16,12 @@ mod store;
 mod watcher;
 
 pub use agent::{Agent, Setup, Step};
+pub use attachments::{AttachError, Source};
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
-    AgentKind, Event, MessageId, SessionEvent, SessionId, SessionState, SessionSummary,
+    AgentKind, Attachment, AttachmentCopy, AttachmentKind, Event, MessageId, SessionEvent,
+    SessionId, SessionState, SessionSummary,
 };
 pub use host::{AgentReport, AgentStatus, Host, Model, ModelsError};
 #[doc(hidden)]

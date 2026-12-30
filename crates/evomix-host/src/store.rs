@@ -190,7 +190,7 @@ impl Store {
     }
 
     /// What a task returned. A panic in it goes on in the caller.
-    fn joined<T>(&self, finished: Result<T, JoinError>) -> Result<T, StoreError> {
+    pub(crate) fn joined<T>(&self, finished: Result<T, JoinError>) -> Result<T, StoreError> {
         finished.map_err(|error| match error.try_into_panic() {
             Ok(panic) => std::panic::resume_unwind(panic),
             Err(error) => StoreError::failed(&self.path, error),
