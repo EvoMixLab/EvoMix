@@ -3,6 +3,7 @@
 
 pub mod acp;
 mod agent;
+mod claude_code;
 mod codex;
 mod conversation;
 mod environment;
@@ -15,6 +16,7 @@ mod store;
 mod watcher;
 
 pub use agent::{Agent, Setup, Step};
+pub use claude_code::ClaudeCode;
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{Event, MessageId, SessionEvent, SessionId};
