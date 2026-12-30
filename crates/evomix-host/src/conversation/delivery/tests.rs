@@ -214,6 +214,12 @@ fn a_turn_without_a_failure_has_taken_everything() {
     let end = delivery.receive("failed, x, waiting");
     let expected = [failed(), text("x"), taken(3), Event::Waiting];
     assert_eq!(end, reaction([], expected));
+
+    // One text can have several messages.
+    let mut delivery = begun::<true>(&["a", "b"]);
+    delivery.receive("ready");
+    let end = delivery.receive("x, waiting");
+    assert_eq!(end, reaction([], [text("x"), taken(2), Event::Waiting]));
 }
 
 #[test]

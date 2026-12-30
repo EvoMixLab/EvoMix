@@ -12,6 +12,24 @@ use crate::thread::{
 
 const REFUSED: &str = "Codex refused the message.\nSend the message again.\nit is compacting";
 
+/// Messages that have waited go to Codex as one text.
+#[test]
+fn a_text_is_named_by_its_last_message() -> TestResult {
+    let mut talk = ready()?;
+    talk.send_together(&["one", "two"]);
+    let sent = &talk.take_lines()?[0]["params"];
+    assert_eq!(sent["clientUserMessageId"], "2");
+
+    accept(&mut talk, 3, "turn-1");
+    start_turn(&mut talk, "turn-1");
+    note(&mut talk, 2, "turn-1");
+    end_turn(&mut talk, "turn-1");
+
+    assert_eq!(talk.take_events(), [Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (2, false));
+    Ok(())
+}
+
 #[test]
 fn a_session_that_cannot_be_opened_never_gets_ready() -> TestResult {
     let start = "Codex cannot start a session.\nFix the cause, and then send the message again.";
