@@ -64,10 +64,15 @@ impl Fold {
                 self.push(number, content);
             }
             Event::ToolFinished { id, failed, .. } => self.result(number, id, failed),
-            Event::Failed(reason) if self.problem.as_ref() == Some(&reason) => {}
-            Event::Failed(reason) => self.push(number, Content::Problem(reason)),
+            Event::Failed(reason) => self.problem(number, reason),
             Event::Waiting => self.is_at_work = false,
             Event::Taken { through } => self.news.taken = self.news.taken.max(Some(through)),
+            Event::Blocked {
+                through, reason, ..
+            } => {
+                self.news.taken = self.news.taken.max(Some(through));
+                self.problem(number, reason);
+            }
             Event::Stopped => self.gone(number, self.is_at_work.then_some(Content::Stopped)),
             Event::Interrupted => {
                 self.gone(number, self.is_at_work.then_some(Content::Interrupted));
@@ -76,6 +81,12 @@ impl Fold {
                 self.gone(number, Some(Content::Ended { status, errors }));
             }
             Event::Ready { .. } | Event::FileChanged { .. } | Event::Usage { .. } => {}
+        }
+    }
+
+    fn problem(&mut self, number: u64, reason: String) {
+        if self.problem.as_ref() != Some(&reason) {
+            self.push(number, Content::Problem(reason));
         }
     }
 

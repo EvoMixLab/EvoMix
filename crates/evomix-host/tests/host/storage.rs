@@ -7,7 +7,7 @@ use crate::cleanup::{ask_for_process, assert_gone, is_running_with};
 use crate::startup::run_sql;
 use crate::support::{
     STARTED, agent_events, compared, database, history, in_time, ready, said, say, start, start_in,
-    text,
+    taken, text, until_waiting,
 };
 
 fn numbers(events: &[SessionEvent]) -> Vec<u64> {
@@ -19,7 +19,7 @@ async fn a_finished_session(store: &Store) -> TestResult<Vec<SessionEvent>> {
     let session = start_in(store, None).await?;
     in_time(session.events_after(STARTED - 1)).await??;
     let number = send(&session, "first", "say something").await?;
-    wait_for_the_answer(&session, number).await?;
+    until_waiting(&session, number).await?;
     in_time(session.stop()).await?;
     history(&session).await
 }
@@ -35,12 +35,14 @@ async fn a_session_and_its_events_survive_a_restart() -> TestResult {
     let id = &store.sessions_after(0).await[0].id;
     assert_eq!(store.events_after(id, 0).await?, events);
     assert_eq!(store.events_after(id, 3).await?, events[3..]);
-    assert_eq!(numbers(&events), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(numbers(&events), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     let expected = [
         said("nothing"),
         ready("hello"),
+        taken(1),
         Event::Waiting,
         said("say something"),
+        taken(5),
         text("something"),
         Event::Waiting,
         text("bye"),
@@ -61,15 +63,9 @@ async fn each_session_numbers_its_events_from_one() -> TestResult {
     let first = a_finished_session(&store).await?;
     let second = a_finished_session(&store).await?;
 
-    assert_eq!(numbers(&first), [1, 2, 3, 4, 5, 6, 7, 8]);
-    assert_eq!(numbers(&second), [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(numbers(&first), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    assert_eq!(numbers(&second), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(store.sessions_after(0).await.len(), 2);
-    Ok(())
-}
-
-/// The answer to `say one` or `say two`.
-async fn wait_for_the_answer(session: &Session, message: u64) -> TestResult {
-    in_time(session.events_after(message + 1)).await??;
     Ok(())
 }
 
@@ -92,10 +88,10 @@ async fn a_message_that_is_sent_twice_is_stored_and_answered_once() -> TestResul
     );
     let number = first?;
     assert_eq!(second?, number);
-    wait_for_the_answer(&session, number).await?;
+    until_waiting(&session, number).await?;
     assert_eq!(send(&session, "one", "say one").await?, number);
     let number = send(&session, "two", "say two").await?;
-    wait_for_the_answer(&session, number).await?;
+    until_waiting(&session, number).await?;
 
     in_time(session.stop()).await?;
     let answers = [
@@ -123,7 +119,7 @@ async fn an_identifier_cannot_name_a_second_message() -> TestResult {
         matches!(result, Err(SendError::Reused { number: first }) if first == number),
         "{result:?}"
     );
-    wait_for_the_answer(&session, number).await?;
+    until_waiting(&session, number).await?;
 
     in_time(session.stop()).await?;
     assert!(!agent_events(&session).await?.contains(&text("two")));
@@ -167,8 +163,9 @@ async fn a_slow_disk_does_not_cut_off_what_an_agent_left_behind() -> TestResult 
     say(&session, "write and leave").await?;
 
     let events = history(&session).await?;
-    // The start, the message, every line and the end.
-    assert_eq!(events.len(), 3 + 1 + 2000 + 1);
+    let texts = events.iter().map(|entry| &entry.event);
+    let texts = texts.filter(|event| matches!(event, Event::Text(_)));
+    assert_eq!(texts.count(), 2000);
     Ok(())
 }
 
@@ -201,7 +198,7 @@ async fn a_message_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     let store = Store::open(&path).await?;
     let session = start_in(&store, None).await?;
     let child = ask_for_process(&session, "start a child").await?;
-    in_time(session.events_after(STARTED + 2)).await??;
+    until_waiting(&session, 0).await?;
     refuse_events(&path, "NEW.body LIKE '{\"type\":\"message\"%'").await?;
 
     let result = send(&session, "two", "say two").await;
@@ -213,7 +210,8 @@ async fn a_message_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     assert_gone(&[child]).await?;
     let (events, failure) = read_to_the_failure(&session).await?;
     assert!(failure.to_string().contains(reason), "{failure}");
-    assert_eq!(events.len(), 6);
+    let last = events.last().map(|entry| &entry.event);
+    assert_eq!(last, Some(&Event::Waiting));
     Ok(())
 }
 
@@ -225,7 +223,7 @@ async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     let session = start_in(&store, None).await?;
     let agent = ask_for_process(&session, "give your number").await?;
     // The first answer is stored whole before the database starts to refuse.
-    in_time(session.events_after(STARTED + 2)).await??;
+    until_waiting(&session, 0).await?;
     refuse_events(
         &path,
         "NEW.body = '{\"type\":\"text\",\"data\":\"unstored\"}'",

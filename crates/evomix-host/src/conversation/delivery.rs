@@ -1,0 +1,164 @@
+#[cfg(test)]
+mod made_up;
+#[cfg(test)]
+mod tests;
+
+use std::collections::VecDeque;
+use std::mem::take;
+use std::ops::RangeInclusive;
+
+use crate::{Agent, Event, Setup, Step};
+
+/// Which messages the agent of one run has got, and which wait. It does no input or output.
+pub struct Delivery<A> {
+    agent: A,
+    /// Messages that the agent has not got yet, the oldest first.
+    waiting: VecDeque<(u64, String)>,
+    /// The texts that the agent has not dealt with yet, each by the number of its last message.
+    given: Vec<u64>,
+    is_ready: bool,
+    is_working: bool,
+    /// Whether the agent has written something or used a tool since its start.
+    has_answered: bool,
+    /// Whether there was an error in this turn that the agent has not got over.
+    has_failed: bool,
+    /// Whether the agent can only go on after a new start.
+    is_over: bool,
+}
+
+/// What follows for the program, the database and the run.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Reaction {
+    pub lines: Vec<String>,
+    pub events: Vec<Event>,
+    /// The agent has to go. The next message starts it again.
+    pub stop: bool,
+}
+
+impl<A: Agent> Delivery<A> {
+    /// `waiting` is what the agent does not know yet, the oldest message first.
+    pub fn new(agent: A, waiting: Vec<(u64, String)>) -> Self {
+        Self {
+            agent,
+            waiting: waiting.into(),
+            given: Vec::new(),
+            is_ready: false,
+            is_working: false,
+            has_answered: false,
+            has_failed: false,
+            is_over: false,
+        }
+    }
+
+    pub fn start(&mut self, setup: &Setup) -> Reaction {
+        let step = self.agent.start(setup);
+        self.react(step)
+    }
+
+    /// Takes a message that has just been stored under this number.
+    pub fn message(&mut self, number: u64, text: String) -> Reaction {
+        self.waiting.push_back((number, text));
+        let mut reaction = Reaction::default();
+        self.give(&mut reaction);
+        reaction
+    }
+
+    /// Reads a line that the agent wrote.
+    pub fn receive(&mut self, line: &str) -> Reaction {
+        let step = self.agent.receive(line);
+        self.react(step)
+    }
+
+    fn react(&mut self, step: Step) -> Reaction {
+        let mut reaction = Reaction::default();
+        self.take_in(step, &mut reaction);
+        reaction
+    }
+
+    fn take_in(&mut self, step: Step, reaction: &mut Reaction) {
+        reaction.lines.extend(step.lines);
+        self.is_over |= step.start_again;
+        for event in step.events {
+            match event {
+                Event::Waiting => {
+                    self.end_turn(reaction);
+                    continue;
+                }
+                Event::Text(_) | Event::ToolStarted { .. } => {
+                    self.is_working = true;
+                    self.has_answered = true;
+                    self.has_failed = false;
+                }
+                Event::Taken { through } | Event::Blocked { through, .. } => {
+                    self.given.retain(|number| *number > through);
+                }
+                Event::Failed(_) => self.has_failed = true,
+                Event::Ready { .. } => self.is_ready = true,
+                _ => {}
+            }
+            reaction.events.push(event);
+            self.give(reaction);
+        }
+    }
+
+    /// The agent waits. It goes on with the messages that wait, if there are any.
+    fn end_turn(&mut self, reaction: &mut Reaction) {
+        // Either it has dropped a message, or it has never worked. A new start can help with both.
+        self.is_over |= self.has_failed && !(self.given.is_empty() && self.has_answered);
+        let through = take(&mut self.given).pop();
+        if let Some(through) = through
+            && !self.is_over
+        {
+            reaction.events.push(Event::Taken { through });
+        }
+        self.is_working = false;
+        self.has_failed = false;
+        reaction.stop |= self.is_over;
+        if self.is_over || self.waiting.is_empty() {
+            reaction.events.push(Event::Waiting);
+        } else {
+            self.give(reaction);
+        }
+    }
+
+    /// Gives the agent the messages that wait, as soon as it takes them.
+    fn give(&mut self, reaction: &mut Reaction) {
+        while self.takes_messages()
+            && let Some((messages, text)) = self.next_text()
+        {
+            self.given.push(*messages.end());
+            self.is_working = true;
+            let step = self.agent.send(messages, &text);
+            self.take_in(step, reaction);
+        }
+    }
+
+    /// An agent whose turn fails is about to wait, or to go.
+    fn takes_messages(&self) -> bool {
+        let while_working = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
+        self.is_ready && !self.is_over && (while_working || !self.is_working)
+    }
+
+    /// The messages that wait, with an empty line between them, as far as they fit into one text. Of
+    /// equal messages in a row, it has one. Returns their numbers with it.
+    fn next_text(&mut self) -> Option<(RangeInclusive<u64>, String)> {
+        let (first, mut text) = self.waiting.pop_front()?;
+        let mut last = first;
+        let mut length = text.chars().count();
+        let mut beginning_of_last = 0;
+        while let Some((number, message)) = self.waiting.front() {
+            if text[beginning_of_last..] != *message {
+                length += 2 + message.chars().count();
+                if length > A::LONGEST_TEXT {
+                    break;
+                }
+                text.push_str("\n\n");
+                beginning_of_last = text.len();
+                text.push_str(message);
+            }
+            last = *number;
+            self.waiting.pop_front();
+        }
+        Some((first..=last, text))
+    }
+}

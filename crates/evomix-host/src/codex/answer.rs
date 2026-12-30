@@ -25,16 +25,20 @@ impl Answer {
         Some(self.text(message, text))
     }
 
-    /// These events end an answer in the conversation, and so does a message that Codex has taken.
-    /// Everything else can stand between two of its texts.
+    /// These events end an answer in the conversation. Everything else can stand between two of its
+    /// texts.
     pub fn end_at(&mut self, step: &Step) {
         let ends = |event: &Event| {
             matches!(
                 event,
-                Event::ToolStarted { .. } | Event::Failed(_) | Event::Waiting
+                Event::Taken { .. }
+                    | Event::Blocked { .. }
+                    | Event::ToolStarted { .. }
+                    | Event::Failed(_)
+                    | Event::Waiting
             )
         };
-        if step.taken > 0 || step.events.iter().any(ends) {
+        if step.events.iter().any(ends) {
             self.last = None;
         }
     }

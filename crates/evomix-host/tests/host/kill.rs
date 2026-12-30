@@ -10,7 +10,7 @@ use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
 use crate::app::app;
-use crate::support::{compared, database, in_time, said, start_in, stored};
+use crate::support::{compared, database, in_time, ready, said, start_in, stored};
 
 /// Where the program that is killed keeps its database.
 const DATA: &str = "EVOMIX_TEST_DATA";
@@ -98,16 +98,9 @@ async fn killed_after(data: &Path, lines: usize, wait: Duration) -> TestResult<R
 }
 
 /// What the agent writes for one message after the other.
-fn answers() -> impl Iterator<Item = Event> {
-    let ready = Event::Ready {
-        session: "hello".to_owned(),
-    };
-    let answer = |message: u64| {
-        let pieces = (1..=PIECES).map(move |piece| Event::Text(format!("{message} {piece}")));
-        pieces.chain([Event::Waiting])
-    };
-    let start = [ready, Event::Waiting].into_iter();
-    start.chain((1..).flat_map(answer))
+fn answers() -> impl Iterator<Item = String> {
+    let answer = |message: u64| (1..=PIECES).map(move |piece| format!("{message} {piece}"));
+    (1..).flat_map(answer)
 }
 
 /// Nothing is lost, repeated or out of order, and the history says once that it was cut off.
@@ -119,29 +112,30 @@ fn assert_whole(events: &[SessionEvent]) {
     };
     assert_eq!(compared(first.clone()), said("nothing"));
     assert_eq!(last.event, Event::Interrupted);
-    let mut messages = 0;
-    let mut others = Vec::new();
-    for event in before {
-        match &event.event {
+    let (mut messages, mut starts) = (0, 0);
+    let mut texts = Vec::new();
+    for SessionEvent { number, event } in before {
+        match event {
             Event::Message { id, text } => {
                 messages += 1;
                 assert_eq!(id.0, format!("m{messages}"));
                 assert_eq!(text, &format!("count {messages}"));
             }
             Event::Text(text) => {
-                let answered: u64 = text
-                    .split(' ')
-                    .next()
-                    .unwrap_or_default()
-                    .parse()
-                    .unwrap_or(0);
-                assert!(answered <= messages, "{text} came before its message");
-                others.push(event.event.clone());
+                texts.push(text.clone());
+                let needed = (texts.len() as u64).div_ceil(PIECES);
+                assert!(needed <= messages, "{text} came before its message");
             }
-            other => others.push(other.clone()),
+            Event::Taken { through } => assert!(through < number, "{through} at {number}"),
+            Event::Waiting => assert_eq!(texts.len() as u64, messages * PIECES, "at {number}"),
+            other => {
+                assert_eq!(other, &ready("hello"));
+                starts += 1;
+            }
         }
     }
-    assert_eq!(others, answers().take(others.len()).collect::<Vec<_>>());
+    assert!(starts <= 1, "{events:?}");
+    assert_eq!(texts, answers().take(texts.len()).collect::<Vec<_>>());
 }
 
 /// Everything that the program was told is stored.

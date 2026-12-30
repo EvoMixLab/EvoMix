@@ -26,7 +26,12 @@ fn an_answer_goes_on_after_some_events_and_ends_with_others() {
         assert_eq!(shown[0], answer("12"), "{between:?}");
     }
     let ends = [Event::Waiting, Event::Stopped, Event::Interrupted, ended()];
-    let others = [started("t", "ls"), failed("x"), Event::Taken { through: 1 }];
+    let others = [
+        started("t", "ls"),
+        failed("x"),
+        blocked(1, "x"),
+        Event::Taken { through: 1 },
+    ];
     for between in ends.into_iter().chain(others) {
         let shown = rows(&[text("1"), between.clone(), text("2")]);
         assert_eq!(shown.first(), Some(&answer("1")), "{between:?}");
@@ -122,6 +127,14 @@ fn an_agent_is_at_work_from_its_first_sign_on() {
     }
 }
 
+fn blocked(through: u64, reason: &str) -> Event {
+    Event::Blocked {
+        first: through,
+        through,
+        reason: reason.to_owned(),
+    }
+}
+
 #[test]
 fn the_same_problem_twice_in_a_row_is_one_row() {
     let events = [
@@ -135,13 +148,24 @@ fn the_same_problem_twice_in_a_row_is_one_row() {
 
     let shown = rows(&[failed("x"), message("a"), failed("x")]);
     assert_eq!(shown, [problem("x"), said("a", false), problem("x")]);
+
+    let twice = [message("a"), message("b"), blocked(1, "x"), blocked(2, "x")];
+    assert_eq!(
+        rows(&twice),
+        [said("a", true), said("b", true), problem("x")]
+    );
 }
 
 #[test]
-fn taken_reaches_every_message_up_to_its_number() {
+fn no_message_up_to_a_taken_or_blocked_one_waits() {
+    let messages = [message("a"), message("b"), message("c")];
+    let expected = [said("a", true), said("b", true), said("c", false)];
+
     let taken = Event::Taken { through: 2 };
-    let shown = rows(&[message("a"), message("b"), message("c"), taken]);
-    assert_eq!(shown, [said("a", true), said("b", true), said("c", false)]);
+    assert_eq!(rows(&[&messages[..], &[taken]].concat()), expected);
+
+    let shown = rows(&[&messages[..], &[blocked(2, "x")]].concat());
+    assert_eq!(shown, [&expected[..], &[problem("x")]].concat());
 }
 
 /// The line that a conversation shows for a tool with this input.

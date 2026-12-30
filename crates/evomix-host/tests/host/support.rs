@@ -35,8 +35,8 @@ pub async fn database(folder: &Path) -> TestResult<Store> {
 }
 
 /// The number of the last event before those that a test causes: the message `nothing` that every
-/// session begins with, `Ready`, and `Waiting`.
-pub const STARTED: u64 = 3;
+/// session begins with, `Ready`, `Taken` and `Waiting`.
+pub const STARTED: u64 = 4;
 
 /// A session in the folder of the programs, with an identifier of its own.
 pub fn new_session(text: &str) -> NewSession {
@@ -54,13 +54,15 @@ pub fn new_session(text: &str) -> NewSession {
 /// Starts a session with this message, without waiting for its agent.
 pub async fn start_with(store: &Store, text: &str) -> TestResult<Session> {
     let new = new_session(text);
-    Ok(Session::start(Scripted, &program().await?, &new, None, store).await?)
+    let agent = Scripted::default();
+    Ok(Session::start(agent, &program().await?, &new, None, store).await?)
 }
 
 /// Starts a session, without waiting for its agent.
 pub async fn start_in(store: &Store, resume: Option<&str>) -> TestResult<Session> {
     let new = new_session("nothing");
-    Ok(Session::start(Scripted, &program().await?, &new, resume, store).await?)
+    let agent = Scripted::default();
+    Ok(Session::start(agent, &program().await?, &new, resume, store).await?)
 }
 
 /// A session in a database of its own.
@@ -95,6 +97,18 @@ pub async fn say(session: &Session, message: &str) -> TestResult<u64> {
     Ok(in_time(session.send(id, message)).await??)
 }
 
+/// Waits until the agent has dealt with the message of this number and all others.
+pub async fn until_waiting(session: &Session, message: u64) -> TestResult {
+    let mut last = message;
+    loop {
+        let events = in_time(session.events_after(last)).await??;
+        last = events.last().ok_or("the session is over")?.number;
+        if events.iter().any(|entry| entry.event == Event::Waiting) {
+            return Ok(());
+        }
+    }
+}
+
 pub fn text(text: impl Into<String>) -> Event {
     Event::Text(text.into())
 }
@@ -103,6 +117,10 @@ pub fn ready(session: &str) -> Event {
     Event::Ready {
         session: session.to_owned(),
     }
+}
+
+pub fn taken(through: u64) -> Event {
+    Event::Taken { through }
 }
 
 /// The end of a session that may have left programs behind.
@@ -129,6 +147,12 @@ pub fn compared(entry: SessionEvent) -> Event {
     }
 }
 
+/// The events as a test compares them. Every message is taken, so that is left out.
+fn without_taken(events: Vec<SessionEvent>) -> impl Iterator<Item = Event> {
+    let events = events.into_iter().map(compared);
+    events.filter(|event| !matches!(event, Event::Taken { .. }))
+}
+
 /// Waits until there are as many events after this number as expected, and compares them.
 pub async fn assert_events(session: &Session, mut after: u64, expected: &[Event]) -> TestResult {
     let mut events = Vec::new();
@@ -136,7 +160,7 @@ pub async fn assert_events(session: &Session, mut after: u64, expected: &[Event]
         let more = in_time(session.events_after(after)).await??;
         let Some(last) = more.last() else { break };
         after = last.number;
-        events.extend(more.into_iter().map(compared));
+        events.extend(without_taken(more));
     }
     assert_eq!(events, expected);
     Ok(())
@@ -169,7 +193,7 @@ pub async fn history(session: &Session) -> TestResult<Vec<SessionEvent>> {
 }
 
 pub async fn all_events(session: &Session) -> TestResult<Vec<Event>> {
-    Ok(history(session).await?.into_iter().map(compared).collect())
+    Ok(without_taken(history(session).await?).collect())
 }
 
 /// What the agent of a session that ends did, without the messages that it got.

@@ -5,7 +5,7 @@ use serde_json::json;
 
 use crate::TestResult;
 use crate::replay::Talk;
-use crate::thread::{end_turn, first_message, item, note, notify, ready, text};
+use crate::thread::{accept, end_turn, first_message, hook, item, note, notify, ready, text};
 
 const APPROVAL: &str = r#"{"id":9,"method":"item/fileChange/requestApproval","params":{}}"#;
 
@@ -65,7 +65,7 @@ fn a_message_that_goes_on_with_an_answer_begins_with_an_empty_line() -> TestResu
 
 #[test]
 fn a_message_that_begins_an_answer_has_no_empty_line() -> TestResult {
-    let between: [fn(&mut Talk); 4] = [
+    let between: [fn(&mut Talk); 5] = [
         |talk| search(talk, "item/started"),
         |talk| talk.receive(APPROVAL),
         |talk| end_turn(talk, "turn-1"),
@@ -73,6 +73,14 @@ fn a_message_that_begins_an_answer_has_no_empty_line() -> TestResult {
         |talk| {
             talk.send("two");
             note(talk, 2, "turn-1");
+        },
+        // Codex has left out the second message, and still has the third one.
+        |talk| {
+            talk.send("two");
+            accept(talk, 4, "turn-1");
+            hook(talk, "turn-1", "blocked", &json!([]));
+            talk.send("three");
+            end_turn(talk, "turn-1");
         },
     ];
     for (case, between) in between.into_iter().enumerate() {
