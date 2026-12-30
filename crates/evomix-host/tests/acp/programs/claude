@@ -47,6 +47,8 @@ for (my $i = 0; $i < @argv; $i++) {
 }
 
 my $mode = $ENV{FAKE_CLAUDE_MODE} // "";
+my $drop_keys = $ENV{FAKE_CLAUDE_DROP_KEYS} // 0;
+my $never_accept = $ENV{FAKE_CLAUDE_NEVER_ACCEPT} // 0;
 my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
@@ -212,6 +214,14 @@ sub take_prompt {
     my $after = $end + length($PASTE_END);
     return undef if $after + 2 > length($$input);
     my $send = substr($$input, $after, 2);
+    if ($send eq "\x18\r" && ($never_accept || $drop_keys > 0)) {
+        # Claude Code drops the send key while it still reads a picture of the message: the
+        # text stays in the box, and the key is taken out of the input.
+        $drop_keys-- if $drop_keys > 0;
+        record({ event => "dropped-key" });
+        substr($$input, $after, 2, "");
+        return undef;
+    }
     my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
     utf8::decode($text);
     $text = $held . $text;
@@ -333,6 +343,12 @@ sub answer {
         close $new;
         rename("$transcript.tmp", $transcript) or die "transcript: $!\n";
     }
+    my $prompt_id = "prompt-$prompts";
+    my $turn_id = "turn-$prompts";
+    hook("UserPromptSubmit", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, prompt => $text, hook_event_name => "UserPromptSubmit",
+    });
     if ($pending_done) {
         done_report();
         $pending_done = 0;
@@ -343,8 +359,6 @@ sub answer {
         transcript($late_row);
         $late_row = undef;
     }
-    my $prompt_id = "prompt-$prompts";
-    my $turn_id = "turn-$prompts";
     user_prompt_row($prompt_id, $text);
     if ($mode eq "exit-mid-turn") {
         message_display($prompt_id, $turn_id, "display-crash-1", 0, "Before the crash. ", 0);

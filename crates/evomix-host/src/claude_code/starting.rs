@@ -102,6 +102,7 @@ pub(crate) struct Starting {
     reports_receiver: mpsc::UnboundedReceiver<TurnReport>,
     updates: UpdateSender,
     tools: ToolHandle,
+    accept_timeout: Duration,
 }
 
 impl Starting {
@@ -125,7 +126,11 @@ impl Starting {
     }
 
     /// Starts `claude` on a terminal and takes from `spec` what the running session needs.
-    pub(crate) async fn spawn(command: &Command, spec: SessionSpec) -> Result<Self, DriverError> {
+    pub(crate) async fn spawn(
+        command: &Command,
+        spec: SessionSpec,
+        accept_timeout: Duration,
+    ) -> Result<Self, DriverError> {
         let (process, terminal) =
             Process::start_terminal(command, ROWS, COLS)
                 .await
@@ -148,6 +153,7 @@ impl Starting {
             reports_receiver,
             updates: spec.updates.clone(),
             tools: spec.tools.clone(),
+            accept_timeout,
         })
     }
 
@@ -226,7 +232,11 @@ impl Starting {
             ],
             hook_task,
         })?;
-        Ok(ClaudeSession { runtime, shared })
+        Ok(ClaudeSession {
+            runtime,
+            shared,
+            accept_timeout: self.accept_timeout,
+        })
     }
 
     /// Ends a start whose process ended before it was ready and returns the error to report.

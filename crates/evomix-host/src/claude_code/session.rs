@@ -1,7 +1,7 @@
 //! One running Claude Code session: starting it on a terminal, its turns and its close.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
 
@@ -9,22 +9,31 @@ use crate::Environment;
 use crate::Program;
 use crate::acp::driver::{BoxFuture, DriverError, DriverSession, SessionSpec, TurnOutcome};
 use crate::acp::turn::{TurnEndSignal, map_turn_end};
+use crate::claude_code::ClaudeCode;
 use crate::claude_code::command;
 use crate::claude_code::failure;
 use crate::claude_code::history;
-use crate::claude_code::ready::Startup;
+use crate::claude_code::ready::{self, Startup};
 use crate::claude_code::runtime::Runtime;
 use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
-use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::turn::{TurnEnd, TurnGuard};
 use crate::claude_pty::transcript::Record;
 
 /// A live Claude Code session.
 pub(crate) struct ClaudeSession {
     pub(super) runtime: Arc<Runtime>,
     pub(super) shared: Arc<Shared>,
+    /// How long Claude Code has to accept a message before it is ended.
+    pub(super) accept_timeout: Duration,
 }
+
+/// How often the send key is pressed again while Claude Code has not accepted the message.
+const KEY_REPEAT: Duration = Duration::from_millis(250);
+
+/// What a prompt says once Claude Code has ended.
+const ENDED: &str = "Claude Code has ended. Resume the session to continue.";
 
 /// How a session's Claude Code starts.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,38 +48,34 @@ pub(super) enum Start {
 
 /// Starts `claude` for `spec` and waits until it can take a message.
 pub(crate) async fn start(
-    environment: &Environment,
+    driver: &ClaudeCode,
     spec: SessionSpec,
-    ready_timeout: Duration,
 ) -> Result<ClaudeSession, DriverError> {
-    let (session, _) = start_with(environment, spec, ready_timeout, Start::New).await?;
+    let (session, _) = start_with(driver, spec, Start::New).await?;
     Ok(session)
 }
 
 /// Continues the conversation `spec` names, without showing what it holds already.
 pub(crate) async fn resume(
-    environment: &Environment,
+    driver: &ClaudeCode,
     spec: SessionSpec,
-    ready_timeout: Duration,
 ) -> Result<ClaudeSession, DriverError> {
-    let (session, _) = start_with(environment, spec, ready_timeout, Start::Resume).await?;
+    let (session, _) = start_with(driver, spec, Start::Resume).await?;
     Ok(session)
 }
 
 /// Continues the conversation `spec` names and returns its history to show before it goes on.
 pub(crate) async fn load(
-    environment: &Environment,
+    driver: &ClaudeCode,
     spec: SessionSpec,
-    ready_timeout: Duration,
 ) -> Result<(ClaudeSession, Vec<SessionUpdate>), DriverError> {
-    let (session, records) = start_with(environment, spec, ready_timeout, Start::Load).await?;
+    let (session, records) = start_with(driver, spec, Start::Load).await?;
     Ok((session, history::updates(&records)))
 }
 
 async fn start_with(
-    environment: &Environment,
+    driver: &ClaudeCode,
     spec: SessionSpec,
-    ready_timeout: Duration,
     start: Start,
 ) -> Result<(ClaudeSession, Vec<Record>), DriverError> {
     if !spec.mcp_servers.is_empty() {
@@ -78,16 +83,16 @@ async fn start_with(
             "MCP servers are not supported yet; configure them in Claude Code's own settings instead",
         ));
     }
-    refuse_environment(environment)?;
-    let program = command::find(environment).await?;
-    refuse_child_session(environment, &program)?;
+    refuse_environment(&driver.environment)?;
+    let program = command::find(&driver.environment).await?;
+    refuse_child_session(&driver.environment, &program)?;
     let launch_command = match start {
         Start::New => command::new_session(&program, &spec),
         Start::Resume | Start::Load => command::resume(&program, &spec),
     };
     let session_id = spec.session_id.0.to_string();
-    let mut starting = Starting::spawn(&launch_command, spec).await?;
-    match starting.wait(&session_id, ready_timeout).await? {
+    let mut starting = Starting::spawn(&launch_command, spec, driver.accept_timeout).await?;
+    match starting.wait(&session_id, driver.ready_timeout).await? {
         Startup::Ready {
             transcript_path,
             transcript_len,
@@ -109,7 +114,7 @@ async fn start_with(
             asked,
             idle,
         } => Err(starting
-            .not_ready(session_started, idle, asked, ready_timeout)
+            .not_ready(session_started, idle, asked, driver.ready_timeout)
             .await),
     }
 }
@@ -153,13 +158,93 @@ fn is_set(environment: &Environment, name: &str) -> bool {
     environment.get(name).is_some_and(|value| !value.is_empty())
 }
 
+impl ClaudeSession {
+    /// Pastes the message and presses the key that sends it until Claude Code accepts it.
+    async fn send_prompt(&self, text: &CleanedText) -> Result<(), DriverError> {
+        self.shared.writer.paste(text).await?;
+        self.accept().await
+    }
+
+    /// Presses the send key until Claude Code's `UserPromptSubmit` arrives: the first key right
+    /// after the paste, then one every 250 ms. Claude Code drops the key while it reads a picture
+    /// in the message, and a key too many does nothing.
+    async fn accept(&self) -> Result<(), DriverError> {
+        let mut accepted = self.shared.acceptance();
+        let seen = *accepted.borrow();
+        let started = Instant::now();
+        loop {
+            if *accepted.borrow() != seen {
+                return Ok(());
+            }
+            if started.elapsed() >= self.accept_timeout {
+                return Err(self.not_accepted().await);
+            }
+            self.shared.writer.send_key().await?;
+            let left = self.accept_timeout.saturating_sub(started.elapsed());
+            tokio::select! {
+                () = tokio::time::sleep(KEY_REPEAT.min(left)) => {}
+                changed = accepted.changed() => {
+                    if changed.is_err() {
+                        return Err(DriverError::session_not_found(ENDED));
+                    }
+                }
+            }
+        }
+    }
+
+    /// The message was never accepted: Claude Code is ended and the session is closed, and the
+    /// prompt fails with `message_not_accepted`.
+    async fn not_accepted(&self) -> DriverError {
+        let waited = ready::seconds(self.accept_timeout);
+        let detail = format!(
+            "Claude Code did not accept the message within {waited} and was ended. Resume the session and send the message again."
+        );
+        self.shared.agent_ended(detail.clone()).await;
+        let _ = self.runtime.begin_teardown();
+        failure("message_not_accepted", detail)
+    }
+
+    /// Waits for the running turn to end and turns its end into the prompt's answer.
+    async fn answer(&self, turn: TurnGuard) -> Result<TurnOutcome, DriverError> {
+        match turn.wait().await {
+            TurnEnd::Fault(fault) => {
+                self.shared.finish_turn(false).await;
+                let _ = self.shared.updates.flush().await;
+                Err(failure(&fault.kind, fault.message))
+            }
+            TurnEnd::AgentEnded(detail) => {
+                let _ = self.shared.updates.flush().await;
+                Err(failure("agent_ended", detail))
+            }
+            TurnEnd::NotSaved { prompt_id } => {
+                self.shared
+                    .end_display(prompt_id.as_deref().unwrap_or_default())
+                    .await;
+                self.shared.finish_turn(false).await;
+                let _ = self.shared.updates.flush().await;
+                Err(failure("not_saved", self.shared.not_saved_message()))
+            }
+            TurnEnd::Signal { prompt_id, signal } => {
+                self.shared
+                    .end_display(prompt_id.as_deref().unwrap_or_default())
+                    .await;
+                let normal = matches!(signal, TurnEndSignal::Stop { .. });
+                self.shared.finish_turn(normal).await;
+                let outcome = map_turn_end(&signal, false);
+                if let Err(error) = self.shared.updates.flush().await {
+                    tracing::warn!(%error, "session updates could not be flushed");
+                }
+                outcome
+            }
+        }
+    }
+}
+
 impl DriverSession for ClaudeSession {
     fn prompt(&self, blocks: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
         Box::pin(async move {
             if self.shared.is_ended() {
-                return Err(DriverError::session_not_found(
-                    "Claude Code has ended. Resume the session to continue.",
-                ));
+                return Err(DriverError::session_not_found(ENDED));
             }
             let text = CleanedText::from_blocks(&blocks)?;
             if let Some(fault) = self.shared.fault() {
@@ -167,41 +252,11 @@ impl DriverSession for ClaudeSession {
             }
             let turn = self.shared.turns().begin()?;
             self.shared.begin_turn().await;
-            if let Err(error) = self.shared.writer.prompt(&text).await {
+            if let Err(error) = self.send_prompt(&text).await {
                 self.shared.abandon_turn().await;
                 return Err(error);
             }
-            match turn.wait().await {
-                TurnEnd::Fault(fault) => {
-                    self.shared.finish_turn(false).await;
-                    let _ = self.shared.updates.flush().await;
-                    Err(failure(&fault.kind, fault.message))
-                }
-                TurnEnd::AgentEnded(detail) => {
-                    let _ = self.shared.updates.flush().await;
-                    Err(failure("agent_ended", detail))
-                }
-                TurnEnd::NotSaved { prompt_id } => {
-                    self.shared
-                        .end_display(prompt_id.as_deref().unwrap_or_default())
-                        .await;
-                    self.shared.finish_turn(false).await;
-                    let _ = self.shared.updates.flush().await;
-                    Err(failure("not_saved", self.shared.not_saved_message()))
-                }
-                TurnEnd::Signal { prompt_id, signal } => {
-                    self.shared
-                        .end_display(prompt_id.as_deref().unwrap_or_default())
-                        .await;
-                    let normal = matches!(signal, TurnEndSignal::Stop { .. });
-                    self.shared.finish_turn(normal).await;
-                    let outcome = map_turn_end(&signal, false);
-                    if let Err(error) = self.shared.updates.flush().await {
-                        tracing::warn!(%error, "session updates could not be flushed");
-                    }
-                    outcome
-                }
-            }
+            self.answer(turn).await
         })
     }
 

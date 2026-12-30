@@ -31,10 +31,14 @@ use crate::acp::driver::{
 /// How long Claude Code has to report that it started and to leave line mode.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long Claude Code has to accept a message; after that it is ended and the prompt fails.
+pub const ACCEPT_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// The Claude Code driver: it runs `claude` from the person's own installation.
 pub struct ClaudeCode {
     environment: Environment,
     ready_timeout: Duration,
+    accept_timeout: Duration,
 }
 
 impl ClaudeCode {
@@ -47,7 +51,14 @@ impl ClaudeCode {
         Self {
             environment,
             ready_timeout,
+            accept_timeout: ACCEPT_TIMEOUT,
         }
+    }
+
+    /// A driver that ends Claude Code when it has not accepted a message after `accept_timeout`.
+    pub fn with_accept_timeout(mut self, accept_timeout: Duration) -> Self {
+        self.accept_timeout = accept_timeout;
+        self
     }
 }
 
@@ -67,15 +78,14 @@ impl Driver for ClaudeCode {
         spec: SessionSpec,
     ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
         Box::pin(async move {
-            let session = session::start(&self.environment, spec, self.ready_timeout).await?;
+            let session = session::start(self, spec).await?;
             Ok(Box::new(session) as Box<dyn DriverSession>)
         })
     }
 
     fn load_session(&self, spec: SessionSpec) -> BoxFuture<'_, Result<LoadedSession, DriverError>> {
         Box::pin(async move {
-            let (session, history) =
-                session::load(&self.environment, spec, self.ready_timeout).await?;
+            let (session, history) = session::load(self, spec).await?;
             Ok(LoadedSession {
                 session: Box::new(session) as Box<dyn DriverSession>,
                 history,
@@ -88,7 +98,7 @@ impl Driver for ClaudeCode {
         spec: SessionSpec,
     ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
         Box::pin(async move {
-            let session = session::resume(&self.environment, spec, self.ready_timeout).await?;
+            let session = session::resume(self, spec).await?;
             Ok(Box::new(session) as Box<dyn DriverSession>)
         })
     }

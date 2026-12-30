@@ -1,5 +1,6 @@
 mod cancel;
 mod cancelled_turn;
+mod claude_accept;
 mod claude_broken;
 mod claude_close;
 mod claude_end;

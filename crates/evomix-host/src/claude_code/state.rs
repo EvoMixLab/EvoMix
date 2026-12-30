@@ -40,6 +40,8 @@ pub(crate) struct Shared {
     fault: Mutex<Option<Fault>>,
     ended: Mutex<Option<String>>,
     end_signal: watch::Sender<Option<String>>,
+    /// Counts the messages Claude Code has accepted with its `UserPromptSubmit`.
+    accepted: watch::Sender<u64>,
 }
 
 impl Shared {
@@ -51,6 +53,7 @@ impl Shared {
     ) -> Self {
         let (end_signal, _) = watch::channel(None);
         let (changed, _) = watch::channel(0_u64);
+        let (accepted, _) = watch::channel(0_u64);
         Self {
             updates,
             tools,
@@ -64,7 +67,18 @@ impl Shared {
             fault: Mutex::new(None),
             ended: Mutex::new(None),
             end_signal,
+            accepted,
         }
+    }
+
+    /// Claude Code's `UserPromptSubmit` arrived: the message that was sent has been accepted.
+    pub(crate) fn prompt_accepted(&self) {
+        self.accepted.send_modify(|count| *count += 1);
+    }
+
+    /// Counts the messages Claude Code has accepted so far; a prompt waits for the count to grow.
+    pub(crate) fn acceptance(&self) -> watch::Receiver<u64> {
+        self.accepted.subscribe()
     }
 
     pub(crate) fn turns(&self) -> &Arc<Turns> {

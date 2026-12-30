@@ -55,6 +55,7 @@ pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
 
 async fn on_event(event: HookEvent, shared: &Shared) {
     match event {
+        HookEvent::UserPromptSubmit(_) => shared.prompt_accepted(),
         HookEvent::MessageDisplay(hook) => {
             // A hook from a subagent carries its agent id; that text is not part of the conversation.
             if hook.extra.contains_key("agent_id") {

@@ -164,7 +164,7 @@ pub(crate) fn not_ready(
     failure("startup_not_ready", message)
 }
 
-fn seconds(timeout: Duration) -> String {
+pub(crate) fn seconds(timeout: Duration) -> String {
     let secs = timeout.as_secs_f64();
     if secs.fract() == 0.0 {
         format!("{} seconds", timeout.as_secs())
