@@ -1,7 +1,11 @@
+use std::io;
 use std::path::Path;
 
-use evomix_host::StoreError;
+use evomix_host::{EnvironmentError, ModelsError, NotTrusted, StartError, StoreError, TrustError};
 use nsh_core::prelude::*;
+
+/// macOS answers like this for a folder that a person has to allow in System Settings.
+const NOT_PERMITTED: i32 = 1;
 
 /// Something that a person has to know about, and can often do something about.
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -11,9 +15,13 @@ pub struct Problem {
     /// The file or folder that it is about.
     #[prop(nullable)]
     pub path: Option<String>,
-    /// What the system or the agent said, in English.
+    /// What the system or the agent said, in English. A folder without a reason has to be allowed in
+    /// System Settings.
     #[prop(nullable)]
     pub reason: Option<String>,
+    /// With `notTrusted`: the root of the Git repository around the folder, if it is another folder.
+    #[prop(nullable)]
+    pub repository: Option<String>,
 }
 
 /// What can go wrong between the screens and the host.
@@ -27,6 +35,18 @@ pub enum ProblemCode {
     Damaged,
     /// The sessions cannot be read or saved for another reason, such as a full disk.
     Database,
+    /// The folder for a session cannot be opened.
+    Folder,
+    /// Nobody has said yes to the folder.
+    NotTrusted,
+    /// The identifier belongs to another message or session.
+    Reused,
+    /// The agent does not take that many characters.
+    TooLong,
+    /// The variables of the login shell cannot be read.
+    Environment,
+    /// An agent has not told its models.
+    Models,
 }
 
 impl Problem {
@@ -35,7 +55,18 @@ impl Problem {
     pub fn new(code: ProblemCode, path: Option<&Path>, reason: Option<String>) -> Self {
         log::warn!("the app has a problem: {code:?}");
         let path = path.map(|path| path.display().to_string());
-        Self { code, path, reason }
+        Self {
+            code,
+            path,
+            reason,
+            repository: None,
+        }
+    }
+
+    fn folder(path: &Path, reason: &io::Error) -> Self {
+        let is_private = reason.raw_os_error() == Some(NOT_PERMITTED);
+        let reason = (!is_private).then(|| reason.to_string());
+        Self::new(ProblemCode::Folder, Some(path), reason)
     }
 }
 
@@ -48,5 +79,49 @@ impl From<StoreError> for Problem {
             StoreError::Failed { path, reason } => (ProblemCode::Database, path, Some(reason)),
         };
         Self::new(code, Some(&path), reason)
+    }
+}
+
+impl From<NotTrusted> for Problem {
+    fn from(asked: NotTrusted) -> Self {
+        let repository = asked.repository.map(|root| root.display().to_string());
+        Self {
+            repository,
+            ..Self::new(ProblemCode::NotTrusted, Some(&asked.folder), None)
+        }
+    }
+}
+
+impl From<StartError> for Problem {
+    fn from(error: StartError) -> Self {
+        match error {
+            StartError::Folder { path, reason } => Self::folder(&path, &reason),
+            StartError::NotTrusted(asked) => asked.into(),
+            StartError::TooLong => Self::new(ProblemCode::TooLong, None, None),
+            StartError::Reused => Self::new(ProblemCode::Reused, None, Some(error.to_string())),
+            StartError::Store(failure) => failure.into(),
+        }
+    }
+}
+
+impl From<TrustError> for Problem {
+    fn from(error: TrustError) -> Self {
+        match error {
+            TrustError::Folder { path, reason } => Self::folder(&path, &reason),
+            TrustError::Store(failure) => failure.into(),
+        }
+    }
+}
+
+impl From<EnvironmentError> for Problem {
+    fn from(error: EnvironmentError) -> Self {
+        let reason = Some(error.reason.to_string());
+        Self::new(ProblemCode::Environment, Some(&error.shell), reason)
+    }
+}
+
+impl From<ModelsError> for Problem {
+    fn from(error: ModelsError) -> Self {
+        Self::new(ProblemCode::Models, None, Some(error.reason))
     }
 }

@@ -1,9 +1,25 @@
 import { open } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
-import type { SessionSummary } from "evomix-native";
+import type { AgentReport, Problem, ProblemCode, SessionSummary } from "evomix-native";
+
+export const CODEX: AgentReport = {
+  agent: "codex",
+  status: "ready",
+  found: "0.180.0",
+  needed: "0.160.0",
+  path: "/bin/codex",
+  reason: null,
+};
 
 /** An answer for each function of the host, so that no test reaches a real shell or agent. */
-export const NO_HOST = { "Host.open": null, "Host.onSessions": null };
+export const NO_HOST = {
+  "Host.open": null,
+  "Host.onSessions": null,
+  "Host.agents": { agents: [CODEX], problem: null },
+  "Host.models": { models: [], problem: null },
+  "Host.trust": null,
+  "Host.start": null,
+};
 
 /** Opens the app itself, at the page of the server. Paths are from the test file. */
 export async function openServerPage(options: OpenOptions = {}) {
@@ -14,6 +30,11 @@ export async function openServerPage(options: OpenOptions = {}) {
   });
   await app.press("role:button[Server]");
   return app;
+}
+
+/** What the host answers when something does not work. */
+export function problem(code: ProblemCode, path: string | null, reason?: string): Problem {
+  return { code, path, reason: reason ?? null, repository: null };
 }
 
 /** A moment on this day of December 2026. */

@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 use std::{fs, io};
 
@@ -23,10 +23,28 @@ impl World {
         for name in ["data", "codex-home", "web-shop"] {
             fs::create_dir(world.0.path().join(name))?;
         }
-        let home = world.0.path().join("codex-home").display().to_string();
-        let variables = [&[("CODEX_HOME", home.as_str())], variables].concat();
-        write_shell(&world.shell(), &programs(), &variables)?;
+        world.set_shell(&programs(), variables)?;
         Ok(world)
+    }
+
+    /// From now on, the shell finds only the programs in this folder, and sets these variables.
+    pub fn set_shell(&self, programs: &Path, variables: &[(&str, &str)]) -> io::Result<()> {
+        let home = self.0.path().join("codex-home").display().to_string();
+        let variables = [&[("CODEX_HOME", home.as_str())], variables].concat();
+        write_shell(&self.shell(), programs, &variables)
+    }
+
+    /// From now on, the shell ends with this status before it says anything.
+    pub fn break_shell(&self, status: u8) -> io::Result<()> {
+        fs::write(
+            self.0.path().join("shell.variables"),
+            format!("exit {status}\n"),
+        )
+    }
+
+    /// The parameters with which the stand-in has opened its conversations, a line of JSON for each.
+    pub fn opened(&self) -> io::Result<String> {
+        fs::read_to_string(self.0.path().join("codex-home/opened"))
     }
 
     pub fn database(&self) -> PathBuf {
@@ -95,7 +113,7 @@ impl World {
 }
 
 /// Longer than the tools wait by themselves, because GitHub's machines can be slow.
-const PATIENCE: Duration = Duration::from_secs(60);
+pub const PATIENCE: Duration = Duration::from_secs(60);
 
 pub trait Patient {
     /// Fails if this does not show within a minute.
