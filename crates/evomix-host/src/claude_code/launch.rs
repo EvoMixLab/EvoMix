@@ -3,21 +3,15 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-use crate::Program;
-use crate::acp::driver::{DriverError, SessionSpec};
-use crate::claude_code::command;
-use crate::claude_code::failure;
+use crate::acp::driver::DriverError;
 use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime, close_end};
+use crate::claude_code::state::Shared;
 use crate::claude_code::status::{self, Signs, Status};
 use crate::process::{End, Process};
 use crate::pty::Pty;
-
-/// The terminal size Claude Code starts with: large enough that its screen wraps little.
-const ROWS: u16 = 50;
-const COLS: u16 = 200;
 
 /// The last bytes the terminal showed, kept to say what went wrong when Claude Code ends early.
 const OUTPUT_TAIL: usize = 8 * 1024;
@@ -47,53 +41,14 @@ pub(crate) fn output_tail() -> Arc<Mutex<OutputTail>> {
     Arc::new(Mutex::new(OutputTail::default()))
 }
 
-/// A started Claude Code whose readiness has not been decided yet.
-pub(crate) struct Launched {
-    pub(crate) guard: Guard,
-    pub(crate) pty: Arc<Pty>,
-    pub(crate) output: Arc<Mutex<OutputTail>>,
-    pub(crate) signs: watch::Receiver<Signs>,
-}
-
-/// Starts `claude` for `spec` on a terminal of its own.
-pub(crate) async fn start(program: &Program, spec: &SessionSpec) -> Result<Launched, DriverError> {
-    let command = command::new_session(program, spec);
-    let (process, terminal) = Process::start_terminal(&command, ROWS, COLS)
-        .await
-        .map_err(|error| {
-            failure(
-                "startup_failed",
-                format!("EvoMix could not start Claude Code on a terminal: {error}"),
-            )
-        })?;
-    let pty = Arc::new(terminal.master);
-    let output = output_tail();
-    let (reader, signs) = spawn_reader(pty.clone(), output.clone());
-    Ok(Launched {
-        guard: Guard::new(process, reader),
-        pty,
-        output,
-        signs,
-    })
-}
-
-impl Launched {
-    /// Ends a start that did not become ready: stops the process, waits until it is gone and the
-    /// reader has drained the closed terminal, and returns how it ended and what the terminal
-    /// showed.
-    pub(crate) async fn end(self) -> (Result<End, DriverError>, String) {
-        let ended = self.guard.end().await;
-        (ended, text_of(&self.output))
-    }
-}
-
 /// Drains the terminal, so that Claude Code never waits on a full terminal, and keeps the last
 /// bytes. It answers the status protocol's question until Claude Code first reports `state=idle`
 /// (the signs turn `idle` then), so that before ready only the reader writes to the terminal and
-/// after it only the writer.
+/// after it only the writer. Every `state=done` report goes to `done`.
 pub(crate) fn spawn_reader(
     pty: Arc<Pty>,
     output: Arc<Mutex<OutputTail>>,
+    done: mpsc::UnboundedSender<()>,
 ) -> (JoinHandle<()>, watch::Receiver<Signs>) {
     let (signs, signs_rx) = watch::channel(Signs::default());
     let task = tokio::spawn(async move {
@@ -120,6 +75,9 @@ pub(crate) fn spawn_reader(
                     }
                     if *signs.borrow() != shown {
                         let _ = signs.send(shown);
+                    }
+                    if fed.done {
+                        let _ = done.send(());
                     }
                 }
                 Err(error) => {
@@ -194,6 +152,15 @@ fn skip_escape(text: &[char], mut index: usize) -> usize {
     }
 }
 
+/// What a ready session hands its runtime: its terminal, its shared state and the tasks that serve it.
+pub(crate) struct Running {
+    pub(crate) pty: Arc<Pty>,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) output: Arc<Mutex<OutputTail>>,
+    pub(crate) tasks: Vec<JoinHandle<()>>,
+    pub(crate) hook_task: JoinHandle<()>,
+}
+
 /// Owns the process and its reader while a start waits; ends them when dropped before it is ready.
 pub(crate) struct Guard {
     process: Option<Process>,
@@ -213,10 +180,11 @@ impl Guard {
     }
 
     /// Hands everything to the running session; nothing is cleaned up when the guard drops after this.
-    pub(crate) fn disarm(mut self, pty: Arc<Pty>) -> Result<Arc<Runtime>, DriverError> {
+    pub(crate) fn disarm(mut self, mut running: Running) -> Result<Arc<Runtime>, DriverError> {
         let process = self.process.take().ok_or_else(lost_process)?;
-        let tasks = std::mem::take(&mut self.tasks);
-        Ok(Arc::new(Runtime::new(process, tasks, pty)))
+        let mut tasks = std::mem::take(&mut self.tasks);
+        tasks.append(&mut running.tasks);
+        Ok(Arc::new(Runtime::new(process, running, tasks)))
     }
 
     /// Ends the process of a start that did not become ready and waits until it is gone.

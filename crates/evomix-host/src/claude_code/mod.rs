@@ -1,27 +1,23 @@
 //! Claude Code as an ACP backend: the person's own `claude` runs unmodified on a terminal.
 //!
 //! The driver starts `claude` through the supervised process path, passes the session's hook
-//! settings file, and is ready once Claude Code reports its start and that it can take a message.
+//! settings file, and is ready once Claude Code reports its start and leaves line mode.
 
 mod command;
+mod hooks;
 mod launch;
+mod messages;
 mod ready;
 mod runtime;
 mod session;
-// The pairing and the turn's end are wired into the session two slices up.
-#[allow(dead_code)]
-mod messages;
+mod state;
 mod status;
-// The transcript follower is wired into the session in the next slice of this stack.
-#[allow(dead_code)]
 mod tail;
-#[allow(dead_code)]
-mod turn;
-#[allow(dead_code)]
-mod turn_end;
-// The text of a message is wired into the session in the next slice of this stack.
-#[allow(dead_code)]
 mod text;
+mod transcript;
+mod turn;
+mod turn_end;
+mod writer;
 
 use std::time::Duration;
 
@@ -30,7 +26,7 @@ use crate::acp::driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
 };
 
-/// How long Claude Code has to report that it started and that it can take a message.
+/// How long Claude Code has to report that it started and to leave line mode.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The Claude Code driver: it runs `claude` from the person's own installation.

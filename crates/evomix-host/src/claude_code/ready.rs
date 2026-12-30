@@ -15,7 +15,10 @@ use crate::process::{End, Process};
 /// What the start of a session came to.
 pub(crate) enum Startup {
     /// The start hook arrived and the terminal reported `state=idle`.
-    Ready,
+    Ready {
+        /// Where Claude Code writes the session's transcript, as its start hook named it.
+        transcript_path: Option<String>,
+    },
     /// The process ended before it was ready.
     Exited,
     /// The process still runs, but it did not start or never reported that it can take a message.
@@ -49,20 +52,26 @@ pub(crate) async fn wait(
     timeout: Duration,
 ) -> Startup {
     let deadline = Instant::now() + timeout;
-    let mut started = false;
+    let mut started: Option<Option<String>> = None;
     let mut idle_seen = signs.borrow().idle;
     let mut idle_gone = false;
     loop {
-        if started && idle_seen {
-            return Startup::Ready;
+        if let (Some(transcript_path), true) = (&started, idle_seen) {
+            return Startup::Ready {
+                transcript_path: transcript_path.clone(),
+            };
         }
         tokio::select! {
             () = process.ended() => return Startup::Exited,
             () = sleep_until(deadline) => {
-                return Startup::not_ready(started, &signs.borrow());
+                return Startup::not_ready(started.is_some(), &signs.borrow());
             }
-            event = hooks.recv(), if !started => match event {
-                Some(event) => started = our_start(&event, session_id),
+            event = hooks.recv(), if started.is_none() => match event {
+                Some(event) => {
+                    if let Some(transcript_path) = our_start(&event, session_id) {
+                        started = Some(transcript_path);
+                    }
+                }
                 None => return Startup::not_ready(false, &signs.borrow()),
             },
             changed = signs.changed(), if !idle_seen && !idle_gone => match changed {
@@ -73,12 +82,17 @@ pub(crate) async fn wait(
     }
 }
 
-/// Whether `event` is this session's SessionStart.
-fn our_start(event: &HookEvent, session_id: &str) -> bool {
+/// The transcript path of this session's SessionStart, or `None` for another event or another session.
+fn our_start(event: &HookEvent, session_id: &str) -> Option<Option<String>> {
     let HookEvent::SessionStart(start) = event else {
-        return false;
+        return None;
     };
-    start.session_id == session_id && matches!(start.source.as_deref(), Some("startup" | "resume"))
+    if start.session_id != session_id
+        || !matches!(start.source.as_deref(), Some("startup" | "resume"))
+    {
+        return None;
+    }
+    Some(start.transcript_path.clone())
 }
 
 /// The error for a start whose process ended before it was ready.

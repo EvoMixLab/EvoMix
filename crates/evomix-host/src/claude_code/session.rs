@@ -1,7 +1,10 @@
-//! One running Claude Code session: starting it on a terminal, and closing it.
+//! One running Claude Code session: starting it on a terminal, its turns and its close.
 
-use std::sync::Arc;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use tokio::sync::{mpsc, watch};
 
 use agent_client_protocol::v1::schema::ContentBlock;
 
@@ -11,18 +14,30 @@ use crate::acp::driver::{BoxFuture, DriverError, DriverSession, SessionSpec, Tur
 use crate::acp::hook_types::HookEventStream;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::tools::ToolHandle;
+use crate::acp::turn::{TurnEndSignal, map_turn_end};
 use crate::claude_code::command;
 use crate::claude_code::failure;
-use crate::claude_code::launch::{self, Launched};
+use crate::claude_code::hooks;
+use crate::claude_code::launch::{self, Guard, OutputTail};
 use crate::claude_code::ready::{self, Startup};
 use crate::claude_code::runtime::Runtime;
+use crate::claude_code::state::{self, Shared};
+use crate::claude_code::status::Signs;
+use crate::claude_code::text::CleanedText;
+use crate::claude_code::transcript::Tailer;
+use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::writer::Writer;
+use crate::process::Process;
+use crate::pty::Pty;
+
+/// The terminal size Claude Code starts with: large enough that its screen wraps little.
+const ROWS: u16 = 50;
+const COLS: u16 = 200;
 
 /// A live Claude Code session.
 pub(crate) struct ClaudeSession {
     runtime: Arc<Runtime>,
-    _hooks: HookEventStream,
-    _updates: UpdateSender,
-    _tools: ToolHandle,
+    shared: Arc<Shared>,
 }
 
 /// Starts `claude` for `spec` and waits until it can take a message.
@@ -39,25 +54,146 @@ pub(crate) async fn start(
     refuse_environment(environment)?;
     let program = command::find(environment).await?;
     refuse_child_session(environment, &program)?;
-    let mut launched = launch::start(&program, &spec).await?;
+    let launch_command = command::new_session(&program, &spec);
+    let (process, terminal) = Process::start_terminal(&launch_command, ROWS, COLS)
+        .await
+        .map_err(|error| {
+            failure(
+                "startup_failed",
+                format!("EvoMix could not start Claude Code on a terminal: {error}"),
+            )
+        })?;
+    let pty = Arc::new(terminal.master);
+    let output = launch::output_tail();
+    let (done_reports, done_receiver) = mpsc::unbounded_channel();
+    let (reader, signs) = launch::spawn_reader(pty.clone(), output.clone(), done_reports);
+    let mut starting = Starting {
+        guard: Guard::new(process, reader),
+        pty,
+        output,
+        signs,
+        hook_events: spec.hook_events,
+        done_receiver,
+        updates: spec.updates.clone(),
+        tools: spec.tools.clone(),
+    };
     let session_id = spec.session_id.0.to_string();
-    let mut hook_events = spec.hook_events;
-    match wait_ready(&mut launched, &mut hook_events, &session_id, ready_timeout).await? {
-        Startup::Ready => {
-            let runtime = launched.guard.disarm(launched.pty)?;
-            Ok(ClaudeSession {
-                runtime,
-                _hooks: hook_events,
-                _updates: spec.updates,
-                _tools: spec.tools,
-            })
+    match starting.wait(&session_id, ready_timeout).await? {
+        Startup::Ready { transcript_path } => {
+            let Some(transcript_path) = transcript_path else {
+                return Err(failure(
+                    "startup_failed",
+                    "Claude Code did not say where its transcript is".to_owned(),
+                ));
+            };
+            starting.begin(transcript_path)
         }
-        Startup::Exited => Err(exited(launched).await),
+        Startup::Exited => Err(starting.exited().await),
         Startup::NotReady {
             session_started,
             asked,
             idle,
-        } => Err(not_ready(launched, session_started, idle, asked, ready_timeout).await),
+        } => Err(starting
+            .not_ready(session_started, idle, asked, ready_timeout)
+            .await),
+    }
+}
+
+/// What a start owns until Claude Code is ready: the process, its terminal and what it showed.
+struct Starting {
+    guard: Guard,
+    pty: Arc<Pty>,
+    output: Arc<Mutex<OutputTail>>,
+    signs: watch::Receiver<Signs>,
+    hook_events: HookEventStream,
+    done_receiver: mpsc::UnboundedReceiver<()>,
+    updates: UpdateSender,
+    tools: ToolHandle,
+}
+
+impl Starting {
+    /// Waits until Claude Code can take a message.
+    async fn wait(
+        &mut self,
+        session_id: &str,
+        ready_timeout: Duration,
+    ) -> Result<Startup, DriverError> {
+        let Some(process) = self.guard.process_mut() else {
+            return Err(launch::lost_process());
+        };
+        Ok(ready::wait(
+            process,
+            &mut self.hook_events,
+            &mut self.signs,
+            session_id,
+            ready_timeout,
+        )
+        .await)
+    }
+
+    /// Hands the ready process and its terminal to a running session.
+    fn begin(self, transcript_path: String) -> Result<ClaudeSession, DriverError> {
+        let (writer, writer_task) = Writer::start(self.pty.clone());
+        let transcript_path = PathBuf::from(transcript_path);
+        let shared = Arc::new(Shared::new(
+            self.updates,
+            self.tools,
+            writer,
+            transcript_path.clone(),
+        ));
+        let (tailer, tailer_task) = Tailer::start(transcript_path, 0, shared.clone());
+        shared.attach_tailer(tailer);
+        let hook_task = tokio::spawn(hooks::consume(self.hook_events, shared.clone()));
+        let answer_task = tokio::spawn(state::answer_timer(shared.clone()));
+        let turn_task = tokio::spawn(state::turn_timer(shared.clone()));
+        let reports_task = tokio::spawn(state::state_done_reports(
+            self.done_receiver,
+            shared.clone(),
+        ));
+        let runtime = self.guard.disarm(launch::Running {
+            pty: self.pty,
+            shared: shared.clone(),
+            output: self.output,
+            tasks: vec![
+                writer_task,
+                tailer_task,
+                answer_task,
+                turn_task,
+                reports_task,
+            ],
+            hook_task,
+        })?;
+        Ok(ClaudeSession { runtime, shared })
+    }
+
+    /// Ends a start whose process ended before it was ready and returns the error to report.
+    async fn exited(self) -> DriverError {
+        let ended = self.guard.end().await;
+        let output = launch::text_of(&self.output);
+        match ended {
+            Ok(end) => ready::exited(&end, &output),
+            Err(error) => failure(
+                "startup_exited",
+                format!("Claude Code ended before it was ready and could not be removed: {error}"),
+            ),
+        }
+    }
+
+    /// Ends a start that did not become ready while its process kept running, and returns the
+    /// error to report.
+    async fn not_ready(
+        self,
+        session_started: bool,
+        idle: bool,
+        asked: bool,
+        ready_timeout: Duration,
+    ) -> DriverError {
+        let ended = self.guard.end().await;
+        let mut error = ready::not_ready(session_started, idle, asked, ready_timeout);
+        if let Err(problem) = ended {
+            error.message = format!("{} {}", error.message, problem.message);
+        }
+        error
     }
 }
 
@@ -100,63 +236,55 @@ fn is_set(environment: &Environment, name: &str) -> bool {
     environment.get(name).is_some_and(|value| !value.is_empty())
 }
 
-/// Waits until the launched Claude Code can take a message.
-async fn wait_ready(
-    launched: &mut Launched,
-    hooks: &mut HookEventStream,
-    session_id: &str,
-    ready_timeout: Duration,
-) -> Result<Startup, DriverError> {
-    let Some(process) = launched.guard.process_mut() else {
-        return Err(launch::lost_process());
-    };
-    Ok(ready::wait(
-        process,
-        hooks,
-        &mut launched.signs,
-        session_id,
-        ready_timeout,
-    )
-    .await)
-}
-
-/// The error for a start whose process ended before it was ready.
-async fn exited(launched: Launched) -> DriverError {
-    let (ended, output) = launched.end().await;
-    match ended {
-        Ok(end) => ready::exited(&end, &output),
-        Err(error) => failure(
-            "startup_exited",
-            format!("Claude Code ended before it was ready and could not be removed: {error}"),
-        ),
-    }
-}
-
-/// The error for a start that did not become ready while its process kept running.
-async fn not_ready(
-    launched: Launched,
-    session_started: bool,
-    idle: bool,
-    asked: bool,
-    ready_timeout: Duration,
-) -> DriverError {
-    let (ended, _output) = launched.end().await;
-    let mut error = ready::not_ready(session_started, idle, asked, ready_timeout);
-    if let Err(problem) = ended {
-        error.message = format!("{} {}", error.message, problem.message);
-    }
-    error
-}
-
 impl DriverSession for ClaudeSession {
-    fn prompt(
-        &self,
-        _blocks: Vec<ContentBlock>,
-    ) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
-        Box::pin(async {
-            Err(DriverError::general(
-                "Sending messages to Claude Code is not available yet",
-            ))
+    fn prompt(&self, blocks: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
+        Box::pin(async move {
+            if self.shared.is_ended() {
+                return Err(DriverError::session_not_found(
+                    "Claude Code has ended. Resume the session to continue.",
+                ));
+            }
+            let text = CleanedText::from_blocks(&blocks)?;
+            if let Some(fault) = self.shared.fault() {
+                return Err(failure(&fault.kind, fault.message));
+            }
+            let turn = self.shared.turns().begin()?;
+            self.shared.begin_turn().await;
+            if let Err(error) = self.shared.writer.prompt(&text).await {
+                self.shared.abandon_turn().await;
+                return Err(error);
+            }
+            match turn.wait().await {
+                TurnEnd::Fault(fault) => {
+                    self.shared.finish_turn(false).await;
+                    let _ = self.shared.updates.flush().await;
+                    Err(failure(&fault.kind, fault.message))
+                }
+                TurnEnd::AgentEnded(detail) => {
+                    let _ = self.shared.updates.flush().await;
+                    Err(failure("agent_ended", detail))
+                }
+                TurnEnd::NotSaved { prompt_id } => {
+                    self.shared
+                        .end_display(prompt_id.as_deref().unwrap_or_default())
+                        .await;
+                    self.shared.finish_turn(false).await;
+                    let _ = self.shared.updates.flush().await;
+                    Err(failure("not_saved", self.shared.not_saved_message()))
+                }
+                TurnEnd::Signal { prompt_id, signal } => {
+                    self.shared
+                        .end_display(prompt_id.as_deref().unwrap_or_default())
+                        .await;
+                    let normal = matches!(signal, TurnEndSignal::Stop { .. });
+                    self.shared.finish_turn(normal).await;
+                    let outcome = map_turn_end(&signal, false);
+                    if let Err(error) = self.shared.updates.flush().await {
+                        tracing::warn!(%error, "session updates could not be flushed");
+                    }
+                    outcome
+                }
+            }
         })
     }
 

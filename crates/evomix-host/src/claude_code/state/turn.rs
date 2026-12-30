@@ -1,0 +1,79 @@
+//! How the running turn moves toward its end: the hook that says how, the last row that says
+//! when, the terminal's `state=done`, and the lines of the transcript that cannot be read.
+
+use std::time::Instant;
+
+use crate::acp::turn::TurnEndSignal;
+use crate::claude_code::state::Shared;
+use crate::claude_code::turn_end::EndKind;
+
+impl Shared {
+    /// The `user` row of the turn's message was read: rows after it belong to this turn.
+    pub(crate) async fn on_user_row(&self) {
+        let mut turn = self.turn.lock().await;
+        if turn.open_text() {
+            self.changed.send_modify(|count| *count += 1);
+        }
+    }
+
+    /// A row that can end a turn was read from the transcript.
+    pub(crate) async fn on_turn_row(&self, kind: EndKind) {
+        let mut turn = self.turn.lock().await;
+        let end = turn.last_row(kind);
+        self.changed.send_modify(|count| *count += 1);
+        if let Some(end) = end {
+            self.turns().end(end);
+        }
+    }
+
+    /// Claude Code sent its end hook; the turn ends at its last row or at a limit.
+    pub(crate) async fn on_hook_end(&self, prompt_id: Option<String>, signal: TurnEndSignal) {
+        let mut turn = self.turn.lock().await;
+        let end = turn.hook_end(prompt_id, signal, Instant::now());
+        self.changed.send_modify(|count| *count += 1);
+        if let Some(end) = end {
+            self.turns().end(end);
+        }
+    }
+
+    /// The terminal reported `state=done`.
+    pub(crate) async fn on_state_done(&self) {
+        let mut turn = self.turn.lock().await;
+        turn.state_done(Instant::now());
+        self.changed.send_modify(|count| *count += 1);
+    }
+
+    /// When the running turn ends without its last row, if a limit runs.
+    pub(crate) async fn turn_deadline(&self) -> Option<Instant> {
+        self.turn.lock().await.deadline()
+    }
+
+    /// A limit ran: the turn ends without its last row.
+    pub(crate) async fn turn_expired(&self, now: Instant) {
+        let mut turn = self.turn.lock().await;
+        let end = turn.expire(now);
+        if end.is_some() {
+            self.changed.send_modify(|count| *count += 1);
+        }
+        drop(turn);
+        if let Some(end) = end {
+            self.turns().end(end);
+        }
+    }
+
+    /// One line of the turn's transcript could not be read.
+    pub(crate) async fn unreadable_line(&self) {
+        self.turn.lock().await.unreadable_line();
+    }
+
+    /// The transcript file itself can no longer be read, so no turn can end at its last row.
+    pub(crate) async fn transcript_unreadable(&self, reason: &str) {
+        self.fail(
+            "transcript_unreadable",
+            format!(
+                "EvoMix can no longer read Claude Code's transcript at {}: {reason}. Close the session and open it again.",
+                self.transcript_path.display()
+            ),
+        );
+    }
+}
