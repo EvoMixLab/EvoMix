@@ -1,6 +1,5 @@
 //! Which models an agent offers.
 
-use std::process::Command;
 use std::time::Duration;
 
 use evomix_host::{AgentKind, Host, Model, ModelsError};
@@ -22,16 +21,6 @@ async fn reason(host: &Host) -> TestResult<String> {
     }
 }
 
-/// Fails if an app server that a test has started is still there.
-fn assert_all_gone(computer: &Computer) -> TestResult {
-    for (process, _) in computer.starts()? {
-        let mut command = Command::new("ps");
-        let found = command.args(["-p", &process.to_string()]).output()?;
-        assert!(!found.status.success(), "{process} is still running");
-    }
-    Ok(())
-}
-
 #[tokio::test]
 async fn all_pages_of_models_are_read() -> TestResult {
     let computer = Computer::new(&[])?;
@@ -49,7 +38,7 @@ async fn all_pages_of_models_are_read() -> TestResult {
         name: name.to_owned(),
     };
     assert_eq!(models, expected.map(model));
-    assert_all_gone(&computer)
+    computer.assert_nothing_runs()
 }
 
 /// Nothing of a project runs there.
@@ -105,7 +94,7 @@ async fn an_agent_that_does_not_list_its_models_says_why() -> TestResult {
     ] {
         let computer = Computer::new(&[variable])?;
         assert_eq!(reason(&computer.host().await?).await?, expected);
-        assert_all_gone(&computer)?;
+        computer.assert_nothing_runs()?;
     }
     Ok(())
 }
@@ -126,7 +115,7 @@ async fn an_agent_that_says_nothing_is_given_up() -> TestResult {
 
     let error = asking.await?.err().ok_or("it has listed them")?;
     assert_eq!(error.reason, "no answer within 10 seconds");
-    assert_all_gone(&computer)
+    computer.assert_nothing_runs()
 }
 
 #[tokio::test]

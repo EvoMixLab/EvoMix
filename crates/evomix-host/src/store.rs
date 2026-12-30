@@ -4,6 +4,7 @@ mod list;
 mod news;
 mod open;
 pub(crate) mod state;
+mod stored;
 
 use std::future::Future;
 use std::path::Path;
@@ -21,6 +22,7 @@ pub use error::StoreError;
 pub(crate) use journal::{Journal, Progress};
 use list::List;
 use news::News;
+pub(crate) use stored::Stored;
 
 /// How many events one read returns at most, so that it holds the connection only briefly.
 const PAGE: u32 = 1000;

@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 
-use evomix_host::{Event, NewSession, Program, Session, StartError, StoreError};
+use evomix_host::{Event, Program, Session, StoreError};
 
 use crate::cleanup::ask;
 use crate::scripted::Scripted;
@@ -82,30 +82,6 @@ async fn an_agent_gets_long_variables_that_are_not_valid_text() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_folder_that_cannot_be_opened_is_reported() -> TestResult {
-    let data = tempfile::tempdir()?;
-    let store = database(data.path()).await?;
-    for (folder, expected) in [
-        ("/no/such/folder", "No such file or directory (os error 2)"),
-        ("/bin/sh", "Not a directory (os error 20)"),
-    ] {
-        let new = NewSession {
-            folder: folder.into(),
-            ..new_session("nothing")
-        };
-        let agent = Scripted::default();
-        let result = Session::start(agent, &program().await?, &new, None, &store).await;
-        let Err(StartError::Folder { path, reason }) = result else {
-            panic!("{folder} is not a folder");
-        };
-        assert_eq!(path, new.folder);
-        assert_eq!(reason.to_string(), expected);
-    }
-    assert!(store.sessions_after(0).await.is_empty());
-    Ok(())
-}
-
-#[tokio::test]
 async fn an_agent_that_was_removed_in_the_meantime_is_reported() -> TestResult {
     let data = tempfile::tempdir()?;
     let store = database(data.path()).await?;
@@ -113,13 +89,13 @@ async fn an_agent_that_was_removed_in_the_meantime_is_reported() -> TestResult {
     program.path = programs().join("removed-agent");
 
     let new = new_session("nothing");
-    let result = Session::start(Scripted::default(), &program, &new, None, &store).await;
-    let Err(StartError::Program { path, reason }) = result else {
-        panic!("there is no such program");
-    };
-    assert_eq!(path, program.path);
-    assert_eq!(reason.to_string(), "No such file or directory (os error 2)");
-    assert!(store.sessions_after(0).await.is_empty());
+    let session = Session::start(Scripted::default(), &program, &new, None, &store).await?;
+
+    let path = program.path.display();
+    let reason = format!("Codex does not start.\n{path}: No such file or directory (os error 2)");
+    let expected = [said("nothing"), Event::Failed(reason), Event::Waiting];
+    assert_eq!(all_events(&session).await?, expected);
+    assert!(!store.sessions_after(0).await[0].running);
     Ok(())
 }
 

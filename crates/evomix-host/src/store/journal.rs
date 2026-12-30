@@ -6,8 +6,8 @@ use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
 use super::list::stored_state;
-use super::state::Standing;
-use super::{Store, StoreError, integer};
+use super::state::{Standing, for_the_next_agent};
+use super::{Store, StoreError, Stored, integer};
 use crate::{Event, MessageId, NewSession, SessionEvent, SessionId};
 
 const ROWS_PER_STATEMENT: usize = 500;
@@ -26,6 +26,8 @@ pub(crate) struct Journal {
     store: Store,
     session: SessionId,
     standing: Standing,
+    /// Whether the agent runs, as the database has it.
+    running: bool,
     /// Events that are not stored yet.
     events: Vec<Event>,
     progress: watch::Sender<Progress>,
@@ -51,14 +53,69 @@ impl Journal {
             store: store.clone(),
             session: new.id.clone(),
             standing,
+            running: true,
             events: Vec::new(),
             progress: watch::Sender::new(progress),
             failure: None,
         })
     }
 
+    /// Adds a message to a session that nothing runs, and which is running from now on. `failure` is
+    /// what kept the run before it from storing its end. Returns also the messages that the agent does
+    /// not know, and the new one is the last of them.
+    pub async fn go_on(
+        store: &Store,
+        stored: Stored,
+        failure: Option<StoreError>,
+        id: MessageId,
+        text: String,
+    ) -> Result<(Self, Vec<(u64, String)>), StoreError> {
+        let taken = stored.standing.taken;
+        let messages = store.messages_after(&stored.id, taken).await?;
+        let mut waiting = for_the_next_agent(messages);
+        let end = failure.map(|failure| Event::Ended {
+            status: failure.to_string(),
+            errors: String::new(),
+        });
+        let message = Event::Message {
+            id,
+            text: text.clone(),
+        };
+        let mut journal = Self {
+            store: store.clone(),
+            session: stored.id,
+            standing: stored.standing,
+            running: false,
+            events: end.into_iter().chain([message]).collect(),
+            progress: watch::Sender::default(),
+            failure: None,
+        };
+        // A failure is only for the sender, because nothing else has changed.
+        let number = journal.write(true).await?;
+        waiting.push((number, text));
+        Ok((journal, waiting))
+    }
+
+    pub fn session(&self) -> &SessionId {
+        &self.session
+    }
+
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// The agent's own identifier of the session, if it can go on with that.
+    pub fn resume(&self) -> Option<String> {
+        self.standing.resume.clone()
+    }
+
     pub fn progress(&self) -> watch::Receiver<Progress> {
         self.progress.subscribe()
+    }
+
+    /// The number of the last stored event.
+    pub fn number(&self) -> u64 {
+        self.progress.borrow().number
     }
 
     pub fn add(&mut self, events: Vec<Event>) {
@@ -71,7 +128,7 @@ impl Journal {
         if self.failure.is_some() {
             self.events.clear();
         } else if !self.events.is_empty() {
-            let _ = self.commit(false).await;
+            let _ = self.commit(true).await;
         }
         self.failure.is_none()
     }
@@ -87,14 +144,14 @@ impl Journal {
             return Err(failure.clone());
         }
         self.add(vec![Event::Message { id, text }]);
-        self.commit(false).await
+        self.commit(true).await
     }
 
     /// Stores the last events, and records that the session is over.
     pub async fn end(mut self, last: Vec<Event>) {
         self.add(last);
         if self.failure.is_none() {
-            let _ = self.commit(true).await;
+            let _ = self.commit(false).await;
         }
         let list = &self.store.list;
         list.change(&self.session, |summary| summary.running = false);
@@ -105,58 +162,47 @@ impl Journal {
             .send_modify(|progress| progress.end = Some(end));
     }
 
-    async fn commit(&mut self, is_over: bool) -> Result<u64, StoreError> {
-        let before = self.standing.clone();
-        let now = now();
-        for event in &self.events {
-            self.standing.add(event, now);
-        }
-        let has_changed = is_over || self.standing != before;
-        let written = self.write(has_changed, !is_over).await;
-        let written = written.map_err(|error| self.store.broken(error));
-        self.events.clear();
-        // The list comes first, so that it is up to date for whoever learns of the events.
-        let (store, standing) = (&self.store, &self.standing);
-        store.list.change(&self.session, |summary| {
-            if written.is_err() {
+    /// Stores the added events. A failure is final for this run, and everybody learns of it.
+    async fn commit(&mut self, running: bool) -> Result<u64, StoreError> {
+        let written = self.write(running).await;
+        if let Err(failure) = &written {
+            self.events.clear();
+            let store = &self.store;
+            store.list.change(&self.session, |summary| {
                 summary.state = SessionState::Failed;
-                return;
-            }
-            summary.title.clone_from(&standing.title);
-            summary.state = standing.state;
-            summary.last_message = standing.last_message;
-            summary.running = !is_over;
-        });
-        store.news.add(&self.session, written.clone());
-        match &written {
-            Ok(number) => self
-                .progress
-                .send_modify(|progress| progress.number = *number),
-            Err(failure) => self.failure = Some(failure.clone()),
+            });
+            store.news.add(&self.session, Err(failure.clone()));
+            self.failure = Some(failure.clone());
         }
         written
     }
 
-    /// Stores the events and what they change in their session, or nothing. Returns the number of the
-    /// last event.
-    async fn write(&self, has_changed: bool, running: bool) -> sqlx::Result<u64> {
-        let mut transaction = self.store.pool.begin().await?;
-        let number = insert(&mut transaction, &self.session, &self.events).await?;
-        if has_changed {
-            let query = "UPDATE session SET title = ?, state = ?, resume = ?, taken = ?, \
-                         last_message = ?, running = ? WHERE id = ?";
-            sqlx::query(query)
-                .bind(&self.standing.title)
-                .bind(self.standing.state.stored())
-                .bind(&self.standing.resume)
-                .bind(integer(self.standing.taken))
-                .bind(integer(self.standing.last_message))
-                .bind(running)
-                .bind(&self.session.0)
-                .execute(&mut *transaction)
-                .await?;
+    /// Stores the added events and what they change in their session, or nothing. Returns the number
+    /// of the last event.
+    async fn write(&mut self, running: bool) -> Result<u64, StoreError> {
+        let mut standing = self.standing.clone();
+        let now = now();
+        for event in &self.events {
+            standing.add(event, now);
         }
-        transaction.commit().await?;
+        let has_changed = standing != self.standing || running != self.running;
+        let changed = has_changed.then_some((&standing, running));
+        let pool = &self.store.pool;
+        let written = insert_events(pool, &self.session, &self.events, changed).await;
+        let number = written.map_err(|error| self.store.broken(error))?;
+        self.events.clear();
+        (self.standing, self.running) = (standing, running);
+        // The list comes first, so that it is up to date for whoever learns of the events.
+        let (store, standing) = (&self.store, &self.standing);
+        store.list.change(&self.session, |summary| {
+            summary.title.clone_from(&standing.title);
+            summary.state = standing.state;
+            summary.last_message = standing.last_message;
+            summary.running = running;
+        });
+        store.news.add(&self.session, Ok(number));
+        self.progress
+            .send_modify(|progress| progress.number = number);
         Ok(number)
     }
 }
@@ -189,6 +235,33 @@ async fn insert_session(
         .execute(&mut *transaction)
         .await?;
     let number = insert(&mut transaction, &new.id, &[first]).await?;
+    transaction.commit().await?;
+    Ok(number)
+}
+
+/// Stores events and, if it has changed, their session. Returns the number of the last event.
+async fn insert_events(
+    pool: &SqlitePool,
+    session: &SessionId,
+    events: &[Event],
+    changed: Option<(&Standing, bool)>,
+) -> sqlx::Result<u64> {
+    let mut transaction = pool.begin().await?;
+    let number = insert(&mut transaction, session, events).await?;
+    if let Some((standing, running)) = changed {
+        let query = "UPDATE session SET title = ?, state = ?, resume = ?, taken = ?, \
+                     last_message = ?, running = ? WHERE id = ?";
+        sqlx::query(query)
+            .bind(&standing.title)
+            .bind(standing.state.stored())
+            .bind(&standing.resume)
+            .bind(integer(standing.taken))
+            .bind(integer(standing.last_message))
+            .bind(running)
+            .bind(&session.0)
+            .execute(&mut *transaction)
+            .await?;
+    }
     transaction.commit().await?;
     Ok(number)
 }
@@ -285,6 +358,36 @@ mod tests {
         assert_eq!(journal.progress().borrow().number, 10_001);
         let last = store.events_after(&journal.session, 10_000).await?;
         assert_eq!(last.len(), 1);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_blocked_message_is_found_behind_a_long_answer()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (store, mut journal) = created(folder.path()).await?;
+        let id = journal.session().clone();
+        let session = "a".to_owned();
+        journal.add(vec![Event::Ready { session }, Event::Taken { through: 1 }]);
+        // One read of all events would return fewer.
+        journal.add(vec![Event::Text("piece".to_owned()); 2_000]);
+        for text in ["a secret", "go on", "another secret"] {
+            let id = MessageId(text.to_owned());
+            journal.message(id, text.to_owned()).await?;
+        }
+        let blocked = |number| Event::Blocked {
+            first: number,
+            through: number,
+            reason: "it is a secret".to_owned(),
+        };
+        journal.end(vec![blocked(2004), blocked(2006)]).await;
+
+        let stored = store.session(&id).await?;
+        let (id, text) = (MessageId("n".to_owned()), "and on".to_owned());
+        let (_, waiting) = Journal::go_on(&store, stored, None, id, text).await?;
+
+        let expected = [(2005, "go on".to_owned()), (2009, "and on".to_owned())];
+        assert_eq!(waiting, expected);
         Ok(())
     }
 

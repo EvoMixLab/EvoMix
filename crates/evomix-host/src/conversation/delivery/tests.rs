@@ -1,5 +1,5 @@
 use super::*;
-use crate::Version;
+use crate::{AgentKind, Version};
 
 /// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
 /// `taken, x`.
@@ -10,6 +10,7 @@ struct Small<const WHILE_WORKING: bool> {
 }
 
 impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
+    const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "small";
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;

@@ -94,7 +94,8 @@ pub async fn start(resume: Option<&str>) -> TestResult<Started> {
 pub async fn say(session: &Session, message: &str) -> TestResult<u64> {
     static LAST: AtomicU64 = AtomicU64::new(0);
     let id = MessageId(LAST.fetch_add(1, Ordering::Relaxed).to_string());
-    Ok(in_time(session.send(id, message)).await??)
+    let number = in_time(session.send(id, message)).await??;
+    Ok(number.ok_or("the run is over")?)
 }
 
 /// Waits until the agent has dealt with the message of this number and all others.

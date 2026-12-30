@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-use crate::{Event, Version};
+use crate::{AgentKind, Event, Version};
 
 /// One kind of agent: its program, and the lines that it reads and writes.
 ///
@@ -26,6 +26,7 @@ use crate::{Event, Version};
 /// - If the agent drops a text for any other reason, it sets [`Step::start_again`]. From then on, it
 ///   tells nothing about the texts after that one.
 pub trait Agent: Send + 'static {
+    const KIND: AgentKind;
     /// What people type in a terminal to start it.
     const PROGRAM: &'static str;
     const LOWEST_VERSION: Version;
