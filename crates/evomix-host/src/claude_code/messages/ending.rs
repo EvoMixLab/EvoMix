@@ -43,11 +43,13 @@ impl Messages {
             };
             let shown = &self.shown[index].text;
             let answer = &self.answers[answer];
-            let rest = answer.rest_after(shown.len());
-            if answer.written().starts_with(shown.as_str()) && !rest.is_empty() {
-                out.push(chunk(&self.shown[index].id, &rest));
-                // The rest is sent from the transcript: batches that come later are ignored.
-                self.shown[index].state = ShownState::Ignored;
+            if answer.written().starts_with(shown.as_str()) {
+                let rest = answer.rest_after(shown.len());
+                if !rest.is_empty() {
+                    out.push(chunk(&self.shown[index].id, &rest));
+                    // The rest is sent from the transcript: batches that come later are ignored.
+                    self.shown[index].state = ShownState::Ignored;
+                }
             }
         }
         out

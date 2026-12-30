@@ -133,14 +133,14 @@ fn the_reader_goes_on_with_the_rows_it_has_read() {
 
 #[test]
 fn damaged_lines_at_the_start_do_not_break_the_walk() {
-    let mut lines = b"garbage\n{\"cut\":\n".to_vec();
+    let mut lines = b"garbage\n{\"cut\":\n{\"cut again\":\n".to_vec();
     lines.extend(bytes(&[
         user("u1", Some("gone"), "Hello"),
         assistant("a1", Some("u1"), "msg_1", "Hi."),
     ]));
     let history = history::read(&lines);
 
-    assert_eq!(history.unreadable, 2);
+    assert_eq!(history.unreadable, 3);
     assert_eq!(texts(&history.records), ["user: Hello", "assistant: Hi."]);
 }
 
@@ -207,6 +207,79 @@ fn an_unreadable_taken_back_row_still_hides_its_answer() {
         user("u2", Some("a1"), "Second"),
         assistant("a2", Some("u2"), "msg_3", "Two."),
     ]);
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        [
+            "user: First",
+            "assistant: One.",
+            "user: Second",
+            "assistant: Two."
+        ]
+    );
+}
+
+#[test]
+fn a_damaged_assistant_row_does_not_hide_the_rows_after_it() {
+    // A `tool_use` block without `input`: the row cannot be read, and it starts no message.
+    let bad = json!({"type": "assistant", "uuid": "x1", "parentUuid": "u1",
+        "message": {"id": "msg_1", "model": "claude-test",
+            "content": [{"type": "tool_use", "id": "t1", "name": "Read"}], "usage": {}}});
+    let sibling = json!({"type": "assistant", "uuid": "a2", "parentUuid": "u1",
+        "message": {"id": "msg_1", "model": "claude-test",
+            "content": [{"type": "text", "text": "Beside."}], "usage": {}}});
+    let lines = bytes(&[
+        user("u1", None, "Hello"),
+        bad,
+        sibling,
+        assistant("a3", Some("u1"), "msg_1", "Last."),
+    ]);
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        ["user: Hello", "assistant: Beside.", "assistant: Last."]
+    );
+}
+
+#[test]
+fn a_damaged_tool_result_row_does_not_hide_the_rows_after_it() {
+    // A `tool_result` block without `tool_use_id`: the row cannot be read, and it starts no message.
+    let bad = json!({"type": "user", "uuid": "x1", "parentUuid": "u1",
+        "message": {"role": "user", "content": [{"type": "tool_result", "content": "done"}]}});
+    let lines = bytes(&[
+        user("u1", None, "Hello"),
+        bad,
+        assistant("a2", Some("u1"), "msg_1", "Beside."),
+        assistant("a3", Some("u1"), "msg_1", "Last."),
+    ]);
+    let history = history::read(&lines);
+
+    assert_eq!(history.unreadable, 1);
+    assert_eq!(
+        texts(&history.records),
+        ["user: Hello", "assistant: Beside.", "assistant: Last."]
+    );
+}
+
+#[test]
+fn a_cut_line_does_not_let_a_taken_back_answer_through() {
+    let mut lines = bytes(&[
+        user("u1", None, "First"),
+        assistant("a1", Some("u1"), "msg_1", "One."),
+    ]);
+    // The user row of a taken-back message, cut off while Claude Code wrote it.
+    lines.extend_from_slice(
+        b"{\"type\":\"user\",\"uuid\":\"ut\",\"parentUuid\":\"a1\",\"message\":{\"role\":\"user\",\"content\":\"Taken back\"}\n",
+    );
+    lines.extend(bytes(&[
+        assistant("at", Some("ut"), "msg_2", "Taken-back answer."),
+        user("u2", Some("a1"), "Second"),
+        assistant("a2", Some("u2"), "msg_3", "Two."),
+    ]));
     let history = history::read(&lines);
 
     assert_eq!(history.unreadable, 1);

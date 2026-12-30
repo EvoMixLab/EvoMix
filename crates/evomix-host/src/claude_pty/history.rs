@@ -10,9 +10,11 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::pasted::unwrap_pasted;
 use super::transcript::{Record, Transcript};
 
-/// The part of a row that places it in the chain of the conversation.
+/// The part of a row that places it in the chain of the conversation, and what tells whether a
+/// row that cannot be read would have started a message.
 #[derive(Deserialize)]
 struct Link {
     #[serde(default)]
@@ -25,6 +27,18 @@ struct Link {
     is_sidechain: Option<bool>,
     #[serde(default, rename = "type")]
     kind: Option<Value>,
+    #[serde(default)]
+    message: Option<Value>,
+    #[serde(default, rename = "rowSource")]
+    row_source: Option<String>,
+    #[serde(default, rename = "isMeta")]
+    is_meta: Option<bool>,
+    #[serde(default, rename = "isCompactSummary")]
+    is_compact_summary: Option<bool>,
+    #[serde(default, rename = "interruptedMessageId")]
+    interrupted_message_id: Option<String>,
+    #[serde(default)]
+    origin: Option<Value>,
 }
 
 impl Link {
@@ -44,6 +58,55 @@ impl Link {
             Some("user" | "assistant" | "system" | "attachment")
         )
     }
+
+    /// Whether a readable row with these fields would start a message, so that the rows after it
+    /// belong to that message: a `user` row of the person that carries text.
+    fn starts_message(&self) -> bool {
+        if self.is_sidechain == Some(true) || !self.is_kind("user") || !self.is_person() {
+            return false;
+        }
+        match self
+            .message
+            .as_ref()
+            .and_then(|message| message.get("content"))
+        {
+            Some(Value::String(text)) => !unwrap_pasted(text).is_empty(),
+            Some(Value::Array(blocks)) => blocks.iter().any(|block| {
+                !matches!(
+                    block.get("type").and_then(Value::as_str),
+                    Some(kind)
+                        if kind == "redacted_thinking"
+                            || kind == "tool_result"
+                            || kind.ends_with("_tool_result")
+                )
+            }),
+            _ => false,
+        }
+    }
+
+    /// The rule of the reader: what the person wrote, not text Claude Code put in the conversation.
+    fn is_person(&self) -> bool {
+        self.interrupted_message_id.is_none()
+            && self.row_source.is_none()
+            && self.is_meta != Some(true)
+            && self.is_compact_summary != Some(true)
+            && self
+                .origin
+                .as_ref()
+                .is_none_or(|origin| origin.get("kind").and_then(Value::as_str) == Some("human"))
+    }
+
+    fn is_kind(&self, kind: &str) -> bool {
+        self.kind.as_ref().and_then(Value::as_str) == Some(kind)
+    }
+}
+
+/// The rows of the conversation that count, and the identifiers the file names.
+struct Chain {
+    /// The rows on the chain from the last message row back, and the damaged rows it passed.
+    on_chain: HashSet<String>,
+    /// Every uuid the file names: the rows it holds and the damaged rows the chain passed.
+    named: HashSet<String>,
 }
 
 /// What a transcript holds for `session/load`.
@@ -82,7 +145,7 @@ pub fn read(bytes: &[u8]) -> History {
             }
             Ok(None) | Ok(Some(Record::TurnEnd(_))) => {}
             Ok(Some(record)) => {
-                if counts(&record, &chain, &mut shown) {
+                if counts(&record, link.as_ref(), &chain, &mut shown) {
                     records.push(record);
                 }
             }
@@ -98,9 +161,10 @@ pub fn read(bytes: &[u8]) -> History {
 
 /// Whether `record` counts, and whether the message it belongs to counts. A message starts at a
 /// row that yields what the person wrote and counts when its `user` row is on the chain. A row
-/// that starts none belongs to the message before it; when that message was taken back, a row
-/// that is on the chain itself still counts, so what came after the rewind stays.
-fn counts(record: &Record, chain: &HashSet<String>, shown: &mut Option<bool>) -> bool {
+/// that starts none belongs to the message before it, unless its parent is a damaged line the
+/// chain never passed: then it hangs off that line. A row on the chain itself still counts, so
+/// what came after the rewind stays.
+fn counts(record: &Record, link: Option<&Link>, chain: &Chain, shown: &mut Option<bool>) -> bool {
     let starts_message = match record {
         Record::User { uuid, .. } => Some(uuid),
         Record::ToolResults {
@@ -112,23 +176,27 @@ fn counts(record: &Record, chain: &HashSet<String>, shown: &mut Option<bool>) ->
     };
     match starts_message {
         Some(uuid) => {
-            let counts = chain.contains(uuid);
+            let counts = chain.on_chain.contains(uuid);
             *shown = Some(counts);
             counts
         }
-        None => *shown == Some(true) || on_chain(record, chain),
+        None => {
+            let attached = link.is_none_or(|link| {
+                link.parent()
+                    .is_none_or(|parent| chain.named.contains(parent))
+            });
+            (attached && *shown == Some(true)) || on_chain(record, chain)
+        }
     }
 }
 
-/// A message row that could not be read still says whether its message counts: the state is
-/// whether the row is on the chain, as it is for a row that could be read.
-fn unreadable_message(link: &Link, chain: &HashSet<String>, shown: &mut Option<bool>) {
-    let is_message = matches!(
-        link.kind.as_ref().and_then(Value::as_str),
-        Some("user" | "assistant")
-    );
-    if is_message && let Some(uuid) = link.uuid.as_deref() {
-        *shown = Some(chain.contains(uuid));
+/// A row that could not be read still says whether its message counts, when a readable row like
+/// it would have started a message: the state is whether the row is on the chain.
+fn unreadable_message(link: &Link, chain: &Chain, shown: &mut Option<bool>) {
+    if link.starts_message()
+        && let Some(uuid) = link.uuid.as_deref()
+    {
+        *shown = Some(chain.on_chain.contains(uuid));
     }
 }
 
@@ -149,10 +217,11 @@ fn complete_lines(bytes: &[u8]) -> (Vec<&[u8]>, u64) {
 /// The identifiers of the rows on the chain from the last message row back. A parent that is
 /// not in the file is a line that could not be read: the chain cannot be followed past it, and
 /// nothing before it is taken back, because nothing says which messages there were taken back.
-fn chain(links: &[Option<Link>]) -> HashSet<String> {
+fn chain(links: &[Option<Link>]) -> Chain {
     // Each row's parent and its place among the rows, and every row in the file's order.
     let mut parents: HashMap<&str, (Option<&str>, usize)> = HashMap::new();
     let mut rows: Vec<&str> = Vec::new();
+    let mut named: HashSet<String> = HashSet::new();
     let mut last: Option<&str> = None;
     for link in links.iter().flatten() {
         if link.is_sidechain == Some(true) {
@@ -163,6 +232,7 @@ fn chain(links: &[Option<Link>]) -> HashSet<String> {
         };
         parents.insert(uuid, (link.parent(), rows.len()));
         rows.push(uuid);
+        named.insert(uuid.to_owned());
         if link.is_message_row() {
             last = Some(uuid);
         }
@@ -179,25 +249,26 @@ fn chain(links: &[Option<Link>]) -> HashSet<String> {
         current = match parent {
             None => None,
             Some(parent) if parents.contains_key(parent) => Some(parent),
-            Some(_) => {
+            Some(parent) => {
                 // The line of the parent could not be read: nothing before the child is taken
                 // back.
+                named.insert(parent.to_owned());
                 let earlier = rows[..position].iter().map(|row| (*row).to_owned());
                 on_chain.extend(earlier);
                 None
             }
         };
     }
-    on_chain
+    Chain { on_chain, named }
 }
 
 /// Whether the row of a record that starts no message is on the chain.
-fn on_chain(record: &Record, chain: &HashSet<String>) -> bool {
+fn on_chain(record: &Record, chain: &Chain) -> bool {
     let uuid = match record {
         Record::User { uuid, .. }
         | Record::Assistant { uuid, .. }
         | Record::ToolResults { uuid, .. } => uuid,
         Record::TurnEnd(_) => return false,
     };
-    chain.contains(uuid)
+    chain.on_chain.contains(uuid)
 }

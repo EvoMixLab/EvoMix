@@ -292,3 +292,14 @@ fn an_answer_without_a_message_shows_its_other_blocks_in_order() {
         [chunk_of("msg1", "Look: [image] done.")]
     );
 }
+
+#[test]
+fn a_diverging_display_does_not_cut_into_a_character_of_the_answer() {
+    let t0 = Instant::now();
+    let mut messages = Messages::default();
+    messages.shown("m1", "H");
+    assert!(messages.answer_text("msg1", "Héllo", t0).is_empty());
+    // The display goes on differently from the transcript, so the rest of the answer is not sent.
+    messages.shown("m1", "x");
+    assert!(messages.turn_end(true, false).is_empty());
+}
