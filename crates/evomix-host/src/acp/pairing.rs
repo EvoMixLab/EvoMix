@@ -14,7 +14,7 @@ use state::PoolState;
 
 /// Serializes JSON with object keys sorted recursively at every depth.
 pub fn canonical_json(value: &Value) -> String {
-    serde_json::to_string(&sorted_value(value)).unwrap_or_default()
+    sorted_value(value).to_string()
 }
 
 fn sorted_value(value: &Value) -> Value {

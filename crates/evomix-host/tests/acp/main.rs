@@ -26,6 +26,7 @@ mod prompt_blocks;
 mod prompt_errors;
 mod prompt_turns;
 mod receiver_setup;
+mod refused_start_close;
 mod resource_paths;
 mod router;
 mod session_close;

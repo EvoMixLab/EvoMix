@@ -45,6 +45,18 @@ impl StartGuard {
         self.armed = false;
         Ok(state.register_session(entry))
     }
+
+    /// Registers a start that a close refused after its driver started, and frees the id in the same step,
+    /// so the entry is counted once and the close that waits for the id finds it.
+    pub fn register_refused(&mut self, entry: Arc<SessionEntry>) {
+        let state = self.state.clone();
+        let mut starting = lock(&state.starting);
+        // Closed before it is registered, so no prompt can start a turn on it.
+        entry.closed.store(true, Ordering::SeqCst);
+        state.register_session(entry);
+        release(&mut starting, &self.session_id);
+        self.armed = false;
+    }
 }
 
 impl Drop for StartGuard {

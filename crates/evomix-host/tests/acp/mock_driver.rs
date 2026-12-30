@@ -29,6 +29,7 @@ pub struct MockDriver {
     behavior: Mutex<Arc<PromptBehavior>>,
     forwarder_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     startup_gate: Mutex<Option<watch::Receiver<bool>>>,
+    close_failure: Mutex<Option<DriverError>>,
 }
 
 impl MockDriver {
@@ -61,6 +62,7 @@ impl MockDriver {
             behavior: Mutex::new(Arc::new(prompt)),
             forwarder_tasks: Mutex::new(Vec::new()),
             startup_gate: Mutex::new(None),
+            close_failure: Mutex::new(None),
         })
     }
 
@@ -73,6 +75,11 @@ impl MockDriver {
         let (release, gate) = watch::channel(false);
         *lock(&self.startup_gate) = Some(gate);
         release
+    }
+
+    /// Makes every session built from now on fail its close, as a driver that did not stop would.
+    pub fn fail_closes(&self, error: DriverError) {
+        *lock(&self.close_failure) = Some(error);
     }
 
     pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
@@ -109,6 +116,9 @@ impl MockDriver {
             return Err(error);
         }
         let (record, forwarder) = MockSessionRecord::start(spec);
+        if let Some(error) = lock(&self.close_failure).clone() {
+            record.fail_close(error);
+        }
         lock(&self.forwarder_tasks).push(forwarder);
         lock(&self.records).push(record.clone());
         let history = if is_load {

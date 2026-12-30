@@ -73,8 +73,8 @@ async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_end
     assert!(
         refused["error"]["message"]
             .as_str()
-            .is_some_and(|text| text.contains("still closing")),
-        "the refusal says the session is still closing: {refused}"
+            .is_some_and(|text| text.contains("has not finished closing")),
+        "the refusal says the session has not finished closing: {refused}"
     );
     assert_eq!(
         driver.count(),

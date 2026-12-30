@@ -158,8 +158,7 @@ impl SessionEntry {
 
     /// Closes a session that no client awaits, keeping a failure for the next close to report.
     pub async fn close_unawaited(&self, close_deadline: Duration) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.hooks.close();
+        self.close_sync();
         if !self.claim_driver_close() {
             self.wait_driver_close_finished().await;
             return;

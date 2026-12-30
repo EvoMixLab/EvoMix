@@ -220,8 +220,8 @@ pub(crate) async fn start_session(
         }
         Ok(None) => {}
         Err(error) => {
-            // Registered so that the close which refused this start finds the entry and reports a failed driver close.
-            state.register_session(entry.clone());
+            // Registered with the id released in the same step, so the close that refused this start finds the entry.
+            guard.register_refused(entry.clone());
             entry.close_unawaited(state.config.close_deadline).await;
             return Err(error);
         }

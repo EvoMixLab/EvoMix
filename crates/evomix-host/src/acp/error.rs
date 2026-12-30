@@ -37,7 +37,7 @@ pub fn session_already_open(session_id: &str) -> AcpError {
 pub fn session_still_closing(session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::INVALID_REQUEST,
-        "This session is still closing. Send session/close for it, then open it again.",
+        "This session has not finished closing. Send session/close for it, then open it again.",
     )
     .data(Some(json!({"sessionId": session_id})))
 }
