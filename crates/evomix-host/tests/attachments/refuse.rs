@@ -1,7 +1,5 @@
-use std::ffi::OsStr;
 use std::fs::{self, File, Permissions};
 use std::io::ErrorKind;
-use std::os::unix::ffi::OsStrExt;
 use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
@@ -81,9 +79,11 @@ async fn nothing_is_left_of_what_is_refused() -> TestResult {
 #[cfg(not(target_os = "macos"))]
 #[tokio::test]
 async fn a_name_that_is_not_utf_8_is_only_for_pictures() -> TestResult {
+    use std::os::unix::ffi::OsStrExt;
+
     let computer = Computer::new()?;
     let host = computer.host().await?;
-    let name = OsStr::from_bytes(b"caf\xe9.png");
+    let name = std::ffi::OsStr::from_bytes(b"caf\xe9.png");
     let path = computer.file(name, b"a text")?;
     assert_eq!(refusal(&host, Source::Path(path)).await?, "Name");
 

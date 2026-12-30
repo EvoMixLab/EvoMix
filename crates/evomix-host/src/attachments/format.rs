@@ -2,6 +2,9 @@ use imagesize::{Compression, ImageType, blob_size, image_type};
 
 use super::AttachError;
 
+/// How many bytes tell what a file is.
+pub(super) const BEGINNING: u64 = 64;
+
 /// A small file can unpack to many gigabytes. This many pixels take 480 MB.
 const MOST_PIXELS: usize = 120_000_000;
 
@@ -31,6 +34,15 @@ impl Format {
             ImageType::Heif(Compression::Av1) => Self::Avif,
             _ => return None,
         })
+    }
+
+    /// What `sips` has to make of it, because no agent takes it as it is.
+    pub fn converted_to(self) -> Option<&'static str> {
+        match self {
+            Self::Heif => Some("jpeg"),
+            Self::Avif | Self::Tiff => Some("png"),
+            Self::Png | Self::Jpeg | Self::Gif | Self::Webp => None,
+        }
     }
 
     /// The ending of what EvoMix keeps of it.

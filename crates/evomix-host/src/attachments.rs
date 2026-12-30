@@ -1,6 +1,7 @@
 //! What people add to messages. A picture, and whatever has no file of its own, is copied into a
 //! folder next to the database.
 
+mod convert;
 mod error;
 mod format;
 mod name;
@@ -12,18 +13,23 @@ use std::time::Duration;
 
 use evomix_protocol::Attachment;
 use tokio::fs::{DirBuilder, canonicalize};
+use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
 use tokio::time::timeout;
 
 use crate::{Store, StoreError};
+use convert::{SIPS, convert};
 pub use error::AttachError;
-use take::take;
+use take::{Taken, take};
 
 /// How many files are read at a time.
 const READERS: usize = 4;
 
-/// How long it may take to read one.
+/// How many pictures are converted at a time.
+const CONVERTERS: usize = 2;
+
+/// How long it may take to read or to convert one.
 const PATIENCE: Duration = Duration::from_secs(30);
 
 /// What a person adds to a message.
@@ -41,6 +47,7 @@ pub(crate) struct Attachments {
     store: Store,
     folder: Arc<Path>,
     readers: Arc<Semaphore>,
+    converters: Arc<Semaphore>,
 }
 
 impl Attachments {
@@ -59,6 +66,7 @@ impl Attachments {
             store: store.clone(),
             folder: folder.into(),
             readers: Arc::new(Semaphore::new(READERS)),
+            converters: Arc::new(Semaphore::new(CONVERTERS)),
         })
     }
 
@@ -76,15 +84,25 @@ impl Attachments {
     async fn add_now(&self, source: Source) -> Result<Attachment, AttachError> {
         let folder = self.folder.clone();
         let taken = self.read(move || take(source, &folder)).await?;
-        if let Err(error) = self.store.add_attachment(&taken.attachment).await {
+        if let Err(error) = self.keep(&taken).await {
             // Dropping it removes the copy, and a disk can be slow.
             let _ = spawn_blocking(move || drop(taken)).await;
-            return Err(AttachError::Store(error));
+            return Err(error);
         }
         if let Some(folder) = taken.folder {
             let _path = folder.keep();
         }
         Ok(taken.attachment)
+    }
+
+    /// Converts the copy if no agent takes it, and stores the record.
+    async fn keep(&self, taken: &Taken) -> Result<(), AttachError> {
+        if let Some(foreign) = &taken.foreign {
+            let _place = self.converters.acquire().await;
+            convert(Command::new(SIPS), foreign).await?;
+        }
+        let stored = self.store.add_attachment(&taken.attachment).await;
+        stored.map_err(AttachError::Store)
     }
 
     /// Does work that reads files. If a disk does not answer, the work keeps its thread, but not the

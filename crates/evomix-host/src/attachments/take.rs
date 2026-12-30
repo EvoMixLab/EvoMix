@@ -7,19 +7,19 @@ use evomix_protocol::{Attachment, AttachmentCopy, AttachmentKind};
 use rustix::fs::{Mode, OFlags};
 use tempfile::TempDir;
 
-use super::format::{Format, longer_side};
+use super::convert::{Foreign, LONGEST_SIDE};
+use super::format::{BEGINNING, Format, longer_side};
 use super::{AttachError, Source, name};
 
 /// The most bytes of a copy.
-const LARGEST: u64 = 50_000_000;
-
-/// How many bytes tell what a file is.
-const BEGINNING: u64 = 64;
+pub(super) const LARGEST: u64 = 50_000_000;
 
 /// What was taken in. The folder of its copy goes away with it, unless somebody keeps it.
 pub(super) struct Taken {
     pub attachment: Attachment,
     pub folder: Option<TempDir>,
+    /// The copy is still in this format, and has to be converted.
+    pub foreign: Option<Foreign>,
 }
 
 /// Looks at something, and copies it into this folder if EvoMix has to keep it.
@@ -52,10 +52,7 @@ fn take_path(path: &Path, attachments: &Path) -> Result<Taken, AttachError> {
     }
     fs::read_dir(&real).map_err(closed)?;
     attachment.kind = AttachmentKind::Folder;
-    Ok(Taken {
-        attachment,
-        folder: None,
-    })
+    Ok(only_the_path(attachment))
 }
 
 fn take_file(
@@ -74,10 +71,9 @@ fn take_file(
     attachment.modified = modified(&about);
     let mut bytes = Vec::new();
     read(&mut file, BEGINNING, &mut bytes)?;
-    if Format::of(&bytes).is_none() {
-        let folder = None;
+    if picture(&bytes).is_none() {
         return match attachment.path {
-            Some(_) => Ok(Taken { attachment, folder }),
+            Some(_) => Ok(only_the_path(attachment)),
             None => Err(AttachError::Name),
         };
     }
@@ -96,15 +92,16 @@ fn copied(
     bytes: &[u8],
     attachments: &Path,
 ) -> Result<Taken, AttachError> {
-    let format = Format::of(bytes);
+    let format = picture(bytes);
     if bytes.len() as u64 > LARGEST {
         return Err(match format {
             Some(_) => AttachError::LargePicture,
             None => AttachError::LargeData,
         });
     }
+    let mut shrinks = false;
     if format.is_some() {
-        longer_side(bytes)?;
+        shrinks = longer_side(bytes)? > LONGEST_SIDE;
         attachment.kind = AttachmentKind::Picture;
     }
     let folder = tempfile::Builder::new()
@@ -113,15 +110,37 @@ fn copied(
         .tempdir_in(attachments)
         .map_err(AttachError::Copy)?;
     let file = name::of_copy(name, format);
-    write(&folder.path().join(&file), bytes).map_err(AttachError::Copy)?;
+    let made = folder.path().join(&file);
+    let foreign = format.and_then(Format::converted_to).map(|format| Foreign {
+        original: folder.path().join("original"),
+        made: made.clone(),
+        format,
+        shrinks,
+    });
+    let copy = foreign.as_ref().map_or(&made, |foreign| &foreign.original);
+    write(copy, bytes).map_err(AttachError::Copy)?;
     attachment.copy = Some(AttachmentCopy {
         file,
-        converted: false,
+        converted: foreign.is_some(),
     });
     Ok(Taken {
         attachment,
         folder: Some(folder),
+        foreign,
     })
+}
+
+fn only_the_path(attachment: Attachment) -> Taken {
+    Taken {
+        attachment,
+        folder: None,
+        foreign: None,
+    }
+}
+
+/// Which picture this is, if an agent can get it. Only macOS has a program that converts the others.
+fn picture(bytes: &[u8]) -> Option<Format> {
+    Format::of(bytes).filter(|format| cfg!(target_os = "macos") || format.converted_to().is_none())
 }
 
 /// A file with this name, of which nothing else is known yet.
