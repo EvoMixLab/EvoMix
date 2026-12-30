@@ -31,7 +31,7 @@ pub(crate) fn updates(records: &[Record]) -> Vec<SessionUpdate> {
                     replay.result(result);
                 }
             }
-            Record::TurnEnd(_) => {}
+            Record::Prompt { .. } | Record::TurnEnd(_) => {}
         }
     }
     replay.close_open();

@@ -135,6 +135,7 @@ impl TurnState {
         let kind = EndKind::of_signal(&signal);
         if self.row == Some(kind) {
             self.ended = true;
+            self.boundary = false;
             return Some(TurnEnd::Signal { prompt_id, signal });
         }
         self.hook = Some(HookEnd {
@@ -166,6 +167,7 @@ impl TurnState {
             signal: hook.signal.clone(),
         };
         self.ended = true;
+        self.boundary = false;
         Some(end)
     }
 
@@ -215,6 +217,7 @@ impl TurnState {
         }
         let hook = self.hook.take()?;
         self.ended = true;
+        self.boundary = false;
         Some(match hook.kind {
             EndKind::Stop => TurnEnd::NotSaved {
                 prompt_id: hook.prompt_id,

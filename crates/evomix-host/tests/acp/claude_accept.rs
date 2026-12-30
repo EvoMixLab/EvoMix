@@ -210,3 +210,43 @@ async fn a_message_claude_code_never_reads_fails_after_the_timeout() -> TestResu
     client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn keys_that_cannot_be_written_end_claude_code_when_the_time_runs_out() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let (client, id) = open_accepting(
+        &fake,
+        &[("FAKE_CLAUDE_STOP_READING", "1")],
+        Duration::from_secs(2),
+    )
+    .await?;
+    let pid = fake.pid()?;
+    // A paste that fits into the terminal's input queue (1,022 bytes on macOS, 11,776 on Linux)
+    // and leaves room for the first send key only.
+    let room = if cfg!(target_os = "macos") {
+        1022
+    } else {
+        11776
+    };
+    let text = "x".repeat(room - 14);
+
+    let started = Instant::now();
+    let failed = call(&client, "session/prompt", prompt_params(&id, &text)).await?;
+
+    assert_eq!(
+        error_kind(&failed),
+        Some("message_not_accepted"),
+        "{failed}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "the send keys count toward the timeout: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        gone_within(pid, Duration::from_secs(10)).await?,
+        "claude is gone after the timeout"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}

@@ -28,6 +28,9 @@ pub struct Transcript {
 pub enum Record {
     /// What the person wrote; `session/load` replays it, and a live turn does not echo it.
     User { uuid: String, text: String },
+    /// A `user` row that Claude Code wrote itself, such as a background task notification: it
+    /// starts a turn's text like the person's message, but `session/load` does not replay it.
+    Prompt { uuid: String },
     /// What the assistant wrote, thought, or called in one message.
     Assistant {
         /// The row's identifier: the join key with the streaming hooks, whose `message_id` is a
@@ -178,6 +181,8 @@ impl Transcript {
     fn user_record(&mut self, user: RawUser) -> Result<Option<Record>, Unreadable> {
         let person = user.is_person();
         let harness = user.is_harness_marker();
+        // A prompt Claude Code wrote itself, such as a background task notification.
+        let own_prompt = !person && user.origin_kind().is_some();
         let RawUser { uuid, message, .. } = user;
         if self.seen.contains(&uuid) {
             return Ok(None);
@@ -194,6 +199,7 @@ impl Transcript {
                     text,
                 })
             }
+            UserContent::Text(_) if own_prompt => Some(Record::Prompt { uuid: uuid.clone() }),
             UserContent::Text(_) => None,
             UserContent::Blocks(blocks) => {
                 let mut row = Row::default();
@@ -210,6 +216,8 @@ impl Transcript {
                         uuid: uuid.clone(),
                         text: texts.join("\n"),
                     })
+                } else if own_prompt {
+                    Some(Record::Prompt { uuid: uuid.clone() })
                 } else {
                     None
                 }

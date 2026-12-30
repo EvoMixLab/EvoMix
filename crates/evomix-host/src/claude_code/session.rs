@@ -211,7 +211,10 @@ impl ClaudeSession {
             if tokio::time::Instant::now() >= deadline {
                 return Err(self.not_accepted().await);
             }
-            self.shared.writer.send_key().await?;
+            match tokio::time::timeout_at(deadline, self.shared.writer.send_key()).await {
+                Ok(result) => result?,
+                Err(_) => return Err(self.not_accepted().await),
+            }
             let next = (tokio::time::Instant::now() + KEY_REPEAT).min(deadline);
             tokio::select! {
                 () = tokio::time::sleep_until(next) => {}

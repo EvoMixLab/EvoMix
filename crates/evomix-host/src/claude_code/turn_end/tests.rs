@@ -234,3 +234,25 @@ fn the_end_of_a_turn_closes_its_text() {
     abandoned.abandon();
     assert!(!abandoned.text_open());
 }
+
+#[test]
+fn the_last_row_of_a_turn_closes_its_text() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert!(
+        !turn.text_open(),
+        "a row after the last row counts for nothing"
+    );
+}
+
+#[test]
+fn a_turn_that_runs_out_of_time_closes_its_text() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), interrupt(), now);
+    let deadline = turn.deadline().unwrap_or(now);
+    assert!(turn.expire(deadline).is_some());
+    assert!(!turn.text_open());
+}

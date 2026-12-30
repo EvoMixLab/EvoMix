@@ -94,7 +94,7 @@ impl Shared {
                     }
                 }
             }
-            Record::User { .. } => self.on_user_row().await,
+            Record::User { .. } | Record::Prompt { .. } => self.on_user_row().await,
             Record::TurnEnd(row) => self.on_turn_row(EndKind::of_row(row)).await,
         }
     }

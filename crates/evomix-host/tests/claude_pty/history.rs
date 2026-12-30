@@ -35,6 +35,7 @@ pub(crate) fn texts(records: &[Record]) -> Vec<String> {
         .iter()
         .map(|record| match record {
             Record::User { text, .. } => format!("user: {text}"),
+            Record::Prompt { .. } => "prompt".to_owned(),
             Record::Assistant { blocks, .. } => {
                 let joined: String = blocks
                     .iter()
@@ -220,5 +221,8 @@ fn a_row_on_the_chain_after_a_taken_back_message_stays() {
     ]);
     let history = history::read(&lines);
 
-    assert_eq!(texts(&history.records), ["assistant: Answer to the work."]);
+    assert_eq!(
+        texts(&history.records),
+        ["prompt", "assistant: Answer to the work."]
+    );
 }

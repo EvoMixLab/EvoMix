@@ -170,7 +170,7 @@ pub fn read(bytes: &[u8]) -> History {
 /// that hang off it. A row on the chain itself still counts, so what came after the rewind stays.
 fn counts(record: &Record, detached: bool, chain: &Chain, shown: &mut Option<bool>) -> bool {
     let starts_message = match record {
-        Record::User { uuid, .. } => Some(uuid),
+        Record::User { uuid, .. } | Record::Prompt { uuid } => Some(uuid),
         Record::ToolResults {
             uuid,
             text: Some(_),
@@ -283,6 +283,7 @@ fn chain(links: &[Option<Link>]) -> Chain {
 fn on_chain(record: &Record, chain: &Chain) -> bool {
     let uuid = match record {
         Record::User { uuid, .. }
+        | Record::Prompt { uuid }
         | Record::Assistant { uuid, .. }
         | Record::ToolResults { uuid, .. } => uuid,
         Record::TurnEnd(_) => return false,

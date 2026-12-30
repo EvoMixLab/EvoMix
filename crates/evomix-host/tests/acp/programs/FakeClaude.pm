@@ -268,6 +268,7 @@ my %SCENARIOS = (
         select(undef, undef, undef, 0.3);
         # Work Claude Code starts itself: its own user row, its rows, its last row, and a late row.
         main::transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
             message => { role => "user", content => "A background task has finished." } });
         main::transcript(assistant_row("row-own-1", "msg_own_1", [
             { type => "thinking", thinking => "An own thought." },
