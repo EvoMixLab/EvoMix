@@ -3,34 +3,18 @@
 use std::path::Path;
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::TestResult;
-use crate::claude_fake::{FakeClaude, NOT_SET_BY_PRODUCT, call, config, gone_within};
+use crate::claude_fake::{
+    FakeClaude, NOT_SET_BY_PRODUCT, call, config, error_kind, error_message, gone_within,
+    new_session, settings_path,
+};
 use crate::wire_frames::error_code;
 use crate::wire_harness::WireClient;
 
-fn error_kind(reply: &Value) -> Option<&str> {
-    reply.pointer("/error/data/kind").and_then(Value::as_str)
-}
-
-fn error_message(reply: &Value) -> &str {
-    reply
-        .pointer("/error/message")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-}
-
-fn new_session(cwd: &str) -> Value {
-    json!({"cwd": cwd, "mcpServers": []})
-}
-
-fn settings_path(start: &Value) -> &str {
-    start["options"]["settings"].as_str().unwrap_or_default()
-}
-
 #[tokio::test]
-async fn a_new_session_starts_claude_with_the_session_id_and_waits_for_session_start_and_raw_mode()
+async fn a_new_session_starts_claude_with_the_session_id_and_waits_until_it_can_take_a_message()
 -> TestResult {
     let fake = FakeClaude::new()?;
     let client = WireClient::start_with(fake.driver(), config());
@@ -64,21 +48,18 @@ async fn a_new_session_starts_claude_with_the_session_id_and_waits_for_session_s
         "claude starts in the folder"
     );
     for name in NOT_SET_BY_PRODUCT {
-        assert_eq!(
-            start[0]["env"][name],
-            json!(false),
-            "{name} must not be set by the product"
-        );
+        assert_eq!(start[0]["env"][name], json!(false), "{name} is not set");
     }
     let session_start = fake.events("session-start");
-    assert_eq!(session_start.len(), 1);
     assert_eq!(
         session_start[0]["status"],
         json!(0),
         "the SessionStart bridge reached the hook server"
     );
+    fake.wait_ready().await?;
     assert_eq!(fake.events("raw")[0]["status"], json!(0));
-    assert_eq!(fake.events("ready").len(), 1);
+    let answer = "\u{1b}]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\u{1b}\\";
+    assert_eq!(fake.events("answered")[0]["text"], answer);
 
     client.shutdown_and_join().await??;
     Ok(())
@@ -144,10 +125,11 @@ async fn a_claude_that_is_not_installed_is_reported_with_where_to_get_it() -> Te
     let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
     assert_eq!(error_code(&reply), Some(-31000), "{reply}");
     assert_eq!(error_kind(&reply), Some("claude_not_found"), "{reply}");
-    assert!(error_message(&reply).contains("claude"), "{reply}");
+    let message = error_message(&reply);
+    assert!(message.contains("claude"), "{reply}");
     assert!(
-        error_message(&reply).contains("https://code.claude.com/docs/en/setup"),
-        "the error links to the install docs: {reply}"
+        message.contains("https://code.claude.com/docs/en/setup"),
+        "{reply}"
     );
     client.shutdown_and_join().await??;
     Ok(())
@@ -230,7 +212,7 @@ async fn a_claude_that_never_sends_session_start_is_reported_as_not_ready_and_en
 }
 
 #[tokio::test]
-async fn a_claude_that_stays_in_line_mode_is_not_ready() -> TestResult {
+async fn a_claude_that_never_reports_that_it_can_take_a_message_is_not_ready() -> TestResult {
     let fake = FakeClaude::new()?;
     let driver = fake.driver_waiting(
         &[("FAKE_CLAUDE_MODE", "stay-line-mode")],
@@ -242,11 +224,14 @@ async fn a_claude_that_stays_in_line_mode_is_not_ready() -> TestResult {
     let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
     assert_eq!(error_code(&reply), Some(-31000), "{reply}");
     assert_eq!(error_kind(&reply), Some("startup_not_ready"), "{reply}");
-    assert!(error_message(&reply).contains("line mode"), "{reply}");
+    assert!(
+        error_message(&reply).contains("did not report that it can take a message"),
+        "{reply}"
+    );
     assert_eq!(
         fake.events("session-start")[0]["status"],
         json!(0),
-        "SessionStart did arrive; the terminal stayed in line mode"
+        "SessionStart did arrive; in line mode Claude Code cannot read the answer"
     );
     let pid = fake.pid()?;
     assert!(
@@ -278,6 +263,33 @@ async fn closing_a_session_ends_claude_and_closing_again_is_accepted() -> TestRe
     assert!(
         again.get("result").is_some(),
         "closing again succeeds: {again}"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_start_for_another_session_is_not_readiness() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = fake.driver_waiting(
+        &[("FAKE_CLAUDE_HOOK_SESSION_ID", "another-session")],
+        Duration::from_secs(1),
+    );
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("startup_not_ready"), "{reply}");
+    assert_eq!(
+        fake.events("session-start")[0]["status"],
+        json!(0),
+        "the hook reached the server, but it names another session"
+    );
+    let pid = fake.pid()?;
+    assert!(
+        gone_within(pid, Duration::from_secs(10)).await?,
+        "claude is gone"
     );
     client.shutdown_and_join().await??;
     Ok(())

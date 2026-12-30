@@ -3,7 +3,6 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use tokio::net::unix::OwnedWriteHalf;
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 
@@ -18,8 +17,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// What keeps Claude Code alive: the supervised process, its terminal and the tasks that serve it.
 pub(crate) struct Runtime {
     process: Mutex<Option<Process>>,
-    /// Closing the socket to the watcher asks it to hang up the agent.
-    stop: Mutex<Option<OwnedWriteHalf>>,
     _pty: Arc<Pty>,
     tasks: Mutex<Vec<JoinHandle<()>>>,
     teardown_started: AtomicBool,
@@ -28,16 +25,10 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub(crate) fn new(
-        process: Process,
-        stop: Option<OwnedWriteHalf>,
-        tasks: Vec<JoinHandle<()>>,
-        pty: Arc<Pty>,
-    ) -> Self {
+    pub(crate) fn new(process: Process, tasks: Vec<JoinHandle<()>>, pty: Arc<Pty>) -> Self {
         let (done, done_watch) = watch::channel(false);
         Self {
             process: Mutex::new(Some(process)),
-            stop: Mutex::new(stop),
             _pty: pty,
             tasks: Mutex::new(tasks),
             teardown_started: AtomicBool::new(false),
@@ -69,9 +60,8 @@ impl Runtime {
         Ok(())
     }
 
-    /// Closes the socket to the watcher, keeps reading the terminal until its last report, then stops the tasks.
+    /// Ends the agent and everything it started, then stops the tasks.
     async fn teardown(self: Arc<Self>) {
-        drop(lock(&self.stop).take());
         let process = lock(&self.process).take();
         if let Some(process) = process
             && let Err(error) = process.stop().await
@@ -89,7 +79,6 @@ impl Runtime {
 impl Drop for Runtime {
     fn drop(&mut self) {
         if !*self.teardown_started.get_mut() {
-            drop(self.stop.get_mut().ok().and_then(Option::take));
             drop(self.process.get_mut().ok().and_then(Option::take));
             if let Ok(tasks) = self.tasks.get_mut() {
                 for task in tasks.drain(..) {

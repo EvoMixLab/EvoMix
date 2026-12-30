@@ -1,85 +1,66 @@
-//! Waiting until Claude Code can take a message: its start hook arrived and its terminal left line mode.
+//! Waiting until Claude Code can take a message: its start hook arrived and it reported `state=idle`.
 
 use std::time::Duration;
 
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::sync::watch;
+use tokio::time::{Instant, sleep_until};
 
 use crate::acp::HookEventStream;
 use crate::acp::driver::DriverError;
 use crate::acp::hook_types::HookEvent;
 use crate::claude_code::failure;
 use crate::process::{End, Process};
-use crate::pty::Pty;
-
-/// How often the terminal's mode is read while a start waits; this never runs while a session is idle.
-const MODE_CHECK: Duration = Duration::from_millis(20);
 
 /// What the start of a session came to.
 pub(crate) enum Startup {
-    /// The start hook arrived and the terminal left line mode.
+    /// The start hook arrived and the terminal reported `state=idle`.
     Ready,
     /// The process ended before it was ready.
     Exited,
-    /// The process still runs, but it did not start or its terminal stayed in line mode.
+    /// The process still runs, but it did not start or never reported that it can take a message.
     NotReady { session_started: bool },
 }
 
-/// Waits until `hooks` delivers this session's start and the terminal left line mode, or until `timeout`.
+/// Waits until `hooks` delivers this session's start and `idle` turns true, in either order, or
+/// until `timeout`.
 pub(crate) async fn wait(
     process: &mut Process,
-    pty: &Pty,
     hooks: &mut HookEventStream,
+    idle: &mut watch::Receiver<bool>,
     session_id: &str,
     timeout: Duration,
 ) -> Startup {
     let deadline = Instant::now() + timeout;
-    let started = tokio::select! {
-        () = process.ended() => return Startup::Exited,
-        started = session_start(hooks, session_id, deadline) => started,
-    };
-    if !started {
-        return Startup::NotReady {
-            session_started: false,
-        };
-    }
-    wait_raw_mode(process, pty, deadline).await
-}
-
-/// Whether this session's SessionStart came before the deadline.
-async fn session_start(hooks: &mut HookEventStream, session_id: &str, deadline: Instant) -> bool {
+    let mut started = false;
+    let mut idle_seen = false;
+    let mut idle_gone = false;
     loop {
-        let event = tokio::select! {
-            () = sleep_until(deadline) => return false,
-            event = hooks.recv() => match event {
-                Some(event) => event,
-                None => return false,
-            },
-        };
-        if is_our_start(&event, session_id) {
-            return true;
-        }
-    }
-}
-
-fn is_our_start(event: &HookEvent, session_id: &str) -> bool {
-    let HookEvent::SessionStart(start) = event else {
-        return false;
-    };
-    start.session_id == session_id && matches!(start.source.as_deref(), Some("startup" | "resume"))
-}
-
-/// Waits until the terminal is out of line mode, where a long message would be lost without an error.
-async fn wait_raw_mode(process: &mut Process, pty: &Pty, deadline: Instant) -> Startup {
-    loop {
-        if matches!(pty.in_line_mode(), Ok(false)) {
+        if started && idle_seen {
             return Startup::Ready;
         }
         tokio::select! {
             () = process.ended() => return Startup::Exited,
-            () = sleep_until(deadline) => return Startup::NotReady { session_started: true },
-            () = sleep(MODE_CHECK) => {}
+            () = sleep_until(deadline) => {
+                return Startup::NotReady { session_started: started };
+            }
+            event = hooks.recv(), if !started => match event {
+                Some(event) => started = our_start(&event, session_id),
+                None => return Startup::NotReady { session_started: false },
+            },
+            changed = idle.changed(), if !idle_seen && !idle_gone => match changed {
+                Ok(()) => idle_seen = *idle.borrow(),
+                Err(_) => idle_gone = true,
+            },
         }
     }
+}
+
+/// Whether `event` is this session's SessionStart.
+fn our_start(event: &HookEvent, session_id: &str) -> bool {
+    let HookEvent::SessionStart(start) = event else {
+        return false;
+    };
+    start.session_id == session_id && matches!(start.source.as_deref(), Some("startup" | "resume"))
 }
 
 /// The error for a start whose process ended before it was ready.
@@ -101,7 +82,7 @@ pub(crate) fn not_ready(session_started: bool, timeout: Duration) -> DriverError
     let waited = seconds(timeout);
     let message = if session_started {
         format!(
-            "Claude Code started but its terminal stayed in line mode for {waited}, so it cannot take a message. Try again."
+            "Claude Code started but did not report that it can take a message within {waited}. A screen may be waiting for an answer; run `claude` once in this folder and answer its prompts, then try again."
         )
     } else {
         format!(

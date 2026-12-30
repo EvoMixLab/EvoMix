@@ -3,7 +3,7 @@
 #
 # It records how it was started, sends SessionStart through the command hook that the settings
 # file holds, switches the terminal to raw mode, and then reads its input until it is hung up.
-# FAKE_CLAUDE_MODE changes that:
+# FAKE_CLAUDE_MODE changes the start:
 #   no-session-start   stays alive without sending SessionStart
 #   stay-line-mode     sends SessionStart and stays in line mode
 #   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
@@ -11,6 +11,7 @@ use strict;
 use warnings;
 use Cwd qw(getcwd);
 use JSON::PP qw(decode_json encode_json);
+use Time::HiRes qw(time);
 
 my @argv = @ARGV;
 my $version = $ENV{FAKE_CLAUDE_VERSION} // "2.1.335 (Claude Code)";
@@ -80,7 +81,8 @@ if ($mode ne "no-session-start") {
     close $settings_file;
     my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
     my %payload = (
-        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
+        transcript_path => $transcript, cwd => $cwd,
         hook_event_name => "SessionStart", source => $source,
     );
     $payload{model} = $option{model} if defined $option{model} && $source eq "startup";
@@ -95,10 +97,46 @@ unless ($mode eq "stay-line-mode") {
     system("stty raw -echo");
     record({ event => "raw", status => $? });
 }
-record({ event => "ready" });
 
+# Program Status Protocol: ask the terminal, wait for its answer and a short while, then report
+# idle. Until then Claude Code keeps pasted text in the input box and drops the send key.
+$| = 1;
+print "\x1b]7501;?\x07";
+my $answer = "";
+my $answered_at;
+my $early = "";
 while (1) {
-    my $read = sysread(STDIN, my $buffer, 4096);
+    my $timeout = defined $answered_at ? $answered_at + 0.05 - time() : undef;
+    last if defined $timeout && $timeout <= 0;
+    my $rin = "";
+    vec($rin, fileno(STDIN), 1) = 1;
+    my $rout = $rin;
+    my $ready = select($rout, undef, undef, $timeout);
+    last if $ready < 0;
+    next if $ready == 0;
+    last unless sysread(STDIN, my $chunk, 4096);
+    if (defined $answered_at) {
+        $early .= $chunk;
+        next;
+    }
+    $answer .= $chunk;
+    if ($answer =~ /(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))/) {
+        $answered_at = time();
+        record({ event => "answered", text => $1 });
+    }
+}
+if (defined $answered_at) {
+    print "\x1b]7501;state=idle:app=claude-code\x07";
+    record({ event => "ready" });
+}
+
+my $buffer = "";
+while (1) {
+    my $read = sysread(STDIN, my $chunk, 4096);
     last unless $read;
+    $buffer .= $chunk;
+    if ($buffer =~ s/(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))//) {
+        record({ event => "answered-again", text => $1 });
+    }
 }
 exit 0;
