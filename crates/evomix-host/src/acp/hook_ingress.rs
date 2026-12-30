@@ -86,9 +86,9 @@ pub(crate) fn parse_non_permission_event(event: &str, body: &[u8]) -> Option<Hoo
     }
 }
 
-/// Enqueues one non-permission event without blocking. Events that do not fit wait in the ordered
-/// overflow, so none is dropped; `false` (HTTP 503) means the event was refused and a session fault
-/// was recorded.
+/// Enqueues one non-permission event without blocking. The tool slot is reserved before the event is
+/// delivered, so `false` (HTTP 503, with a session fault recorded) leaves neither an event nor a tool
+/// behind; an event that does not fit the stream waits in the ordered overflow instead.
 pub(crate) fn enqueue_non_permission(
     hook_events: &HookEventSender,
     tool_actions: &mpsc::Sender<ToolAction>,
@@ -96,56 +96,56 @@ pub(crate) fn enqueue_non_permission(
     event: HookEvent,
     bytes: usize,
 ) -> bool {
-    if let Err(reason) = hook_events.try_send(event.clone(), bytes) {
-        hook_events.report_fault(format!(
-            "hook event ingress failed for {}: {reason}",
-            event.hook_name()
-        ));
-        return false;
+    let name = event.hook_name();
+    let action = tool_action_for(&event);
+    let slot = match action {
+        Some(_) => match tool_actions.try_reserve() {
+            Ok(slot) => Some(slot),
+            Err(_) => {
+                return refuse(
+                    hook_events,
+                    format!("tool lifecycle queue full or closed for {name}"),
+                );
+            }
+        },
+        None => None,
+    };
+    if let Err(reason) = hook_events.try_send(event, bytes) {
+        return refuse(
+            hook_events,
+            format!("hook event ingress failed for {name}: {reason}"),
+        );
     }
-    if record_tool_action(tool_actions, tools, &event) {
+    let (Some(slot), Some(action)) = (slot, action) else {
         return true;
+    };
+    if let ToolAction::Pre(pre) = &action {
+        // Synchronous pool insert so a later PermissionRequest pairs with the tool at once.
+        tools.register_tool_use_id(
+            &pre.session_id,
+            &pre.tool_name,
+            &pre.tool_input,
+            &pre.tool_use_id,
+        );
     }
-    hook_events.report_fault(format!(
-        "tool lifecycle queue full or closed for {}",
-        event.hook_name()
-    ));
-    false
+    slot.send(action);
+    true
 }
 
-/// Returns `false` when the tool action was refused, so the caller can fail the request.
-fn record_tool_action(
-    tool_actions: &mpsc::Sender<ToolAction>,
-    tools: &ToolHandle,
-    event: &HookEvent,
-) -> bool {
+/// The tool lifecycle action an event implies, if any.
+fn tool_action_for(event: &HookEvent) -> Option<ToolAction> {
     match event {
-        HookEvent::PreToolUse(pre) => {
-            // Synchronous pool insert so a concurrent PermissionRequest pairs immediately.
-            tools.register_tool_use_id(
-                &pre.session_id,
-                &pre.tool_name,
-                &pre.tool_input,
-                &pre.tool_use_id,
-            );
-            queue_tool_action(tool_actions, ToolAction::Pre(pre.clone()))
-        }
-        HookEvent::PostToolUse(done) => {
-            queue_tool_action(tool_actions, ToolAction::Done(done.clone()))
-        }
-        HookEvent::PostToolUseFailure(failed) => {
-            queue_tool_action(tool_actions, ToolAction::Failed(failed.clone()))
-        }
-        _ => true,
+        HookEvent::PreToolUse(pre) => Some(ToolAction::Pre(pre.clone())),
+        HookEvent::PostToolUse(done) => Some(ToolAction::Done(done.clone())),
+        HookEvent::PostToolUseFailure(failed) => Some(ToolAction::Failed(failed.clone())),
+        _ => None,
     }
 }
 
-/// Never waits: a full queue is reported to the caller instead of blocking the HTTP handler.
-pub(crate) fn queue_tool_action(
-    tool_actions: &mpsc::Sender<ToolAction>,
-    action: ToolAction,
-) -> bool {
-    tool_actions.try_send(action).is_ok()
+/// Records the refusal as a session fault and returns `false` so the caller answers HTTP 503.
+fn refuse(hook_events: &HookEventSender, reason: String) -> bool {
+    hook_events.report_fault(reason);
+    false
 }
 
 /// Builds an HTTP status/body for non-permission hook results without extra wrapper types.
@@ -160,21 +160,55 @@ pub(crate) fn hook_status_body(ok: bool) -> (axum::http::StatusCode, axum::Json<
 
 #[cfg(test)]
 mod tests {
-    use super::{ToolAction, queue_tool_action};
-    use crate::acp::hook_types::PostToolUseFailureHook;
+    use std::time::Duration;
+
+    use agent_client_protocol::v1::schema::SessionId;
+    use serde_json::json;
     use tokio::sync::mpsc;
 
+    use super::{ToolAction, enqueue_non_permission};
+    use crate::acp::hook_events::hook_event_channel;
+    use crate::acp::hook_types::{HookEvent, PostToolUseFailureHook, PreToolUseHook};
+    use crate::acp::outgoing::UpdateSender;
+    use crate::acp::tools::ToolHandle;
+
     #[test]
-    fn full_tool_queue_refuses_the_action_instead_of_growing() {
-        let (sender, _receiver) = mpsc::channel(1);
-        let failed = PostToolUseFailureHook::default();
-        assert!(queue_tool_action(
-            &sender,
-            ToolAction::Failed(failed.clone())
-        ));
+    fn refused_tool_action_delivers_no_event() {
+        let (hook_events, mut stream) = hook_event_channel(8);
+        let (updates, _update_receiver) = mpsc::channel(8);
+        let tools = ToolHandle::new(
+            SessionId::new("session-refused"),
+            UpdateSender::from_channel(updates),
+            Duration::from_millis(1),
+        );
+        let (tool_actions, _queued_actions) = mpsc::channel(1);
         assert!(
-            !queue_tool_action(&sender, ToolAction::Failed(failed)),
-            "a second action must be refused while the queue is full"
+            tool_actions
+                .try_send(ToolAction::Failed(PostToolUseFailureHook::default()))
+                .is_ok()
+        );
+        let pre = PreToolUseHook {
+            session_id: "session-refused".to_owned(),
+            tool_use_id: "toolu_refused".to_owned(),
+            tool_name: "Bash".to_owned(),
+            tool_input: json!({"command": "ls"}),
+            ..PreToolUseHook::default()
+        };
+        let accepted = enqueue_non_permission(
+            &hook_events,
+            &tool_actions,
+            &tools,
+            HookEvent::PreToolUse(pre),
+            64,
+        );
+        assert!(!accepted, "a full tool queue refuses the event");
+        assert!(
+            stream.try_recv().is_err(),
+            "a refused event is not delivered"
+        );
+        assert!(
+            stream.fault_reason().is_some(),
+            "the refusal is recorded as a session fault"
         );
     }
 }

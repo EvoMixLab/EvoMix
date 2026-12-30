@@ -22,7 +22,7 @@ use crate::acp::hook_ingress::{
 use crate::acp::hook_types::{HookEventSender, PermissionRequestHook};
 use crate::acp::permission_flow::{CLOSED_DENY_MESSAGE, FlowInner, lock, run_permission};
 use crate::acp::permissions::{
-    INVALID_REQUEST_MESSAGE, PERMISSION_TOO_LARGE_MESSAGE, PermissionChannel, deny_decision,
+    INVALID_REQUEST_MESSAGE, PERMISSION_UNREADABLE_MESSAGE, PermissionChannel, deny_decision,
     permission_hook_reply,
 };
 use crate::acp::settings::{HOOK_EVENTS, TempSettings};
@@ -270,7 +270,7 @@ async fn hook_endpoint(
         Ok(body) => body,
         Err(error) => {
             tracing::warn!(hook = %event, %error, "hook body was refused");
-            return refused_body_reply(&event);
+            return refused_body_reply(&state, &event).await;
         }
     };
     if event == "PermissionRequest" {
@@ -280,13 +280,23 @@ async fn hook_endpoint(
     }
 }
 
-/// An oversized PermissionRequest is denied with a reason, because a bare 413 reaches the user only as a failed hook.
-fn refused_body_reply(event: &str) -> Response {
-    if event == "PermissionRequest" {
-        let reply = permission_hook_reply(deny_decision(PERMISSION_TOO_LARGE_MESSAGE, false));
-        return (StatusCode::OK, Json(reply)).into_response();
+/// An unreadable PermissionRequest is denied with a reason and shown as a failed tool call, because a
+/// bare 413 reaches the user only as a failed hook.
+async fn refused_body_reply(state: &RouteState, event: &str) -> Response {
+    if event != "PermissionRequest" {
+        return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     }
-    StatusCode::PAYLOAD_TOO_LARGE.into_response()
+    if let Err(error) = state
+        .tools
+        .announce_refused_permission(PERMISSION_UNREADABLE_MESSAGE)
+        .await
+    {
+        state.hook_events.report_fault(format!(
+            "could not show a refused permission request: {error}"
+        ));
+    }
+    let reply = permission_hook_reply(deny_decision(PERMISSION_UNREADABLE_MESSAGE, false));
+    (StatusCode::OK, Json(reply)).into_response()
 }
 
 async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {

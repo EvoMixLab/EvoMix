@@ -28,8 +28,7 @@ pub const INVALID_REQUEST_MESSAGE: &str = "Invalid permission request";
 pub const TOOL_CLOSED_MESSAGE: &str =
     "The tool call had already ended, so this decision was not applied.";
 pub const EXPIRED_MESSAGE: &str = "Permission request expired before the user answered.";
-pub const PERMISSION_TOO_LARGE_MESSAGE: &str =
-    "EvoMix denied this action: the permission request was too large to review (over 32 MiB).";
+pub const PERMISSION_UNREADABLE_MESSAGE: &str = "EvoMix denied this action: the permission request could not be read in full (it is over 32 MiB, or the connection was interrupted).";
 pub const MULTI_QUESTION_GUIDANCE: &str = "This question needs multiple answers or selections that this dialog cannot collect. Please state your choices in plain text in your next message.";
 
 /// In-flight permission (or form elicitation) request sent to the ACP client.

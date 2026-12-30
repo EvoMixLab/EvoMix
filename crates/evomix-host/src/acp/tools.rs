@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
@@ -16,6 +17,7 @@ use crate::acp::tool_format::{text_content_blocks, tool_locations};
 pub use crate::acp::tool_format::{tool_kind_and_title, tool_response_text};
 
 mod binding;
+mod refusal;
 
 struct TrackedTool {
     status: ToolCallStatus,
@@ -34,6 +36,7 @@ struct TrackerInner {
     pool: PairingPool,
     pairing_wait: Duration,
     states: Mutex<ToolStates>,
+    refused: AtomicU64,
 }
 
 /// Per-session tool call lifecycle and pairing handle shared with the PTY runtime.
@@ -67,6 +70,7 @@ impl ToolHandle {
                 pool: PairingPool::new(),
                 pairing_wait,
                 states: Mutex::new(ToolStates::default()),
+                refused: AtomicU64::new(0),
             }),
         }
     }

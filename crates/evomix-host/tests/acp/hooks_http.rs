@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use evomix_host::acp::HookReceiver;
-use evomix_host::acp::permissions::PERMISSION_TOO_LARGE_MESSAGE;
+use evomix_host::acp::permissions::PERMISSION_UNREADABLE_MESSAGE;
 use evomix_host::acp::settings::{HOOK_EVENTS, build_settings_json};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
@@ -217,17 +217,41 @@ async fn close_and_drop_remove_settings_and_stop_listener() -> TestResult {
 }
 
 #[tokio::test]
-async fn oversized_permission_request_is_denied_with_a_reason_and_never_forwarded() -> TestResult {
+async fn oversized_permission_request_is_denied_and_shown_as_a_failed_tool_call() -> TestResult {
     // Larger than the receiver's body limit, so the body is refused before it is parsed.
     const OVER_LIMIT_BYTES: usize = 33 * 1024 * 1024;
     let setup = ReceiverSetup::start("s-huge-permission", LONG_EXPIRY).await?;
     let path = path_of(&setup.receiver.hook_url("PermissionRequest"))?;
     let reply =
         raw_http_unread_body(setup.receiver.port(), &path, vec![b' '; OVER_LIMIT_BYTES]).await?;
-    assert_eq!(decision_of(&reply)?, denied(PERMISSION_TOO_LARGE_MESSAGE));
+    assert_eq!(decision_of(&reply)?, denied(PERMISSION_UNREADABLE_MESSAGE));
     assert!(
         setup.mock.sent_permissions().is_empty(),
-        "an oversized request never reaches the client"
+        "an unreadable request never reaches the client"
+    );
+    // The update forwarder runs as a task, so the refusal is awaited rather than read at once.
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    let failed = loop {
+        let failed: Vec<Value> = lock(&setup.mock.updates)
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<Value>, _>>()?
+            .into_iter()
+            .filter(|update| update.get("status") == Some(&json!("failed")))
+            .collect();
+        if !failed.is_empty() || tokio::time::Instant::now() >= deadline {
+            break failed;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    assert_eq!(
+        failed.len(),
+        1,
+        "the refusal is shown once, as a failed tool call"
+    );
+    assert_eq!(
+        failed[0]["content"][0]["content"]["text"],
+        json!(PERMISSION_UNREADABLE_MESSAGE)
     );
     Ok(())
 }
