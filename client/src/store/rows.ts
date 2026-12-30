@@ -1,0 +1,69 @@
+import { signal, untracked } from "nsh";
+import type { Signal } from "nsh";
+import type { Blocked, News, Row, RowKind, ToolNews } from "evomix-native";
+
+/** A row in its place. Only its content changes, and that has a signal of its own. */
+export interface Entry {
+  number: number;
+  kind: RowKind;
+  row: Signal<Row>;
+}
+
+/** What a conversation shows. New text changes one row, and only new rows change the list. */
+export class Rows {
+  /** The oldest first. */
+  readonly all = signal<readonly Entry[]>([]);
+  readonly #entries = new Map<number, Entry>();
+  readonly #messages = new Set<string>();
+  /** Results of tools whose rows are still on their way to the screen. */
+  readonly #results = new Map<number, ToolNews>();
+  readonly #taken = signal(0);
+  readonly #blocked = signal<readonly Blocked[]>([]);
+
+  /** The mark of a message. News can come before its row, so it depends on all of them. */
+  mark({ number, mark }: Row): Row["mark"] {
+    const isIn = ({ first, through }: Blocked) => first <= number && number <= through;
+    if (mark === "blocked" || this.#blocked().some(isIn)) return "blocked";
+    return number <= this.#taken() ? null : mark;
+  }
+
+  /** Whether the message with this identifier is among the rows. */
+  has(message: string) {
+    this.all();
+    return this.#messages.has(message);
+  }
+
+  addEarlier(rows: readonly Row[]) {
+    if (rows.length > 0) this.all.update((known) => [...rows.map(this.#enter), ...known]);
+  }
+
+  take({ text, taken, blocked, tools, rows }: News) {
+    if (text) this.#goOn(text);
+    if (taken !== null) this.#taken.set(taken);
+    if (blocked.length > 0) this.#blocked.update((known) => [...known, ...blocked]);
+    tools.forEach(this.#finish);
+    if (rows.length > 0) this.all.update((known) => [...known, ...rows.map(this.#enter)]);
+  }
+
+  readonly #enter = (row: Row): Entry => {
+    const { number, kind, message } = row;
+    const entry = { number, kind, row: signal(row) };
+    this.#entries.set(number, entry);
+    if (message !== null) this.#messages.add(message);
+    const result = this.#results.get(number);
+    if (result) this.#finish(result);
+    return entry;
+  };
+
+  readonly #finish = (result: ToolNews) => {
+    const { status, output } = result;
+    const entry = this.#entries.get(result.row);
+    if (entry) entry.row.update((row) => ({ ...row, status, output }));
+    else this.#results.set(result.row, result);
+  };
+
+  #goOn(text: string) {
+    const answer = untracked(this.all).findLast(({ kind }) => kind === "answer");
+    answer?.row.update((row) => ({ ...row, text: row.text + text }));
+  }
+}

@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 use std::{env, io};
 
-use evomix_host::StoreError;
+use evomix_host::{MessageId, SessionId, StoreError};
 use nsh_core::prelude::*;
 
 use crate::background::{attempt, in_background, until_stopped};
@@ -80,6 +80,22 @@ impl Host {
         ask(|host| async move { host.start(session.into()).await })
             .await
             .err()
+    }
+
+    /// Stores a message, and starts the agent if it is not running. Called again with the same
+    /// message, it does nothing.
+    pub async fn send(session: String, message: String, text: String) -> Option<Problem> {
+        let session = SessionId(session);
+        ask(|host| async move { host.send(&session, MessageId(message), &text).await })
+            .await
+            .err()
+    }
+
+    /// Stops the agent of a session, and returns when it is gone.
+    pub async fn stop(session: String) {
+        if let Some(host) = opened() {
+            in_background(async move { host.stop(&SessionId(session)).await }).await;
+        }
     }
 
     /// Stops all agents and closes the sessions.

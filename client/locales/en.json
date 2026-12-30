@@ -20,6 +20,7 @@
   "time": {
     "yesterday": "Yesterday"
   },
+  "size": "%{kilobytes} KB",
   "finder": {
     "show": "Show in Finder",
     "failed": "The Finder cannot show this.",
@@ -33,7 +34,33 @@
     "server": "Server"
   },
   "session": {
-    "more": "More"
+    "more": "More",
+    "stopAgent": "Stop Agent",
+    "stopHint": "Stop the agent and everything it started",
+    "you": "You",
+    "loading": "Loading…",
+    "working": "Working…",
+    "message": "Message %{agent}",
+    "waiting": "Waiting for %{agent}",
+    "later": "%{agent} gets this with your next message.",
+    "blocked": "%{agent} did not get this.",
+    "stopped": "Stopped",
+    "ended": "%{agent} ended unexpectedly.",
+    "interrupted": "EvoMix was closed while %{agent} was working.",
+    "partDone": "%{agent} may have done a part of the work.",
+    "sendAgain": "Send Again",
+    "toEnd": "Go to the End",
+    "unreadable": "EvoMix cannot read this part of the session.",
+    "tryAgain": "Try Again",
+    "notSaved": "EvoMix could not save what the agent did, so it stopped the agent."
+  },
+  "tool": {
+    "input": "Input",
+    "output": "Output",
+    "nothingYet": "Nothing yet.",
+    "nothing": "No output.",
+    "missing": "%{size} are not shown.",
+    "copyAll": "Copy All"
   },
   "newSession": {
     "title": "What should the agent do?",

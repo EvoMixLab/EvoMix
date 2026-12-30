@@ -1,0 +1,58 @@
+import { LoaderCircle } from "lucide";
+import { Text, View } from "nsh";
+import { t } from "nsh/i18n";
+import type { AgentKind, SessionState } from "evomix-native";
+import type { DraftBox } from "../store/drafts";
+import { isAtWork } from "../store/sessions";
+import { Composer } from "../ui/composer";
+import { Icon } from "../ui/icon";
+import { Column } from "./Column";
+import { DraftNotices } from "./DraftNotices";
+
+export interface SessionComposerProps {
+  box: DraftBox;
+  agent: AgentKind;
+  state: SessionState;
+  isStopping: boolean;
+  autoFocus?: boolean;
+  onSend: () => void;
+  onStop: () => void;
+}
+
+/** Where a person goes on with a session, or stops its agent. */
+export function SessionComposer(props: SessionComposerProps) {
+  const label = () => t("session.message", { agent: t(`agents.${props.agent}`) });
+  return (
+    <Column>
+      <View class="gap-2 pb-5 pt-1">
+        <If when={props.state === "working"}>
+          <View class="flex-row items-center gap-2">
+            <Icon
+              icon={LoaderCircle}
+              class="size-4 animate-spin tint-muted-foreground motion-reduce:animate-none"
+            />
+            <Text class="text-xs text-muted-foreground">{t("session.working")}</Text>
+          </View>
+        </If>
+        <DraftNotices box={props.box} agent={props.agent} />
+        <If when={props.box.draft()}>
+          {(draft) => (
+            <Composer
+              label={label()}
+              placeholder={label()}
+              autoFocus={props.autoFocus}
+              value={draft().text}
+              onChange={(text) => props.box.change({ text })}
+              onSend={props.onSend}
+              canSend={!props.box.isSending()}
+              working={isAtWork(props.state) || props.isStopping}
+              stopping={props.isStopping}
+              stopHint={t("session.stopHint")}
+              onStop={props.onStop}
+            />
+          )}
+        </If>
+      </View>
+    </Column>
+  );
+}

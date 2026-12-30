@@ -1,7 +1,9 @@
 use std::io;
 use std::path::Path;
 
-use evomix_host::{EnvironmentError, ModelsError, NotTrusted, StartError, StoreError, TrustError};
+use evomix_host::{
+    EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError, TrustError,
+};
 use nsh_core::prelude::*;
 
 /// macOS answers like this for a folder that a person has to allow in System Settings.
@@ -109,6 +111,19 @@ impl From<StartError> for Problem {
             StartError::TooLong => Self::new(ProblemCode::TooLong, None, None),
             StartError::Reused => Self::new(ProblemCode::Reused, None, Some(error.to_string())),
             StartError::Store(failure) => failure.into(),
+        }
+    }
+}
+
+impl From<SendError> for Problem {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::NotTrusted(asked) => asked.into(),
+            SendError::TooLong => Self::new(ProblemCode::TooLong, None, None),
+            SendError::Reused { .. } => {
+                Self::new(ProblemCode::Reused, None, Some(error.to_string()))
+            }
+            SendError::Store(failure) => failure.into(),
         }
     }
 }

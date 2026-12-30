@@ -1,6 +1,14 @@
 import { open } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
-import type { AgentReport, Problem, ProblemCode, SessionSummary } from "evomix-native";
+import type {
+  AgentReport,
+  News,
+  Part,
+  Problem,
+  ProblemCode,
+  SessionSummary,
+  ToolText,
+} from "evomix-native";
 
 export const CODEX: AgentReport = {
   agent: "codex",
@@ -27,7 +35,12 @@ export const NO_HOST = {
   "Host.models": { models: [], problem: null },
   "Host.trust": null,
   "Host.start": null,
+  "Host.send": null,
+  "Host.stop": null,
 };
+
+const NO_ROWS: Part = { rows: [], more: false, problem: null };
+const NO_NEWS: News = { text: "", taken: null, blocked: [], tools: [], rows: [], problem: null };
 
 /** Opens the app itself, at the page of the server. Paths are from the test file. */
 export async function openServerPage(options: OpenOptions = {}) {
@@ -71,10 +84,18 @@ export interface ScreenOptions extends Pick<OpenOptions, "storage" | "width"> {
   answers?: Record<string, {} | null | ((...given: never[]) => unknown)>;
   /** Stand-ins for the modules of nsh. */
   modules?: OpenOptions["modules"];
+  /** Gives the rows before those that the app knows. Without it, a session has none. */
+  earlier?: (session: string) => Part | Promise<Part>;
+  /** Gives the input or output of a tool. */
+  toolText?: (asked: { event: number; whole: boolean }) => ToolText | Promise<ToolText>;
 }
 
 /** Opens the screens half a minute before midnight, on December 30, 2026. */
 export async function openScreens(options: ScreenOptions = {}) {
+  const reads = {
+    earlier: options.earlier ?? (() => NO_ROWS),
+    toolText: options.toolText ?? (() => null),
+  };
   const app: App = await open("../screens.fixture.tsx", {
     platform: "macos",
     width: options.width ?? 1080,
@@ -82,11 +103,22 @@ export async function openScreens(options: ScreenOptions = {}) {
     clock: { time: at(30, 23, 59, 30) },
     localeSettings: { hourCycle: "h23" },
     storage: options.storage,
-    modules: { ...options.modules, "evomix-native": { ...NO_HOST, ...options.answers } },
+    modules: {
+      ...options.modules,
+      // `nsh.json` lets the app call nothing outside, and that includes a test.
+      nsh: {
+        ...options.modules?.nsh,
+        "host.call": (name: keyof typeof reads, asked: never) => reads[name](asked),
+      },
+      "evomix-native": { ...NO_HOST, ...options.answers },
+    },
   });
   const tell = (changed: SessionSummary[]) => app.host.send("sessions", changed);
+  /** Says what has happened in a session. */
+  const report = (session: string, news: Partial<News>) =>
+    app.host.send(`news.${session}`, { ...NO_NEWS, ...news });
   if (options.sessions) await tell(options.sessions);
-  return { app, tell };
+  return { app, tell, report };
 }
 
 /** The page for a new session, with this text, after a session with Codex in "web-shop". */
