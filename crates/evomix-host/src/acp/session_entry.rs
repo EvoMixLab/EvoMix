@@ -157,8 +157,11 @@ impl SessionEntry {
     }
 
     /// Closes a session that no client awaits, keeping a failure for the next close to report.
+    ///
+    /// The forwarder goes on, because a turn whose driver ignored the cancel still sends its last updates.
     pub async fn close_unawaited(&self, close_deadline: Duration) {
-        self.close_sync();
+        self.closed.store(true, Ordering::SeqCst);
+        self.hooks.close();
         if !self.claim_driver_close() {
             self.wait_driver_close_finished().await;
             return;

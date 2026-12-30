@@ -1,6 +1,7 @@
 //! What the client receives before the response that ends a turn.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{CurrentModeUpdate, SessionInfoUpdate, SessionUpdate};
 use evomix_host::acp::{DriverError, TurnOutcome};
@@ -9,6 +10,7 @@ use serde_json::{Value, json};
 use crate::TestResult;
 use crate::mock_driver::MockDriver;
 use crate::wire_frames::{has_method, session_update_indices, written_frames};
+use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
 
 fn message_chunk(text: &str) -> Result<SessionUpdate, DriverError> {
@@ -90,6 +92,42 @@ async fn cancel_flushes_updates_and_sweeps_tools_before_response_on_wire() -> Te
         .filter_map(status_of)
         .next_back();
     assert_eq!(last_status, Some("failed"));
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// A driver that opens a tool, sends a chunk and then ignores the cancel.
+fn driver_stuck_with_an_open_tool() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, _index, _blocks| {
+        Box::pin(async move {
+            ctx.record
+                .tools
+                .record_pre_tool("s", "toolu_s1", "Bash", &json!({"command": "sleep 99"}))
+                .await;
+            ctx.record.updates.send(message_chunk("half")?).await?;
+            std::future::pending().await
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_driver_that_ignores_cancel_has_its_open_tool_closed_before_the_response() -> TestResult {
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_millis(200);
+    let session = WireSession::start_with(driver_stuck_with_an_open_tool(), config).await?;
+    let pending = session.start_prompt("run a tool", 1).await?;
+    session.cancel().await?;
+    let reply = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(reply["result"]["stopReason"], json!("cancelled"), "{reply}");
+    assert_eq!(session.record.close_count(), 1, "the driver is closed");
+
+    let frames = written_frames(&session.client)?;
+    assert_updates_precede_prompt_response(&frames)?;
+    let statuses: Vec<_> = updates_of_tool(&frames, "toolu_s1")
+        .into_iter()
+        .filter_map(status_of)
+        .collect();
+    assert_eq!(statuses, ["pending", "failed"]);
     session.client.shutdown_and_join().await??;
     Ok(())
 }

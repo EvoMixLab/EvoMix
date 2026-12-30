@@ -222,11 +222,13 @@ pub(crate) async fn start_session(
         Err(error) => {
             // Registered with the id released in the same step, so the close that refused this start finds the entry.
             guard.register_refused(entry.clone());
+            entry.close_sync();
             entry.close_unawaited(state.config.close_deadline).await;
             return Err(error);
         }
     }
     if let Err(error) = replay_history(&entry, history).await {
+        entry.close_sync();
         entry.close_unawaited(state.config.close_deadline).await;
         return Err(from_driver_error(&error, &session_id.0));
     }
