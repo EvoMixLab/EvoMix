@@ -1,7 +1,6 @@
 //! The terminal of an agent. So far only the limits on what a program may do with its output.
 
 mod filter;
-mod strings;
 
 /// What the program has reported about its state (OSC 7501).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
