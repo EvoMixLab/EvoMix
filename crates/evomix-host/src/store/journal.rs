@@ -181,7 +181,8 @@ impl Journal {
                 summary.requests.clear();
                 summary.waits_since = None;
             });
-            store.news.add(&self.session, Err(failure.clone()));
+            let unsaved = StoreError::Unsaved(Box::new(failure.clone()));
+            store.news.add(&self.session, Err(unsaved));
             self.failure = Some(failure.clone());
         }
         written

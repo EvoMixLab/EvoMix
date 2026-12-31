@@ -14,5 +14,5 @@ pub use request::{
     NotCompared, Place, Question, Refusals, Request, Right, Value, Why,
 };
 pub use session::{AgentKind, SessionState, SessionSummary};
-pub use transcript::{Content, News, Row, ToolStatus, Transcript};
+pub use transcript::{Content, Mark, News, Row, ToolStatus, Transcript};
 pub use version::{IncompatibleVersion, ProtocolVersion};
