@@ -1,0 +1,172 @@
+use agent_client_protocol::Error as AcpError;
+use agent_client_protocol::v1::schema::{
+    PermissionOption, RequestPermissionRequest, RequestPermissionResponse,
+};
+use serde_json::Value;
+
+use crate::acp::driver::BoxFuture;
+
+pub use crate::acp::permission_decisions::{
+    allow_decision, allow_session_updates, decision_for_option, decision_from_response,
+    deny_decision, extract_refusal_reason, is_unsupported_ask_user, multi_question_deny_reply,
+    permission_hook_reply, permission_options,
+};
+
+pub const ALLOW_ONCE: &str = "allow-once";
+pub const ALLOW_SESSION: &str = "allow-session";
+pub const REJECT_ONCE: &str = "reject-once";
+pub const REJECT_WITH_REASON: &str = "reject-with-reason";
+pub const REJECT_AND_STOP: &str = "reject-and-stop";
+pub const CHOICE_PREFIX: &str = "choice:";
+
+pub const REASON_META_KEY: &str = "evomix/reason";
+pub const DEFAULT_DENY_MESSAGE: &str = "The user declined this tool use.";
+pub const CANCELLED_MESSAGE: &str = "Cancelled by user";
+pub const INVALID_OPTION_MESSAGE: &str = "Invalid permission option";
+pub const INVALID_OUTCOME_MESSAGE: &str = "Invalid permission outcome";
+pub const INVALID_REQUEST_MESSAGE: &str = "Invalid permission request";
+pub const TOOL_CLOSED_MESSAGE: &str =
+    "The tool call had already ended, so this decision was not applied.";
+pub const EXPIRED_MESSAGE: &str = "Permission request expired before the user answered.";
+pub const PERMISSION_UNREADABLE_MESSAGE: &str = "EvoMix denied this action: the permission request could not be read in full (it is over 32 MiB, or the connection was interrupted).";
+pub const MULTI_QUESTION_GUIDANCE: &str = "This question needs multiple answers or selections that this dialog cannot collect. Please state your choices in plain text in your next message.";
+
+/// In-flight permission (or form elicitation) request sent to the ACP client.
+pub struct PermissionRequestHandle<T> {
+    pub request_id: Value,
+    pub response: BoxFuture<'static, Result<T, AcpError>>,
+}
+
+/// Connection-level operations needed by the permission state machine.
+pub trait PermissionChannel: Send + Sync {
+    fn send_permission_request(
+        &self,
+        request: RequestPermissionRequest,
+    ) -> PermissionRequestHandle<RequestPermissionResponse>;
+    fn cancel_request(&self, request_id: &Value);
+}
+
+/// Static tool data for one permission decision, keeping function parameter counts small.
+#[derive(Debug, Clone)]
+pub struct PermissionContext {
+    pub tool_name: String,
+    pub tool_input: Value,
+    pub suggestions: Vec<Value>,
+    pub options: Vec<PermissionOption>,
+}
+
+impl PermissionContext {
+    pub fn has_option(&self, option_id: &str) -> bool {
+        self.options
+            .iter()
+            .any(|option| option.option_id.0.as_ref() == option_id)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TicketState {
+    Pending,
+    Answered,
+    Expired,
+    Cancelled,
+}
+
+/// Effects produced by the winning transition of a permission ticket (at most once).
+#[derive(Debug)]
+pub struct TicketOutcome {
+    pub http_body: Option<Value>,
+    pub cancel_acp_request: bool,
+    pub tool_allowed: bool,
+    pub tool_message: String,
+}
+
+/// State machine for one permission hook request. Ignores every transition after the first.
+#[derive(Debug)]
+pub struct PermissionTicket {
+    state: TicketState,
+}
+
+impl Default for PermissionTicket {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PermissionTicket {
+    pub fn new() -> Self {
+        Self {
+            state: TicketState::Pending,
+        }
+    }
+
+    pub fn state(&self) -> TicketState {
+        self.state
+    }
+
+    fn transition(&mut self, next: TicketState, outcome: TicketOutcome) -> Option<TicketOutcome> {
+        if self.state != TicketState::Pending {
+            tracing::debug!("late or duplicate permission outcome ignored");
+            return None;
+        }
+        self.state = next;
+        Some(outcome)
+    }
+
+    fn settle_decision(
+        &mut self,
+        next: TicketState,
+        decision: Value,
+        cancel_acp_request: bool,
+    ) -> Option<TicketOutcome> {
+        let tool_allowed = decision.get("behavior").and_then(Value::as_str) == Some("allow");
+        let tool_message = if tool_allowed {
+            String::new()
+        } else {
+            decision
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or(DEFAULT_DENY_MESSAGE)
+                .to_owned()
+        };
+        let http_body = Some(permission_hook_reply(decision));
+        self.transition(
+            next,
+            TicketOutcome {
+                http_body,
+                cancel_acp_request,
+                tool_allowed,
+                tool_message,
+            },
+        )
+    }
+
+    pub fn settle_response(
+        &mut self,
+        result: &Result<RequestPermissionResponse, AcpError>,
+        context: &PermissionContext,
+    ) -> Option<TicketOutcome> {
+        let decision = match result {
+            Ok(response) => decision_from_response(response, context),
+            Err(error) if is_request_cancelled(error) => deny_decision(CANCELLED_MESSAGE, false),
+            Err(error) => {
+                tracing::warn!(code = %error.code, message = %error.message, "client failed a permission request");
+                deny_decision(INVALID_OUTCOME_MESSAGE, false)
+            }
+        };
+        self.settle_decision(TicketState::Answered, decision, false)
+    }
+
+    pub fn expire(&mut self) -> Option<TicketOutcome> {
+        let decision = deny_decision(EXPIRED_MESSAGE, false);
+        self.settle_decision(TicketState::Expired, decision, true)
+    }
+
+    pub fn cancel(&mut self) -> Option<TicketOutcome> {
+        let decision = deny_decision(CANCELLED_MESSAGE, false);
+        self.settle_decision(TicketState::Cancelled, decision, true)
+    }
+}
+
+fn is_request_cancelled(error: &AcpError) -> bool {
+    error.code.value() == -32800
+}

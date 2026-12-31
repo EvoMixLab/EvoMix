@@ -1,8 +1,12 @@
 //! Runs coding agents as programs of their own, and stores their sessions. It has no user
 //! interface.
 
+pub mod acp;
 mod agent;
 mod attachments;
+mod claude_code;
+#[doc(hidden)]
+pub mod claude_pty;
 mod codex;
 mod conversation;
 mod environment;
@@ -17,6 +21,7 @@ mod watcher;
 
 pub use agent::{Agent, Setup, Step};
 pub use attachments::{AttachError, Source};
+pub use claude_code::ClaudeCode;
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
