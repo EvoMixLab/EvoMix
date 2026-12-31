@@ -236,6 +236,13 @@ my %SCENARIOS = (
         my ($c) = @_;
         main::interrupt($c->{prompt_id});
     },
+    "stop then goes on" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-goon-1", 0, "Still working", 0);
+        main::stop($c->{prompt_id}, "Still working");
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::stop_with_answer($c->{prompt_id}, "msg_goon_1", "row-goon-1", "Stopped after a Stop.");
+    },
     "stop then late answer" => sub {
         my ($c) = @_;
         main::interrupt($c->{prompt_id});
@@ -258,6 +265,19 @@ my %SCENARIOS = (
             { type => "tool_use", id => "toolu_late_idle", name => "Read", input => { file_path => "/tmp/late.txt" } },
         ]));
         main::record({ event => "late-row-written" });
+    },
+    "own work open" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-open-1", 0, "Opened.", 1);
+        main::stop($c->{prompt_id}, "Opened.");
+        main::write_rows(assistant_row("row-open-1", "msg_open_1", [{ type => "text", text => "Opened." }]), turn_duration_row());
+        main::done_report();
+        # Work Claude Code starts itself begins: its user row and its first rows, without its end.
+        main::transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
+            message => { role => "user", content => "A background task has finished." } });
+        main::transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own start." }]));
+        main::record({ event => "own-work-open" });
     },
     "own work soon" => sub {
         my ($c) = @_;

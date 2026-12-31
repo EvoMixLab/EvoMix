@@ -163,7 +163,7 @@ impl ClaudeSession {
     fn not_confirmed(&self) -> SendFailure {
         let waited = ready::seconds(self.accept_timeout);
         SendFailure::End {
-            kind: "message_not_accepted",
+            kind: "message_unconfirmed",
             detail: format!(
                 "EvoMix did not see Claude Code accept the message within {waited}, and a line of its transcript could not be read, so EvoMix cannot tell whether Claude Code took the message. Claude Code is ended."
             ),

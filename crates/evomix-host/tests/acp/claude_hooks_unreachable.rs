@@ -240,11 +240,7 @@ async fn an_unreadable_line_leaves_the_message_unconfirmed() -> TestResult {
     .await?;
 
     assert_eq!(error_code(&failed), Some(-31000), "{failed}");
-    assert_eq!(
-        error_kind(&failed),
-        Some("message_not_accepted"),
-        "{failed}"
-    );
+    assert_eq!(error_kind(&failed), Some("message_unconfirmed"), "{failed}");
     let message = error_message(&failed);
     assert!(
         message.contains("could not be read") && message.contains("cannot tell"),

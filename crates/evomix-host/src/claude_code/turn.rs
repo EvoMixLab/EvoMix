@@ -29,10 +29,24 @@ pub(crate) enum TurnEnd {
     AgentEnded(String),
 }
 
+impl TurnEnd {
+    /// Whether this end, which came while a message was still being sent, is the end of work
+    /// Claude Code started itself and so does not end the prompt; `Some(normal)` for its normal end.
+    pub(crate) fn other_work(&self) -> Option<bool> {
+        match self {
+            Self::Signal { signal, .. } => Some(matches!(signal, TurnEndSignal::Stop { .. })),
+            Self::NotSaved { .. } => Some(false),
+            Self::Fault(_) | Self::AgentEnded(_) => None,
+        }
+    }
+}
+
 /// A failure that stays for the life of the session, with the kind its ACP error carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fault {
     pub(crate) kind: String,
+    /// What was wrong, for `error.data.detail`.
+    pub(crate) detail: String,
     pub(crate) message: String,
 }
 
@@ -86,6 +100,14 @@ impl Turns {
         self.starting.store(false, Ordering::SeqCst);
     }
 
+    /// Forgets the end the running turn was given, so [`TurnGuard::wait`] waits for the next one:
+    /// the end of work Claude Code started itself does not end the prompt that waits for its message.
+    pub(crate) fn clear_end(&self) {
+        if let Some(slot) = lock(&self.slot).as_ref() {
+            slot.end.send_modify(|end| *end = None);
+        }
+    }
+
     /// Ends the running turn with `end`; a turn that already ended stays as it ended.
     pub(crate) fn end(&self, end: TurnEnd) {
         if let Some(slot) = lock(&self.slot).as_ref() {
@@ -111,6 +133,7 @@ impl TurnGuard {
             if self.rx.changed().await.is_err() {
                 return TurnEnd::Fault(Fault {
                     kind: "session_fault".to_owned(),
+                    detail: "the turn ended without a word".to_owned(),
                     message: "the turn ended without a word".to_owned(),
                 });
             }

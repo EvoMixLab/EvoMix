@@ -94,6 +94,71 @@ async fn a_cancel_before_acceptance_keeps_pressing_until_accepted_then_stops_the
 }
 
 #[tokio::test]
+async fn a_cancel_before_acceptance_ends_claude_code_when_the_message_is_not_accepted_in_time()
+-> TestResult {
+    let fake = FakeClaude::new()?;
+    let driver = Arc::new(ClaudeCode::new(
+        fake.environment_with(&[("FAKE_CLAUDE_DROP_KEYS", "16")]),
+    ));
+    let client = WireClient::start_with(driver, config());
+    client.initialize().await?;
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    let id = reply["result"]["sessionId"]
+        .as_str()
+        .ok_or("sessionId missing")?
+        .to_owned();
+    let pid = fake.pid()?;
+    let pending = client
+        .start_call(
+            "session/prompt",
+            json!({"sessionId": id, "prompt": [{"type": "text", "text": "running until ctrl-c"}]}),
+        )
+        .await?;
+    wait_for_dropped_keys(&fake, 1).await?;
+    let sent = now_seconds();
+    client
+        .send_notification("session/cancel", json!({"sessionId": id}))
+        .await?;
+    let reply = pending.wait_within(ANSWER).await?;
+    let elapsed = now_seconds() - sent;
+
+    assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
+    assert!(
+        (2.5..4.5).contains(&elapsed),
+        "Claude Code was ended 3 s after the cancel, not after {elapsed:.2} s"
+    );
+    let key_events = fake.events("key");
+    let keys: Vec<&str> = key_events
+        .iter()
+        .filter_map(|entry| entry["name"].as_str())
+        .collect();
+    assert!(keys.is_empty(), "a stop key went out: {keys:?}");
+    assert!(
+        fake.events("prompt").is_empty(),
+        "the message was never accepted"
+    );
+    assert!(
+        gone_within(pid, Duration::from_secs(10)).await?,
+        "Claude Code still runs"
+    );
+    let later = call(
+        &client,
+        "session/prompt",
+        json!({"sessionId": id, "prompt": [{"type": "text", "text": "hello"}]}),
+    )
+    .await?;
+    assert_eq!(error_code(&later), Some(-32002), "{later}");
+    assert!(
+        error_message(&later).contains("Claude Code has ended"),
+        "{later}"
+    );
+    let closed = call(&client, "session/close", json!({"sessionId": id})).await?;
+    assert!(closed.get("result").is_some(), "{closed}");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_message_never_accepted_ends_claude_code_without_a_stop_key() -> TestResult {
     let fake = FakeClaude::new()?;
     let driver = Arc::new(

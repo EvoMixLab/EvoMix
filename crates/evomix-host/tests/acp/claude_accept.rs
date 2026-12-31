@@ -82,6 +82,28 @@ async fn a_hook_of_work_claude_code_started_does_not_count_as_acceptance() -> Te
 }
 
 #[tokio::test]
+async fn work_claude_code_starts_itself_ends_while_the_message_is_still_being_sent() -> TestResult {
+    let session = open_with(&[
+        ("FAKE_CLAUDE_DROP_KEYS", "1"),
+        ("FAKE_CLAUDE_OWN_WORK_ON_DROP", "1"),
+    ])
+    .await?;
+
+    let reply = session.prompt("hello").await?;
+
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(session.spoken(), "Own answer.Hello from the fake.");
+    assert_eq!(session.fake.events("dropped-key").len(), 1);
+    assert_eq!(
+        session.fake.events("prompt").len(),
+        1,
+        "the message went out after the own work ended"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_message_not_accepted_in_time_ends_claude_code_and_fails_the_prompt() -> TestResult {
     let fake = FakeClaude::new()?;
     let (client, id) = open_accepting(
