@@ -50,12 +50,12 @@ async fn claude_that_ends_between_turns_makes_the_session_closed() -> TestResult
 }
 
 /// Sends a prompt until the driver has noticed that Claude Code ended; a prompt written while the
-/// terminal is already gone fails at the write.
+/// terminal is already gone fails at the write, and one in flight when the end came ends with it.
 async fn prompt_until_ended(session: &Session) -> TestResult<Value> {
     let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
     loop {
         let reply = session.prompt("again").await?;
-        let waiting = error_kind(&reply) == Some("write_failed");
+        let waiting = matches!(error_kind(&reply), Some("write_failed" | "agent_ended"));
         if !waiting || tokio::time::Instant::now() >= deadline {
             return Ok(reply);
         }
