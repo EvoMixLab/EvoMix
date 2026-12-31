@@ -22,6 +22,7 @@ mod refusal;
 mod retirement;
 #[cfg(test)]
 mod tests;
+mod waits;
 
 struct TrackedTool {
     status: ToolCallStatus,
@@ -129,55 +130,6 @@ impl ToolHandle {
             .pool
             .pair_subagent_call(agent_id, tool_name, input, self.inner.pairing_wait)
             .await
-    }
-
-    /// The wait that ends with the call: it resolves at once when the call has already ended.
-    pub(crate) fn watch_call_end(&self, raw_id: &str) -> oneshot::Receiver<()> {
-        let (ended, receiver) = oneshot::channel();
-        let mut guard = lock_states(&self.inner);
-        let states = &mut *guard;
-        if let Some(canonical) = states.aliases.get(raw_id)
-            && let Some(tool) = states.tools.get_mut(canonical)
-            && matches!(
-                tool.status,
-                ToolCallStatus::Pending | ToolCallStatus::InProgress
-            )
-        {
-            tool.ended = Some(ended);
-        }
-        receiver
-    }
-
-    /// The wait that ends with a subagent's call or with the subagent; it resolves at once when the call has ended.
-    pub(crate) fn watch_subagent_call_end(
-        &self,
-        agent_id: &str,
-        tool_use_id: &str,
-    ) -> oneshot::Receiver<()> {
-        let (ended, receiver) = oneshot::channel();
-        let mut guard = lock_states(&self.inner);
-        if !self.inner.pool.is_ended(tool_use_id) {
-            guard
-                .subagent_waits
-                .push((agent_id.to_owned(), tool_use_id.to_owned(), ended));
-        }
-        receiver
-    }
-
-    pub(crate) fn end_subagent_call(&self, tool_use_id: &str) {
-        self.inner.pool.end_subagent_call(tool_use_id);
-        self.inner.pool.mark_ended(tool_use_id);
-        // Removing a wait drops its sender, which ends the question that waits on the call.
-        lock_states(&self.inner)
-            .subagent_waits
-            .retain(|(_, id, _)| id != tool_use_id);
-    }
-
-    pub(crate) fn forget_subagent(&self, agent_id: &str) {
-        self.inner.pool.forget_subagent(agent_id);
-        lock_states(&self.inner)
-            .subagent_waits
-            .retain(|(agent, _, _)| agent != agent_id);
     }
 
     /// Records a `PreToolUse` hook and announces `tool_call` (`pending`) once per `tool_use_id`.
