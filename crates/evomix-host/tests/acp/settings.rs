@@ -1,4 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
+use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use evomix_host::acp::settings::{
@@ -20,6 +22,24 @@ fn handler_for<'a>(settings: &'a Value, event: &str) -> TestResult<&'a Value> {
         .and_then(|handlers| handlers.as_array())
         .and_then(|handlers| handlers.first())
         .ok_or_else(|| format!("missing handler for {event}").into())
+}
+
+/// `TMPDIR` can be any folder, so its path can have characters that mean something to a shell.
+#[test]
+fn a_shell_finds_the_options_of_curl_whatever_their_path_is() -> TestResult {
+    for path in ["/tmp/it's/a b", "/tmp/$HOME `id` \"x\" '\\''"] {
+        let base = "http://127.0.0.1:1/hook/token";
+        let settings = build_settings_json(base, Duration::from_secs(1), Path::new(path))?;
+        let command = handler_for(&settings, "SessionStart")?["command"].as_str();
+        let print = format!("printf '%s\\n' {}", command.ok_or("no command")?);
+        let words = Command::new("/bin/sh").args(["-c", &print]).output()?;
+        let words = String::from_utf8(words.stdout)?;
+        assert_eq!(
+            words.lines().skip(1).collect::<Vec<_>>(),
+            ["-q", "-K", path]
+        );
+    }
+    Ok(())
 }
 
 /// Every event without a timeout, an `onFailure` or a bridge of its own.
@@ -84,26 +104,12 @@ fn session_start_command(settings: &Value) -> TestResult<&str> {
         .ok_or_else(|| "bridge command string".into())
 }
 
-fn assert_command_posts_stdin(command: &str, url: &str) {
-    assert!(
-        command.contains(" -sS -m 5 -X POST -H 'Content-Type: application/json' --data-binary @- ")
-    );
-    assert!(
-        command.contains(&format!("'{url}'")),
-        "loopback URL single-quoted and exact: {command}"
-    );
-    assert!(command.ends_with(&format!("'{url}'")));
-    assert!(
-        !command.contains("--data '{") && !command.contains("{\"session_id"),
-        "stdin payload never in argv"
-    );
-    assert_eq!(command.matches("http://").count(), 1);
-}
-
 #[test]
 fn settings_json_uses_twelve_http_hooks_and_one_session_start_curl_bridge() -> TestResult {
     let base = "http://127.0.0.1:51234/hook/0123456789abcdef0123456789abcdef";
-    let settings = build_settings_json(base, Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS))?;
+    let options = Path::new("/tmp/evomix hooks/session-start.curl");
+    let expiry = Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS);
+    let settings = build_settings_json(base, expiry, options)?;
     let hooks = settings
         .get("hooks")
         .and_then(Value::as_object)
@@ -124,15 +130,30 @@ fn settings_json_uses_twelve_http_hooks_and_one_session_start_curl_bridge() -> T
     }
     assert_permission_hook_blocks_on_failure(&settings)?;
 
-    let command = session_start_command(&settings)?;
-    assert_command_posts_stdin(command, &format!("{base}/SessionStart"));
     let curl = resolve_curl_path()?;
+    assert_eq!(
+        session_start_command(&settings)?,
+        format!("{} -q -K '{}'", curl.display(), options.display()),
+        "`-q` keeps the person's own curl options out only as the first argument"
+    );
     assert!(
         curl.is_absolute() && curl.is_file(),
         "resolved curl path is an existing absolute executable"
     );
     let session_start_timeout = hook_timeout_secs("SessionStart", Duration::from_secs(999));
     assert_eq!(session_start_timeout, 10);
+    Ok(())
+}
+
+#[test]
+fn settings_list_only_the_hook_address_for_the_sandbox_and_do_not_switch_it_on() -> TestResult {
+    let base = "http://127.0.0.1:51234/hook/0123456789abcdef0123456789abcdef";
+    let options = Path::new("/tmp/session-start.curl");
+    let settings = build_settings_json(base, Duration::from_secs(60), options)?;
+    assert_eq!(
+        settings["sandbox"],
+        json!({"network": {"allowedDomains": ["127.0.0.1:51234"]}})
+    );
     Ok(())
 }
 
@@ -174,9 +195,10 @@ fn temp_settings_are_private_and_removed_on_drop() -> TestResult {
     assert_eq!(file_mode, 0o600, "settings file must be 0600");
 
     let on_disk: Value = serde_json::from_str(&std::fs::read_to_string(&path)?)?;
+    let options = dir.join("session-start.curl");
     assert_eq!(
         on_disk,
-        build_settings_json(base, Duration::from_secs(120))?
+        build_settings_json(base, Duration::from_secs(120), &options)?
     );
 
     drop(settings);

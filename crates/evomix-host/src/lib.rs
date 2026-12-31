@@ -25,12 +25,17 @@ pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
     AgentKind, Event, MessageId, SessionEvent, SessionId, SessionState, SessionSummary,
 };
-pub use host::{AgentReport, AgentStatus, Host, Model, ModelsError};
+pub use host::{
+    AgentReport, AgentStatus, Host, Model, ModelsError, NotTrusted, SendError, StartError,
+    TrustError,
+};
 #[doc(hidden)]
 pub use process::Process;
 pub use program::{Program, ProgramError};
 #[doc(hidden)]
 pub use pty::Pty;
 pub use semver::Version;
-pub use session::{NewSession, SendError, Session, StartError};
+pub use session::NewSession;
+#[doc(hidden)]
+pub use session::Session;
 pub use store::{Store, StoreError};

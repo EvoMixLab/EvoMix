@@ -39,14 +39,17 @@ fn assert_only_owner_has_access(settings_path: &Path) -> TestResult {
 fn assert_settings_name_every_url(receiver: &HookReceiver, base: &str) -> TestResult {
     let on_disk = std::fs::read_to_string(receiver.settings_path())?;
     let on_disk: Value = serde_json::from_str(&on_disk)?;
-    assert_eq!(on_disk, build_settings_json(base, LONG_EXPIRY)?);
+    let options = receiver
+        .settings_path()
+        .with_file_name("session-start.curl");
+    assert_eq!(on_disk, build_settings_json(base, LONG_EXPIRY, &options)?);
     for event in HOOK_EVENTS {
         let url = format!("{base}/{event}");
         let handler = &on_disk["hooks"][event][0]["hooks"][0];
         if event == "SessionStart" {
-            let command = handler["command"].as_str().unwrap_or_default();
+            let options = std::fs::read_to_string(&options)?;
             assert!(
-                command.contains(&format!("'{url}'")),
+                options.contains(&format!("url = \"{url}\"")),
                 "SessionStart bridge posts to session URL"
             );
         } else {

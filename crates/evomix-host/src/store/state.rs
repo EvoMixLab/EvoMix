@@ -107,13 +107,6 @@ impl Standing {
 }
 
 /// The messages for the next agent when it starts. `events` are those after [`Standing::taken`].
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "nothing starts an agent again before task 7 of #13"
-    )
-)]
 pub(crate) fn for_the_next_agent(
     events: impl IntoIterator<Item = SessionEvent>,
 ) -> Vec<(u64, String)> {

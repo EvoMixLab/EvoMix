@@ -143,6 +143,22 @@ fn several_hooks_look_at_one_message_after_the_other() -> TestResult {
 
 /// That happens when it cannot write its files.
 #[test]
+fn a_hook_without_a_reason_hides_no_other_reason() -> TestResult {
+    let nothing = json!([]);
+    let feedback = json!([{"kind": "feedback", "text": "it has a password"}]);
+    let (silent, speaking) = (("stopped", &nothing), ("blocked", &feedback));
+    for both in [[silent, speaking], [speaking, silent]] {
+        let mut talk = talk_with(&["two"])?;
+        hooks(&mut talk, "turn-1", &both);
+        end_turn(&mut talk, "turn-1");
+
+        let expected = [blocked(2, "\nit has a password"), Event::Waiting];
+        assert_eq!(talk.take_events(), expected);
+    }
+    Ok(())
+}
+
+#[test]
 fn a_message_that_codex_loses_before_a_blocked_one_was_not_blocked() -> TestResult {
     // The blocked one does not have to be from here.
     for messages in [&["two", "three"][..], &["two"]] {

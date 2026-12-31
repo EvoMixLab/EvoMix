@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{Value, json};
 use tokio::io::{AsyncWriteExt, BufReader, DuplexStream, Lines, ReadHalf, WriteHalf};
-use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::TestResult;
@@ -27,6 +27,8 @@ pub(crate) struct Shared {
     pub(crate) auto_permission: Mutex<Option<AutoPermission>>,
     pub(crate) server_task: AsyncMutex<Option<JoinHandle<agent_client_protocol::Result<()>>>>,
     pub(crate) next_id: AtomicI64,
+    /// While it is `false`, the client takes nothing from the server, as over a slow connection.
+    pub(crate) reads: watch::Sender<bool>,
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -49,8 +51,12 @@ pub(crate) fn spawn_pump(
     shared: Arc<Shared>,
     perm_tx: mpsc::UnboundedSender<Value>,
 ) {
+    let mut reads = shared.reads.subscribe();
     tokio::spawn(async move {
-        while let Ok(Some(line)) = line_stream.next_line().await {
+        while reads.wait_for(|reads| *reads).await.is_ok() {
+            let Ok(Some(line)) = line_stream.next_line().await else {
+                break;
+            };
             let Ok(parsed) = serde_json::from_str::<Value>(&line) else {
                 lock(&shared.raw_lines).push(format!("INVALID_JSON: {line}"));
                 break;

@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use fastrand::Rng;
 
-use crate::{Agent, Event, Setup, Step, Version};
+use crate::{Agent, AgentKind, Event, Setup, Step, Version};
 
 /// The numbers of the messages in a text, and the text.
 pub type Given = (RangeInclusive<u64>, String);
@@ -27,6 +27,7 @@ impl<const WHILE_WORKING: bool> Adapter<WHILE_WORKING> {
 }
 
 impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
+    const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "made-up";
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
@@ -228,7 +229,6 @@ impl<const WHILE_WORKING: bool> Computer<WHILE_WORKING> {
     fn drop_the_rest(&mut self, program: &mut Program) {
         program.has_dropped = WHILE_WORKING;
         program.unreported = None;
-        self.on_their_way.extend(&program.turn);
         let waiting = program.texts.iter().flat_map(|text| &text.messages);
         self.on_their_way.extend(waiting);
     }

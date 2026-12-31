@@ -7,21 +7,24 @@ use std::collections::VecDeque;
 use std::mem::take;
 use std::ops::RangeInclusive;
 
-use crate::{Agent, Event, Setup, Step};
+use crate::{Agent, AgentKind, Event, Setup, Step};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
     agent: A,
     /// Messages that the agent has not got yet, the oldest first.
     waiting: VecDeque<(u64, String)>,
-    /// The texts that the agent has not dealt with yet, each by the number of its last message.
-    given: Vec<u64>,
+    /// The texts that the agent has not dealt with yet, each by the numbers of its messages.
+    given: Vec<RangeInclusive<u64>>,
     is_ready: bool,
     is_working: bool,
     /// Whether the agent has written something or used a tool since its start.
     has_answered: bool,
     /// Whether there was an error in this turn that the agent has not got over.
     has_failed: bool,
+    /// Whether an error came after the last message, and nothing that the agent has written or done
+    /// came after the error.
+    error_is_last: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
 }
@@ -46,6 +49,7 @@ impl<A: Agent> Delivery<A> {
             is_working: false,
             has_answered: false,
             has_failed: false,
+            error_is_last: false,
             is_over: false,
         }
     }
@@ -58,6 +62,7 @@ impl<A: Agent> Delivery<A> {
     /// Takes a message that has just been stored under this number.
     pub fn message(&mut self, number: u64, text: String) -> Reaction {
         self.waiting.push_back((number, text));
+        self.error_is_last = false;
         let mut reaction = Reaction::default();
         self.give(&mut reaction);
         reaction
@@ -79,6 +84,7 @@ impl<A: Agent> Delivery<A> {
         reaction.lines.extend(step.lines);
         self.is_over |= step.start_again;
         for event in step.events {
+            let event = self.checked(event);
             match event {
                 Event::Waiting => {
                     self.end_turn(reaction);
@@ -88,32 +94,73 @@ impl<A: Agent> Delivery<A> {
                     self.is_working = true;
                     self.has_answered = true;
                     self.has_failed = false;
+                    self.error_is_last = false;
                 }
-                Event::Taken { through } | Event::Blocked { through, .. } => {
-                    self.given.retain(|number| *number > through);
+                Event::Failed(_) => {
+                    self.has_failed = true;
+                    self.error_is_last = true;
                 }
-                Event::Failed(_) => self.has_failed = true,
                 Event::Ready { .. } => self.is_ready = true,
                 _ => {}
             }
             reaction.events.push(event);
             self.give(reaction);
         }
+        // It ends its turn first, if it has one.
+        if self.is_over && !self.is_working {
+            reaction.stop = true;
+            if !self.waiting.is_empty() && !self.error_is_last {
+                self.end_turn(reaction);
+            }
+        }
+    }
+
+    /// The database keeps `Taken` and `Blocked`, so a wrong one would hide messages from the agent for
+    /// good. It is a mistake in the adapter, and becomes an error here.
+    fn checked(&mut self, event: Event) -> Event {
+        let (settled, through) = match &event {
+            Event::Taken { through } => {
+                let mut open = self.given.iter();
+                (open.position(|text| text.end() == through), *through)
+            }
+            Event::Blocked { first, through, .. } => {
+                let is_next = self.given.first() == Some(&(*first..=*through));
+                (is_next.then_some(0), *through)
+            }
+            _ => return event,
+        };
+        if let Some(index) = settled {
+            self.given.drain(..=index);
+            return event;
+        }
+        self.is_over = true;
+        let name = A::KIND.name();
+        Event::Failed(format!(
+            "EvoMix has lost track of what {name} knows.\n\
+             Send a message to start {name} again. It then gets everything that it has missed.\n\
+             {name} reported message {through} at the wrong time."
+        ))
     }
 
     /// The agent waits. It goes on with the messages that wait, if there are any.
     fn end_turn(&mut self, reaction: &mut Reaction) {
         // Either it has dropped a message, or it has never worked. A new start can help with both.
         self.is_over |= self.has_failed && !(self.given.is_empty() && self.has_answered);
-        let through = take(&mut self.given).pop();
-        if let Some(through) = through
+        let misses_messages = !(self.given.is_empty() && self.waiting.is_empty());
+        let last = take(&mut self.given).pop();
+        if let Some(last) = last
             && !self.is_over
         {
+            let through = *last.end();
             reaction.events.push(Event::Taken { through });
         }
         self.is_working = false;
         self.has_failed = false;
-        reaction.stop |= self.is_over;
+        if self.is_over && misses_messages && !self.error_is_last {
+            // Otherwise the session would be finished, and nobody would look after the messages.
+            reaction.events.push(misses(A::KIND));
+            self.error_is_last = true;
+        }
         if self.is_over || self.waiting.is_empty() {
             reaction.events.push(Event::Waiting);
         } else {
@@ -126,7 +173,7 @@ impl<A: Agent> Delivery<A> {
         while self.takes_messages()
             && let Some((messages, text)) = self.next_text()
         {
-            self.given.push(*messages.end());
+            self.given.push(messages.clone());
             self.is_working = true;
             let step = self.agent.send(messages, &text);
             self.take_in(step, reaction);
@@ -161,4 +208,12 @@ impl<A: Agent> Delivery<A> {
         }
         Some((first..=last, text))
     }
+}
+
+fn misses(agent: AgentKind) -> Event {
+    let name = agent.name();
+    Event::Failed(format!(
+        "{name} has not got every message.\n\
+         Send a message to start {name} again. It then gets everything that it has missed."
+    ))
 }

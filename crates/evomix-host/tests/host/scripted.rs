@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
-use evomix_host::{Agent, Event, Setup, Step, Version};
+use evomix_host::{Agent, AgentKind, Event, Setup, Step, Version};
 
 /// The agent in `programs/scripted-agent`, which gets messages also while it works.
 pub type Scripted = Adapter<true>;
@@ -45,6 +45,8 @@ impl<const WHILE_WORKING: bool> Adapter<WHILE_WORKING> {
 }
 
 impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
+    /// Only its name counts here.
+    const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "scripted-agent";
     const LOWEST_VERSION: Version = Version::new(1, 10, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
