@@ -35,8 +35,8 @@ pub enum ClaudeTrust {
     /// Claude Code asks at every start, because the folder is the home folder or lies around it. Trust covers
     /// all folders inside, so EvoMix does not give it.
     HomeFolder,
-    /// Claude Code asks by itself. It has never run here, or its variables do not say where its file and the
-    /// home folder are.
+    /// Claude Code asks by itself. It has never run here, its variables do not say where its file and the home
+    /// folder are, or the name of the folder is no text.
     NotSetUp,
 }
 
