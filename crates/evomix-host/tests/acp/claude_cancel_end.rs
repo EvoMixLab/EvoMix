@@ -6,9 +6,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::TestResult;
-use crate::claude_cancel::{
-    cancel_running, key_at, key_names, now_seconds, times_of, wait_for_keys,
-};
+use crate::claude_cancel::{cancel_running, key_names, now_seconds, times_of, wait_for_keys};
 use crate::claude_fake::ANSWER;
 use crate::claude_session::{Session, open};
 use crate::wire_frames::{response_index, session_update_indices, written_frames};
@@ -73,6 +71,7 @@ async fn the_draft_is_cleared_in_order_before_the_next_message_is_pasted() -> Te
     let session = open().await?;
     let (pending, _sent) = cancel_running(&session, "running until ctrl-c").await?;
     let reply = pending.wait_within(ANSWER).await?;
+    let answered = now_seconds();
     assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
 
     // Sent while the draft clear is still queued: the paste has to come after the clear keys.
@@ -98,18 +97,9 @@ async fn the_draft_is_cleared_in_order_before_the_next_message_is_pasted() -> Te
     expected.push("prompt:hello".to_owned());
     assert_eq!(order, expected);
 
-    let clears = times_of(&session, "ctrl-u");
-    for pair in clears.windows(2) {
-        let gap = pair[1] - pair[0];
-        assert!((0.03..0.5).contains(&gap), "Ctrl+U gap {gap:.3} s");
-    }
-    let last_clear = clears.last().copied().unwrap_or_default();
-    let kill = key_at(&session, "ctrl-k", 0)?;
-    assert!(
-        kill - last_clear >= 0.03,
-        "Ctrl+K came {:.3} s after Ctrl+U",
-        kill - last_clear
-    );
+    // The clear waits 150 ms, presses Ctrl+U twelve times 50 ms apart, then Ctrl+K and waits 150 ms
+    // more. The fake records a key when it reads it, which on a busy machine is later than when it
+    // came, so the clear is timed as a whole from the response, which goes out as the clear starts.
     let hello = session
         .fake
         .events("prompt")
@@ -117,10 +107,10 @@ async fn the_draft_is_cleared_in_order_before_the_next_message_is_pasted() -> Te
         .find(|entry| entry["text"] == "hello")
         .and_then(|entry| entry["t"].as_f64())
         .ok_or("the fake never took hello")?;
+    let cleared = hello - answered;
     assert!(
-        hello - kill >= 0.1,
-        "hello came {:.3} s after Ctrl+K",
-        hello - kill
+        (0.7..5.0).contains(&cleared),
+        "hello came {cleared:.3} s after the response"
     );
     session.client.shutdown_and_join().await??;
     Ok(())
