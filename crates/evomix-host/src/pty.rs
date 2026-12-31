@@ -64,20 +64,24 @@ impl Pty {
         Ok(attributes.local_modes.contains(LocalModes::ICANON))
     }
 
-    /// Writes at most one chunk of `bytes` and returns how many it took.
+    /// Writes at most one chunk of `bytes` and returns how many it took. Once nobody has the terminal
+    /// open any more it has ended, and this fails with `BrokenPipe`, even if a program opens it again.
     pub async fn write(&self, bytes: &[u8]) -> io::Result<usize> {
         let chunk = &bytes[..bytes.len().min(CHUNK)];
         loop {
             let mut guard = self.master.writable().await?;
-            let is_closed = guard.ready().is_write_closed();
+            // tokio says "ready" forever after the end, so to wait for room would spin.
+            if guard.ready().is_write_closed() {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
             let attempt =
                 guard.try_io(|inner| write(inner.get_ref(), chunk).map_err(io::Error::from));
             match attempt {
                 Ok(Ok(count)) => return Ok(count),
+                // macOS can say it earlier than tokio.
+                Ok(Err(error)) if is_end(&error) => return Err(io::ErrorKind::BrokenPipe.into()),
                 Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(Err(error)) => return Err(error),
-                // tokio calls a terminal whose other end has closed ready forever, so this would spin.
-                Err(_would_block) if is_closed => return Err(io::ErrorKind::BrokenPipe.into()),
                 Err(_would_block) => continue,
             }
         }
@@ -95,7 +99,8 @@ impl Pty {
         Ok(())
     }
 
-    /// Reads what the agent wrote, up to `buf.len()` bytes; 0 when the terminal has ended.
+    /// Reads what the agent wrote, up to `buf.len()` bytes; 0 when the terminal has ended, which is final
+    /// as for `write`.
     pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {
         if buf.is_empty() {
             return Err(io::ErrorKind::InvalidInput.into());
@@ -108,17 +113,19 @@ impl Pty {
             match attempt {
                 Ok(Ok(count)) => return Ok(count),
                 // Linux says EIO once the slave side is closed; macOS reads 0.
-                Ok(Err(error)) if error.raw_os_error() == Some(Errno::IO.raw_os_error()) => {
-                    return Ok(0);
-                }
+                Ok(Err(error)) if is_end(&error) => return Ok(0),
                 Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(Err(error)) => return Err(error),
-                // As in `write`. It happens when a program opens the terminal again after its end.
+                // Only a program that has opened the terminal again can cause this, and waiting would spin.
                 Err(_would_block) if is_closed => return Ok(0),
                 Err(_would_block) => continue,
             }
         }
     }
+}
+
+fn is_end(error: &io::Error) -> bool {
+    error.raw_os_error() == Some(Errno::IO.raw_os_error())
 }
 
 #[cfg(test)]
