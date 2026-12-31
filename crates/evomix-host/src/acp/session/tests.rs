@@ -12,7 +12,7 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
-use crate::acp::agent_end::EndState;
+use crate::acp::agent_end::{AgentEnd, EndState};
 use crate::acp::driver::{
     BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
     TurnOutcome,
@@ -199,6 +199,47 @@ async fn cancel_never_reaches_an_unstarted_or_idle_driver() -> Result<(), Box<dy
     assert!(control.finish_driver_prompt().is_none());
     entry.cancel_if_turn_active();
     assert_eq!(driver.cancels.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+/// Runs on threads of its own, because threads that wait for each other never come back.
+#[tokio::test]
+async fn an_end_inside_a_prompt_does_not_wait_for_a_cancel_that_comes_meanwhile()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = build_entry().await?;
+    entry.end.attach(&entry);
+    let agent_end = AgentEnd::new(entry.end.clone());
+    let (control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    let (started, has_started) = std::sync::mpsc::channel();
+    let prompted = entry.clone();
+    std::thread::spawn(move || {
+        control.start_driver_prompt(|| {
+            let cancelled = prompted.clone();
+            std::thread::spawn(move || cancelled.cancel_if_turn_active());
+            while prompted.turn.try_lock().is_ok() {
+                std::thread::yield_now();
+            }
+            agent_end.ended("the agent quit");
+        });
+        let _ = started.send(());
+    });
+    has_started
+        .recv_timeout(Duration::from_secs(5))
+        .map_err(|_| "the prompt and the cancel wait for each other")?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn no_turn_starts_after_the_end_even_before_the_close_has_begun()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = build_entry().await?;
+    entry.end.attach(&entry);
+    AgentEnd::new(entry.end.clone()).ended("the agent quit");
+    assert!(
+        !entry.is_closed(),
+        "the close runs in a task that has not run yet"
+    );
+    assert!(entry.start_turn().is_none());
     Ok(())
 }
 

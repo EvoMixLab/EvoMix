@@ -13,7 +13,7 @@ use crate::http_client::post_url;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::wire_harness::fast_config;
-use crate::wire_session::WireSession;
+use crate::wire_session::{WireSession, asking_session};
 
 /// More than the server queues for a client that takes nothing, so the last updates have to wait.
 const UPDATES: usize = 500;
@@ -42,7 +42,7 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
             update_queue_capacity: UPDATES,
             ..fast_config()
         };
-        let session = WireSession::start_with(driver_ending(end, sent.clone()), config).await?;
+        let session = asking_session(driver_ending(end, sent.clone()), config).await?;
         session.client.set_reading(false);
         let pending = session.start_prompt("go", 1).await?;
         eventually(|| sent.load(Ordering::SeqCst) == UPDATES).await?;
@@ -59,10 +59,19 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
         if reply["result"]["stopReason"] != json!("cancelled") {
             wrong.push(format!("{end:?}, {stop}: {reply}"));
         }
+        if matches!(end, End::LostEvent) && stop != "session/close" {
+            // The answer does not say it any more.
+            eventually(|| says_lost_event(&session)).await?;
+        }
         session.client.shutdown_and_join().await??;
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
+}
+
+fn says_lost_event(session: &WireSession) -> bool {
+    let lines = session.client.raw_lines();
+    lines.iter().any(|line| line.contains("\"hook_fault\""))
 }
 
 /// A driver that sends all its updates and then ends the turn like this.

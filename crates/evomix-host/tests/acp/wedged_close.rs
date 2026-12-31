@@ -67,7 +67,7 @@ async fn a_faulted_turn_stopped_during_a_wedged_driver_close_is_cancelled() -> T
         eventually(|| session.record.close_count() == 1).await?;
 
         session.stop(method, &pending).await?;
-        // The server takes messages in their order, so with this answer it has taken the stop as well.
+        // With this answer the server has taken a cancel. The other two run in tasks, which the wait below gives time.
         session.client.call("evomix/unknown", json!({})).await?;
         let early = pending.reply_within(Duration::from_millis(300)).await;
         assert!(
