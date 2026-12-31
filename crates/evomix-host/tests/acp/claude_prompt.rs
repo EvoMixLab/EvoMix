@@ -5,7 +5,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::TestResult;
-use crate::claude_fake::ANSWER;
+use crate::claude_fake::{ANSWER, error_message};
 use crate::claude_session::open;
 use crate::wire_frames::error_code;
 
@@ -220,6 +220,8 @@ async fn an_authentication_failure_tells_the_person_to_sign_in() -> TestResult {
         reply["error"]["data"]["kind"], "authentication_failed",
         "{reply}"
     );
+    let message = error_message(&reply);
+    assert!(message.contains("sign in"), "{message}");
     session.client.shutdown_and_join().await??;
     Ok(())
 }
