@@ -15,12 +15,31 @@ use crate::process::{End, Process};
 /// What the start of a session came to.
 pub(crate) enum Startup {
     /// The start hook arrived and the terminal reported `state=idle`.
-    Ready,
+    Ready {
+        /// Where Claude Code writes the session's transcript, as its start hook named it.
+        transcript_path: Option<String>,
+    },
     /// The process ended before it was ready.
     Exited,
     /// The process still runs, but it did not start or never reported that it can take a message.
-    /// `asked` says whether Claude Code asked the terminal whether it reports its state.
-    NotReady { session_started: bool, asked: bool },
+    /// `asked` says whether Claude Code asked the terminal whether it reports its state, and
+    /// `idle` whether it reported `state=idle`.
+    NotReady {
+        session_started: bool,
+        asked: bool,
+        idle: bool,
+    },
+}
+
+impl Startup {
+    /// The start that did not become ready, with what the terminal reported so far.
+    fn not_ready(session_started: bool, signs: &Signs) -> Self {
+        Startup::NotReady {
+            session_started,
+            asked: signs.asked,
+            idle: signs.idle,
+        }
+    }
 }
 
 /// Waits until `hooks` delivers this session's start and `signs` turns `idle`, in either order,
@@ -33,23 +52,27 @@ pub(crate) async fn wait(
     timeout: Duration,
 ) -> Startup {
     let deadline = Instant::now() + timeout;
-    let mut started = false;
+    let mut started: Option<Option<String>> = None;
     let mut idle_seen = signs.borrow().idle;
     let mut idle_gone = false;
     loop {
-        if started && idle_seen {
-            return Startup::Ready;
+        if let (Some(transcript_path), true) = (&started, idle_seen) {
+            return Startup::Ready {
+                transcript_path: transcript_path.clone(),
+            };
         }
         tokio::select! {
             () = process.ended() => return Startup::Exited,
             () = sleep_until(deadline) => {
-                return Startup::NotReady { session_started: started, asked: signs.borrow().asked };
+                return Startup::not_ready(started.is_some(), &signs.borrow());
             }
-            event = hooks.recv(), if !started => match event {
-                Some(event) => started = our_start(&event, session_id),
-                None => {
-                    return Startup::NotReady { session_started: false, asked: signs.borrow().asked };
+            event = hooks.recv(), if started.is_none() => match event {
+                Some(event) => {
+                    if let Some(transcript_path) = our_start(&event, session_id) {
+                        started = Some(transcript_path);
+                    }
                 }
+                None => return Startup::not_ready(false, &signs.borrow()),
             },
             changed = signs.changed(), if !idle_seen && !idle_gone => match changed {
                 Ok(()) => idle_seen = signs.borrow().idle,
@@ -59,12 +82,17 @@ pub(crate) async fn wait(
     }
 }
 
-/// Whether `event` is this session's SessionStart.
-fn our_start(event: &HookEvent, session_id: &str) -> bool {
+/// The transcript path of this session's SessionStart, or `None` for another event or another session.
+fn our_start(event: &HookEvent, session_id: &str) -> Option<Option<String>> {
     let HookEvent::SessionStart(start) = event else {
-        return false;
+        return None;
     };
-    start.session_id == session_id && matches!(start.source.as_deref(), Some("startup" | "resume"))
+    if start.session_id != session_id
+        || !matches!(start.source.as_deref(), Some("startup" | "resume"))
+    {
+        return None;
+    }
+    Some(start.transcript_path.clone())
 }
 
 /// The error for a start whose process ended before it was ready.
@@ -82,8 +110,21 @@ pub(crate) fn exited(end: &End, output: &str) -> DriverError {
 }
 
 /// The error for a start whose process kept running without becoming ready.
-pub(crate) fn not_ready(session_started: bool, asked: bool, timeout: Duration) -> DriverError {
+pub(crate) fn not_ready(
+    session_started: bool,
+    idle: bool,
+    asked: bool,
+    timeout: Duration,
+) -> DriverError {
     let waited = seconds(timeout);
+    if !session_started && idle {
+        return failure(
+            "hooks_unreachable",
+            format!(
+                "Claude Code reported that it is idle, but no SessionStart hook for this session reached EvoMix within {waited}. The settings `disableAllHooks` in your Claude Code settings, or `allowManagedHooksOnly` from your organization, can keep Claude Code's hooks from EvoMix. Turn off `disableAllHooks`, or ask your organization about `allowManagedHooksOnly`, and try again."
+            ),
+        );
+    }
     let message = if !session_started {
         format!(
             "Claude Code did not report that it started within {waited}. Run `claude` once in this folder and answer its prompts (directory trust, sign-in), then try again."

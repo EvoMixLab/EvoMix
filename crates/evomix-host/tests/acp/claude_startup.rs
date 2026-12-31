@@ -258,7 +258,11 @@ async fn a_session_start_for_another_session_is_not_readiness() -> TestResult {
 
     let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
     assert_eq!(error_code(&reply), Some(-31000), "{reply}");
-    assert_eq!(error_kind(&reply), Some("startup_not_ready"), "{reply}");
+    assert_eq!(error_kind(&reply), Some("hooks_unreachable"), "{reply}");
+    assert!(
+        error_message(&reply).contains("no SessionStart hook for this session reached EvoMix"),
+        "the hook arrived, for another session: {reply}"
+    );
     assert_eq!(
         fake.events("session-start")[0]["status"],
         json!(0),

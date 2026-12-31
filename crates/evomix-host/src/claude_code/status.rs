@@ -19,6 +19,18 @@ pub(crate) struct Fed {
     pub(crate) answer: bool,
     /// The first `state=idle` report has now been seen.
     pub(crate) idle_now: bool,
+    /// The `state=working` and `state=done` reports of this read, in the order they came: one
+    /// read can hold the `done` of a turn and the `working` of the next.
+    pub(crate) reports: Vec<TurnReport>,
+}
+
+/// A report of Claude Code's state on the terminal that the running turn cares about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum TurnReport {
+    /// A turn is running.
+    Working,
+    /// A turn is over, although its last row may still be missing.
+    Done,
 }
 
 /// What Claude Code has shown on the terminal about its state so far.
@@ -80,18 +92,22 @@ impl Status {
         if payload == b"?" {
             // Once Claude Code is ready, only the writer may write to the terminal.
             fed.answer |= !self.idle;
-        } else if !self.idle && is_idle(payload) {
+        } else if !self.idle && is_state(payload, b"idle") {
             self.idle = true;
             fed.idle_now = true;
+        } else if is_state(payload, b"working") {
+            fed.reports.push(TurnReport::Working);
+        } else if is_state(payload, b"done") {
+            fed.reports.push(TurnReport::Done);
         }
     }
 }
 
-/// Whether the pairs of a report say `state=idle`; they can come in any order.
-fn is_idle(payload: &[u8]) -> bool {
+/// Whether the pairs of a report say `state=<name>`; they can come in any order.
+fn is_state(payload: &[u8], name: &[u8]) -> bool {
     payload
         .split(|byte| *byte == b':')
-        .any(|pair| pair == b"state=idle")
+        .any(|pair| pair.strip_prefix(b"state=") == Some(name))
 }
 
 /// Where the payload of a sequence after a start ends.
@@ -183,6 +199,44 @@ mod tests {
             let report = format!("\x1b]7501;state={state}:app=claude-code\x07");
             assert!(!fed(report.as_bytes()).idle_now, "{state}");
         }
+    }
+
+    #[test]
+    fn a_done_report_is_noticed_in_any_pair_order_and_every_time() {
+        assert_eq!(
+            fed(b"\x1b]7501;state=done:app=claude-code\x07").reports,
+            [TurnReport::Done]
+        );
+        assert_eq!(
+            fed(b"\x1b]7501;app=claude-code:state=done\x1b\\").reports,
+            [TurnReport::Done]
+        );
+        assert!(
+            fed(b"\x1b]7501;state=idle:app=claude-code\x07")
+                .reports
+                .is_empty()
+        );
+
+        let mut status = Status::new();
+        status.feed(b"\x1b]7501;state=idle\x07");
+        assert_eq!(
+            status.feed(b"\x1b]7501;state=done\x07").reports,
+            [TurnReport::Done]
+        );
+        assert_eq!(
+            status.feed(b"\x1b]7501;state=done\x07").reports,
+            [TurnReport::Done]
+        );
+    }
+
+    #[test]
+    fn the_reports_of_one_read_keep_the_order_they_came_in() {
+        let got =
+            fed(b"\x1b]7501;state=done\x07\x1b]7501;state=working\x07\x1b]7501;state=done\x07");
+        assert_eq!(
+            got.reports,
+            [TurnReport::Done, TurnReport::Working, TurnReport::Done]
+        );
     }
 
     #[test]

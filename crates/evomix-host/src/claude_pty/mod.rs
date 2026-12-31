@@ -3,6 +3,7 @@
 //! Nothing here speaks ACP or knows the rest of EvoMix; each part can be tested on its own.
 
 mod blocks;
+pub mod display;
 mod jsonl;
 pub mod lines;
 pub mod pasted;

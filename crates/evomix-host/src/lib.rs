@@ -4,6 +4,8 @@
 pub mod acp;
 mod agent;
 mod claude_code;
+#[doc(hidden)]
+pub mod claude_pty;
 mod codex;
 mod conversation;
 mod environment;
