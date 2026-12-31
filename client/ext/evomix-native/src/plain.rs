@@ -22,7 +22,7 @@ pub fn plain(text: &str) -> String {
                 rest = after;
             }
             '\t' => screen.write("\t"),
-            '\n' => screen.end_line(),
+            '\n' | '\u{b}' | '\u{c}' => screen.end_line(),
             '\r' => screen.begins_again = true,
             '\u{8}' => screen.back += 1,
             _ => {}
@@ -105,8 +105,8 @@ impl Screen {
         let below = self.current.saturating_add(count).min(end);
         match (number, kind) {
             ("" | "0" | "1", 'G') => self.begins_again = true,
-            (_, 'A') => self.current = above,
-            (_, 'B') => self.current = below,
+            (_, 'A') => (self.current, self.back) = (above, 0),
+            (_, 'B') => (self.current, self.back) = (below, 0),
             (_, 'E') => self.begin(below),
             (_, 'F') => self.begin(above),
             ("1" | "2", 'K') => {
@@ -204,6 +204,8 @@ mod tests {
             ("|\u{8}/\u{8}-\u{8}é\u{8}done", "done"),
             ("ab\u{8}\u{8}\n", "ab\n"),
             ("a\n\u{8}\u{8}b", "a\nb"),
+            ("a\nbc\u{8}\u{1b}[Ad", "ad\nbc"),
+            ("a\nbc\u{1b}[A\u{8}\u{1b}[Bd", "a\nbcd"),
         ] {
             assert_eq!(plain(written), read, "{written:?}");
         }
@@ -254,6 +256,7 @@ mod tests {
     fn a_line_can_begin_below_the_last_one() {
         for (written, read) in [
             ("one\ntwo\u{1b}[Ethree", "one\ntwo\nthree"),
+            ("one\u{b}two\u{c}three", "one\ntwo\nthree"),
             ("one\u{1b}[3B four", "one\n\n\n four"),
             ("one\n\u{1b}[2B\u{1b}[2Atwo", "one\ntwo"),
             ("one\n\u{1b}[4Esix\u{1b}[2Afour", "one\n\n\nfour\n\nsix"),
