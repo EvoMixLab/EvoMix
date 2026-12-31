@@ -1,0 +1,146 @@
+//! A client that stops reading and then disconnects must release every wait the server holds for it.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+use evomix_host::acp::{AcpServer, AcpServerConfig, TurnOutcome};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines};
+
+use crate::TestResult;
+use crate::mock_driver::MockDriver;
+use crate::wire_harness::fast_config;
+
+/// More updates than the outbound budget can hold, so the turn has to wait for room that never comes.
+const UPDATES: usize = 600;
+const PAYLOAD_BYTES: usize = 20 * 1024;
+const UPDATE_QUEUE: usize = 8;
+/// Long enough for a waiting turn to be seen not finishing.
+const STALL: Duration = Duration::from_millis(500);
+/// How long the server gets to notice the disconnect and let the turn go on.
+const RELEASE_WINDOW: Duration = Duration::from_secs(5);
+
+#[tokio::test]
+async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() -> TestResult {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let finished = Arc::new(AtomicBool::new(false));
+    let driver = driver_sending_updates(sent.clone(), finished.clone());
+    let config = AcpServerConfig {
+        update_queue_capacity: UPDATE_QUEUE,
+        ..fast_config()
+    };
+
+    let (client_end, server_end) = tokio::io::duplex(4 * 1024);
+    let (server_read, server_write) = tokio::io::split(server_end);
+    let server = AcpServer::new(driver, config);
+    let serving = tokio::spawn(async move { server.serve(server_read, server_write).await });
+    let (client_read, mut client_write) = tokio::io::split(client_end);
+    let mut lines = BufReader::new(client_read).lines();
+
+    send(
+        &mut client_write,
+        1,
+        "initialize",
+        json!({"protocolVersion": 1, "clientCapabilities": {}}),
+    )
+    .await?;
+    response_to(&mut lines, 1).await?;
+    send(
+        &mut client_write,
+        2,
+        "session/new",
+        json!({"cwd": "/tmp", "mcpServers": []}),
+    )
+    .await?;
+    let session = response_to(&mut lines, 2).await?;
+    let session_id = session["result"]["sessionId"].clone();
+    send(
+        &mut client_write,
+        3,
+        "session/prompt",
+        json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "go"}]}),
+    )
+    .await?;
+
+    // The client reads nothing, so the turn is stuck: its updates cannot leave and its flush cannot finish.
+    tokio::time::sleep(STALL).await;
+    assert!(
+        !finished.load(Ordering::SeqCst),
+        "the turn finished while the client was stalled"
+    );
+    assert!(
+        sent.load(Ordering::SeqCst) < UPDATES,
+        "every update left while the client was stalled"
+    );
+
+    drop(lines);
+    drop(client_write);
+
+    tokio::time::timeout(RELEASE_WINDOW, async {
+        while !finished.load(Ordering::SeqCst) {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the turn kept waiting after the client disconnected")?;
+
+    // serve ends with Ok when EOF is seen first and with the transport error when a write fails first, so its value is not asserted.
+    let served = tokio::time::timeout(RELEASE_WINDOW, serving)
+        .await
+        .map_err(|_| "the server kept running after the client disconnected")?;
+    let _serve_result = served.map_err(|error| format!("server task panicked: {error}"))?;
+    Ok(())
+}
+
+/// The flush may fail once the forwarder has stopped; what matters is that it returns.
+fn driver_sending_updates(sent: Arc<AtomicUsize>, finished: Arc<AtomicBool>) -> Arc<MockDriver> {
+    MockDriver::with_prompt(move |ctx, _index, _blocks| {
+        let updates = ctx.record.updates.clone();
+        let sent = sent.clone();
+        let finished = finished.clone();
+        Box::pin(async move {
+            for index in 0..UPDATES {
+                if updates.send(text_update(index)).await.is_err() {
+                    break;
+                }
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = updates.flush().await;
+            finished.store(true, Ordering::SeqCst);
+            Ok(TurnOutcome::end_turn())
+        })
+    })
+}
+
+fn text_update(index: usize) -> SessionUpdate {
+    let text = format!("chunk-{index}:{}", "x".repeat(PAYLOAD_BYTES));
+    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
+        text,
+    ))))
+}
+
+async fn send<W: AsyncWrite + Unpin>(
+    writer: &mut W,
+    id: i64,
+    method: &str,
+    params: Value,
+) -> TestResult {
+    let request = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
+    writer.write_all(format!("{request}\n").as_bytes()).await?;
+    Ok(())
+}
+
+async fn response_to<B: AsyncBufRead + Unpin>(lines: &mut Lines<B>, id: i64) -> TestResult<Value> {
+    loop {
+        let line = lines
+            .next_line()
+            .await?
+            .ok_or("server closed the connection")?;
+        let message: Value = serde_json::from_str(&line)?;
+        if message["id"] == id {
+            return Ok(message);
+        }
+    }
+}

@@ -69,7 +69,13 @@ async fn each_session_numbers_its_events_from_one() -> TestResult {
     Ok(())
 }
 
-async fn send(session: &Session, id: &str, text: &str) -> Result<u64, SendError> {
+/// Sends a message that the run takes.
+async fn send(session: &Session, id: &str, text: &str) -> TestResult<u64> {
+    let number = try_to_send(session, id, text).await?;
+    Ok(number.ok_or("the run is over")?)
+}
+
+async fn try_to_send(session: &Session, id: &str, text: &str) -> Result<Option<u64>, SendError> {
     session.send(MessageId(id.to_owned()), text).await
 }
 
@@ -114,7 +120,7 @@ async fn an_identifier_cannot_name_a_second_message() -> TestResult {
     let session = start(None).await?;
 
     let number = send(&session, "one", "say one").await?;
-    let result = send(&session, "one", "say two").await;
+    let result = try_to_send(&session, "one", "say two").await;
     assert!(
         matches!(result, Err(SendError::Reused { number: first }) if first == number),
         "{result:?}"
@@ -135,13 +141,13 @@ async fn an_accepted_message_is_still_known_after_the_session() -> TestResult {
     let events = history(&session).await?;
 
     assert_eq!(send(&session, "one", "say one").await?, number);
-    let result = send(&session, "one", "say two").await;
+    let result = try_to_send(&session, "one", "say two").await;
     assert!(
         matches!(result, Err(SendError::Reused { .. })),
         "{result:?}"
     );
-    let result = send(&session, "two", "say one").await;
-    assert!(matches!(result, Err(SendError::Over)), "{result:?}");
+    let result = try_to_send(&session, "two", "say one").await?;
+    assert_eq!(result, None);
     assert_eq!(history(&session).await?, events);
     Ok(())
 }
@@ -201,7 +207,7 @@ async fn a_message_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     until_waiting(&session, 0).await?;
     refuse_events(&path, "NEW.body LIKE '{\"type\":\"message\"%'").await?;
 
-    let result = send(&session, "two", "say two").await;
+    let result = try_to_send(&session, "two", "say two").await;
     let reason = "the disk is full";
     let Err(SendError::Store(failure)) = result else {
         panic!("{result:?}");

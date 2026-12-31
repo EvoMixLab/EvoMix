@@ -5,14 +5,19 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+agent-client-protocol = { version = "=5.10.0", default-features = false }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 evomix-protocol.workspace = true
-rustix = { version = "1.1.7", features = ["net", "process", "pty", "stdio", "termios", "thread"] }
+getrandom = "0.4.4"
+rustix = { version = "1.1.7", features = ["fs", "net", "process", "pty", "stdio", "termios", "thread"] }
 semver = "1.0.28"
+tracing = "0.1.45"
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.145", features = ["raw_value"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
 tempfile = "3.27.0"
-tokio = { version = "1.55.1", features = ["fs", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+tokio = { version = "1.55.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["compat"] }
 unicode-normalization = "0.1.24"
 
 [target.'cfg(target_os = "macos")'.dependencies]
@@ -21,6 +26,12 @@ libc = "0.2.192"
 [dev-dependencies]
 fastrand = "2"
 tokio = { version = "1.55.1", features = ["test-util"] }
+
+# No libtest harness: the stdio server's stdout must carry only ACP frames.
+[[test]]
+name = "acp_stdio"
+path = "tests/acp/stdio_main.rs"
+harness = false
 
 # Like the workspace, except that the watcher may allow `unsafe` where it needs it.
 [lints.rust]
