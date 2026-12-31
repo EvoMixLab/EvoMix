@@ -44,6 +44,8 @@ pub enum RowKind {
     Answer,
     /// A tool that the agent uses.
     Tool,
+    /// A request that belongs to no tool.
+    Request,
     /// Something went wrong, and the session goes on.
     Problem,
     /// Somebody has stopped the agent.
@@ -178,6 +180,7 @@ impl From<protocol::Row> for Row {
                 output: output.map(|event| event as f64),
                 ..row(RowKind::Tool, summary)
             },
+            Content::Request(_) => row(RowKind::Request, String::new()),
             Content::Problem(text) => row(RowKind::Problem, text),
             Content::Stopped => row(RowKind::Stopped, String::new()),
             Content::Ended { status, errors } => Self {
