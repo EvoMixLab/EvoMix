@@ -469,8 +469,12 @@ mod tests {
         journal.end(vec![Event::Stopped]).await;
         assert!(store.sessions_after(0).await[0].requests.is_empty());
         let stored = store.session(&id).await?;
-        let (message, text) = (MessageId("n".to_owned()), "go on".to_owned());
-        let (mut journal, _) = Journal::go_on(&store, stored, None, message, text).await?;
+        let message = Message {
+            id: MessageId("n".to_owned()),
+            text: "go on".to_owned(),
+            attachments: Vec::new(),
+        };
+        let (mut journal, _) = Journal::go_on(&store, stored, None, message).await?;
         journal.add(vec![asked("b")]);
         assert!(journal.record().await);
 
