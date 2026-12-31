@@ -6,6 +6,7 @@ import { Button } from "./button";
 import { Checkbox } from "./checkbox";
 import { Composer } from "./composer";
 import { Dialog } from "./dialog";
+import { ExactText } from "./exact-text";
 import { Menu, MenuItem } from "./menu";
 import { Message } from "./message";
 import { RadioGroup } from "./radio-group";
@@ -38,6 +39,16 @@ mount(() => (
       </View>
       <FolderComposer />
       <IconMenu />
+      <ExactText
+        label="Gapped"
+        pieces={[{ kind: "text", text: "head", count: 1 }]}
+        gap={{
+          message: "9 KB are not shown.",
+          end: [{ kind: "text", text: "tail", count: 1 }],
+          onShowAll: () => {},
+        }}
+        original="head and tail"
+      />
     </View>
   </Window>
 ));

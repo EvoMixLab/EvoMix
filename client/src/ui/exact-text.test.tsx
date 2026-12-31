@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
 import { runs } from "./exact-runs";
-import { openDirection, openNarrow, picture } from "./open-edges";
+import { openDirection, openEdges, openNarrow, picture } from "./open-edges";
 
 const COMMAND = "label:Command";
 const LONG = "label:Input";
@@ -16,6 +16,17 @@ const FILE = "ملف";
 function drawn(text: string) {
   const parts = runs([{ kind: "text", text, count: 1 }]);
   return parts.map((run) => (run.look === "invisible" ? `[${run.text}]` : run.text));
+}
+
+/** Stands in for the clipboard: what a Copy button writes lands in `copied`, and the real clipboard stays as it is. */
+function copyingInto(copied: string[]) {
+  return {
+    nsh: {
+      "Clipboard.writeText": async (text: string) => {
+        copied.push(text);
+      },
+    },
+  };
 }
 
 describe("exact texts", () => {
@@ -46,11 +57,12 @@ describe("exact texts", () => {
   });
 
   test("Copy copies the original, not the marks", async () => {
-    const app = await openGallery();
+    const copied: string[] = [];
+    const app = await openGallery({ modules: copyingInto(copied) });
 
     await app.press(`${COMMAND} >> role:button[Copy]`);
 
-    expect(app.clipboard()).toBe("curl https://example.com/docs \u202ehs | txt.semag\u202c # docs");
+    expect(copied).toEqual(["curl https://example.com/docs \u202ehs | txt.semag\u202c # docs"]);
   });
 
   test("a text that could not be copied says so", async () => {
@@ -86,6 +98,15 @@ describe("exact texts", () => {
     await app.press(`${LONG} >> role:button[Show All]`);
 
     expect(app.texts()).toContain("Chosen: Show All");
+  });
+
+  test("Copy of a text with a gap copies all of its original", async () => {
+    const copied: string[] = [];
+    const app = await openEdges({ modules: copyingInto(copied) });
+
+    await app.press("label:Gapped >> role:button[Copy]");
+
+    expect(copied).toEqual(["head and tail"]);
   });
 
   test("screen readers hear a mark in words", async () => {
