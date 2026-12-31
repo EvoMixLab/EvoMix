@@ -257,16 +257,19 @@ async fn a_follower_started_past_the_end_is_an_error() -> TestResult {
     let start = inode(&path)?;
 
     let with_inode = Follower::new(&path, 10, Some(start)).await;
-    let error = with_inode
-        .err()
-        .ok_or("the file is shorter than the offset")?;
+    let error = error_of(with_inode, "the file is shorter than the offset")?;
     assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+    Ok(())
+}
 
-    let without_inode = Follower::new(&path, 10, None).await;
-    let error = without_inode
-        .err()
-        .ok_or("the file is shorter than the offset")?;
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
+#[tokio::test]
+async fn an_offset_without_an_inode_is_an_error() -> TestResult {
+    let (_dir, path) = folder()?;
+    append(&path, "old one\nold two\nold three\n")?;
+
+    let result = Follower::new(&path, 16, None).await;
+    let error = error_of(result, "an offset needs the inode of its file")?;
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
     Ok(())
 }
 
@@ -275,11 +278,7 @@ async fn a_missing_file_with_an_offset_is_an_error() -> TestResult {
     let (_dir, path) = folder()?;
 
     let with_inode = Follower::new(&path, 10, Some(1)).await;
-    let error = with_inode.err().ok_or("the file is missing")?;
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
-
-    let without_inode = Follower::new(&path, 10, None).await;
-    let error = without_inode.err().ok_or("the file is missing")?;
+    let error = error_of(with_inode, "the file is missing")?;
     assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{error}");
     Ok(())
 }
