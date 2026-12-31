@@ -16,10 +16,12 @@ use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout_at};
 
 use self::delivery::{Delivery, Reaction};
-use crate::process::{Process, Streams};
+use crate::message::Message;
+use crate::output::last_errors;
+use crate::process::{End, Process, Streams};
 use crate::running::{Over, Running};
 use crate::server::Server;
-use crate::session::number_of;
+use crate::session::{Unread, number_of};
 use crate::store::Journal;
 use crate::{Agent, AgentKind, Event, MessageId, SendError, Setup, Start};
 
@@ -37,8 +39,7 @@ const LINE_LIMIT: usize = 256;
 #[derive(Debug)]
 pub enum Request {
     Send {
-        id: MessageId,
-        text: String,
+        message: Message,
         answer: oneshot::Sender<Result<u64, SendError>>,
     },
     Stop,
@@ -58,11 +59,10 @@ pub struct Conversation<A> {
 }
 
 impl<A: Agent> Conversation<A> {
-    /// Begins with the messages that the agent does not know, the oldest first. The journal has
-    /// stored them already.
-    pub fn new(agent: A, setup: &Setup, journal: Journal, waiting: Vec<(u64, String)>) -> Self {
+    /// Begins with the messages that the agent does not know. The journal has stored them already.
+    pub fn new(agent: A, setup: &Setup, journal: Journal, unread: Unread) -> Self {
         let mut conversation = Self {
-            delivery: Delivery::new(agent, waiting),
+            delivery: Delivery::new(agent, unread),
             unsent: VecDeque::new(),
             journal,
             must_stop: false,
@@ -104,7 +104,7 @@ impl<A: Agent> Conversation<A> {
                     return Self::launch(start).await;
                 }
                 request = requests.recv() => match request {
-                    Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
+                    Some(Request::Send { message, answer }) => self.send(message, answer).await,
                     Some(Request::Stop) | None => return Err(vec![Event::Stopped]),
                 },
             }
@@ -190,7 +190,7 @@ impl<A: Agent> Conversation<A> {
                     self.receive(lines);
                 }
                 request = requests.recv() => match request {
-                    Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
+                    Some(Request::Send { message, answer }) => self.send(message, answer).await,
                     Some(Request::Stop) | None => {
                         // The agent still gets what it has not read, but nothing waits for that.
                         let mut unsent = take(&mut self.unsent);
@@ -210,13 +210,8 @@ impl<A: Agent> Conversation<A> {
     }
 
     /// Stores a message for the agent, unless that has happened before.
-    async fn send(
-        &mut self,
-        id: MessageId,
-        text: String,
-        answer: oneshot::Sender<Result<u64, SendError>>,
-    ) {
-        let accepted = self.accept(id, &text).await;
+    async fn send(&mut self, message: Message, answer: oneshot::Sender<Result<u64, SendError>>) {
+        let accepted = self.accept(&message).await;
         let new = match &accepted {
             Ok((number, true)) => Some(*number),
             _ => None,
@@ -224,18 +219,17 @@ impl<A: Agent> Conversation<A> {
         // The caller may have stopped waiting.
         let _ = answer.send(accepted.map(|(number, _)| number));
         if let Some(number) = new {
-            let reaction = self.delivery.message(number, text);
+            let reaction = self.delivery.message(number, message);
             self.apply(reaction);
         }
     }
 
     /// Stores a message if its identifier is new. Returns its number, and whether it is new.
-    async fn accept(&mut self, id: MessageId, text: &str) -> Result<(u64, bool), SendError> {
-        if let Some(stored) = self.journal.known(&id).await.map_err(SendError::Store)? {
-            return Ok((number_of(stored, text)?, false));
+    async fn accept(&mut self, message: &Message) -> Result<(u64, bool), SendError> {
+        if let Some(stored) = self.journal.known(&message.id).await? {
+            return Ok((number_of(stored, &message.text, &message.names())?, false));
         }
-        let number = self.journal.message(id, text.to_owned()).await;
-        Ok((number.map_err(SendError::Store)?, true))
+        Ok((self.journal.message(message.clone()).await?, true))
     }
 
     fn receive(&mut self, lines: Vec<Vec<u8>>) {

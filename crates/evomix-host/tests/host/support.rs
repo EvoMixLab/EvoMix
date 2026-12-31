@@ -48,6 +48,7 @@ pub fn new_session(text: &str) -> NewSession {
         model: None,
         message: MessageId("start".to_owned()),
         text: text.to_owned(),
+        attachments: Vec::new(),
     }
 }
 

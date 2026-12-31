@@ -4,6 +4,8 @@ use evomix_protocol::{Answer, Event, SessionEvent, SessionState};
 
 use self::requests::OpenRequests;
 
+use crate::message::Message;
+
 const TITLE_LENGTH: usize = 80;
 
 /// What the database keeps about a session besides its events. Only the events change it.
@@ -178,11 +180,22 @@ impl Standing {
 /// The messages for the next agent when it starts. `events` are those after [`Standing::taken`].
 pub(crate) fn for_the_next_agent(
     events: impl IntoIterator<Item = SessionEvent>,
-) -> Vec<(u64, String)> {
+) -> Vec<(u64, Message)> {
     let mut messages = Vec::new();
     for SessionEvent { number, event } in events {
         match event {
-            Event::Message { text, .. } => messages.push((number, text)),
+            Event::Message {
+                id,
+                text,
+                attachments,
+            } => {
+                let message = Message {
+                    id,
+                    text,
+                    attachments,
+                };
+                messages.push((number, message));
+            }
             // The hook would block them again, and everything else that is in the same text.
             Event::Blocked { first, through, .. } => {
                 messages.retain(|(number, _)| !(first..=through).contains(number));

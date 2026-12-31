@@ -9,13 +9,17 @@ use std::collections::VecDeque;
 use std::mem::take;
 use std::ops::RangeInclusive;
 
-use crate::{Agent, AgentKind, Event, Part, Setup, Step};
+use crate::attachments::Files;
+use crate::message::Message;
+use crate::session::Unread;
+use crate::{Agent, AgentKind, Attachment, Event, Part, Setup, Step};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
     agent: A,
+    files: Files,
     /// Messages that the agent has not got yet, the oldest first.
-    waiting: VecDeque<(u64, String)>,
+    waiting: VecDeque<(u64, Message)>,
     /// The texts that the agent has not dealt with yet, each by the numbers of its messages.
     given: Vec<RangeInclusive<u64>>,
     is_ready: bool,
@@ -36,16 +40,19 @@ pub struct Delivery<A> {
 pub struct Reaction {
     pub lines: Vec<String>,
     pub events: Vec<Event>,
+    /// The attachments of each message for the next text. Somebody has to look at their files, and
+    /// to pass on to [`Delivery::found`] what the agent gets.
+    pub wanted: Vec<Vec<Attachment>>,
     /// The agent has to go. The next message starts it again.
     pub stop: bool,
 }
 
 impl<A: Agent> Delivery<A> {
-    /// `waiting` is what the agent does not know yet, the oldest message first.
-    pub fn new(agent: A, waiting: Vec<(u64, String)>) -> Self {
+    pub fn new(agent: A, unread: Unread) -> Self {
         Self {
             agent,
-            waiting: waiting.into(),
+            files: unread.files,
+            waiting: unread.messages.into(),
             given: Vec::new(),
             is_ready: false,
             is_working: false,
@@ -62,12 +69,17 @@ impl<A: Agent> Delivery<A> {
     }
 
     /// Takes a message that has just been stored under this number.
-    pub fn message(&mut self, number: u64, text: String) -> Reaction {
-        self.waiting.push_back((number, text));
+    pub fn message(&mut self, number: u64, message: Message) -> Reaction {
+        self.waiting.push_back((number, message));
         self.error_is_last = false;
         let mut reaction = Reaction::default();
         self.give(&mut reaction);
         reaction
+    }
+
+    /// Takes what the agent gets for the attachments that the last reaction has named.
+    pub fn found(&mut self, _files: Vec<Vec<Part>>) -> Reaction {
+        Reaction::default()
     }
 
     /// Reads a line that the agent wrote.
@@ -191,11 +203,13 @@ impl<A: Agent> Delivery<A> {
     /// The messages that wait, with an empty line between them, as far as they fit into one text. Of
     /// equal messages in a row, it has one. Returns their numbers with it.
     fn next_text(&mut self) -> Option<(RangeInclusive<u64>, String)> {
-        let (first, mut text) = self.waiting.pop_front()?;
+        let (first, message) = self.waiting.pop_front()?;
+        let mut text = message.text;
         let mut last = first;
         let mut length = text.chars().count();
         let mut beginning_of_last = 0;
         while let Some((number, message)) = self.waiting.front() {
+            let message = &message.text;
             if text[beginning_of_last..] != *message {
                 length += 2 + message.chars().count();
                 if length > A::LONGEST_TEXT {

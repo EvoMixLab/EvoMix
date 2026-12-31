@@ -14,6 +14,7 @@ mod codex;
 mod conversation;
 mod environment;
 mod host;
+mod message;
 mod output;
 mod process;
 mod program;

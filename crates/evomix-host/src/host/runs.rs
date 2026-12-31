@@ -8,6 +8,7 @@ use tokio::task::JoinSet;
 use super::launch::{Launch, cannot_open, longest_text};
 use super::trust::real_folder;
 use super::{Host, SendError, StartError};
+use crate::message::Message;
 use crate::session::number_of;
 use crate::store::Journal;
 use crate::{Event, MessageId, NewSession, Session, SessionId};
@@ -63,13 +64,18 @@ impl Host {
             return Err(StartError::NotTrusted(asked));
         }
         new.folder = folder;
-        let journal = Journal::create(&self.store, &new).await?;
+        let journal = Journal::create(&self.store, &new, Vec::new()).await?;
+        let first = Message {
+            id: new.message,
+            text: new.text,
+            attachments: Vec::new(),
+        };
         *run = Some(self.launch(Launch {
             agent: new.agent,
             folder: Ok(real),
             model: new.model,
             journal,
-            waiting: vec![(1, new.text)],
+            waiting: vec![(1, first)],
         }));
         Ok(())
     }
@@ -81,6 +87,7 @@ impl Host {
         session: &SessionId,
         id: MessageId,
         text: &str,
+        _attachments: &[String],
     ) -> Result<u64, SendError> {
         let (host, session, text) = (self.clone(), session.clone(), text.to_owned());
         // On a task of its own, as in `start`.
@@ -97,7 +104,7 @@ impl Host {
         let run = self.runs.of(session).await;
         let mut run = run.lock().await;
         if let Some(known) = self.store.message(session, &id).await? {
-            return number_of(known, &text);
+            return number_of(known, &text, &[]);
         }
         let agent = self.store.session(session).await?.agent;
         if text.chars().count() > longest_text(agent) {
@@ -115,7 +122,12 @@ impl Host {
         let stored = self.store.session(session).await?;
         let folder = self.folder_of(&stored.folder).await?;
         let model = stored.model.clone();
-        let (journal, waiting) = Journal::go_on(&self.store, stored, failure, id, text).await?;
+        let message = Message {
+            id,
+            text,
+            attachments: Vec::new(),
+        };
+        let (journal, waiting) = Journal::go_on(&self.store, stored, failure, message).await?;
         let number = journal.number();
         *run = Some(self.launch(Launch {
             agent,

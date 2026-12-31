@@ -93,6 +93,7 @@ impl Computer {
             model: Some("gpt-small".to_owned()),
             message: MessageId(id.to_owned()),
             text: text.to_owned(),
+            attachments: Vec::new(),
         }
     }
 
@@ -183,7 +184,7 @@ pub async fn send(
     id: &str,
     text: &str,
 ) -> TestResult<Result<u64, SendError>> {
-    in_time(host.send(session, MessageId(id.to_owned()), text)).await
+    in_time(host.send(session, MessageId(id.to_owned()), text, &[])).await
 }
 
 /// Every event of a session until it is in this state, with or without its agent. Messages are

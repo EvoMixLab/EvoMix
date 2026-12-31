@@ -7,10 +7,14 @@
 mod agent;
 
 use std::collections::HashSet;
+use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use self::agent::{Adapter, Computer, Conversation, Given, Program, Text};
 use super::{Delivery, Reaction};
+use crate::attachments::Files;
+use crate::message::Message;
+use crate::session::Unread;
 use crate::store::state::{Standing, for_the_next_agent};
 use crate::{Agent, Event, MessageId, Part, SessionEvent, SessionState, Step};
 
@@ -22,7 +26,7 @@ struct Run<const WHILE_WORKING: bool> {
     steps: Sender<Step>,
     texts: Receiver<Given>,
     /// The messages that the agent still has to get.
-    waiting: Vec<(u64, String)>,
+    waiting: Vec<(u64, Message)>,
     program: Program,
     /// The last message that the agent has got, or that it knew before.
     last: u64,
@@ -33,7 +37,7 @@ struct History<const WHILE_WORKING: bool> {
     computer: Computer<WHILE_WORKING>,
     is_installed: bool,
     events: Vec<SessionEvent>,
-    messages: Vec<(u64, String)>,
+    messages: Vec<(u64, Message)>,
     standing: Standing,
     run: Option<Run<WHILE_WORKING>>,
     runs: usize,
@@ -62,18 +66,18 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
 
     /// A person writes this, or their last message again.
     fn say(&mut self, text: Option<&str>) {
-        let last = self.messages.last().map(|(_, text)| text.clone());
-        let text = text.map(ToOwned::to_owned).or(last).unwrap_or_default();
-        let (id, stored) = (MessageId(String::new()), text.clone());
-        let number = self.store(&Event::Message {
-            id,
-            text: stored,
+        let last = self.messages.last().map(|(_, message)| message.clone());
+        let new = text.map(|text| Message {
+            id: MessageId(String::new()),
+            text: text.to_owned(),
             attachments: Vec::new(),
         });
-        self.messages.push((number, text.clone()));
+        let message = new.or(last).expect("the first message has a text");
+        let number = self.store(&message.clone().into());
+        self.messages.push((number, message.clone()));
         if let Some(mut run) = self.run.take() {
-            run.waiting.push((number, text.clone()));
-            let reaction = run.delivery.message(number, text);
+            run.waiting.push((number, message.clone()));
+            let reaction = run.delivery.message(number, message);
             self.apply(run, reaction);
         } else if self.is_installed {
             self.start();
@@ -91,8 +95,12 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         let waiting = for_the_next_agent(events.cloned());
         let (adapter, steps, texts) = Adapter::new();
         self.runs += 1;
+        let unread = Unread {
+            messages: waiting.clone(),
+            files: Files::new(Path::new("/c").into(), [].into()),
+        };
         self.run = Some(Run {
-            delivery: Delivery::new(adapter, waiting.clone()),
+            delivery: Delivery::new(adapter, unread),
             steps,
             texts,
             waiting,
@@ -111,7 +119,9 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
             };
             let last = *range.end();
             let given = run.waiting.extract_if(.., |(number, _)| *number <= last);
-            let (messages, mut parts): (Vec<_>, Vec<_>) = given.unzip();
+            let (messages, mut parts): (Vec<_>, Vec<_>) = given
+                .map(|(number, message)| (number, message.text))
+                .unzip();
             parts.dedup();
             assert_eq!(*text, parts.join("\n\n"));
             assert_eq!(Some(range.start()), messages.first());
@@ -222,7 +232,7 @@ fn assert_that_nothing_is_missing<const WHILE_WORKING: bool>(
         assert!(!run.program.has_work(), "the turn never ends");
         let known = &history.computer.conversations[run.program.conversation];
         if known.answered.contains(&run.last) {
-            let is_missing = |(number, _): &&(u64, String)| {
+            let is_missing = |(number, _): &&(u64, Message)| {
                 !known.messages.contains(number) && !history.computer.blocked.contains(number)
             };
             let missing: Vec<_> = history.messages.iter().filter(is_missing).collect();

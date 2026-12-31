@@ -5,10 +5,12 @@ use evomix_protocol::SessionState;
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
+use super::attachments::{claim, missing};
 use super::list::stored_state;
 use super::state::{Standing, for_the_next_agent};
 use super::{Store, StoreError, Stored, integer};
-use crate::{Event, MessageId, NewSession, SessionEvent, SessionId};
+use crate::message::Message;
+use crate::{Attachment, Event, MessageId, NewSession, SendError, SessionEvent, SessionId};
 
 const ROWS_PER_STATEMENT: usize = 500;
 
@@ -36,17 +38,21 @@ pub(crate) struct Journal {
 
 impl Journal {
     /// Stores a new session, which is running from now on. Its first message has the number 1.
-    pub async fn create(store: &Store, new: &NewSession) -> Result<Self, StoreError> {
+    pub async fn create(
+        store: &Store,
+        new: &NewSession,
+        attachments: Vec<Attachment>,
+    ) -> Result<Self, SendError> {
         let first = Event::Message {
             id: new.message.clone(),
             text: new.text.clone(),
-            attachments: Vec::new(),
+            attachments,
         };
         let mut standing = Standing::new(SessionState::Working);
         standing.add(1, &first, now());
         let number = insert_session(&store.pool, new, &standing, first)
             .await
-            .map_err(|error| store.broken(error))?;
+            .map_err(|error| error.told(store))?;
         store.list.add(new, &standing);
         store.news.add(&new.id, Ok(number));
         let progress = Progress { number, end: None };
@@ -68,9 +74,8 @@ impl Journal {
         store: &Store,
         stored: Stored,
         failure: Option<StoreError>,
-        id: MessageId,
-        text: String,
-    ) -> Result<(Self, Vec<(u64, String)>), StoreError> {
+        message: Message,
+    ) -> Result<(Self, Vec<(u64, Message)>), SendError> {
         let taken = stored.standing.taken;
         let messages = store.messages_after(&stored.id, taken).await?;
         let mut waiting = for_the_next_agent(messages);
@@ -82,17 +87,13 @@ impl Journal {
             );
             [Event::Failed(reason), Event::Waiting, Event::Stopped]
         });
-        let message = Event::Message {
-            id,
-            text: text.clone(),
-            attachments: Vec::new(),
-        };
+        let new = Event::from(message.clone());
         let mut journal = Self {
             store: store.clone(),
             session: stored.id,
             standing: stored.standing,
             running: false,
-            events: end.into_iter().flatten().chain([message]).collect(),
+            events: end.into_iter().flatten().chain([new]).collect(),
             progress: watch::Sender::new(Progress {
                 number: stored.number,
                 end: None,
@@ -101,7 +102,7 @@ impl Journal {
         };
         // A failure is only for the sender, because nothing else has changed.
         let number = journal.write(true).await?;
-        waiting.push((number, text));
+        waiting.push((number, message));
         Ok((journal, waiting))
     }
 
@@ -147,17 +148,17 @@ impl Journal {
     }
 
     /// Stores a message from a person, and returns its number.
-    pub async fn message(&mut self, id: MessageId, text: String) -> Result<u64, StoreError> {
+    pub async fn message(&mut self, message: Message) -> Result<u64, SendError> {
         if let Some(failure) = &self.failure {
-            return Err(failure.clone());
+            return Err(failure.clone().into());
         }
-        let attachments = Vec::new();
-        self.add(vec![Event::Message {
-            id,
-            text,
-            attachments,
-        }]);
-        self.commit(true).await
+        self.add(vec![message.into()]);
+        let number = self.commit(true).await;
+        if matches!(number, Err(SendError::Attachments(_))) {
+            // What was added before it still has to be stored.
+            self.events.pop();
+        }
+        number
     }
 
     /// Stores the last events, and records that the session is over.
@@ -176,9 +177,10 @@ impl Journal {
     }
 
     /// Stores the added events. A failure is final for this run, and everybody learns of it.
-    async fn commit(&mut self, running: bool) -> Result<u64, StoreError> {
+    async fn commit(&mut self, running: bool) -> Result<u64, SendError> {
         let written = self.write(running).await;
-        if let Err(failure) = &written {
+        if let Err(SendError::Store(failure)) = &written {
+            self.events.clear();
             let store = &self.store;
             // The agent is stopped, so nobody can answer it any more.
             store.list.change(&self.session, |summary| {
@@ -195,7 +197,7 @@ impl Journal {
 
     /// Stores the added events and what they change in their session, or nothing. Returns the number
     /// of the last event.
-    async fn write(&mut self, running: bool) -> Result<u64, StoreError> {
+    async fn write(&mut self, running: bool) -> Result<u64, SendError> {
         let mut standing = self.standing.clone();
         let now = now();
         let before = self.number();
@@ -212,7 +214,13 @@ impl Journal {
         let changed = has_changed.then_some((&standing, running));
         let pool = &self.store.pool;
         let written = insert_events(pool, &self.session, before, &events, changed).await;
-        let number = written.map_err(|error| self.store.broken(error))?;
+        let number = match written {
+            Ok(number) => number,
+            Err(error) => {
+                self.events = events;
+                return Err(error.told(&self.store));
+            }
+        };
         (self.standing, self.running) = (standing, running);
         // The list comes first, so that it is up to date for whoever learns of the events.
         let (store, standing) = (&self.store, &self.standing);
@@ -231,6 +239,28 @@ impl Journal {
     }
 }
 
+/// Why events cannot be stored. Nothing of them is stored then.
+enum Unstored {
+    /// This one is attached to a message, and has gone or belongs to another session.
+    Attachment(String),
+    Database(sqlx::Error),
+}
+
+impl Unstored {
+    fn told(self, store: &Store) -> SendError {
+        match self {
+            Self::Attachment(id) => missing(id).into(),
+            Self::Database(error) => store.broken(error).into(),
+        }
+    }
+}
+
+impl From<sqlx::Error> for Unstored {
+    fn from(error: sqlx::Error) -> Self {
+        Self::Database(error)
+    }
+}
+
 /// Milliseconds since 1970.
 fn now() -> u64 {
     let since = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -243,7 +273,7 @@ async fn insert_session(
     new: &NewSession,
     standing: &Standing,
     first: Event,
-) -> sqlx::Result<u64> {
+) -> Result<u64, Unstored> {
     let mut transaction = pool.begin().await?;
     let query = "INSERT INTO session \
                  (id, agent, folder, running, title, state, model, last_message) \
@@ -258,7 +288,11 @@ async fn insert_session(
         .bind(integer(standing.last_message))
         .execute(&mut *transaction)
         .await?;
-    let number = insert(&mut transaction, &new.id, 0, &[first]).await?;
+    let events = [first];
+    if let Some(id) = claim(&mut transaction, &new.id, &events).await? {
+        return Err(Unstored::Attachment(id));
+    }
+    let number = insert(&mut transaction, &new.id, 0, &events).await?;
     transaction.commit().await?;
     Ok(number)
 }
@@ -271,8 +305,11 @@ async fn insert_events(
     before: u64,
     events: &[Event],
     changed: Option<(&Standing, bool)>,
-) -> sqlx::Result<u64> {
+) -> Result<u64, Unstored> {
     let mut transaction = pool.begin().await?;
+    if let Some(id) = claim(&mut transaction, session, events).await? {
+        return Err(Unstored::Attachment(id));
+    }
     let number = insert(&mut transaction, session, before, events).await?;
     if let Some((standing, running)) = changed {
         let query = "UPDATE session SET title = ?, state = ?, resume = ?, taken = ?, \
@@ -357,7 +394,7 @@ mod tests {
     use crate::store::state::tests::asked;
 
     /// Stores a session with one message in this folder.
-    async fn created(folder: &Path) -> Result<(Store, Journal), StoreError> {
+    async fn created(folder: &Path) -> Result<(Store, Journal), SendError> {
         let store = Store::open(&folder.join("sessions.db")).await?;
         let new = NewSession {
             id: SessionId("s".to_owned()),
@@ -366,8 +403,9 @@ mod tests {
             model: None,
             message: MessageId("m".to_owned()),
             text: "Fix the login".to_owned(),
+            attachments: Vec::new(),
         };
-        let journal = Journal::create(&store, &new).await?;
+        let journal = Journal::create(&store, &new, Vec::new()).await?;
         Ok((store, journal))
     }
 
@@ -395,9 +433,13 @@ mod tests {
         journal.add(vec![Event::Ready { session }, Event::Taken { through: 1 }]);
         // One read of all events would return fewer.
         journal.add(vec![Event::Text("piece".to_owned()); 2_000]);
+        let message = |text: &str| Message {
+            id: MessageId(text.to_owned()),
+            text: text.to_owned(),
+            attachments: Vec::new(),
+        };
         for text in ["a secret", "go on", "another secret"] {
-            let id = MessageId(text.to_owned());
-            journal.message(id, text.to_owned()).await?;
+            journal.message(message(text)).await?;
         }
         let blocked = |number| Event::Blocked {
             first: number,
@@ -407,10 +449,9 @@ mod tests {
         journal.end(vec![blocked(2004), blocked(2006)]).await;
 
         let stored = store.session(&id).await?;
-        let (id, text) = (MessageId("n".to_owned()), "and on".to_owned());
-        let (_, waiting) = Journal::go_on(&store, stored, None, id, text).await?;
+        let (_, waiting) = Journal::go_on(&store, stored, None, message("and on")).await?;
 
-        let expected = [(2005, "go on".to_owned()), (2009, "and on".to_owned())];
+        let expected = [(2005, message("go on")), (2009, message("and on"))];
         assert_eq!(waiting, expected);
         Ok(())
     }
