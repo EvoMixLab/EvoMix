@@ -59,16 +59,14 @@ pub(crate) async fn repository_root(folder: &Path) -> Option<PathBuf> {
 }
 
 /// Where the repository of a linked worktree is. Returns nothing for a submodule, which has a
-/// repository of its own, and if there is no main checkout. A folder can claim to belong to any
-/// repository, so that one needs an entry that is not for another folder. When somebody has moved the
-/// worktree without telling Git, its entry leads to a place that is empty.
+/// repository of its own, and if there is no main checkout. Nobody has said yes to the folder yet, and
+/// it can claim to belong to any repository, so that one needs an entry that leads back to it.
 async fn main_checkout(root: &Path, link: &str) -> Option<PathBuf> {
     let entry = root.join(link.strip_prefix("gitdir:")?.trim());
     let entry = fs::canonicalize(entry).await.ok()?;
     let repository = linked(&entry, "commondir").await?;
-    let owner = linked(&entry, "gitdir").await;
     let is_known = entry.parent()? == repository.join("worktrees")
-        && owner.is_none_or(|owner| owner == root.join(".git"));
+        && linked(&entry, "gitdir").await? == root.join(".git");
     let is_checkout = repository.ends_with(".git");
     let main = repository.parent()?;
     (is_known && is_checkout).then(|| main.to_owned())

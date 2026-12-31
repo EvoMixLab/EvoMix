@@ -162,9 +162,9 @@ async fn the_question_names_the_repository() -> TestResult {
         git(&folder, &["commit", "--quiet", "--message", "begin"])?;
     }
     git(&main, &["submodule", "--quiet", "add", "../library"])?;
-    git(&main, &["worktree", "add", "--quiet", "../linked"])?;
-    git(&main, &["worktree", "add", "--quiet", "../before"])?;
-    // Git still works in a worktree that somebody has moved without telling it.
+    for worktree in ["../linked", "../before", "../endless"] {
+        git(&main, &["worktree", "add", "--quiet", worktree])?;
+    }
     fs::rename(place.join("before"), place.join("moved"))?;
     git(&place, &["clone", "--quiet", "--bare", "main", "bare.git"])?;
     git(
@@ -172,11 +172,11 @@ async fn the_question_names_the_repository() -> TestResult {
         &["worktree", "add", "--quiet", "../only", "-b", "only"],
     )?;
     // Anybody can write into a folder that it belongs to a repository of somebody else.
-    for folder in ["copied", "invented", "endless"] {
+    for folder in ["copied", "invented"] {
         fs::create_dir_all(place.join(folder).join("src"))?;
     }
     fs::copy(place.join("linked/.git"), place.join("copied/.git"))?;
-    let link = fs::read_to_string(place.join("moved/.git"))?;
+    let link = fs::read_to_string(place.join("endless/.git"))?;
     let padding = " ".repeat(9_000);
     fs::write(place.join("endless/.git"), link.replacen(' ', &padding, 1))?;
     let entry = place.join("invented/entry");
@@ -190,8 +190,8 @@ async fn the_question_names_the_repository() -> TestResult {
         ("main/src", Some("main")),
         ("linked", Some("main")),
         ("linked/src", Some("main")),
-        ("moved", Some("main")),
-        ("moved/src", Some("main")),
+        ("moved", None),
+        ("moved/src", Some("moved")),
         ("main/library", None),
         ("main/library/src", Some("main/library")),
         ("only", None),
@@ -208,6 +208,12 @@ async fn the_question_names_the_repository() -> TestResult {
         let asked = question(&computer, &host, &folder).await?;
         assert_eq!(asked, (folder, repository.map(|root| place.join(root))));
     }
+    git(&main, &["worktree", "repair", "../moved"])?;
+    let moved = place.join("moved");
+    assert_eq!(
+        question(&computer, &host, &moved).await?,
+        (moved, Some(main))
+    );
     Ok(())
 }
 
