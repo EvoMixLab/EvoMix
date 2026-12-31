@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+alacritty_terminal = { version = "=0.26.0", default-features = false }
 evomix-protocol.workspace = true
 rustix = { version = "1.1.7", features = ["net", "process", "pty", "stdio", "termios", "thread"] }
 semver = "1.0.28"

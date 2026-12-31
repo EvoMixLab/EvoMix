@@ -2,6 +2,7 @@ mod event;
 mod health;
 mod identifiers;
 mod session;
+pub mod terminal;
 mod transcript;
 mod version;
 
