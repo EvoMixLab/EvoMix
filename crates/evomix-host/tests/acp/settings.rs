@@ -1,5 +1,6 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
+use std::process::Command;
 use std::time::Duration;
 
 use evomix_host::acp::settings::{
@@ -21,6 +22,24 @@ fn handler_for<'a>(settings: &'a Value, event: &str) -> TestResult<&'a Value> {
         .and_then(|handlers| handlers.as_array())
         .and_then(|handlers| handlers.first())
         .ok_or_else(|| format!("missing handler for {event}").into())
+}
+
+/// `TMPDIR` can be any folder, so its path can have characters that mean something to a shell.
+#[test]
+fn a_shell_finds_the_options_of_curl_whatever_their_path_is() -> TestResult {
+    for path in ["/tmp/it's/a b", "/tmp/$HOME `id` \"x\" '\\''"] {
+        let base = "http://127.0.0.1:1/hook/token";
+        let settings = build_settings_json(base, Duration::from_secs(1), Path::new(path))?;
+        let command = handler_for(&settings, "SessionStart")?["command"].as_str();
+        let print = format!("printf '%s\\n' {}", command.ok_or("no command")?);
+        let words = Command::new("/bin/sh").args(["-c", &print]).output()?;
+        let words = String::from_utf8(words.stdout)?;
+        assert_eq!(
+            words.lines().skip(1).collect::<Vec<_>>(),
+            ["-q", "-K", path]
+        );
+    }
+    Ok(())
 }
 
 /// Every event without a timeout, an `onFailure` or a bridge of its own.

@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agent_client_protocol::RequestCancellation;
@@ -21,6 +22,12 @@ pub(crate) struct PromptJob {
     pub cancel_rx: watch::Receiver<bool>,
     pub cancellation: RequestCancellation,
     pub blocks: Vec<ContentBlock>,
+}
+
+impl PromptJob {
+    fn stopped_by_client(&self) -> bool {
+        self.slot.stopped_by_client.load(Ordering::SeqCst) || self.cancellation.is_cancelled()
+    }
 }
 
 enum TurnPhase {
@@ -73,8 +80,9 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> (Result<Value, A
     let said_fault = matches!(phase, TurnPhase::Faulted(_));
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
-        // The fault stays the reason, even when the server had to close the session of a driver that ignored the cancel.
-        TurnPhase::Faulted(_) => false,
+        // Otherwise the fault stays the reason, even when the server had to close the session of a driver that ignored
+        // the cancel.
+        TurnPhase::Faulted(_) => job.stopped_by_client(),
         TurnPhase::Finished(_) => job.entry.is_closed(),
     };
 

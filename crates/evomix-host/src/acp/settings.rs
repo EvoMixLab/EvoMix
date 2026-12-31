@@ -100,26 +100,21 @@ pub fn resolve_curl_path() -> io::Result<PathBuf> {
 }
 
 fn quote_shell_path(path: &Path) -> io::Result<String> {
-    let refused = |reason: &str| {
+    let text = path.to_str().ok_or_else(|| {
         let message = format!(
-            "The SessionStart hook cannot use the path {}: {reason}",
+            "The SessionStart hook cannot use the path {}, because it is not valid UTF-8. TMPDIR and PATH decide which path it is.",
             path.display()
         );
         io::Error::new(io::ErrorKind::InvalidInput, message)
-    };
-    let text = path
-        .to_str()
-        .ok_or_else(|| refused("it is not valid UTF-8"))?;
-    if text.contains('\'') {
-        return Err(refused("it contains a single quote"));
-    }
+    })?;
     let safe_unquoted = text
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'));
     if safe_unquoted {
         Ok(text.to_owned())
     } else {
-        Ok(format!("'{text}'"))
+        // Nothing else is special between single quotes.
+        Ok(format!("'{}'", text.replace('\'', r"'\''")))
     }
 }
 

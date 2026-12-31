@@ -7,6 +7,7 @@ use tokio::sync::watch;
 
 use crate::acp::token;
 
+mod changed_input;
 mod state;
 mod subagent_calls;
 
@@ -61,8 +62,8 @@ pub struct PairMatch {
 /// Pairs `PermissionRequest` hooks to `PreToolUse` (or JSONL-registered) tool use ids.
 ///
 /// Consumption is FIFO per `(session_id, tool_name, canonical tool_input)`, unfinished calls first. An unmatched
-/// request waits asynchronously for at most `wait`. Then it gets the oldest unfinished call of its tool, whatever
-/// the input, or else a synthetic `call_<hex>` id.
+/// request waits asynchronously for at most `wait`. Then it gets the unfinished call of its tool with the closest
+/// input, or else a synthetic `call_<hex>` id.
 #[derive(Clone)]
 pub struct PairingPool {
     state: Arc<Mutex<PoolState>>,
@@ -164,7 +165,8 @@ impl PairingPool {
                 let mut state = lock_unpoison(&self.state);
                 match state.take_unfinished(&key) {
                     None if waited => {
-                        state.take_without_exact(&tool_scope(session_id, tool_name), &key)
+                        let scope = tool_scope(session_id, tool_name);
+                        state.take_without_exact(&scope, &key, input)
                     }
                     exact => exact,
                 }

@@ -37,6 +37,18 @@ fn driver_ending_every_turn() -> Arc<MockDriver> {
     })
 }
 
+/// A driver that needs a moment to stop, as Claude Code does.
+fn driver_slow_to_stop() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, _index, _blocks| {
+        Box::pin(async move {
+            let mut cancel_rx = ctx.cancel_rx.clone();
+            let _ = cancel_rx.changed().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(TurnOutcome::cancelled())
+        })
+    })
+}
+
 fn port_of(url: &str) -> TestResult<u16> {
     let rest = url
         .strip_prefix("http://127.0.0.1:")
@@ -135,6 +147,35 @@ async fn an_oversized_hook_body_ends_the_running_prompt_the_same_way() -> TestRe
         &session.id,
     );
     session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// The answer to a cancel is `cancelled`, whatever else has happened. The next prompt still says what is wrong.
+#[tokio::test]
+async fn a_client_that_stops_a_faulted_turn_gets_the_answer_to_its_cancel() -> TestResult {
+    for method in ["session/cancel", "session/close"] {
+        let session = WireSession::start(driver_slow_to_stop()).await?;
+        let mut stopping = session.record.cancel_watch.subscribe();
+        let pending = session.start_prompt("go", 1).await?;
+        let url = session.record.hook_url("PostToolUse")?;
+        assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
+        stopping.wait_for(|count| *count > 0).await?;
+
+        if method == "session/cancel" {
+            session.cancel().await?;
+        } else {
+            let close = json!({"sessionId": session.id});
+            session.client.call_result(method, close).await?;
+        }
+
+        let frame = pending.wait().await?;
+        assert_eq!(
+            frame["result"]["stopReason"],
+            json!("cancelled"),
+            "{method}: {frame}"
+        );
+        session.client.shutdown_and_join().await??;
+    }
     Ok(())
 }
 

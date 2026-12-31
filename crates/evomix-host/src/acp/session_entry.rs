@@ -28,6 +28,8 @@ struct DriverPrompt {
 pub(crate) struct TurnControl {
     pub cancel_tx: watch::Sender<bool>,
     pub cancel_started: AtomicBool,
+    /// Whether the client has cancelled the turn or closed the session. The server also cancels turns by itself.
+    pub stopped_by_client: AtomicBool,
     /// Orders prompt start against cancel, so the driver only receives cancel for a prompt it was given.
     driver: Mutex<DriverPrompt>,
 }
@@ -125,6 +127,7 @@ impl SessionEntry {
         let slot = Arc::new(TurnControl {
             cancel_tx,
             cancel_started: AtomicBool::new(false),
+            stopped_by_client: AtomicBool::new(false),
             driver: Mutex::new(DriverPrompt::default()),
         });
         *guard = Some(slot.clone());
@@ -213,6 +216,7 @@ impl SessionEntry {
         }
         let turn = lock(&self.turn);
         if let Some(slot) = turn.as_ref() {
+            slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(slot);
         }
     }
@@ -287,6 +291,7 @@ impl SessionEntry {
     pub fn close_sync(&self) {
         self.mark_closed();
         if let Some(slot) = self.active_turn() {
+            slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(&slot);
         }
         self.hooks.close();

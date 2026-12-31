@@ -143,6 +143,24 @@ async fn a_subagent_call_that_another_hook_has_changed_keeps_its_id() -> TestRes
 }
 
 #[tokio::test]
+async fn a_changed_subagent_call_that_could_be_two_gets_an_id_of_its_own() -> TestResult {
+    let session_id = "s-subagent-unclear";
+    let setup = ReceiverSetup::start(session_id, LONG_EXPIRY).await?;
+    subagent_pre_tool(&setup, session_id, "agent-1", "toolu_make", "make").await?;
+    subagent_pre_tool(&setup, session_id, "agent-1", "toolu_ls", "ls").await?;
+    for (command, expected) in [("wrapped ls", None), ("make", Some("toolu_make"))] {
+        let (request, _) =
+            answer_subagent_permission(&setup, session_id, "agent-1", command).await?;
+        let id = request["toolCall"]["toolCallId"].as_str().ok_or("no id")?;
+        assert!(
+            expected.map_or(id.starts_with("call_"), |expected| id == expected),
+            "{command}: {request}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_finished_subagent_call_does_not_answer_a_later_permission() -> TestResult {
     let setup = ReceiverSetup::start("s-subagent-done", LONG_EXPIRY).await?;
     subagent_pre_tool(&setup, "s-subagent-done", "agent-1", "toolu_done", "ls").await?;
@@ -269,9 +287,10 @@ async fn answer_subagent_permission(
         "agent_type": "Explore", "tool_name": "Bash", "tool_input": {"command": command},
         "permission_suggestions": []
     });
+    let earlier = setup.mock.sent_permissions().len();
     let hook = PostedHook::post(setup.receiver.hook_url("PermissionRequest"), body);
-    eventually(|| !setup.mock.sent_permissions().is_empty()).await?;
-    let permission = setup.mock.sent_permissions().remove(0);
+    eventually(|| setup.mock.sent_permissions().len() > earlier).await?;
+    let permission = setup.mock.sent_permissions().remove(earlier);
     let request = serde_json::to_value(&permission.request)?;
     setup.select_option(&permission, "allow-once");
     let decision = hook.decision().await?;
