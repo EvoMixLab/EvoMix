@@ -63,7 +63,8 @@
     "nothingYet": "Nothing yet.",
     "nothing": "No output.",
     "missing": "%{size} are not shown.",
-    "copyAll": "Copy All"
+    "copyAll": "Copy All",
+    "notCopied": "EvoMix could not copy this."
   },
   "newSession": {
     "title": "What should the agent do?",

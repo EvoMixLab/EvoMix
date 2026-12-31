@@ -110,6 +110,24 @@ describe("a tool call", () => {
     });
   }
 
+  test("tells when the clipboard does not take its output", async () => {
+    const { app } = await openSession(part([tool(1)]), {
+      toolText: ({ event }) =>
+        event === 1 ? toolText("cat log") : toolText("one", { end: "nine", missing: 5_000 }),
+      modules: { nsh: { "Clipboard.writeText": () => "failed" } },
+    });
+    const told: string[] = [];
+    app.onDialog(({ title }) => {
+      told.push(title ?? "");
+      return "OK";
+    });
+
+    await app.press(CALL);
+    await app.press(COPY_ALL);
+
+    expect(told).toEqual(["EvoMix could not copy this."]);
+  });
+
   test("says why its output cannot be copied", async () => {
     const texts = { 1: toolText("cat log"), 2: toolText("one", { end: "nine", missing: 5_000 }) };
     const { app, opened } = await openCall(texts);

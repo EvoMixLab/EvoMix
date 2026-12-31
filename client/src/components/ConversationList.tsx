@@ -71,7 +71,7 @@ export function ConversationList(props: ConversationListProps) {
         footer={
           <If when={loss()}>
             {(problem) => (
-              <Loss problem={problem()} onTryAgain={() => props.conversation.follow()} />
+              <Loss problem={problem()} onTryAgain={() => void props.conversation.follow()} />
             )}
           </If>
         }

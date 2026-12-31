@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-import type { Row } from "evomix-native";
+import type { Part, Row } from "evomix-native";
 import { openSession, problem, session } from "../open-screens";
 import {
   answer,
@@ -57,6 +57,22 @@ describe("what cannot be read", () => {
     await report("s1", { rows: [answer(3, "Done")] });
 
     expect(shows(app, "Done")).toBe(true);
+  });
+
+  test("is read again for a message that was sent meanwhile", async () => {
+    let fail = () => {};
+    const first = new Promise<Part>((resolve) => {
+      fail = () => resolve(part([], { more: true, problem: DISK_FULL }));
+    });
+    const parts = [first, part([message(1, "Go"), message(2, "Once more")])];
+    const { app } = await openSession({ earlier: () => parts.shift()! });
+
+    await app.type(COMPOSER, "Once more");
+    await app.press("role:button[Send]");
+    fail();
+
+    await app.waitUntil(() => shows(app, "Once more"));
+    expect(shows(app, NOT_READ)).toBe(false);
   });
 
   test("does not hide the rest, which goes on", async () => {
@@ -149,9 +165,11 @@ describe("what goes wrong in a session", () => {
   });
 
   test("shows at the end when it could not be stored, until the next message", async () => {
-    const { app, report } = await openSession(part([message(1, "Go")]));
+    const said: string[] = [];
+    const { app, report } = await openSession(part([message(1, "Go")]), listening(said));
 
     await report("s1", { problem: UNSAVED });
+    expect(said).toEqual([NOT_SAVED]);
     expect(shows(app, NOT_SAVED)).toBe(true);
     expect(shows(app, "disk is full")).toBe(true);
     expect(app.count(TRY_AGAIN)).toBe(0);
@@ -220,9 +238,10 @@ describe("what goes wrong in a session", () => {
     });
 
     await app.press("role:button[Stop]");
-
     expect(asked).toEqual(["EvoMix could not stop the agent. Error: a mistake"]);
-    expect(app.accessibility("role:button[Stop]")?.disabled).toBeFalsy();
+    await app.press("role:button[Stop]");
+
+    expect(asked.length).toBe(2);
   });
 
   test("is answered with one message at a time", async () => {

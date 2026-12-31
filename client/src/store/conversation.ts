@@ -31,7 +31,8 @@ export class OpenConversation {
   /** Messages up to this number have been waiting for a while. */
   readonly #late = signal(0);
   #hasMore = true;
-  #isReading = false;
+  /** The part that is being read. */
+  #reading: Promise<void> | undefined;
   #isClosed = false;
   /** Without a reference to this function, no more news would come. */
   #stop: (() => void) | undefined;
@@ -46,11 +47,15 @@ export class OpenConversation {
 
   /** Reads the rows before those that are known. The first call reads the end of the session. */
   async earlier() {
-    if (this.#isReading || this.#isClosed || !this.#hasMore) return;
-    this.#isReading = true;
+    if (this.#reading || this.#isClosed || !this.#hasMore) return;
+    this.#reading = this.#readPart();
+    await this.#reading;
+  }
+
+  async #readPart() {
     this.gap.set(null);
     const { rows, more, problem } = await this.#source.earlier().catch(unread);
-    this.#isReading = false;
+    this.#reading = undefined;
     if (this.#isClosed) return;
     this.#hasMore = more;
     const isEnd = !untracked(this.isRead) && (problem === null || rows.length > 0);
@@ -61,12 +66,14 @@ export class OpenConversation {
       this.isRead.set(true);
       this.#waitFor(rows.at(-1)?.number ?? 0, this.#lastMessage + PATIENCE - Date.now());
     });
-    if (isEnd) this.follow();
+    if (isEnd) void this.follow();
   }
 
   /** Shows what happens from now on, or first reads the end if nobody could do that yet. */
-  follow() {
-    if (!untracked(this.isRead)) return void this.earlier();
+  async follow() {
+    // What began before a message was sent can fail without it.
+    await this.#reading;
+    if (!untracked(this.isRead)) return this.earlier();
     if (this.#stop || this.#isClosed) return;
     this.loss.set(null);
     this.#stop = this.#source.follow((news) => this.#take(news));

@@ -1,6 +1,7 @@
 import { Clipboard, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { Row, ToolText } from "evomix-native";
+import { tellFailure } from "../failure";
 import { size } from "../format";
 import type { ToolCalls } from "../store/tool-calls";
 import { Button } from "../ui/button";
@@ -72,7 +73,8 @@ const NOTHING: ToolText = { text: "", end: "", missing: 0, problem: null };
 
 async function copy(calls: ToolCalls, event: number | null) {
   const text = event === null ? undefined : await calls.whole(event);
-  if (text !== undefined) await Clipboard.writeText(text);
+  if (text === undefined) return;
+  if ((await Clipboard.writeText(text)) === "failed") await tellFailure(t("tool.notCopied"));
 }
 
 /** The text, or its beginning and its end with a gap between them. */

@@ -35,7 +35,7 @@ export function Conversation(props: ConversationProps) {
   const deliver = ({ message, text }: Draft) => Host.send(id, message, text);
   const send = async (sending: Promise<boolean>) => {
     list?.scrollToEnd();
-    if (await sending) conversation.follow();
+    if (await sending) void conversation.follow();
   };
 
   void conversation.earlier();
