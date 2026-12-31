@@ -27,6 +27,25 @@ pub struct Frame {
     pub ended: bool,
 }
 
+impl Frame {
+    /// Puts a newer frame on top of this one. So a view that began with the whole screen always has
+    /// all of it.
+    pub fn update(&mut self, newer: Frame) {
+        let mut rows = std::mem::take(&mut self.changed);
+        rows.retain(|(row, _)| *row < newer.rows);
+        for (row, line) in newer.changed {
+            match rows.binary_search_by_key(&row, |(known, _)| *known) {
+                Ok(index) => rows[index].1 = line,
+                Err(index) => rows.insert(index, (row, line)),
+            }
+        }
+        *self = Frame {
+            changed: rows,
+            ..newer
+        };
+    }
+}
+
 /// A place on the screen, counted from the top left.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Cell {
@@ -210,5 +229,88 @@ mod tests {
         let color = serde_json::to_string(&Color::Numbered(1))?;
         assert_eq!(color, r#"{"type":"numbered","data":1}"#);
         Ok(())
+    }
+
+    fn text(text: &str) -> Line {
+        Line {
+            runs: vec![Run {
+                text: text.to_owned(),
+                style: Style::default(),
+                link: None,
+            }],
+        }
+    }
+
+    fn blank() -> Line {
+        Line { runs: Vec::new() }
+    }
+
+    fn frame(revision: u64, rows: u16, changed: Vec<(u16, Line)>) -> Frame {
+        Frame {
+            revision,
+            columns: 80,
+            rows,
+            changed,
+            cursor: None,
+            input: Cell { column: 0, row: 0 },
+            above: 0..0,
+            wants: Wants {
+                mouse: false,
+                full_screen: false,
+                marked_paste: false,
+                application_arrows: false,
+            },
+            text_waits: false,
+            ended: false,
+        }
+    }
+
+    #[test]
+    fn an_update_puts_the_newer_rows_on_top() {
+        let mut view = frame(1, 3, vec![(0, text("a")), (1, text("b")), (2, text("c"))]);
+        view.update(frame(2, 2, vec![(1, text("B"))]));
+        let smaller = frame(2, 2, vec![(0, text("a")), (1, text("B"))]);
+        assert!(view == smaller, "rows after a smaller screen");
+        view.update(frame(3, 4, vec![(2, blank()), (3, text("d"))]));
+        let larger = frame(
+            3,
+            4,
+            vec![(0, text("a")), (1, text("B")), (2, blank()), (3, text("d"))],
+        );
+        assert!(view == larger, "rows after a larger screen");
+    }
+
+    #[test]
+    fn a_newer_row_goes_before_the_rows_that_are_known() {
+        let mut view = frame(1, 3, vec![(2, text("c"))]);
+        view.update(frame(2, 3, vec![(0, text("a"))]));
+        let expected = frame(2, 3, vec![(0, text("a")), (2, text("c"))]);
+        assert!(view == expected, "row 0 comes before row 2");
+    }
+
+    #[test]
+    fn everything_but_the_rows_is_the_newer_frame() {
+        let mut view = frame(1, 2, vec![(0, text("a"))]);
+        let newer = Frame {
+            cursor: Some(Cell { column: 3, row: 1 }),
+            input: Cell { column: 3, row: 1 },
+            above: 4..9,
+            text_waits: true,
+            ended: true,
+            ..frame(5, 2, Vec::new())
+        };
+        view.update(newer);
+        assert!(view.revision == 5, "the revision of the newer frame");
+        assert!(
+            view.cursor == Some(Cell { column: 3, row: 1 }),
+            "the cursor"
+        );
+        assert!(view.input == Cell { column: 3, row: 1 }, "the input");
+        assert!(view.above == (4..9), "the lines above");
+        assert!(view.text_waits && view.ended, "the flags");
+        assert!(
+            view.changed.len() == 1,
+            "the row that is not in the newer frame stays"
+        );
     }
 }

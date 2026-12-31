@@ -21,6 +21,7 @@ use synchronized::advance;
 
 mod answers;
 mod damage;
+mod modes;
 mod synchronized;
 
 /// The emulator has crashed, and what it kept cannot be read any more.
