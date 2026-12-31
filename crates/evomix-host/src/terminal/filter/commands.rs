@@ -103,7 +103,7 @@ mod tests {
         ] {
             shortener.read(before);
             let kept: usize = (0..5000).map(|_| shortener.read(&piece).len()).sum();
-            assert!((COMMAND_LIMIT - 2..=COMMAND_LIMIT).contains(&kept));
+            assert!((8190..=8192).contains(&kept));
             assert!(shortener.read(b"x\x07ok") == b"\x07ok");
         }
         // Everything else has no limit.

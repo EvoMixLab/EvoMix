@@ -63,7 +63,9 @@ impl Perform for Found {
 
 #[test]
 fn what_passes_has_the_expected_effect() {
-    let cases: [(&[u8], &[u8]); 25] = [
+    let kept: &[u8] = b"\x1b[>4;1m\x1b[<u\x1b[=5u\x1b[2 q\x1b[!p";
+    let cases: [(&[u8], &[u8]); 26] = [
+        (kept, kept),
         (b"\x1b]0;a;b\x07ok", b"\x1b]0;a;b\x07ok"),
         (b"\x1b]2;a\x1b\\ok", b"\x1b]2;a\x07ok"),
         (b"\x1b]0;a\x1b[31mok", b"\x1b]0;a\x07\x1b[31mok"),

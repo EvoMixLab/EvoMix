@@ -1,13 +1,14 @@
 //! The answers that may go to the program.
 
 /// The answers of the emulator that may pass. A `#` stands for one or more digits.
-const SHAPES: [&str; 6] = [
+const SHAPES: [&str; 7] = [
     "\x1b[?6c",
     "\x1b[>0;#;1c",
     "\x1b[0n",
     "\x1b[#;#R",
     "\x1b[8;#;#t",
     "\x1b[?#;#$y",
+    "\x1b[#;#$y",
 ];
 
 /// Whether an answer of the emulator may go to the program. An answer arrives as if somebody had
@@ -54,6 +55,7 @@ mod tests {
             "\x1b[8;50;200t",
             "\x1b[?2026;2$y",
             "\x1b[?1016;0$y",
+            "\x1b[4;2$y",
         ];
         for answer in answers {
             assert!(may_pass(answer));
