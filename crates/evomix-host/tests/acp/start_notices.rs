@@ -1,16 +1,19 @@
-//! A new session writes nothing of its own before its answer, and a start that fails writes none of what it queued.
+//! A new session writes nothing of its own before its answer, and a start that ends early leaves nothing behind.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use evomix_host::acp::{BoxFuture, DriverError};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::TestResult;
 use crate::mock::eventually;
 use crate::mock_driver::{MockDriver, MockSessionRecord};
 use crate::notices::message_chunk;
-use crate::wire_frames::{has_method, response_index, written_frames};
+use crate::wire_frames::{error_code, has_method, response_index, written_frames};
 use crate::wire_harness::WireClient;
+use crate::wire_session::text_prompt;
 
 fn asking_capabilities() -> Value {
     json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}})
@@ -126,6 +129,132 @@ async fn a_start_that_fails_writes_its_error_and_none_of_what_it_queued() -> Tes
     assert!(
         record.updates.flush().await.is_err(),
         "the queue of the failed start has ended, so nothing stays behind"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// Queues one notice during the start.
+fn queue_one_notice(record: Arc<MockSessionRecord>) -> BoxFuture<'static, Result<(), DriverError>> {
+    Box::pin(async move {
+        record
+            .updates
+            .mcp_server_failed("docs", "the server exited with status 1")
+            .await
+    })
+}
+
+/// Queues one notice once `gate` opens, so the test can end the connection while the start waits.
+fn queue_when_opened(
+    gate: watch::Receiver<bool>,
+) -> impl Fn(Arc<MockSessionRecord>) -> BoxFuture<'static, Result<(), DriverError>> + Send + Sync + 'static
+{
+    move |record| {
+        let mut gate = gate.clone();
+        Box::pin(async move {
+            let _ = gate.wait_for(|opened| *opened).await;
+            record
+                .updates
+                .mcp_server_failed("docs", "the server exited with status 1")
+                .await
+        })
+    }
+}
+
+/// Flushes the queue inside `create_session`, which waits for an answer that waits for `create_session`.
+fn flush_during_create(
+    record: Arc<MockSessionRecord>,
+) -> BoxFuture<'static, Result<(), DriverError>> {
+    Box::pin(async move { record.updates.flush().await })
+}
+
+#[tokio::test]
+async fn a_session_that_ends_during_its_start_still_writes_its_queue_after_the_answer() -> TestResult
+{
+    let driver = MockDriver::new();
+    driver.end_on_start("Claude Code exited during its start");
+    driver.on_create(queue_one_notice);
+    let client = WireClient::start(driver.clone());
+    client
+        .initialize_with(json!(1), asking_capabilities())
+        .await?;
+    let pending = client
+        .start_call("session/new", new_session_params())
+        .await?;
+    let answer_id = pending.id();
+    let answer = pending.wait().await?;
+    assert!(answer.get("error").is_none(), "{answer}");
+    let session_id = answer["result"]["sessionId"]
+        .as_str()
+        .unwrap_or_default()
+        .to_owned();
+    eventually(|| {
+        written_frames(&client).is_ok_and(|frames| {
+            frames
+                .iter()
+                .any(|frame| has_method(frame, "_evomix/problem"))
+        })
+    })
+    .await?;
+
+    let frames = written_frames(&client)?;
+    let answered = response_index(&frames, &answer_id).ok_or("the answer was not written")?;
+    assert_eq!(
+        labels_after(&frames, answered),
+        ["mcp_server_failed"],
+        "{frames:?}"
+    );
+    // The end closed the session, so its next prompt is refused with the end and does not run.
+    let refused = client
+        .call("session/prompt", text_prompt(&session_id, "after the end"))
+        .await?;
+    assert_eq!(error_code(&refused), Some(-32002), "{refused}");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_that_closes_during_a_start_leaves_its_queue_ended() -> TestResult {
+    let (release, gate) = watch::channel(false);
+    let driver = MockDriver::new();
+    driver.on_create(queue_when_opened(gate));
+    let client = WireClient::start(driver.clone());
+    client
+        .initialize_with(json!(1), asking_capabilities())
+        .await?;
+    let _pending = client
+        .start_call("session/new", new_session_params())
+        .await?;
+    eventually(|| driver.count() == 1).await?;
+    let record = driver.record(0)?;
+    // The connection ends while the driver still holds its start.
+    client.shutdown_and_join().await??;
+    release.send_replace(true);
+
+    eventually(|| record.close_count() == 1).await?;
+    assert!(
+        record.updates.flush().await.is_err(),
+        "the queue of a start whose connection closed has ended"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_flush_inside_create_session_ends_at_the_readiness_timeout() -> TestResult {
+    let driver = MockDriver::new();
+    driver.on_create(flush_during_create);
+    let client = WireClient::start(driver.clone());
+    client
+        .initialize_with(json!(1), asking_capabilities())
+        .await?;
+    let pending = client
+        .start_call("session/new", new_session_params())
+        .await?;
+    let reply = pending.wait_within(Duration::from_secs(10)).await?;
+    assert_eq!(
+        reply["error"]["data"]["kind"],
+        json!("startup_timeout"),
+        "the start ends instead of waiting for its own answer: {reply}"
     );
     client.shutdown_and_join().await??;
     Ok(())
