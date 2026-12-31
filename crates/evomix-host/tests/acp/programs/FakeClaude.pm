@@ -236,10 +236,77 @@ my %SCENARIOS = (
         my ($c) = @_;
         main::interrupt($c->{prompt_id});
     },
+    "stop then goes on" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-goon-1", 0, "Still working", 0);
+        main::stop($c->{prompt_id}, "Still working");
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::stop_with_answer($c->{prompt_id}, "msg_goon_1", "row-goon-1", "Stopped after a Stop.");
+    },
     "stop then late answer" => sub {
         my ($c) = @_;
         main::interrupt($c->{prompt_id});
         $LATE_ROW = assistant_row("row-late-stop-1", "msg_late_stop_1", [{ type => "text", text => "Late answer." }]);
+    },
+    "stop then late thought" => sub {
+        my ($c) = @_;
+        main::interrupt($c->{prompt_id});
+        $LATE_ROW = assistant_row("row-late-thought-1", "msg_late_thought_1", [
+            { type => "thinking", thinking => "A late thought." },
+            { type => "tool_use", id => "toolu_late", name => "Read", input => { file_path => "/tmp/late.txt" } },
+        ]);
+    },
+    "stop then late thought later" => sub {
+        my ($c) = @_;
+        main::interrupt($c->{prompt_id});
+        select(undef, undef, undef, 1.0);
+        main::transcript(assistant_row("row-late-idle-1", "msg_late_idle_1", [
+            { type => "thinking", thinking => "A late thought." },
+            { type => "tool_use", id => "toolu_late_idle", name => "Read", input => { file_path => "/tmp/late.txt" } },
+        ]));
+        main::record({ event => "late-row-written" });
+    },
+    "own work open" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-open-1", 0, "Opened.", 1);
+        main::stop($c->{prompt_id}, "Opened.");
+        main::write_rows(assistant_row("row-open-1", "msg_open_1", [{ type => "text", text => "Opened." }]), turn_duration_row());
+        main::done_report();
+        # Work Claude Code starts itself begins: its user row and its first rows, without its end.
+        main::transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
+            message => { role => "user", content => "A background task has finished." } });
+        main::transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own start." }]));
+        main::record({ event => "own-work-open" });
+    },
+    "row before stop" => sub {
+        my ($c) = @_;
+        # The rows of the turn reach EvoMix before its Stop hook does.
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-rowstop-1", 0, "Row first.", 1);
+        main::write_rows(assistant_row("row-rowstop-1", "msg_rowstop_1", [{ type => "text", text => "Row first." }]), turn_duration_row());
+        main::stop($c->{prompt_id}, "Row first.");
+        main::done_report();
+    },
+    "own work soon" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-own-1", 0, "Hello from the fake.", 1);
+        main::stop($c->{prompt_id}, "Hello from the fake.");
+        main::write_rows(assistant_row("row-own-0", "msg_own_0", [{ type => "text", text => "Hello from the fake." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.3);
+        # Work Claude Code starts itself: its own user row, its rows, its last row, and a late row.
+        main::transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
+            message => { role => "user", content => "A background task has finished." } });
+        main::transcript(assistant_row("row-own-1", "msg_own_1", [
+            { type => "thinking", thinking => "An own thought." },
+            { type => "tool_use", id => "toolu_own", name => "Read", input => { file_path => "/tmp/own.txt" } },
+            { type => "text", text => "Own answer." },
+        ]));
+        main::transcript(user_result_row("row-own-result", "toolu_own", $FALSE, "own contents"));
+        main::transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => $FALSE });
+        main::transcript(assistant_row("row-own-late", "msg_own_late", [{ type => "thinking", thinking => "A late own thought." }]));
+        main::record({ event => "own-work-written" });
     },
     "unreadable line" => sub {
         my ($c) = @_;
@@ -270,6 +337,35 @@ my %SCENARIOS = (
         # after the next turn began, as Claude Code can.
         $PENDING_DONE = 1;
     },
+    "running until ctrl-c" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-run-1", 0, "Half answer", 0);
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::stop_with_answer($c->{prompt_id}, "msg_run_1", "row-run-1", "Half answer, then the rest.");
+    },
+    "running until esc" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-esc-1", 0, "Half answer", 0);
+        main::await_stop(sub { $_[0] eq "esc" });
+        main::stop_with_answer($c->{prompt_id}, "msg_esc_1", "row-esc-1", "Half answer, then the rest.");
+    },
+    "running until second ctrl-c" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-twice-1", 0, "Half answer", 0);
+        my $presses = 0;
+        main::await_stop(sub { $_[0] eq "ctrl-c" && ++$presses == 2 });
+        main::stop_with_answer($c->{prompt_id}, "msg_twice_1", "row-twice-1", "Half answer, then the rest.");
+    },
+    "running with nothing shown" => sub {
+        my ($c) = @_;
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::interrupt($c->{prompt_id});
+    },
+    "running forever" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-forever-1", 0, "Half answer", 0);
+        main::await_stop(sub { 0 });
+    },
     "slow answer" => sub {
         my ($c) = @_;
         select(undef, undef, undef, 5.5);
@@ -280,6 +376,7 @@ my %SCENARIOS = (
     },
     "" => sub {
         my ($c) = @_;
+        select(undef, undef, undef, ($ENV{FAKE_CLAUDE_TURN_MS} // 0) / 1000);
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-hello-1", 0, "Hello ", 0);
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-hello-1", 1, "from the fake.", 1);
         main::stop($c->{prompt_id}, "Hello from the fake.");

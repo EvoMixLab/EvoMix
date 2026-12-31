@@ -203,3 +203,182 @@ fn an_unreadable_line_after_the_user_row_only_counts() {
     assert!(!turn.unreadable_line());
     assert_eq!(turn.finish(), 1);
 }
+
+#[test]
+fn a_user_row_opens_the_text_without_a_running_turn_and_its_last_row_closes_it() {
+    let mut turn = TurnState::default();
+    assert!(
+        turn.open_text(),
+        "a turn Claude Code started itself opens its text"
+    );
+    assert!(turn.text_open(), "rows after its user row belong to it");
+    assert!(
+        turn.last_row(EndKind::Stop).is_none(),
+        "no turn of EvoMix ends"
+    );
+    assert!(
+        !turn.text_open(),
+        "the last row closes the text, so a late row counts for nothing"
+    );
+}
+
+#[test]
+fn the_end_of_a_turn_closes_its_text() {
+    let mut finished = open_turn();
+    finished.finish();
+    assert!(
+        !finished.text_open(),
+        "a late row after the end counts for nothing"
+    );
+    let mut abandoned = open_turn();
+    abandoned.abandon();
+    assert!(!abandoned.text_open());
+}
+
+#[test]
+fn the_last_row_of_a_turn_closes_its_text() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert!(
+        !turn.text_open(),
+        "a row after the last row counts for nothing"
+    );
+}
+
+#[test]
+fn a_turn_that_runs_out_of_time_closes_its_text() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), interrupt(), now);
+    let deadline = turn.deadline().unwrap_or(now);
+    assert!(turn.expire(deadline).is_some());
+    assert!(!turn.text_open());
+}
+
+#[test]
+fn a_text_that_opens_after_the_last_row_stays_open_at_finish() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert!(!turn.text_open());
+    assert!(
+        turn.open_text(),
+        "a text Claude Code started itself opens after the last row"
+    );
+    assert_eq!(turn.finish(), 0);
+    assert!(
+        turn.text_open(),
+        "finish closes only the text of the turn that ended"
+    );
+}
+
+#[test]
+fn a_cancel_before_the_message_is_accepted_is_pending_until_it_is_accepted() {
+    let mut turn = TurnState::default();
+    turn.begin();
+    assert_eq!(turn.cancel_phase(), CancelPhase::Pending);
+    turn.mark_accepted();
+    assert_eq!(turn.cancel_phase(), CancelPhase::Live);
+    turn.abandon();
+    assert_eq!(turn.cancel_phase(), CancelPhase::Idle);
+}
+
+#[test]
+fn a_cancel_after_a_stopped_turn_still_finds_it_over_and_after_a_normal_one_idle() {
+    let now = Instant::now();
+    let mut stopped = open_turn();
+    stopped.mark_accepted();
+    assert!(stopped.hook_end(None, interrupt(), now).is_none());
+    assert_eq!(stopped.cancel_phase(), CancelPhase::Over);
+    stopped.finish();
+    assert_eq!(
+        stopped.cancel_phase(),
+        CancelPhase::Over,
+        "a stopped turn can still hold a draft"
+    );
+
+    let mut normal = open_turn();
+    normal.mark_accepted();
+    assert!(normal.hook_end(None, stop(), now).is_none());
+    assert!(normal.last_row(EndKind::Stop).is_some());
+    normal.finish();
+    assert_eq!(normal.cancel_phase(), CancelPhase::Idle);
+}
+
+#[test]
+fn a_last_row_of_other_work_whose_hook_was_dropped_closes_its_text_and_ends_no_turn() {
+    let mut turn = TurnState::default();
+    assert!(turn.open_text(), "other work opened its text");
+    let now = Instant::now();
+    assert!(
+        turn.hook_end(Some("own".to_owned()), stop(), now).is_none(),
+        "no turn of EvoMix runs, so the hook is dropped"
+    );
+    turn.begin();
+    assert!(
+        turn.last_row(EndKind::Stop).is_none(),
+        "the row ends no prompt"
+    );
+    assert!(!turn.text_open(), "the other work's text is closed");
+    assert!(turn.open_text(), "the message's row opens its own text");
+    assert!(
+        turn.hook_end(Some("p".to_owned()), stop(), now).is_none(),
+        "the hook of the message's turn waits for its last row"
+    );
+    assert!(matches!(
+        turn.last_row(EndKind::Stop),
+        Some(TurnEnd::Signal { .. })
+    ));
+}
+
+#[test]
+fn an_end_hook_of_other_work_after_the_prompt_began_still_ends_that_work() {
+    let mut turn = TurnState::default();
+    assert!(turn.open_text());
+    turn.begin();
+    let now = Instant::now();
+    assert!(turn.hook_end(Some("own".to_owned()), stop(), now).is_none());
+    assert!(matches!(
+        turn.last_row(EndKind::Stop),
+        Some(TurnEnd::Signal { .. })
+    ));
+}
+
+#[test]
+fn the_messages_own_row_makes_the_open_text_the_turns() {
+    let mut turn = TurnState::default();
+    assert!(turn.open_text());
+    turn.begin();
+    turn.claim_text();
+    assert!(turn.last_row(EndKind::Stop).is_none());
+    assert!(
+        turn.text_open(),
+        "a row of the turn keeps its text open until its hook comes"
+    );
+}
+
+#[test]
+fn an_end_of_other_work_before_acceptance_is_told_to_the_prompt() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    assert!(!turn.mark_accepted(), "the turn runs on");
+    assert!(turn.hook_end(Some("own".to_owned()), stop(), now).is_none());
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert!(
+        turn.mark_accepted(),
+        "the end came before the message was accepted"
+    );
+}
+
+#[test]
+fn a_cancel_after_a_stop_hook_while_the_turn_goes_on_is_live_until_the_last_row() {
+    let mut turn = open_turn();
+    turn.mark_accepted();
+    assert!(turn.hook_end(None, stop(), Instant::now()).is_none());
+    assert_eq!(turn.cancel_phase(), CancelPhase::Live);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert_eq!(turn.cancel_phase(), CancelPhase::Idle);
+}

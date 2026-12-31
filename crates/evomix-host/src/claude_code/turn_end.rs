@@ -51,14 +51,32 @@ struct HookEnd {
     kind: EndKind,
 }
 
+/// Where the running turn stands for a cancel. A key goes out only while it is `Live`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum CancelPhase {
+    /// No turn runs, or the last one ended without a stop.
+    Idle,
+    /// Claude Code has not accepted the turn's message yet.
+    Pending,
+    /// Claude Code accepted the message and no end hook has come.
+    Live,
+    /// An `Interrupt` or `StopFailure` hook came: the turn is over and a draft may be in the box.
+    Over,
+}
+
 /// The text of the running turn and how far its end has come. One lock holds all of it, so that
 /// the pieces of a turn go out in the order they were made.
 #[derive(Default)]
 pub(crate) struct TurnState {
     pub(crate) messages: Messages,
     active: bool,
-    /// The `user` row of the turn's message was read, so rows after it belong to this turn.
+    /// Claude Code accepted the turn's message: its `UserPromptSubmit` matched what was sent.
+    accepted: bool,
+    /// A `user` row opened the text: rows after it belong to that turn until it ends or its last
+    /// row is read.
     boundary: bool,
+    /// The open text is work Claude Code started itself, from before this turn began.
+    other_text: bool,
     hook: Option<HookEnd>,
     hook_at: Option<Instant>,
     /// The last row read after the boundary.
@@ -72,36 +90,110 @@ pub(crate) struct TurnState {
 
 impl TurnState {
     /// A new turn starts: the text of the last one is gone, and late rows of it count for nothing
-    /// until this turn's `user` row stands before them.
+    /// until this turn's `user` row stands before them. Text of work Claude Code started itself
+    /// that is still open stays: its rows go on being shown while the message is sent.
     pub(crate) fn begin(&mut self) {
+        self.start(true);
+    }
+
+    /// A turn begins after other work ended while the message was sent: text open now is the
+    /// message's own turn.
+    pub(crate) fn begin_after_other_work(&mut self) {
+        self.start(false);
+    }
+
+    fn start(&mut self, open_is_other: bool) {
+        let open = self.boundary.then(|| {
+            (
+                std::mem::take(&mut self.messages),
+                std::mem::take(&mut self.unreadable),
+            )
+        });
         *self = Self {
             active: true,
+            other_text: open_is_other && open.is_some(),
             ..Self::default()
         };
+        if let Some((messages, unreadable)) = open {
+            self.boundary = true;
+            self.messages = messages;
+            self.unreadable = unreadable;
+        }
     }
 
     pub(crate) fn abandon(&mut self) {
         self.active = false;
+        self.boundary = false;
+        self.other_text = false;
+    }
+
+    /// Claude Code accepted the turn's message, so a cancel may press keys from now on. Returns
+    /// whether an end of a turn had come before the acceptance, which is the end of other work.
+    pub(crate) fn mark_accepted(&mut self) -> bool {
+        if self.active {
+            self.accepted = true;
+        }
+        self.active && self.ended
+    }
+
+    pub(crate) fn cancel_phase(&self) -> CancelPhase {
+        // `Stop` alone is not the end: Claude Code can go on after it, and the stop keys still work.
+        let stopped = self
+            .hook
+            .as_ref()
+            .is_some_and(|hook| hook.kind != EndKind::Stop);
+        if self.active {
+            if stopped {
+                CancelPhase::Over
+            } else if self.ended {
+                CancelPhase::Idle
+            } else if self.accepted {
+                CancelPhase::Live
+            } else {
+                CancelPhase::Pending
+            }
+        } else if stopped {
+            // A stop by Interrupt or StopFailure can put the message back into the box, so a
+            // cancel that comes after the turn ended still has a draft to clear.
+            CancelPhase::Over
+        } else {
+            CancelPhase::Idle
+        }
     }
 
     /// Ends the turn and says how many lines of its transcript could not be read.
     pub(crate) fn finish(&mut self) -> usize {
         self.active = false;
+        if !self.ended {
+            self.boundary = false;
+            self.other_text = false;
+        }
         self.unreadable
     }
 
-    /// The `user` row of the turn's message was read; whether it opened the turn's text.
+    /// The `user` row of a turn was read; whether it opened the text. Rows after it belong to
+    /// that turn, whether it is EvoMix's prompt or a turn Claude Code started itself.
     pub(crate) fn open_text(&mut self) -> bool {
-        if !self.active || self.boundary {
+        if self.boundary {
             return false;
         }
         self.boundary = true;
         true
     }
 
-    /// Whether a row now belongs to the running turn: only after its `user` row stands before it.
+    /// Whether rows now belong to an open text: the `user` row of the turn stands before them.
     pub(crate) fn text_open(&self) -> bool {
-        self.active && self.boundary
+        self.boundary
+    }
+
+    /// The `user` row of this turn's message was read: the open text is the turn's own now.
+    pub(crate) fn claim_text(&mut self) {
+        self.other_text = false;
+    }
+
+    /// How many lines of the turn's transcript could not be read.
+    pub(crate) fn unreadable_lines(&self) -> usize {
+        self.unreadable
     }
 
     /// Returns whether the line opened the turn's text: the unreadable line can be the turn's
@@ -131,6 +223,8 @@ impl TurnState {
         let kind = EndKind::of_signal(&signal);
         if self.row == Some(kind) {
             self.ended = true;
+            self.boundary = false;
+            self.other_text = false;
             return Some(TurnEnd::Signal { prompt_id, signal });
         }
         self.hook = Some(HookEnd {
@@ -143,8 +237,23 @@ impl TurnState {
     }
 
     /// A row that can end a turn was read after the boundary: the first such row is the last row.
+    /// Without a running turn it ends the open text of a turn Claude Code started itself.
     pub(crate) fn last_row(&mut self, kind: EndKind) -> Option<TurnEnd> {
-        if !self.active || !self.boundary || self.ended || self.row.is_some() {
+        if !self.active {
+            self.boundary = false;
+            self.other_text = false;
+            return None;
+        }
+        if !self.boundary || self.ended || self.row.is_some() {
+            return None;
+        }
+        if self.other_text && self.hook.as_ref().is_none_or(|hook| hook.kind != kind) {
+            // The end hook of the other work came before this turn began: its last row closes its
+            // text and ends no turn.
+            self.boundary = false;
+            self.other_text = false;
+            self.hook = None;
+            self.hook_at = None;
             return None;
         }
         self.row = Some(kind);
@@ -157,6 +266,8 @@ impl TurnState {
             signal: hook.signal.clone(),
         };
         self.ended = true;
+        self.boundary = false;
+        self.other_text = false;
         Some(end)
     }
 
@@ -204,15 +315,17 @@ impl TurnState {
         if now < deadline {
             return None;
         }
-        let hook = self.hook.take()?;
+        let hook = self.hook.as_ref()?;
         self.ended = true;
+        self.boundary = false;
+        self.other_text = false;
         Some(match hook.kind {
             EndKind::Stop => TurnEnd::NotSaved {
-                prompt_id: hook.prompt_id,
+                prompt_id: hook.prompt_id.clone(),
             },
             EndKind::Failure | EndKind::Interrupt => TurnEnd::Signal {
-                prompt_id: hook.prompt_id,
-                signal: hook.signal,
+                prompt_id: hook.prompt_id.clone(),
+                signal: hook.signal.clone(),
             },
         })
     }

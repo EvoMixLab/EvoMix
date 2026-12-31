@@ -16,6 +16,7 @@
 use strict;
 use warnings;
 use Cwd qw(getcwd);
+use FindBin qw($Bin);
 use JSON::PP qw(decode_json encode_json);
 use Time::HiRes qw(time);
 use FindBin;
@@ -30,6 +31,7 @@ my $FALSE = JSON::PP::false;
 my @argv = @ARGV;
 my $version = $ENV{FAKE_CLAUDE_VERSION} // "2.1.335 (Claude Code)";
 if (grep { $_ eq "--version" } @argv) {
+    record({ event => "version", argv => \@argv });
     print "$version\n";
     exit 0;
 }
@@ -47,7 +49,15 @@ for (my $i = 0; $i < @argv; $i++) {
 }
 
 my $mode = $ENV{FAKE_CLAUDE_MODE} // "";
-my $session = $option{"session-id"} // $option{resume} // "";
+our $drop_keys = $ENV{FAKE_CLAUDE_DROP_KEYS} // 0;
+our $never_accept = $ENV{FAKE_CLAUDE_NEVER_ACCEPT} // 0;
+our $stray_prompt = $ENV{FAKE_CLAUDE_STRAY_PROMPT} // 0;
+our $exit_on_drop = $ENV{FAKE_CLAUDE_EXIT_ON_DROP} // 0;
+our $no_http_hooks = $ENV{FAKE_CLAUDE_NO_HTTP_HOOKS} // 0;
+our $working_said = 0;
+our $foreign_said = 0;
+our $unreadable_said = 0;
+our $own_work_said = 0;my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
 
@@ -88,24 +98,55 @@ if ($mode eq "exit-early") {
     exit 1;
 }
 
+# A resume of a conversation Claude Code does not have ends with an error, as the real program does.
+if (exists $option{resume} && !-e $transcript) {
+    print STDERR "No conversation found with session ID: $session\n";
+    exit 1;
+}
+
+# A resumed run appends to the rows of the runs before it: its own rows must not repeat their ids.
+my $run_suffix = "";
+my $last_uuid;
+if (exists $option{resume}) {
+    open(my $existing, "<", $transcript) or die "transcript: $!\n";
+    my @lines = <$existing>;
+    close $existing;
+    $run_suffix = "-" . scalar(@lines);
+    for my $line (reverse @lines) {
+        my $row = eval { decode_json($line) };
+        if (defined $row && ref($row) eq "HASH" && defined $row->{uuid}) {
+            $last_uuid = $row->{uuid};
+            last;
+        }
+    }
+}
+
 my $settings;
 if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
     open(my $settings_file, "<", $option{settings}) or die "settings: $!\n";
     local $/;
     $settings = decode_json(<$settings_file>);
     close $settings_file;
-    my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
-    my %payload = (
-        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
-        transcript_path => $transcript, cwd => $cwd,
-        hook_event_name => "SessionStart", source => $source,
-    );
-    $payload{model} = $option{model} if defined $option{model} && $source eq "startup";
-    my $hook = open(my $pipe, "|-", "sh", "-c", $command);
-    die "SessionStart hook: $!\n" unless defined $hook;
-    print {$pipe} encode_json(\%payload);
-    close $pipe;
-    record({ event => "session-start", status => $? });
+    session_start($source);
+}
+
+# What another program does to the transcript between the start hook and the first prompt.
+if (exists $option{resume} && (my $change = $ENV{FAKE_CLAUDE_TRANSCRIPT_AFTER_START})) {
+    select(undef, undef, undef, 0.25);
+    if ($change eq "replace") {
+        open(my $old, "<", $transcript) or die "transcript: $!\n";
+        my @rows = <$old>;
+        close $old;
+        open(my $new, ">", "$transcript.tmp") or die "transcript: $!\n";
+        print {$new} @rows;
+        close $new;
+        rename("$transcript.tmp", $transcript) or die "transcript: $!\n";
+    } elsif ($change eq "truncate") {
+        truncate($transcript, 10) or die "truncate: $!\n";
+    } elsif ($change eq "delete") {
+        unlink($transcript) or die "unlink: $!\n";
+    }
+    record({ event => "transcript-changed", how => $change });
 }
 
 unless ($mode eq "stay-line-mode") {
@@ -154,7 +195,7 @@ if ($mode eq "kill-watcher") {
 }
 
 # What was pasted before idle stays in the input box: its send key was dropped.
-my $held = "";
+our $held = "";
 while ($early =~ s/^[^\x1b]*\x1b\[200~([^\x1b]*)\x1b\[201~[^\x1b]*//) {
     my $text = $1;
     utf8::decode($text);
@@ -162,45 +203,59 @@ while ($early =~ s/^[^\x1b]*\x1b\[200~([^\x1b]*)\x1b\[201~[^\x1b]*//) {
     record({ event => "held", text => $text });
 }
 
+if ($ENV{FAKE_CLAUDE_STOP_READING}) {
+    # Claude Code stops reading its terminal, so the input fills up and a paste waits.
+    record({ event => "stopped-reading" });
+    sleep 60;
+    exit 0;
+}
+
 my $prompts = 0;
 my $late_row;
 my $pending_done = 0;
-my $buffer = "";
+our $input = "";
+require "$Bin/claude_keys.pl";
 while (1) {
     my $read = sysread(STDIN, my $chunk, 4096);
     last unless $read;
-    $buffer .= $chunk;
-    if ($buffer =~ s/(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))//) {
-        record({ event => "answered-again", text => $1 });
-    }
-    while (defined(my $prompt = take_prompt(\$buffer))) {
-        answer($prompt);
-    }
+    $input .= $chunk;
+    process_input();
 }
 exit 0;
 
-# Takes one bracketed paste and its Enter out of the input, or returns undef until both are there.
-sub take_prompt {
-    my ($input) = @_;
-    my $start = index($$input, $PASTE_START);
-    return undef if $start < 0;
-    my $end = index($$input, $PASTE_END, $start + length($PASTE_START));
-    return undef if $end < 0;
-    my $after = $end + length($PASTE_END);
-    return undef if $after + 2 > length($$input);
-    my $send = substr($$input, $after, 2);
-    my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
-    utf8::decode($text);
-    $text = $held . $text;
-    $held = "";
-    record({ event => "prompt", text => $text, send => ($send eq "\x18\r" ? "ctrl-x-cr" : unpack("H*", $send)) });
-    substr($$input, 0, $after + 2, "");
-    return $text;
+# Work that Claude Code started itself reports a prompt of its own.
+sub stray_prompt_hook {
+    hook("UserPromptSubmit", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => "prompt-stray", prompt => "A background task has finished.",
+        hook_event_name => "UserPromptSubmit",
+    });}
+
+# Sends SessionStart the way Claude Code does: through the command hook in the session's settings.
+sub session_start {
+    my ($start) = @_;
+    my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
+    my %payload = (
+        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
+        transcript_path => $transcript, cwd => $cwd,
+        hook_event_name => "SessionStart", source => $start,
+    );
+    $payload{model} = $option{model} if defined $option{model} && $start eq "startup";
+    my $hook = open(my $pipe, "|-", "sh", "-c", $command);
+    die "SessionStart hook: $!\n" unless defined $hook;
+    print {$pipe} encode_json(\%payload);
+    close $pipe;
+    record({ event => "session-start", status => $?, source => $start });
 }
 
 # Posts one HTTP hook the way Claude Code does, through the URL in the session's settings file.
 sub hook {
     my ($event, $payload) = @_;
+    if ($no_http_hooks) {
+        # The address of EvoMix is not in allowedHttpHookUrls: Claude Code works on, but sends no HTTP hook.
+        record({ event => "hook-blocked", name => $event });
+        return;
+    }
     my $url = $settings->{hooks}{$event}[0]{hooks}[0]{url} or die "no hook $event in settings\n";
     my $curl = open(my $pipe, "|-", "curl", "-sS", "-m", "10", "-o", "/dev/null", "-X", "POST",
         "-H", "Content-Type: application/json", "--data-binary", '@-', $url);
@@ -247,10 +302,18 @@ sub interrupt {
     });
 }
 
-# Appends one row to the session's transcript file.
+# Appends one row to the session's transcript file, linked to the row before it as Claude Code
+# links its rows.
 sub transcript {
     my ($row) = @_;
+    if ($run_suffix ne "") {
+        $row->{uuid} .= $run_suffix if defined $row->{uuid};
+        my $message = $row->{message};
+        $message->{id} .= $run_suffix if ref($message) eq "HASH" && defined $message->{id};
+    }
     $row->{sessionId} = $session;
+    $row->{parentUuid} = $last_uuid;
+    $last_uuid = $row->{uuid} if defined $row->{uuid};
     open(my $fh, ">>", $transcript) or die "transcript: $!\n";
     print {$fh} encode_json($row), "\n";
     close $fh;
@@ -292,19 +355,65 @@ sub answer {
     my ($text) = @_;
     $prompts++;
     $FakeClaude::PROMPTS = $prompts;
+    if ($text eq "rewrite transcript") {
+        # Claude Code writes the conversation into a new file: the same rows, a new file.
+        open(my $old, "<", $transcript) or die "transcript: $!\n";
+        my @rows = <$old>;
+        close $old;
+        open(my $new, ">", "$transcript.tmp") or die "transcript: $!\n";
+        print {$new} @rows;
+        close $new;
+        rename("$transcript.tmp", $transcript) or die "transcript: $!\n";
+    }
+    my $prompt_id = "prompt-$prompts";
+    my $turn_id = "turn-$prompts";
+    if ($ENV{FAKE_CLAUDE_OWN_WORK_CLOSE} && $prompts > 1) {
+        # The work Claude Code started itself before this message ends while the message is sent.
+        stop("prompt-own", "Own answer.");
+        transcript(assistant_row("row-own-2", "msg_own_2", [{ type => "text", text => "Own answer." }]));
+        transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => $FALSE });
+        select(undef, undef, undef, 0.3);
+    }
+    my $late_ms = $ENV{FAKE_CLAUDE_LATE_HOOK_MS} // 0;
+    if ($late_ms || $ENV{FAKE_CLAUDE_OTHER_HOOK}) {
+        # Claude Code reports that it works before a hook of the message reaches EvoMix.
+        print "\x1b]7501;state=working:app=claude-code\x07";
+        select(undef, undef, undef, ($late_ms || 100) / 1000);
+    }
+    if ($ENV{FAKE_CLAUDE_OTHER_HOOK}) {
+        hook("SubagentStart", {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd,
+            agent_id => "agent-1", agent_type => "Explore", hook_event_name => "SubagentStart",
+        });
+        return;
+    }
+    my $reported = $ENV{FAKE_CLAUDE_UNMATCHED_PROMPT} ? "A prompt of someone else." : $text;
+    hook("UserPromptSubmit", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, prompt => $reported, hook_event_name => "UserPromptSubmit",
+    });
     if ($pending_done) {
         done_report();
         $pending_done = 0;
     }
-    print "\x1b]7501;state=working:app=claude-code\x07";
+    print "\x1b]7501;state=working:app=claude-code\x07" unless $late_ms;
     if ($late_row) {
         # A row of the stopped turn stands before the next message's user row.
         transcript($late_row);
         $late_row = undef;
     }
-    my $prompt_id = "prompt-$prompts";
-    my $turn_id = "turn-$prompts";
-    user_prompt_row($prompt_id, $text);
+    my $row_text = $text;
+    if ($ENV{FAKE_CLAUDE_CHANGED_ROW}) {
+        # Claude Code changes a message on its way: a tab becomes four spaces, a decomposed accent composes, and the text gets the paste wrapper.
+        $row_text =~ s/\t/    /g;
+        $row_text =~ s/e\x{0301}/\x{e9}/g;
+        $row_text = "\n\n<pasted_content id=\"abcd\">\n$row_text\n</pasted_content id=\"abcd\">\n";
+    }
+    user_prompt_row($prompt_id, $row_text);
+    if ($ENV{FAKE_CLAUDE_COMPACT_HOOK}) {
+        # A full conversation is summarized at the start of the turn: SessionStart comes through the command bridge.
+        session_start("compact");
+    }
     if ($mode eq "exit-mid-turn") {
         message_display($prompt_id, $turn_id, "display-crash-1", 0, "Before the crash. ", 0);
         transcript(assistant_row("row-crash-1", "msg_crash_1", [

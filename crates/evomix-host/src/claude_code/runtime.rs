@@ -61,6 +61,11 @@ impl Runtime {
         self.done_watch.clone()
     }
 
+    /// A watch that turns true when Claude Code is gone.
+    pub(crate) fn done(&self) -> watch::Receiver<bool> {
+        self.done_watch.clone()
+    }
+
     /// Ends the runtime and waits until the agent and everything it started are gone, or says why
     /// that did not work.
     pub(crate) async fn close(self: &Arc<Self>) -> Result<(), DriverError> {

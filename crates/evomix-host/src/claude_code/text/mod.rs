@@ -45,13 +45,6 @@ impl CleanedText {
 /// the same reduction. A message whose picture paths Claude Code turned into pictures comes back
 /// with `[Image #1]` marks in front and the paths gone; it is recognized when the other words
 /// stand in the sent text in the same order and a picture's path is missing.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used when a prompt is matched with its UserPromptSubmit"
-    )
-)]
 pub(crate) fn same_message(sent: &CleanedText, reported: &str) -> bool {
     if reduced(sent.as_str()) == reduced(reported) {
         return true;

@@ -50,6 +50,15 @@ impl Program {
     pub(crate) fn command(&self) -> Command {
         self.environment.command(&self.path)
     }
+
+    /// A program the caller has already found, with the environment it was found in.
+    pub(crate) fn found(path: PathBuf, version: Version, environment: Environment) -> Self {
+        Self {
+            path,
+            version,
+            environment,
+        }
+    }
 }
 
 async fn find_in(folders: &OsStr, name: &str) -> Option<PathBuf> {
