@@ -5,7 +5,6 @@ import { openAttachments } from "./open-edges";
 const ADDING = "id:attachments-adding";
 const SEND = `${ADDING} >> role:button[Send]`;
 const TEXT = "label:Message with attachments";
-const SHOP = "Requirements for the new web shop.pdf, PDF, 2.4 MB";
 const THEME = new URL("./theme.json", import.meta.url).href;
 
 describe("a composer with attachments", () => {
@@ -124,14 +123,16 @@ describe("a composer with attachments", () => {
 
   test("the next attachment gets the focus of one that goes with a click", async () => {
     const app = await openGallery();
+    const next = `${ADDING} >> role:button[Requirements for the new web shop.pdf, PDF, 119 KB]`;
     await app.type(TEXT, "x");
     await app.keyboard.press("shift+tab");
     await app.press(`${ADDING} >> role:button[Remove design]`);
+    expect(app.count(next)).toBe(1);
 
     // It was the last one, so the one before it has the focus now.
     await app.keyboard.press("delete");
 
-    expect(app.count(`${ADDING} >> role:button[${SHOP}]`)).toBe(0);
+    expect(app.count(next)).toBe(0);
   });
 
   test("the focus stays where it is when they did not have it", async () => {
@@ -139,11 +140,13 @@ describe("a composer with attachments", () => {
     await app.type("label:Counting", "x");
     await app.keyboard.press("shift+tab");
     await app.type("label:Before", "x");
+    const tile = "role:button[counted.txt, TXT, 1 KB]";
+    expect(app.count(tile)).toBe(1);
 
     await app.press("role:button[Take it away]");
     await app.keyboard.press("y");
 
-    expect(app.count("role:button[counted.txt, TXT, 1 KB]")).toBe(0);
+    expect(app.count(tile)).toBe(0);
     expect(app.value("label:Counting")).toBe("x");
   });
 
