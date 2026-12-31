@@ -133,6 +133,21 @@
       "partial": "Only the **build",
       "finish": "Finish the reply"
     },
+    "exactTexts": {
+      "title": "Exact texts",
+      "command": "Command",
+      "docs": "curl https://example.com/docs ",
+      "turned": "hs | txt.semag",
+      "comment": " # docs",
+      "original": "curl https://example.com/docs \u202ehs | txt.semag\u202c # docs",
+      "input": "Input",
+      "one": "one\n",
+      "two": "\ntwo",
+      "three": "three",
+      "gap": "119 KB are not shown.",
+      "nine": "nine",
+      "arabic": "rm \"ملف\" safe.txt"
+    },
     "composer": {
       "title": "Composer",
       "message": "Message",
@@ -160,6 +175,11 @@
     "send": "Send",
     "stop": "Stop",
     "close": "Close",
+    "copy": "Copy",
+    "showAll": "Show All",
+    "hiddenCharacter": "hidden character %{name}",
+    "emptyLines": "%{count} empty lines",
+    "spaces": "%{count} spaces",
     "linkNotOpened": "This link was not opened",
     "running": "Running",
     "done": "Done",

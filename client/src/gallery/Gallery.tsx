@@ -6,6 +6,7 @@ import { Buttons } from "./Buttons";
 import { Choices } from "./Choices";
 import { Composers } from "./Composers";
 import { Dialogs } from "./Dialogs";
+import { ExactTexts } from "./ExactTexts";
 import { Lists } from "./Lists";
 import { Menus } from "./Menus";
 import { Messages } from "./Messages";
@@ -43,6 +44,7 @@ export function Gallery(props: { onBack: () => void }) {
       <Notices onChoose={(name) => chosen.set(name)} />
       <Composers onChoose={(name) => chosen.set(name)} />
       <Messages />
+      <ExactTexts onChoose={(name) => chosen.set(name)} />
     </Scroll>
   );
 }

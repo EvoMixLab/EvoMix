@@ -66,6 +66,18 @@ describe("the theme", () => {
       }
     });
 
+    test(`${mode}: text is 4.5:1 in a choice and in an exact text, on a mark too`, () => {
+      const box = on(colors.card, colors.muted);
+      // As `bg-warning/25` in exact-text.tsx.
+      const mark = over({ ...color(colors.warning), alpha: 0.25 }, box);
+      for (const behind of [on(colors.card), box]) {
+        expect(contrast(color(colors["muted-foreground"]), behind)).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const behind of [on(colors.card), box, mark]) {
+        expect(contrast(color(colors.foreground), behind)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
     test(`${mode}: the colors of a state are 3:1, on a selected row too`, () => {
       const rows = [page, on(colors.accent), on(colors.sidebar), on(colors.sidebar, colors.accent)];
       const states = [colors.success, colors.warning, colors.info, colors["destructive-text"]];
