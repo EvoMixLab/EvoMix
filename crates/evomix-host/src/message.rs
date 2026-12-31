@@ -4,7 +4,7 @@ use crate::attachments::Files;
 use crate::{SendError, Unsendable};
 
 /// How many attachments an agent gets at once.
-pub(crate) const MOST_ATTACHMENTS: usize = 50;
+const MOST_ATTACHMENTS: usize = 50;
 
 /// How many bytes the pictures have together that an agent gets at once.
 const LARGEST_PICTURES: u64 = 100_000_000;

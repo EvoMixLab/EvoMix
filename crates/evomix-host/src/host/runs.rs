@@ -8,10 +8,10 @@ use tokio::task::JoinSet;
 use super::launch::{Launch, cannot_open, longest_text};
 use super::trust::real_folder;
 use super::{Host, SendError, StartError};
-use crate::message::{Draft, Load, MOST_ATTACHMENTS, Message};
+use crate::message::{Draft, Load, Message};
 use crate::session::number_of;
 use crate::store::Journal;
-use crate::{AgentKind, MessageId, NewSession, Session, SessionId, Unsendable};
+use crate::{AgentKind, MessageId, NewSession, Session, SessionId};
 
 /// The latest agent of a session. Only the holder of the lock starts another one.
 type Run = Arc<Mutex<Option<Session>>>;
@@ -135,9 +135,6 @@ impl Host {
         agent: AgentKind,
         draft: Draft,
     ) -> Result<Message, SendError> {
-        if draft.attachments.len() > MOST_ATTACHMENTS {
-            return Err(Unsendable::TooMany.into());
-        }
         let attachments = self.store.attachments_for(session, &draft.attachments);
         let message = Message {
             id: draft.id,

@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::ErrorKind;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread;
 use std::time::SystemTime;
 
@@ -314,6 +314,60 @@ async fn a_disk_that_does_not_answer_is_given_two_seconds() -> Tried {
         Err(Unsendable::One { id, reason: AttachError::Slow }) if id == "b2"
     );
     assert!(is_named, "{refused:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn all_disks_together_have_two_seconds() -> Tried {
+    static BEGUN: AtomicUsize = AtomicUsize::new(0);
+    static ANSWERED: AtomicUsize = AtomicUsize::new(0);
+    /// Otherwise a failed test would wait for the disks.
+    struct Answer;
+    impl Drop for Answer {
+        fn drop(&mut self) {
+            ANSWERED.store(usize::MAX, Ordering::Relaxed);
+        }
+    }
+    let _answer = Answer;
+    let disk = Disk::new()?;
+    let files = Files {
+        look: |path| {
+            let number = BEGUN.fetch_add(1, Ordering::Relaxed);
+            while ANSWERED.load(Ordering::Relaxed) <= number {
+                thread::sleep(Duration::from_millis(1));
+            }
+            fs::metadata(path)
+        },
+        ..disk.files.clone()
+    };
+    let folder = disk.only_the_path(AttachmentKind::Folder, "own");
+    let second = Attachment {
+        id: "c3".to_owned(),
+        ..folder.clone()
+    };
+    pause();
+
+    let sending = tokio::spawn(async move { files.are_there(&[folder, second]).await });
+    for number in 1..=2 {
+        while BEGUN.load(Ordering::Relaxed) < number {
+            yield_now().await;
+        }
+        ANSWERED.store(1, Ordering::Relaxed);
+        advance(Duration::from_millis(1_100)).await;
+    }
+    // Whatever can go on does so in this time, which is not that of the clock.
+    for _ in 0..50 {
+        thread::sleep(Duration::from_millis(1));
+        yield_now().await;
+    }
+
+    assert!(sending.is_finished());
+    let refused = sending.await?;
+    let is_second = matches!(
+        &refused,
+        Err(Unsendable::One { id, reason: AttachError::Slow }) if id == "c3"
+    );
+    assert!(is_second, "{refused:?}");
     Ok(())
 }
 
