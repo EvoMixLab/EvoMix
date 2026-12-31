@@ -1,22 +1,24 @@
 //! Made-up histories of a session, in which stops, crashes and refusals come at any time. Afterwards
-//! the agent knows every message that no hook has blocked. It never got one again that it had begun to
-//! answer or that a hook had blocked. Two reasons excuse that: the host died in that very moment, or the
-//! message was on its way when the agent dropped an earlier one. A session is never finished while it
-//! has a message that the agent may not know.
+//! the agent knows every message that no hook has blocked, and each came with its files. It never got
+//! one again that it had begun to answer or that a hook had blocked. Two reasons excuse that: the host
+//! died in that very moment, or the message was on its way when the agent dropped an earlier one. A
+//! session is never finished while it has a message that the agent may not know.
 
 mod agent;
+mod messages;
 
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::mpsc::{Receiver, Sender};
 
 use self::agent::{Adapter, Computer, Conversation, Given, Program, Text};
+use self::messages::{expected, length, message, parts};
 use super::{Delivery, Reaction};
 use crate::attachments::Files;
 use crate::message::Message;
 use crate::session::Unread;
 use crate::store::state::{Standing, for_the_next_agent};
-use crate::{Agent, Event, MessageId, Part, SessionEvent, SessionState, Step};
+use crate::{Agent, Attachment, Event, SessionEvent, SessionState, Step};
 
 /// The hook of the person lets no text with these words through.
 const SECRET: &str = "my password";
@@ -27,6 +29,8 @@ struct Run<const WHILE_WORKING: bool> {
     texts: Receiver<Given>,
     /// The messages that the agent still has to get.
     waiting: Vec<(u64, Message)>,
+    /// The files that somebody looks at, for each message of the next text.
+    looking: Option<Vec<Vec<Attachment>>>,
     program: Program,
     /// The last message that the agent has got, or that it knew before.
     last: u64,
@@ -41,6 +45,8 @@ struct History<const WHILE_WORKING: bool> {
     standing: Standing,
     run: Option<Run<WHILE_WORKING>>,
     runs: usize,
+    /// How often the agent did not take a text when its files were known.
+    late: usize,
 }
 
 impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
@@ -53,6 +59,7 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
             standing: Standing::new(SessionState::Working),
             run: None,
             runs: 0,
+            late: 0,
         }
     }
 
@@ -64,15 +71,10 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         number
     }
 
-    /// A person writes this, or their last message again.
-    fn say(&mut self, text: Option<&str>) {
+    /// A person writes this, or sends their last message again.
+    fn say(&mut self, new: Option<Message>) {
         let last = self.messages.last().map(|(_, message)| message.clone());
-        let new = text.map(|text| Message {
-            id: MessageId(String::new()),
-            text: text.to_owned(),
-            attachments: Vec::new(),
-        });
-        let message = new.or(last).expect("the first message has a text");
+        let message = new.or(last).expect("there is a first message");
         let number = self.store(&message.clone().into());
         self.messages.push((number, message.clone()));
         if let Some(mut run) = self.run.take() {
@@ -104,6 +106,7 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
             steps,
             texts,
             waiting,
+            looking: None,
             program: self.computer.start(earlier),
             last,
         });
@@ -113,24 +116,22 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         for event in &reaction.events {
             self.store(event);
         }
+        if !reaction.wanted.is_empty() {
+            assert_eq!(run.looking.replace(reaction.wanted), None);
+        }
         for (range, input) in run.texts.try_iter() {
-            let [Part::Text(text)] = &input[..] else {
-                panic!("{input:?} is no text");
-            };
             let last = *range.end();
             let given = run.waiting.extract_if(.., |(number, _)| *number <= last);
-            let (messages, mut parts): (Vec<_>, Vec<_>) = given
-                .map(|(number, message)| (number, message.text))
-                .unzip();
-            parts.dedup();
-            assert_eq!(*text, parts.join("\n\n"));
+            let (messages, given): (Vec<_>, Vec<_>) = given.unzip();
+            assert_eq!(input, expected(&given));
             assert_eq!(Some(range.start()), messages.first());
             assert_eq!(Some(range.end()), messages.last());
+            let length: usize = input.iter().map(length).sum();
             assert!(
-                text.len() <= Adapter::<WHILE_WORKING>::LONGEST_TEXT,
-                "{text}"
+                length <= Adapter::<WHILE_WORKING>::LONGEST_TEXT,
+                "{input:?}"
             );
-            let is_blocked = text.contains(SECRET);
+            let is_blocked = given.iter().any(|message| message.text == SECRET);
             let text = Text {
                 messages,
                 is_blocked,
@@ -165,6 +166,22 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         !open.is_empty()
     }
 
+    /// Somebody has looked at the files.
+    fn find(&mut self) {
+        let Some(mut run) = self.run.take() else {
+            return;
+        };
+        let Some(wanted) = run.looking.take() else {
+            self.run = Some(run);
+            return;
+        };
+        let (last, files) = (run.last, wanted.iter().map(|it| parts(it)).collect());
+        let reaction = run.delivery.found(files);
+        self.apply(run, reaction);
+        let is_late = |run: &Run<_>| run.last == last;
+        self.late += usize::from(self.run.as_ref().is_some_and(is_late));
+    }
+
     fn act(&mut self, host_dies: bool) {
         let Some(mut run) = self.run.take() else {
             return;
@@ -183,13 +200,18 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
 fn live<const WHILE_WORKING: bool>(seed: u64) -> History<WHILE_WORKING> {
     let mut history = History::new(seed);
     let texts = ["go on", "fix it", "add a test", "explain the last change"];
-    history.say(Some(texts[0]));
-    for _ in 0..history.computer.random.usize(..=40) {
-        let text = history.computer.random.usize(..texts.len());
-        match history.computer.random.u8(..100) {
-            0..16 => history.say(Some(texts[text])),
+    let files = [&["f"][..], &["p.png"], &["g", "p.png", "f"]];
+    history.say(Some(message(texts[0], &[])));
+    for _ in 0..history.computer.random.usize(..=50) {
+        let text = texts[history.computer.random.usize(..texts.len())];
+        let files = files[history.computer.random.usize(..files.len())];
+        match history.computer.random.u8(..115) {
+            0..10 => history.say(Some(message(text, &[]))),
+            10..14 => history.say(Some(message(text, files))),
+            14..16 => history.say(Some(message("", files))),
             16..18 => history.say(None),
-            18..20 => history.say(Some(SECRET)),
+            18..20 => history.say(Some(message(SECRET, &[]))),
+            100.. => history.find(),
             20..23 => history.is_installed ^= true,
             23..26 => history.computer.is_signed_in ^= true,
             26..29 => history.computer.is_configured ^= true,
@@ -224,8 +246,9 @@ fn assert_that_nothing_is_missing<const WHILE_WORKING: bool>(
     history.computer.refuses = false;
     history.computer.is_calm = true;
     for _ in 0..3 {
-        history.say(Some("the last one"));
+        history.say(Some(message("the last one", &["f"])));
         for _ in 0..600 {
+            history.find();
             history.act(false);
         }
         let Some(run) = &history.run else { continue };
@@ -244,17 +267,19 @@ fn assert_that_nothing_is_missing<const WHILE_WORKING: bool>(
 }
 
 fn assert_that_the_agent_knows_every_message<const WHILE_WORKING: bool>() {
-    let (mut refusals, mut second_runs, mut repeated, mut blocked) = (0, 0, 0, 0);
+    let (mut refusals, mut second_runs, mut late) = (0, 0, 0);
+    let (mut repeated, mut blocked) = (0, 0);
     for seed in 0..5_000 {
         let mut history = live::<WHILE_WORKING>(seed);
         let known = assert_that_nothing_is_missing(&mut history);
         let different: HashSet<_> = known.messages.iter().collect();
         refusals += usize::from(history.computer.refusals > 0);
         second_runs += usize::from(history.runs > 1);
+        late += usize::from(history.late > 0);
         repeated += usize::from(different.len() < known.messages.len());
         blocked += usize::from(!history.computer.blocked.is_empty());
     }
-    let seen = [refusals, second_runs, repeated, blocked];
+    let seen = [refusals, second_runs, late, repeated, blocked];
     assert!(seen.into_iter().all(|count| count > 100), "{seen:?}");
 }
 

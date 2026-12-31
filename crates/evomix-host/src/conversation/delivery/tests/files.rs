@@ -43,7 +43,7 @@ fn the_files_are_looked_up_when_the_agent_takes_the_text() {
     assert_eq!(end, reaction([], [taken(2), Event::Waiting]));
 }
 
-fn assert_that_nothing_overtakes_a_file<const WHILE_WORKING: bool>(lines: &[&str]) {
+fn assert_that_nothing_overtakes_a_file<const WHILE_WORKING: bool>(given: Reaction) {
     let mut delivery = asked::<WHILE_WORKING>("a");
     delivery.receive("taken, x, waiting");
     let next = message_with("b", &["f"]);
@@ -54,25 +54,15 @@ fn assert_that_nothing_overtakes_a_file<const WHILE_WORKING: bool>(lines: &[&str
     let end = delivery.receive("y, waiting");
     assert_eq!(end, reaction([], [text("y")]));
 
-    let given = delivery.found(found(&[&["f"]]));
-    assert_eq!(
-        (&given.lines[..], &given.events[..]),
-        (
-            &lines
-                .iter()
-                .map(|line| (*line).to_owned())
-                .collect::<Vec<_>>()[..],
-            &[][..]
-        )
-    );
+    assert_eq!(delivery.found(found(&[&["f"]])), given);
     let end = delivery.receive("taken, z, waiting");
     assert_eq!(end.events[..2], [taken(2), text("z")]);
 }
 
 #[test]
 fn nothing_overtakes_a_message_whose_files_are_looked_up() {
-    assert_that_nothing_overtakes_a_file::<true>(&["file /f", "b", "c"]);
-    assert_that_nothing_overtakes_a_file::<false>(&["file /f", "b"]);
+    assert_that_nothing_overtakes_a_file::<true>(reaction(["file /f", "b", "c"], []));
+    assert_that_nothing_overtakes_a_file::<false>(reaction(["file /f", "b"], []));
 }
 
 #[test]
@@ -88,6 +78,19 @@ fn an_agent_that_fails_meanwhile_gets_the_files_later() {
     assert_eq!(delivery.receive("waiting"), looks(&[&["f"]], []));
     let given = delivery.found(found(&[&["f"]]));
     assert_eq!(given, reaction(["file /f", "b"], []));
+}
+
+#[test]
+fn an_agent_that_works_by_itself_meanwhile_gets_the_files_after_that() {
+    let mut delivery = asked::<false>("a");
+    delivery.receive("taken, x, waiting");
+    delivery.message(2, message_with("b", &["f"]));
+    delivery.receive("y");
+
+    let given = delivery.found(found(&[&["f"]]));
+
+    assert_eq!(given, Reaction::default());
+    assert_eq!(delivery.receive("waiting"), looks(&[&["f"]], []));
 }
 
 #[test]
