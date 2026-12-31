@@ -155,6 +155,24 @@ async fn a_question_answered_before_it_is_dropped_is_not_withdrawn() -> TestResu
 }
 
 #[tokio::test]
+async fn an_answer_wait_dropped_by_a_select_keeps_the_question_open() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let mut question = session.record.terminal_questions.ask().await?;
+    let request = session.client.next_permission_request().await?;
+    tokio::select! {
+        biased;
+        _ = question.answer() => return Err("the question was answered before the client chose".into()),
+        () = std::future::ready(()) => {}
+    }
+    session.select_option(&request, "stop").await?;
+    assert_eq!(question.answer().await, TerminalAnswer::Stop);
+    session.prompt("after").await?;
+    assert_eq!(session.client.cancels_of(&request["id"]), 0);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn session_cancel_withdraws_the_question_of_the_prompt_and_answers_cancelled() -> TestResult {
     let answers = Arc::new(std::sync::Mutex::new(None));
     let session = WireSession::start(driver_asking_in_prompt(answers.clone())).await?;
