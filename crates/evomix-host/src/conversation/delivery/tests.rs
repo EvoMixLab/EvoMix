@@ -1,3 +1,5 @@
+mod files;
+
 use std::path::Path;
 
 use super::*;
@@ -6,17 +8,17 @@ use crate::{AttachmentKind, MessageId, Version};
 /// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
 /// `taken, x`.
 #[derive(Default)]
-struct Small<const WHILE_WORKING: bool> {
+struct Small<const WHILE_WORKING: bool, const LONGEST: usize = 10> {
     /// The texts that it has not dealt with.
     open: VecDeque<RangeInclusive<u64>>,
 }
 
-impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
+impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORKING, LONGEST> {
     const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "small";
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
-    const LONGEST_TEXT: usize = 10;
+    const LONGEST_TEXT: usize = LONGEST;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -97,10 +99,32 @@ fn ready() -> Event {
 }
 
 fn message(text: &str) -> Message {
+    message_with(text, &[])
+}
+
+/// A message with files that have these names. What ends in `.png` is a picture.
+fn message_with(text: &str, names: &[&str]) -> Message {
     Message {
         id: MessageId(String::new()),
         text: text.to_owned(),
-        attachments: Vec::new(),
+        attachments: names.iter().map(|name| attachment(name)).collect(),
+    }
+}
+
+fn attachment(name: &str) -> Attachment {
+    let kind = if name.ends_with(".png") {
+        AttachmentKind::Picture
+    } else {
+        AttachmentKind::File
+    };
+    Attachment {
+        id: name.to_owned(),
+        kind,
+        name: name.to_owned(),
+        path: Some(format!("/{name}")),
+        size: Some(1),
+        modified: None,
+        copy: None,
     }
 }
 
@@ -124,9 +148,9 @@ fn blocked(messages: RangeInclusive<u64>) -> Event {
     }
 }
 
-fn begun_with<const WHILE_WORKING: bool>(
+fn begun_with<const WHILE_WORKING: bool, const LONGEST: usize>(
     messages: Vec<(u64, Message)>,
-) -> Delivery<Small<WHILE_WORKING>> {
+) -> Delivery<Small<WHILE_WORKING, LONGEST>> {
     let files = Files::new(Path::new("/c").into(), [].into());
     Delivery::new(Small::default(), Unread { messages, files })
 }
