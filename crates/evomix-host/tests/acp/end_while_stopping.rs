@@ -112,6 +112,59 @@ async fn an_end_is_said_once_when_the_cancel_hangs_too() -> TestResult {
     Ok(())
 }
 
+/// The driver does not report the end apart from its error, so the server first records one of its own.
+#[tokio::test]
+async fn an_end_that_only_the_error_reports_is_said_once() -> TestResult {
+    let driver = MockDriver::with_prompt(|mut ctx, _index, _blocks| {
+        Box::pin(async move {
+            let _ = ctx.cancel_rx.changed().await;
+            Err(DriverError::model_error("agent_ended", DETAIL))
+        })
+    });
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_millis(200);
+    let session = asking_session(driver, config).await?;
+    *lock(&session.record.cancel_delay) = Duration::from_secs(30);
+    let pending = session.start_prompt("work", 1).await?;
+    session.cancel().await?;
+    let answer = pending.wait().await?;
+    session.prompt("after").await?;
+    let (before, after) = end_notices(&session, &answer)?;
+    assert_eq!((before.len(), after.len()), (1, 0), "{before:?} {after:?}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// The server gives up the prompt, so the driver can no longer say the end with its error.
+#[tokio::test]
+async fn an_end_is_said_when_the_prompt_hangs_after_it() -> TestResult {
+    let driver = MockDriver::with_prompt(|mut ctx, _index, _blocks| {
+        Box::pin(async move {
+            let _ = ctx.cancel_rx.changed().await;
+            ctx.record.agent_end.ended(DETAIL);
+            std::future::pending().await
+        })
+    });
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_millis(200);
+    let session = asking_session(driver, config).await?;
+    let pending = session.start_prompt("work", 1).await?;
+    session.cancel().await?;
+    let answer = pending.wait().await?;
+    assert_eq!(
+        answer["result"]["stopReason"],
+        json!("cancelled"),
+        "{answer}"
+    );
+
+    let refused = session.prompt("after").await?;
+    assert_eq!(error_code(&refused), Some(-32002), "{refused}");
+    let notices = end_notices(&session, &answer)?;
+    assert_eq!(notices, (vec![json!(DETAIL)], Vec::new()));
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_end_that_the_answer_names_gets_no_notice() -> TestResult {
     let session = asking_session(driver_ending(false), fast_config()).await?;

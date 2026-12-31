@@ -10,7 +10,7 @@ use serde_json::json;
 
 use crate::TestResult;
 use crate::http_client::post_url;
-use crate::mock::eventually;
+use crate::mock::eventually_within;
 use crate::mock_driver::MockDriver;
 use crate::wire_harness::fast_config;
 use crate::wire_session::{WireSession, asking_session};
@@ -18,6 +18,9 @@ use crate::wire_session::{WireSession, asking_session};
 /// More than the server queues for a client that takes nothing, so the last updates have to wait.
 const UPDATES: usize = 500;
 const PAYLOAD_BYTES: usize = 20 * 1024;
+
+/// A busy computer needs its time for so much text.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// How a turn ends that nobody stops.
 #[derive(Debug, Clone, Copy)]
@@ -47,17 +50,17 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
         let session = asking_session(driver_ending(end, sent.clone()), config).await?;
         session.client.set_reading(false);
         let pending = session.start_prompt("go", 1).await?;
-        eventually(|| sent.load(Ordering::SeqCst) == UPDATES).await?;
+        eventually_within(PATIENCE, || sent.load(Ordering::SeqCst) == UPDATES).await?;
         if matches!(end, End::LostEvent) {
             let url = session.record.hook_url("PostToolUse")?;
             assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
-            eventually(|| session.record.cancel_count() == 1).await?;
+            eventually_within(PATIENCE, || session.record.cancel_count() == 1).await?;
         }
 
         session.stop(stop, &pending).await?;
         session.client.set_reading(true);
 
-        let reply = pending.wait_within(Duration::from_secs(10)).await?;
+        let reply = pending.wait_within(PATIENCE).await?;
         if reply["result"]["stopReason"] != json!("cancelled") {
             wrong.push(format!("{end:?}, {stop}: {reply}"));
         }
@@ -70,7 +73,7 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
             && stop != "session/close"
         {
             // The answer does not say it any more.
-            eventually(|| says(&session, kind)).await?;
+            eventually_within(PATIENCE, || says(&session, kind)).await?;
         }
         session.client.shutdown_and_join().await??;
     }

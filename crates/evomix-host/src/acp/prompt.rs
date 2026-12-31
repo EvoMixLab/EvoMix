@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::future::Future;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -37,6 +38,14 @@ enum TurnPhase {
     Cancelled,
     /// The session recorded a hook fault while the turn ran, so the turn ends with that reason.
     Faulted(String),
+}
+
+/// What tells the calls of a turn from those of other work, taken when the turn starts.
+struct TurnStart {
+    /// The turn-end hooks that had come by then.
+    turn_ends: u64,
+    /// The turns that already had calls, such as work that Claude Code has begun by itself.
+    others: HashSet<String>,
 }
 
 struct EndedTurn {
@@ -108,16 +117,13 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> EndedTurn {
     let mut cancel_rx = job.cancel_rx.clone();
     // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
     job.entry.hooks.settle_tool_actions().await;
-    let ends_at_start = job.entry.tools.turn_ends();
+    let before = TurnStart {
+        turn_ends: job.entry.tools.turn_ends(),
+        others: job.entry.tools.turns_with_calls(),
+    };
     let ended = run_driver_phase(job, config, &mut cancel_rx).await;
     let cancelled = matches!(ended.phase, TurnPhase::Cancelled) || job.stopped_by_client();
-    flush_turn_updates(
-        job,
-        cancelled,
-        ends_at_start,
-        ended.answered_turn.as_deref(),
-    )
-    .await;
+    flush_turn_updates(job, cancelled, &before, ended.answered_turn.as_deref()).await;
     ended
 }
 
@@ -160,7 +166,7 @@ async fn run_driver_phase(
     let mut agent_end = result.and_then(|result| reported_end(job, result));
     if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
-        let is_said = job.entry.end_after_ignored_cancel().await;
+        let is_said = job.entry.end_after_ignored_cancel(result.is_some()).await;
         agent_end = agent_end.filter(|_| !is_said);
     }
     EndedTurn {
@@ -228,7 +234,7 @@ where
 async fn flush_turn_updates(
     job: &PromptJob,
     cancelled: bool,
-    ends_at_start: u64,
+    before: &TurnStart,
     answered_turn: Option<&str>,
 ) {
     // Queued tool actions are applied first, so a turn end that arrived in time is counted before the sweep decides.
@@ -243,9 +249,9 @@ async fn flush_turn_updates(
             .tools
             .close_answered_prompt(prompt_id, reason)
             .await;
-    } else if job.entry.tools.turn_ends() == ends_at_start {
+    } else if job.entry.tools.turn_ends() == before.turn_ends {
         // A turn that saw no turn-end hook closes all its open calls here.
-        job.entry.tools.sweep_open(reason).await;
+        job.entry.tools.sweep_except(&before.others, reason).await;
     }
     job.entry.tools.clear_cancel();
     if let Err(error) = job.entry.tools.flush().await {

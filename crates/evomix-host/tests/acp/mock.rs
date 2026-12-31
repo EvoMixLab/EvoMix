@@ -192,17 +192,25 @@ impl PermissionChannel for MockPermissionChannel {
 }
 
 /// Waits up to two seconds for `condition` to hold without busy-spinning.
-pub async fn eventually<F>(mut condition: F) -> TestResult
+pub async fn eventually<F>(condition: F) -> TestResult
 where
     F: FnMut() -> bool,
 {
-    tokio::time::timeout(Duration::from_secs(2), async {
+    eventually_within(Duration::from_secs(2), condition).await
+}
+
+/// Like `eventually`, for work that takes a busy computer longer.
+pub async fn eventually_within<F>(max: Duration, mut condition: F) -> TestResult
+where
+    F: FnMut() -> bool,
+{
+    tokio::time::timeout(max, async {
         while !condition() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .map_err(|_| "condition did not hold within 2 seconds".into())
+    .map_err(|_| format!("condition did not hold within {} seconds", max.as_secs()).into())
 }
 
 pub fn selected(

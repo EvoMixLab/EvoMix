@@ -5,6 +5,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::TestResult;
+use crate::http_client::post_url;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::permission_hook::PostedHook;
@@ -145,6 +146,51 @@ async fn a_call_that_names_no_turn_is_closed_by_the_next_answer() -> TestResult 
     let frames = written_frames(&session.client)?;
     let response = reply_index(&frames, &reply["id"])?;
     assert!(failed_before(&frames, "toolu_g", response), "{frames:?}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// The body of a hook about one call of `prompt_id`.
+fn call_hook(tool_id: &str, prompt_id: &str) -> Value {
+    json!({
+        "session_id": "s", "prompt_id": prompt_id, "tool_name": "Bash",
+        "tool_input": {"command": tool_id}, "tool_use_id": tool_id
+    })
+}
+
+/// Work that Claude Code has begun by itself goes on while a message ends without a turn of its own.
+#[tokio::test]
+async fn an_answer_without_a_name_leaves_the_calls_of_earlier_work_open() -> TestResult {
+    let driver = MockDriver::with_prompt(|ctx, _index, _blocks| {
+        Box::pin(async move {
+            let input = json!({"command": "ls m"});
+            let tools = &ctx.record.tools;
+            tools
+                .bind_tool_use("toolu_mine", "Bash", &input, Some("prompt-mine"))
+                .await;
+            Err(DriverError::general("the message was not accepted"))
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let mut work = call_hook("toolu_work", "prompt-work");
+    let before = session.record.hook_url("PreToolUse")?;
+    assert_eq!(post_url(&before, &work).await?.status, 200);
+
+    let reply = session.prompt("run").await?;
+    let frames = written_frames(&session.client)?;
+    let response = reply_index(&frames, &reply["id"])?;
+    assert!(failed_before(&frames, "toolu_mine", response), "{frames:?}");
+
+    work["tool_response"] = json!("done");
+    let after = session.record.hook_url("PostToolUse")?;
+    assert_eq!(post_url(&after, &work).await?.status, 200);
+    session.prompt("again").await?;
+    let frames = written_frames(&session.client)?;
+    let told: Vec<String> = statuses(&frames, "toolu_work")
+        .into_iter()
+        .map(|(_, status)| status)
+        .collect();
+    assert_eq!(told, ["pending", "completed"], "{frames:?}");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

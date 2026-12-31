@@ -186,17 +186,15 @@ impl DriverSession for MockDriverSession {
         if let Some(error) = lock(&self.create_error_on_prompt).clone() {
             return Box::pin(async move { Err(error) });
         }
-        let record = self.record.clone();
         let behavior = self.behavior.clone();
-        let call_index = record.prompt_calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move {
-            let ctx = MockSessionCtx {
-                cancel_rx: record.cancel_watch.subscribe(),
-                close_rx: record.close_watch.subscribe(),
-                record,
-            };
-            behavior(ctx, call_index, prompt).await
-        })
+        // Before the prompt counts, because a test can stop it from then on.
+        let ctx = MockSessionCtx {
+            cancel_rx: self.record.cancel_watch.subscribe(),
+            close_rx: self.record.close_watch.subscribe(),
+            record: self.record.clone(),
+        };
+        let call_index = self.record.prompt_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move { behavior(ctx, call_index, prompt).await })
     }
 
     fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>> {

@@ -243,18 +243,20 @@ impl SessionEntry {
         }
     }
 
-    /// Ends the session because its driver ignored a cancel. The client hears of the end before the prompt answers,
-    /// unless the driver has reported an end already; then this returns `false`.
-    pub(crate) async fn end_after_ignored_cancel(&self) -> bool {
+    /// Ends the session because its driver ignored a cancel, and returns whether this has told the client of the end.
+    ///
+    /// It does not when the driver has reported an end and then ended its prompt, because that says it.
+    pub(crate) async fn end_after_ignored_cancel(&self, prompt_ended: bool) -> bool {
         let is_first_end = self.end.record(IGNORED_CANCEL_DETAIL.to_owned());
+        let says_end = is_first_end || !prompt_ended;
         let notice = async {
-            if is_first_end {
-                self.say_agent_end(IGNORED_CANCEL_DETAIL).await;
+            if says_end && let Some(detail) = self.end.detail() {
+                self.say_agent_end(&detail).await;
             }
         };
         // At the same time, because the notice waits for a client that reads nothing, and the driver must not run on.
         tokio::join!(notice, self.close_unawaited(self.end.close_deadline()));
-        is_first_end
+        says_end
     }
 
     /// Tells a client that asked that Claude Code has ended, and returns once the notice has gone out.

@@ -1,17 +1,35 @@
 //! Turn-end retirement: fails the calls a turn left open, closes the calls of one ended prompt, and counts turn ends.
 
 use std::collections::HashSet;
+use std::collections::hash_map::Entry;
 
 use agent_client_protocol::v1::schema::ToolCallStatus;
 
 use super::{ToolHandle, ToolStates, TrackedTool, TrackerInner, lock_states};
 
 impl ToolHandle {
-    /// Fails the calls a turn left open, then retires every call of the turn; late hooks for them are refused.
+    /// Fails every open call and retires all calls; late hooks for them are refused.
     pub async fn sweep_open(&self, reason: &str) -> usize {
+        self.sweep_except(&HashSet::new(), reason).await
+    }
+
+    /// Like `sweep_open`, but leaves the calls of these turns alone.
+    pub(crate) async fn sweep_except(&self, others: &HashSet<String>, reason: &str) -> usize {
         let _order = self.inner.order.lock().await;
-        let open = self.retire_turn();
+        let open = retire_calls(&self.inner, &mut lock_states(&self.inner), |tool| {
+            !tool
+                .prompt_id
+                .as_ref()
+                .is_some_and(|id| others.contains(id))
+        });
         self.fail_open(&open, reason).await
+    }
+
+    /// The turns that have had a call and have not ended.
+    pub(crate) fn turns_with_calls(&self) -> HashSet<String> {
+        let states = lock_states(&self.inner);
+        let calls = states.tools.values();
+        calls.filter_map(|tool| tool.prompt_id.clone()).collect()
     }
 
     /// Closes the open calls of one ended prompt and retires them; calls of other prompts stay open.
@@ -24,7 +42,9 @@ impl ToolHandle {
     /// Closes the open calls of the turn that a driver answer names, whether or not a turn-end hook came.
     pub(crate) async fn close_answered_prompt(&self, prompt_id: &str, reason: &str) -> usize {
         let _order = self.inner.order.lock().await;
-        let open = retire_calls_of(&self.inner, &mut lock_states(&self.inner), prompt_id);
+        let open = retire_calls(&self.inner, &mut lock_states(&self.inner), |tool| {
+            tool.belongs_to(prompt_id)
+        });
         self.fail_open(&open, reason).await
     }
 
@@ -53,40 +73,6 @@ impl ToolHandle {
         open.len()
     }
 
-    /// Fails the open calls and retires the whole turn under one lock, so no call can slip in between.
-    fn retire_turn(&self) -> Vec<String> {
-        let mut guard = lock_states(&self.inner);
-        let states = &mut *guard;
-        let mut open = Vec::new();
-        for canonical in &states.order {
-            if let Some(tool) = states.tools.get_mut(canonical)
-                && matches!(
-                    tool.status,
-                    ToolCallStatus::Pending | ToolCallStatus::InProgress
-                )
-            {
-                tool.status = ToolCallStatus::Failed;
-                open.push(canonical.clone());
-            }
-        }
-        let mut calls: Vec<(String, String)> = states
-            .tools
-            .keys()
-            .map(|canonical| (canonical.clone(), canonical.clone()))
-            .collect();
-        calls.extend(
-            states
-                .aliases
-                .iter()
-                .map(|(raw, canonical)| (raw.clone(), canonical.clone())),
-        );
-        states.tools.clear();
-        states.order.clear();
-        states.aliases.clear();
-        self.inner.pool.retire(&calls);
-        open
-    }
-
     /// Retires the calls of one prompt under one lock; returns the ones still open and the reason to fail them with.
     fn retire_prompt(&self, prompt_id: &str) -> (Vec<String>, &'static str) {
         let mut guard = lock_states(&self.inner);
@@ -96,17 +82,19 @@ impl ToolHandle {
         } else {
             "Not completed"
         };
-        let open = retire_calls_of(&self.inner, &mut guard, prompt_id);
+        let open = retire_calls(&self.inner, &mut guard, |tool| tool.belongs_to(prompt_id));
         (open, reason)
     }
 }
 
-/// Retires the calls of one prompt, and returns the ones that were still open.
-fn retire_calls_of(inner: &TrackerInner, states: &mut ToolStates, prompt_id: &str) -> Vec<String> {
-    let owned = calls_of_prompt(states, prompt_id);
-    let open = take_open(states, &owned);
-    let calls = forget_calls(states, &owned);
-    inner.pool.retire(&calls);
+/// Retires the calls that `ends` selects, all under one lock, and returns the ones that were still open.
+fn retire_calls(
+    inner: &TrackerInner,
+    states: &mut ToolStates,
+    ends: impl Fn(&TrackedTool) -> bool,
+) -> Vec<String> {
+    let open = take_open(states, ends);
+    inner.pool.retire(&forget_calls(states));
     open
 }
 
@@ -117,28 +105,14 @@ impl TrackedTool {
     }
 }
 
-/// The calls of one prompt, in announcement order.
-fn calls_of_prompt(states: &ToolStates, prompt_id: &str) -> Vec<String> {
-    states
-        .order
-        .iter()
-        .filter(|canonical| {
-            states
-                .tools
-                .get(canonical.as_str())
-                .is_some_and(|tool| tool.belongs_to(prompt_id))
-        })
-        .cloned()
-        .collect()
-}
-
-/// Removes the given calls from the table and returns the ones that were still open.
-fn take_open(states: &mut ToolStates, owned: &[String]) -> Vec<String> {
+/// Removes the selected calls from the table and returns the ones that were still open, in announcement order.
+fn take_open(states: &mut ToolStates, ends: impl Fn(&TrackedTool) -> bool) -> Vec<String> {
     let mut open = Vec::new();
-    for canonical in owned {
-        if let Some(tool) = states.tools.remove(canonical)
+    for canonical in &states.order {
+        if let Entry::Occupied(tool) = states.tools.entry(canonical.clone())
+            && ends(tool.get())
             && matches!(
-                tool.status,
+                tool.remove().status,
                 ToolCallStatus::Pending | ToolCallStatus::InProgress
             )
         {
@@ -148,25 +122,14 @@ fn take_open(states: &mut ToolStates, owned: &[String]) -> Vec<String> {
     open
 }
 
-/// Forgets the given calls and returns their `(raw id, canonical id)` pairs for the pool.
-fn forget_calls(states: &mut ToolStates, owned: &[String]) -> Vec<(String, String)> {
-    let retired: HashSet<&str> = owned.iter().map(String::as_str).collect();
-    let mut calls: Vec<(String, String)> = owned
-        .iter()
-        .map(|canonical| (canonical.clone(), canonical.clone()))
-        .collect();
-    calls.extend(
-        states
-            .aliases
-            .iter()
-            .filter(|(_, canonical)| retired.contains(canonical.as_str()))
-            .map(|(raw, canonical)| (raw.clone(), canonical.clone())),
-    );
+/// Forgets the calls that have left the table, and returns their `(raw id, canonical id)` pairs for the pool.
+fn forget_calls(states: &mut ToolStates) -> Vec<(String, String)> {
+    let tools = &states.tools;
     states
         .order
-        .retain(|canonical| !retired.contains(canonical.as_str()));
-    states
+        .retain(|canonical| tools.contains_key(canonical));
+    let gone = states
         .aliases
-        .retain(|_, canonical| !retired.contains(canonical.as_str()));
-    calls
+        .extract_if(|_, canonical| !tools.contains_key(canonical));
+    gone.collect()
 }
