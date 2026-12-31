@@ -2,7 +2,7 @@ import { computed, locale } from "nsh";
 import { t } from "nsh/i18n";
 
 /**
- * A part of a text that people have to see as it is, or a mark for what they could not see. The parts
+ * A part of a text that people have to see as it is, or a mark for what they could not see; the parts
  * are drawn as they are, so whoever makes them has to find what is hidden.
  */
 export interface ExactPiece {
@@ -51,7 +51,7 @@ function textRuns(text: string): Run[] {
 function words({ kind, text, count }: ExactPiece): string {
   const many = numbers().format(count);
   if (kind !== "text" && kind !== "character") return t(`ui.${kind}`, { count: many });
-  return count > 1 ? `${text} × ${many}` : text;
+  return count > 1 ? t("ui.repeated", { text, count: many }) : text;
 }
 
 /** What screen readers say in place of a text with marks. */

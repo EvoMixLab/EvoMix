@@ -50,6 +50,8 @@ describe("tool calls", () => {
   test("a tool call that waits says so, and one that was refused too", async () => {
     const app = await openGallery();
 
+    expect(app.count(WAITING)).toBe(1);
+    expect(app.count(REFUSED)).toBe(1);
     expect(app.texts(WAITING)[0]).toContain("Needs an answer");
     expect(app.texts(REFUSED)[0]).toContain("Refused");
   });

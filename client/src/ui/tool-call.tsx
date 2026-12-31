@@ -34,7 +34,7 @@ export interface ToolCallProps {
   /** What it works on, such as a file or a command. */
   summary?: string;
   status: ToolStatus;
-  /** Whether `children` shows. The screen keeps it: a list reuses its rows for other calls. */
+  /** Whether `children` shows, which the screen keeps, because a list reuses its rows for other calls. */
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** What opens below the line. */
@@ -43,7 +43,7 @@ export interface ToolCallProps {
   notes?: JSX.Element;
 }
 
-/** A tool the agent used. Every call opens on a press, also while it runs. */
+/** A tool the agent used, which opens on a press, also while it runs. */
 export function ToolCall(props: ToolCallProps) {
   return (
     <View class="gap-1.5">

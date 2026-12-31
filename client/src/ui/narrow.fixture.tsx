@@ -69,7 +69,7 @@ function LongChoices() {
       <ExactText
         label="Command"
         pieces={[{ kind: "text", text: `ls ${FOLDER}`, count: 1 }]}
-        original={FOLDER}
+        original={`ls ${FOLDER}`}
       />
     </View>
   );

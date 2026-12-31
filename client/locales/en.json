@@ -358,6 +358,7 @@
     "hasHidden": "This has characters that you would not see. They are marked.",
     "secretHasSpaces": "This has spaces. Pasted line breaks become spaces.",
     "emptyLines": "%{count} empty lines",
+    "repeated": "%{text} × %{count}",
     "spaces": "%{count} spaces",
     "tabs": "%{count} tabs",
     "blanks": "%{count} spaces and tabs",

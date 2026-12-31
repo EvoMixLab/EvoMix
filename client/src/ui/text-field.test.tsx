@@ -107,6 +107,9 @@ describe("text fields", () => {
   test("a secret has one line, because several could not be hidden", async () => {
     const app = await openEdges();
 
+    await app.type("label:Private key", "one\ntwo");
+
+    expect(app.value("label:Private key")).not.toContain("\n");
     expect(app.layout("label:Private key")!.height).toBe(32);
   });
 

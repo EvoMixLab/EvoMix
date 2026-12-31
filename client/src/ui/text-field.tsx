@@ -20,7 +20,7 @@ export interface TextFieldProps {
   description?: string;
   error?: string | null;
   multiline?: boolean;
-  /** Shows dots, on one line also if `multiline`. Nothing completes or corrects the text. */
+  /** Shows dots, on one line even if `multiline` is set, and nothing completes or corrects the text. */
   secret?: boolean;
   disabled?: boolean;
   keyboardType?: KeyboardType;

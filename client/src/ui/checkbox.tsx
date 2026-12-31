@@ -17,7 +17,7 @@ export interface CheckboxProps extends ChoiceTextProps {
   onChange: (checked: boolean) => void;
   disabled?: boolean;
   /**
-   * Below the explanation, such as a field. A press there does not reach the box, and `disabled` does
+   * Below the explanation, such as a field: a press there does not reach the box, and `disabled` does
    * not reach this.
    */
   children?: JSX.Element;

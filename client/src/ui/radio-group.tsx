@@ -13,7 +13,7 @@ export interface RadioOption extends ChoiceTextProps {
   /** Different for each option. An agent can offer the same label twice. */
   value: string;
   /**
-   * Below the option, such as a preview or a field. A press there does not reach the option, and
+   * Below the option, such as a preview or a field: a press there does not reach the option, and
    * `disabled` does not reach this.
    */
   content?: JSX.Element;
