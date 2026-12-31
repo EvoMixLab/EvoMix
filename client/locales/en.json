@@ -45,7 +45,13 @@
       "untilQuit": "Until you stop Codex or quit EvoMix.",
       "rights": "Allow these rights for the whole session",
       "own": "My own answer",
-      "ownTest": "Another test"
+      "ownTest": "Another test",
+      "lifetime": "How long should people stay signed in?",
+      "day": "One day",
+      "dayHint": "Safer on shared computers",
+      "month": "30 days",
+      "monthHint": "What most shops do",
+      "ownTime": "Another time"
     },
     "fields": {
       "title": "Text fields",

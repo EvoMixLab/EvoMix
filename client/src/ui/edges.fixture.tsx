@@ -8,6 +8,7 @@ import { Composer } from "./composer";
 import { Dialog } from "./dialog";
 import { Menu, MenuItem } from "./menu";
 import { Message } from "./message";
+import { RadioGroup } from "./radio-group";
 import { Tabs } from "./tabs";
 import { TextField } from "./text-field";
 import { ToolCall } from "./tool-call";
@@ -33,6 +34,16 @@ mount(() => (
       <Message from="agent" name="Agent" text={MARKDOWN} />
       <Held />
       <Checkbox label="Held checked" checked onChange={() => {}} />
+      <RadioGroup
+        label="Decided"
+        options={[
+          { value: "this", label: "This one" },
+          { value: "other", label: "Not this one" },
+        ]}
+        value="this"
+        onChange={() => {}}
+        disabled
+      />
       <FolderComposer />
       <IconMenu />
     </View>
