@@ -27,7 +27,13 @@ function Permissions() {
         checked={allowed()}
         onChange={(checked) => allowed.set(checked)}
       />
-      <Checkbox label={t("gallery.choices.rights")} checked disabled onChange={() => {}} />
+      <Checkbox
+        label={t("gallery.choices.rights")}
+        details={[t("gallery.choices.untilQuit")]}
+        checked
+        disabled
+        onChange={() => {}}
+      />
     </>
   );
 }

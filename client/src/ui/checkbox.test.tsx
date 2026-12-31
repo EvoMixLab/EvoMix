@@ -44,6 +44,15 @@ describe("check boxes", () => {
     });
   });
 
+  test("the rights sample says how long its rights last", async () => {
+    const app = await openGallery();
+
+    expect(app.accessibility(LOCKED)).toMatchObject({
+      name: "Allow these rights for the whole session",
+      description: "Until you stop Codex or quit EvoMix.",
+    });
+  });
+
   test("what stands below it is no part of it", async () => {
     const app = await openGallery();
 
