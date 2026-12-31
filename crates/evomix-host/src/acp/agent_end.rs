@@ -30,8 +30,9 @@ impl AgentEnd {
 
     /// Claude Code has ended by itself, or the driver is ending it. No further prompt is given to the driver. Only the first call counts.
     ///
-    /// The client hears of the end only from the driver: from the answer to the running prompt, or else from
-    /// [`UpdateSender::problem`](crate::acp::UpdateSender::problem) with `agent_ended`.
+    /// A running prompt ends with the error `agent_ended`, and the server sees to it that the client hears of it, also
+    /// when the client has stopped that prompt. Without one, or if the prompt ends in another way, the driver says it
+    /// with [`UpdateSender::problem`](crate::acp::UpdateSender::problem).
     pub fn ended(&self, detail: impl Into<String>) {
         if !self.state.record(detail.into()) {
             return;

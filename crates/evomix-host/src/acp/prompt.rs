@@ -10,7 +10,7 @@ use serde_json::Value;
 use tokio::sync::watch;
 
 use crate::acp::driver::{DriverError, DriverErrorKind, TurnOutcome};
-use crate::acp::error::{from_driver_error, hook_fault};
+use crate::acp::error::{agent_end_detail, from_driver_error, hook_fault};
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::router::AcpServerConfig;
 use crate::acp::router_requests::respond;
@@ -37,6 +37,21 @@ enum TurnPhase {
     Cancelled,
     /// The session recorded a hook fault while the turn ran, so the turn ends with that reason.
     Faulted(String),
+}
+
+struct EndedTurn {
+    phase: TurnPhase,
+    /// What the driver has said about the end of Claude Code, if that has ended its prompt. The answer may not say it.
+    agent_end: Option<String>,
+}
+
+impl From<TurnPhase> for EndedTurn {
+    fn from(phase: TurnPhase) -> Self {
+        Self {
+            phase,
+            agent_end: None,
+        }
+    }
 }
 
 async fn wait_cancel_flag(cancel_rx: &mut watch::Receiver<bool>) {
@@ -66,12 +81,16 @@ pub(crate) fn spawn_prompt(
     outbound: OutboundBudget,
 ) {
     tokio::spawn(async move {
-        let phase = run_turn(&job, &config).await;
+        let EndedTurn { phase, agent_end } = run_turn(&job, &config).await;
         job.entry.finish_turn(&job.slot);
         // Read only now, because the client can stop the turn until it is finished.
         let stopped = job.stopped_by_client();
         // A turn the client stopped is answered `cancelled`, so no answer has said the fault and its notice must follow.
         let said_fault = !stopped && matches!(phase, TurnPhase::Faulted(_));
+        let says_end = !stopped && matches!(phase, TurnPhase::Finished(_));
+        if let Some(detail) = agent_end.filter(|_| !says_end) {
+            job.entry.say_agent_end(&detail).await;
+        }
         let response =
             turn_result(phase, stopped, &job.entry.session_id.0).and_then(encode_prompt_outcome);
         respond(&outbound, responder, response);
@@ -80,15 +99,15 @@ pub(crate) fn spawn_prompt(
 }
 
 /// Returns once the last updates of the turn have gone out.
-async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> TurnPhase {
+async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> EndedTurn {
     let mut cancel_rx = job.cancel_rx.clone();
     // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
     job.entry.hooks.settle_tool_actions().await;
     let ends_at_start = job.entry.tools.turn_ends();
-    let phase = run_driver_phase(job, config, &mut cancel_rx).await;
-    let cancelled = matches!(phase, TurnPhase::Cancelled) || job.stopped_by_client();
+    let ended = run_driver_phase(job, config, &mut cancel_rx).await;
+    let cancelled = matches!(ended.phase, TurnPhase::Cancelled) || job.stopped_by_client();
     flush_turn_updates(job, cancelled, ends_at_start).await;
-    phase
+    ended
 }
 
 /// Runs the driver prompt; a driver that ignores cancel past the fallback has its session closed.
@@ -96,36 +115,51 @@ async fn run_driver_phase(
     job: &PromptJob,
     config: &AcpServerConfig,
     cancel_rx: &mut watch::Receiver<bool>,
-) -> TurnPhase {
+) -> EndedTurn {
     // Checked before the driver is called: a refused hook never reached the session, so it cannot run another turn.
     if let Some(reason) = job.entry.hook_fault_reason() {
-        return TurnPhase::Faulted(reason);
+        return TurnPhase::Faulted(reason).into();
     }
     let session = job.entry.driver_session.clone();
     let Some(prompt) = job
         .slot
         .start_driver_prompt(|| session.prompt(job.blocks.clone()))
     else {
-        return TurnPhase::Cancelled;
+        return TurnPhase::Cancelled.into();
     };
     let mut prompt = Box::pin(prompt);
 
     let phase = select_turn_phase(job, cancel_rx, &mut prompt).await;
-    let healthy = if matches!(phase, TurnPhase::Finished(_)) {
-        settle_driver_cancel(job, config.cancel_fallback).await
+    let (healthy, agent_end) = if let TurnPhase::Finished(result) = &phase {
+        (
+            settle_driver_cancel(job, config.cancel_fallback).await,
+            reported_end(job, result),
+        )
     } else {
         // The prompt keeps being polled while cancel is delivered, since a driver may need it to accept cancel.
         let (cancel_settled, prompt_ended) = tokio::join!(
             settle_driver_cancel(job, config.cancel_fallback),
             tokio::time::timeout(config.cancel_fallback, &mut prompt),
         );
-        cancel_settled && prompt_ended.is_ok()
+        let late_result = prompt_ended.as_ref().ok();
+        let agent_end = late_result.and_then(|result| reported_end(job, result));
+        (cancel_settled && prompt_ended.is_ok(), agent_end)
     };
-    if !healthy {
-        tracing::warn!("driver ignored cancel past the fallback; closing its session");
-        job.entry.end_after_ignored_cancel().await;
+    if healthy {
+        return EndedTurn { phase, agent_end };
     }
-    phase
+    tracing::warn!("driver ignored cancel past the fallback; closing its session");
+    let is_said = job.entry.end_after_ignored_cancel().await;
+    EndedTurn {
+        phase,
+        agent_end: agent_end.filter(|_| !is_said),
+    }
+}
+
+/// Nobody has to be told of the end of a session that the client itself has closed.
+fn reported_end(job: &PromptJob, result: &Result<TurnOutcome, DriverError>) -> Option<String> {
+    let error = result.as_ref().err()?;
+    agent_end_detail(error).filter(|_| !job.entry.is_closed())
 }
 
 /// Waits until no driver cancel is in flight, so one cannot reach a later turn; false if the driver is too slow.

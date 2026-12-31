@@ -25,6 +25,7 @@ enum End {
     Done,
     Error,
     LostEvent,
+    AgentEnded,
 }
 
 #[tokio::test]
@@ -34,6 +35,7 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
         (End::LostEvent, "session/cancel"),
         (End::LostEvent, "session/close"),
         (End::LostEvent, "$/cancel_request"),
+        (End::AgentEnded, "session/cancel"),
         (End::Error, "session/cancel"),
         (End::Done, "session/cancel"),
     ] {
@@ -59,9 +61,16 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
         if reply["result"]["stopReason"] != json!("cancelled") {
             wrong.push(format!("{end:?}, {stop}: {reply}"));
         }
-        if matches!(end, End::LostEvent) && stop != "session/close" {
+        let unsaid = match end {
+            End::LostEvent => Some("hook_fault"),
+            End::AgentEnded => Some("agent_ended"),
+            End::Done | End::Error => None,
+        };
+        if let Some(kind) = unsaid
+            && stop != "session/close"
+        {
             // The answer does not say it any more.
-            eventually(|| says_lost_event(&session)).await?;
+            eventually(|| says(&session, kind)).await?;
         }
         session.client.shutdown_and_join().await??;
     }
@@ -69,9 +78,10 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
     Ok(())
 }
 
-fn says_lost_event(session: &WireSession) -> bool {
+fn says(session: &WireSession, kind: &str) -> bool {
+    let kind = json!(kind).to_string();
     let lines = session.client.raw_lines();
-    lines.iter().any(|line| line.contains("\"hook_fault\""))
+    lines.iter().any(|line| line.contains(&kind))
 }
 
 /// A driver that sends all its updates and then ends the turn like this.
@@ -86,6 +96,10 @@ fn driver_ending(end: End, sent: Arc<AtomicUsize>) -> Arc<MockDriver> {
             match end {
                 End::Done => Ok(TurnOutcome::end_turn()),
                 End::Error => Err(DriverError::model_error("overloaded", "try again later")),
+                End::AgentEnded => {
+                    ctx.record.agent_end.ended("it has crashed");
+                    Err(DriverError::model_error("agent_ended", "it has crashed"))
+                }
                 End::LostEvent => {
                     let _ = ctx.cancel_rx.changed().await;
                     Ok(TurnOutcome::cancelled())
