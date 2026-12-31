@@ -170,7 +170,7 @@ async fn what_a_crash_has_left_goes_at_the_next_start() -> TestResult {
     ];
     for name in others.into_iter().chain([crashed]) {
         let folder = computer.attachments().join(name);
-        fs::create_dir(&folder)?;
+        fs::create_dir_all(&folder)?;
         fs::write(folder.join("login.png"), png(3, 2))?;
     }
     let files = [".DS_Store", "fedcba9876543210fedcba9876543210"];

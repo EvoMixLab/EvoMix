@@ -58,8 +58,11 @@ impl Computer {
         Ok(self.attachments().join(&attachment.id).join(&copy.file))
     }
 
-    /// What is in the folder for attachments.
+    /// What is in the folder for attachments. The first copy creates it.
     pub fn kept(&self) -> TestResult<BTreeSet<String>> {
+        if !self.attachments().exists() {
+            return Ok(BTreeSet::new());
+        }
         let entries = fs::read_dir(self.attachments())?;
         let name = |entry: fs::DirEntry| entry.file_name().to_string_lossy().into_owned();
         Ok(entries

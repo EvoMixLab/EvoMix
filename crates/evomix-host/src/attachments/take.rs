@@ -1,5 +1,6 @@
-use std::fs::{self, File, Metadata};
+use std::fs::{self, DirBuilder, File, Metadata};
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::fs::DirBuilderExt;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -71,7 +72,7 @@ fn take_file(
     attachment.modified = modified(&about);
     let mut bytes = Vec::new();
     read(&mut file, BEGINNING, &mut bytes)?;
-    if picture(&bytes).is_none() {
+    if picture(name, &bytes).is_none() {
         return match attachment.path {
             Some(_) => Ok(only_the_path(attachment)),
             None => Err(AttachError::Name),
@@ -93,7 +94,7 @@ fn copied(
     bytes: &[u8],
     attachments: &Path,
 ) -> Result<Taken, AttachError> {
-    let format = picture(bytes);
+    let format = picture(name, bytes);
     if bytes.len() as u64 > LARGEST {
         return Err(match format {
             Some(_) => AttachError::LargePicture,
@@ -105,11 +106,7 @@ fn copied(
         shrinks = longer_side(bytes)? > LONGEST_SIDE;
         attachment.kind = AttachmentKind::Picture;
     }
-    let folder = tempfile::Builder::new()
-        .prefix(&attachment.id)
-        .rand_bytes(0)
-        .tempdir_in(attachments)
-        .map_err(AttachError::Copy)?;
+    let folder = make_folder(&attachment.id, attachments).map_err(AttachError::Copy)?;
     let file = name::of_copy(name, format);
     let made = folder.path().join(&file);
     let foreign = format.and_then(Format::converted_to).map(|format| Foreign {
@@ -139,9 +136,25 @@ fn only_the_path(attachment: Attachment) -> Taken {
     }
 }
 
-/// Which picture this is, if an agent can get it. Only macOS has a program that converts the others.
-fn picture(bytes: &[u8]) -> Option<Format> {
-    Format::of(bytes).filter(|format| cfg!(target_os = "macos") || format.converted_to().is_none())
+/// Which picture this is, if an agent can get it.
+fn picture(name: &str, bytes: &[u8]) -> Option<Format> {
+    Format::of(bytes).filter(|format| {
+        // Raw files of cameras begin like a TIFF.
+        let is_raw = *format == Format::Tiff && name::says_no_picture(name);
+        // Only macOS has a program that converts the others.
+        !is_raw && (format.converted_to().is_none() || cfg!(target_os = "macos"))
+    })
+}
+
+/// Makes the folder of a copy, and the one around it if there is none.
+fn make_folder(id: &str, attachments: &Path) -> io::Result<TempDir> {
+    // Only this account may look at what people have sent.
+    let mut private = DirBuilder::new();
+    private.recursive(true).mode(0o700).create(attachments)?;
+    let mut builder = tempfile::Builder::new();
+    let made = builder.prefix(id).rand_bytes(0).tempdir_in(attachments);
+    // Its own text would name the path, and that has the name of the account.
+    made.map_err(|error| error.kind().into())
 }
 
 /// A file with this name, of which nothing else is known yet.

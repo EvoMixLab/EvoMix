@@ -12,20 +12,21 @@ pub(super) struct Leftovers {
     /// What was not sent.
     unsent: Vec<String>,
     /// Copies without a record. A host was stopped while it made or removed them.
-    copies: Vec<String>,
+    copies: Result<Vec<String>, StoreError>,
 }
 
 impl Leftovers {
     pub async fn find(store: &Store, folder: &Path) -> Result<Self, StoreError> {
         let records: HashMap<_, _> = store.attachments().await?.into_iter().collect();
-        let mut copies = copies(folder)
-            .await
-            .map_err(|error| StoreError::failed(folder, error))?;
-        copies.retain(|id| !records.contains_key(id));
+        let mut copies = copies(folder).await;
+        if let Ok(copies) = &mut copies {
+            copies.retain(|id| !records.contains_key(id));
+        }
         let unsent = records.into_iter().filter(|(_, was_sent)| !was_sent);
         Ok(Self {
             unsent: unsent.map(|(id, _)| id).collect(),
-            copies,
+            // People can read and write messages without the copies, so this is no reason to stop.
+            copies: copies.map_err(|error| StoreError::failed(folder, error)),
         })
     }
 }
@@ -54,8 +55,13 @@ impl Attachments {
                 result = result.and(self.remove(id).await);
             }
         }
-        for id in &self.leftovers.copies {
-            result = result.and(self.delete(id).await);
+        match &self.leftovers.copies {
+            Ok(copies) => {
+                for id in copies {
+                    result = result.and(self.delete(id).await);
+                }
+            }
+            Err(error) => result = result.and(Err(error.clone())),
         }
         result.and(self.clean().await)
     }
@@ -89,7 +95,11 @@ impl Attachments {
 /// The identifiers of all copies. Whatever else is in the folder is not from EvoMix.
 async fn copies(folder: &Path) -> io::Result<Vec<String>> {
     let mut copies = Vec::new();
-    let mut entries = read_dir(folder).await?;
+    let mut entries = match read_dir(folder).await {
+        // The first copy creates it.
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(copies),
+        entries => entries?,
+    };
     while let Some(entry) = entries.next_entry().await? {
         if let Ok(name) = entry.file_name().into_string()
             && name::is_identifier(&name)

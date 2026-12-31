@@ -2,6 +2,7 @@
 
 mod add;
 mod convert;
+mod names;
 mod refuse;
 mod remove;
 mod support;

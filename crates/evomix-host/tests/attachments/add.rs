@@ -105,6 +105,24 @@ async fn a_file_and_a_folder_keep_only_their_path() -> TestResult {
     Ok(())
 }
 
+/// It begins like a TIFF, and is often larger than a picture may be.
+#[tokio::test]
+async fn a_raw_file_of_a_camera_is_a_file() -> TestResult {
+    let computer = Computer::new()?;
+    let host = computer.host().await?;
+    for (name, size) in [("IMG_0815.DNG", 60_000_000), ("damaged.nef", 1_000)] {
+        let path = computer.file(name, b"II\x2a\0\x08\0\0\0\0\0\0\0")?;
+        File::options().write(true).open(&path)?.set_len(size)?;
+
+        let attachment = host.attach(Source::Path(path.clone())).await?;
+
+        assert_eq!(attachment.kind, AttachmentKind::File, "{name}");
+        assert_eq!(attachment.path, text(&path));
+        assert_eq!((attachment.size, attachment.copy), (Some(size), None));
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn data_is_kept_whatever_it_is() -> TestResult {
     let computer = Computer::new()?;
@@ -194,79 +212,6 @@ async fn a_picture_that_only_its_owner_reads_gets_an_ordinary_copy() -> TestResu
     let attachment = host.attach(Source::Path(path)).await?;
 
     assert_eq!(mode(&computer.copy(&attachment)?)?, ordinary);
-    Ok(())
-}
-
-#[tokio::test]
-async fn unusual_names_arrive() -> TestResult {
-    let computer = Computer::new()?;
-    let host = computer.host().await?;
-    for name in [
-        "\u{7167}\u{7247}.png",
-        "نمی\u{200c}خواهم.png",
-        "👨\u{200d}👩\u{200d}👧.png",
-        "exe\u{202e}gpj.png",
-        "soft\u{ad}hyphen.png",
-        "zero\u{200b}width.png",
-        "line\u{2028}.png",
-        "recording\u{202f}1.png",
-        "blank.png ",
-        "back\\slash @2x.png",
-    ] {
-        for content in [png(3, 2).as_slice(), b"a text"] {
-            let path = computer.file(name, content)?;
-
-            let attachment = host.attach(Source::Path(path.clone())).await?;
-
-            assert_eq!(attachment.path, text(&path));
-            if attachment.kind == AttachmentKind::Picture {
-                let copy = computer.copy(&attachment)?;
-                assert_eq!(fs::read(&copy)?, content);
-                let name = attachment.copy.ok_or("there is no copy")?.file;
-                let harmless = |sign: char| sign.is_alphanumeric() || " ._".contains(sign);
-                assert!(name.chars().all(harmless), "{name:?}");
-                assert!(name.ends_with(".png"), "{name:?}");
-            }
-        }
-    }
-    Ok(())
-}
-
-#[tokio::test]
-async fn the_name_of_data_does_not_lead_out_of_its_folder() -> TestResult {
-    let computer = Computer::new()?;
-    let host = computer.host().await?;
-    for name in ["../../x", "/etc/hosts", ".hidden", "..", ""] {
-        let data = Source::Data {
-            name: name.to_owned(),
-            bytes: b"a text".to_vec(),
-        };
-        let attachment = host.attach(data).await?;
-
-        let folder = computer.attachments().join(&attachment.id);
-        let inside: Vec<_> = fs::read_dir(folder)?.collect::<Result<_, _>>()?;
-        assert_eq!(inside.len(), 1, "{name:?}");
-        assert_eq!(inside[0].path(), computer.copy(&attachment)?);
-        assert!(!inside[0].file_name().to_string_lossy().starts_with('.'));
-    }
-    assert_eq!(computer.kept()?, computer.records().await?);
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_picture_with_a_line_break_in_its_name_is_added() -> TestResult {
-    let computer = Computer::new()?;
-    let host = computer.host().await?;
-    let path = computer.file("a\nb.png", &png(3, 2))?;
-
-    let attachment = host.attach(Source::Path(path)).await?;
-
-    assert_eq!(
-        (attachment.name.as_str(), &attachment.path),
-        ("ab.png", &None)
-    );
-    let copy = attachment.copy.ok_or("there is no copy")?;
-    assert_eq!(copy.file, "a_b.png");
     Ok(())
 }
 

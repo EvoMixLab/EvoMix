@@ -1,6 +1,8 @@
 use std::io;
 use std::path::Path;
 
+use unicode_normalization::char::is_combining_mark;
+
 use super::format::Format;
 
 /// Every file system in use takes 255 bytes.
@@ -64,10 +66,20 @@ pub(super) fn plain(path: &Path) -> Option<&str> {
 
 fn harmless(sign: char) -> char {
     match sign {
-        // Unicode calls these four letters, but nobody can see them.
-        '\u{115f}' | '\u{1160}' | '\u{3164}' | '\u{ffa0}' => '_',
+        // Unicode calls these letters or accents, but nobody can see them.
+        '\u{34f}'
+        | '\u{115f}'
+        | '\u{1160}'
+        | '\u{17b4}'
+        | '\u{17b5}'
+        | '\u{180b}'..='\u{180f}'
+        | '\u{3164}'
+        | '\u{fe00}'..='\u{fe0f}'
+        | '\u{ffa0}'
+        | '\u{e0100}'..='\u{e01ef}' => '_',
         ' ' | '.' | '-' | '_' | '(' | ')' => sign,
-        _ if sign.is_alphanumeric() => sign,
+        // macOS separates accents from their letters.
+        _ if sign.is_alphanumeric() || is_combining_mark(sign) => sign,
         _ => '_',
     }
 }
@@ -75,6 +87,20 @@ fn harmless(sign: char) -> char {
 /// Not everything behind a dot is one, such as the rest of a sentence.
 fn is_ending(text: &str) -> bool {
     text.len() <= 20 && text.chars().all(char::is_alphanumeric)
+}
+
+/// Whether pictures that EvoMix knows have this ending.
+fn is_of_a_picture(ending: &str) -> bool {
+    let known = [
+        "png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "avif", "tif", "tiff",
+    ];
+    known.iter().any(|known| ending.eq_ignore_ascii_case(known))
+}
+
+/// Whether the ending of a name says that this is something else than a picture.
+pub(super) fn says_no_picture(name: &str) -> bool {
+    let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
+    !ending.is_empty() && is_ending(ending) && !is_of_a_picture(ending)
 }
 
 fn trimmed(name: &str) -> &str {
@@ -90,9 +116,7 @@ fn with_ending_of(name: &str, format: Format) -> (&str, &str) {
     match ending.to_ascii_lowercase().as_str() {
         fitting if fitting == kept => (stem, ending),
         "jpeg" if kept == "jpg" => (stem, ending),
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "avif" | "tif" | "tiff" => {
-            (stem, kept)
-        }
+        other if is_of_a_picture(other) => (stem, kept),
         _ => (name, kept),
     }
 }
@@ -134,6 +158,11 @@ mod tests {
             ("../../x", None, "_.._x"),
             (".hidden", None, "hidden"),
             ("a\u{3164}b\u{200b}.txt", None, "a_b_.txt"),
+            // macOS writes an umlaut as two characters.
+            ("Mu\u{308}ller.txt", None, "Mu\u{308}ller.txt"),
+            ("नमस्ते.txt", None, "नमस्ते.txt"),
+            ("ที่นี่.txt", None, "ที่นี่.txt"),
+            ("a\u{34f}b\u{fe0f}.txt", None, "a_b_.txt"),
             ("", Some(Format::Png), "picture.png"),
             ("..", None, "file"),
         ] {
@@ -164,6 +193,26 @@ mod tests {
 
             assert!(copy.len() <= 200 && copy.len() > 190, "{}", copy.len());
             assert!(copy.ends_with(&format!("ü{ending}")), "{copy}");
+
+            let copy = of_copy(&format!("{}{ending}", "a".repeat(300)), format);
+            assert_eq!(copy.len(), 200);
+        }
+    }
+
+    #[test]
+    fn an_ending_can_say_that_it_is_no_picture() {
+        for name in ["IMG_0815.DNG", "photo.nef", "scan.tiff.zip"] {
+            assert!(says_no_picture(name), "{name}");
+        }
+        for name in [
+            "scan.TIF",
+            "scan.tiff",
+            "photo.jpg",
+            "Pasted picture",
+            "v1.2 draft",
+            "scan.",
+        ] {
+            assert!(!says_no_picture(name), "{name}");
         }
     }
 

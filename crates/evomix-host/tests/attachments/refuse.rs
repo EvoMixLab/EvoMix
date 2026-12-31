@@ -1,11 +1,11 @@
 use std::fs::{self, File, Permissions};
 use std::io::ErrorKind;
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::Command;
 
-use evomix_host::{AttachError, Host, Source, StoreError};
+use evomix_host::{AttachError, Host, Source};
 
 use crate::TestResult;
 use crate::support::{Computer, png};
@@ -123,19 +123,51 @@ async fn what_cannot_be_read_is_refused_with_the_reason() -> TestResult {
     Ok(())
 }
 
+/// What people have written matters more than the copies of their pictures.
 #[tokio::test]
-async fn a_host_that_cannot_keep_anything_does_not_open() -> TestResult {
-    let computer = Computer::new()?;
-    fs::write(computer.attachments(), "in the way")?;
+async fn a_host_that_cannot_keep_copies_opens_all_the_same() -> TestResult {
+    for (in_the_way, can_be_listed) in [
+        ("a file", false),
+        ("a link to nothing", true),
+        ("a folder that nobody may read", false),
+        ("a folder that nobody may change", true),
+    ] {
+        let computer = Computer::new()?;
+        let folder = computer.attachments();
+        let close = |mode| {
+            fs::create_dir(&folder)?;
+            fs::set_permissions(&folder, Permissions::from_mode(mode))
+        };
+        match in_the_way {
+            "a file" => fs::write(&folder, "")?,
+            "a link to nothing" => symlink(computer.path("nothing"), &folder)?,
+            "a folder that nobody may read" => close(0o000)?,
+            _ => close(0o500)?,
+        }
+        if fs::write(folder.join("test"), "").is_ok() {
+            eprintln!("skipped, because this account may write everywhere");
+            return Ok(());
+        }
 
-    let Err(error) = Host::open(&computer.database(), "/bin/sh".as_ref()).await else {
-        return Err("it opened".into());
-    };
-    assert!(matches!(error, StoreError::Failed { .. }), "{error}");
+        let host = computer.host().await?;
+        let notes = computer.file("notes.md", b"# Notes")?;
+        let added = host.attach(Source::Path(notes)).await?;
+        let picture = computer.file("login.png", &png(3, 2))?;
+        let refused = host.attach(Source::Path(picture)).await;
+        let kept = host.keep_attachments(&[]).await;
 
-    fs::remove_file(computer.attachments())?;
-    // The database is free again.
-    computer.host().await?;
+        if folder.is_dir() {
+            // Otherwise it would stay behind.
+            fs::set_permissions(&folder, Permissions::from_mode(0o700))?;
+        }
+        let Err(AttachError::Copy(reason)) = refused else {
+            return Err(format!("{in_the_way}: {refused:?}").into());
+        };
+        let has_a_path = reason.to_string().contains("attachments");
+        assert!(!has_a_path, "it can go into a log: {reason}");
+        assert_eq!(kept.is_ok(), can_be_listed, "{in_the_way}: {kept:?}");
+        assert_eq!(computer.records().await?, [added.id].into());
+    }
     Ok(())
 }
 
@@ -149,18 +181,5 @@ async fn a_copy_goes_away_if_its_record_cannot_be_written() -> TestResult {
     assert_eq!(refusal(&host, Source::Path(picture)).await?, "Store");
 
     assert!(computer.kept()?.is_empty());
-    Ok(())
-}
-
-#[tokio::test]
-async fn a_copy_that_cannot_be_written_is_no_attachment() -> TestResult {
-    let computer = Computer::new()?;
-    let host = computer.host().await?;
-    fs::remove_dir(computer.attachments())?;
-    let picture = computer.file("login.png", &png(3, 2))?;
-
-    assert_eq!(refusal(&host, Source::Path(picture)).await?, "Copy");
-
-    assert!(computer.records().await?.is_empty());
     Ok(())
 }

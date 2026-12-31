@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_protocol::Attachment;
-use tokio::fs::{DirBuilder, canonicalize};
+use tokio::fs::canonicalize;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
@@ -54,17 +54,13 @@ pub(crate) struct Attachments {
 }
 
 impl Attachments {
-    /// Creates the folder if there is none. What earlier hosts have left in it stays for now.
+    /// Neither creates nor removes anything. What earlier hosts have left stays for now.
     pub async fn open(store: &Store) -> Result<Self, StoreError> {
         // The database can be opened through a symbolic link, and the copies have to be the same.
         let database = canonicalize(store.path())
             .await
             .map_err(|error| StoreError::failed(store.path(), error))?;
         let folder = database.with_file_name("attachments");
-        // Only this account may look at what people have sent.
-        let mut private = DirBuilder::new();
-        let created = private.recursive(true).mode(0o700).create(&folder).await;
-        created.map_err(|error| StoreError::failed(&folder, error))?;
         Ok(Self {
             store: store.clone(),
             leftovers: Arc::new(Leftovers::find(store, &folder).await?),
@@ -141,11 +137,12 @@ mod tests {
         let folder = tempfile::tempdir()?;
         let store = Store::open(&folder.path().join("sessions.db")).await?;
         let attachments = Attachments::open(&store).await?;
+        fs::create_dir_all(&attachments.folder)?;
         // From here on, only the test moves the clock.
         pause();
         let mut disks = Vec::new();
         let mut waiting = Vec::new();
-        for _ in 0..READERS {
+        for _ in 0..4 {
             let (disk, answer) = mpsc::channel::<()>();
             disks.push(disk);
             let attachments = attachments.clone();
@@ -163,7 +160,7 @@ mod tests {
             let attachments = attachments.clone();
             tokio::spawn(async move { attachments.read(|| Ok("its content")).await })
         };
-        while fs::read_dir(&attachments.folder)?.count() < READERS {
+        while fs::read_dir(&attachments.folder)?.count() < 4 {
             yield_now().await;
         }
 
