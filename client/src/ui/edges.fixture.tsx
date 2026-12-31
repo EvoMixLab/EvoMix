@@ -39,19 +39,26 @@ mount(() => (
       </View>
       <FolderComposer />
       <IconMenu />
-      <ExactText
-        label="Gapped"
-        pieces={[{ kind: "text", text: "head", count: 1 }]}
-        gap={{
-          message: "9 KB are not shown.",
-          end: [{ kind: "text", text: "tail", count: 1 }],
-          onShowAll: () => {},
-        }}
-        original={null}
-      />
+      <Gapped label="Gapped" original={null} />
+      <Gapped label="Gap with original" original="head and tail of the original" />
     </View>
   </Window>
 ));
+
+function Gapped(props: { label: string; original: string | null }) {
+  return (
+    <ExactText
+      label={props.label}
+      pieces={[{ kind: "text", text: "head", count: 1 }]}
+      gap={{
+        message: "9 KB are not shown.",
+        end: [{ kind: "text", text: "tail", count: 1 }],
+        onShowAll: () => {},
+      }}
+      original={props.original}
+    />
+  );
+}
 
 function LongDialog() {
   const open = signal(false);

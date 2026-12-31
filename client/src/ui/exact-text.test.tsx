@@ -108,6 +108,13 @@ describe("exact texts", () => {
     expect(app.count("label:Gapped >> role:button[Copy]")).toBe(0);
   });
 
+  test("a gap gives no Copy button even when the text has an original", async () => {
+    const app = await openEdges({ height: 1600 });
+
+    expect(app.count("label:Gap with original >> role:button[Show All]")).toBe(1);
+    expect(app.count("label:Gap with original >> role:button[Copy]")).toBe(0);
+  });
+
   test("screen readers hear a mark in words", async () => {
     const app = await openGallery();
 

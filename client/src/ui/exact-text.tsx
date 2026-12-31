@@ -31,6 +31,8 @@ export interface ExactTextProps {
 export function ExactText(props: ExactTextProps) {
   const hasHidden = () =>
     [...props.pieces, ...(props.gap?.end ?? [])].some(({ kind }) => kind === "character");
+  // A text with a gap has no whole original to copy, so Copy is never shown for it.
+  const copyable = () => (props.gap ? null : props.original);
   return (
     <View
       role="group"
@@ -59,7 +61,7 @@ export function ExactText(props: ExactTextProps) {
           <Warning message={t("ui.hasHidden")} />
         </If>
       </View>
-      <If when={props.original}>
+      <If when={copyable()}>
         {(original) => (
           <Button
             label={t("ui.copy")}
@@ -81,7 +83,7 @@ export function MarkedText(props: { pieces: readonly ExactPiece[] }) {
   return (
     <Text
       // Not selectable: a selection would copy the marks with the text, so only Copy copies it.
-      class="font-mono text-sm text-foreground"
+      class="select-none font-mono text-sm text-foreground"
       // Otherwise a line that begins with Hebrew or Arabic would go from right to left.
       style={{ writingDirection: "ltr" }}
       accessibilityLabel={spokenText(props.pieces)}
