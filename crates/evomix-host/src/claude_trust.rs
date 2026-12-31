@@ -2,7 +2,6 @@
 //! terminal. Its documentation names the entry for this:
 //! <https://code.claude.com/docs/en/permissions#what-runs-before-you-trust-a-folder>
 
-use std::ffi::OsStr;
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
@@ -50,34 +49,45 @@ impl error::Error for ClaudeTrustError {
 /// `folder` is the root of its Git repository, or the folder itself outside of one, without symbolic
 /// links. Claude Code gets the variables in `environment`, which decide where its file is.
 ///
-/// Nothing is written where Claude Code has to ask by itself: when it has never run here, and for the
-/// home folder and the ones around it, because trust covers all folders inside.
+/// Nothing is written where Claude Code has to ask by itself: when it has never run here, for the home
+/// folder and the ones around it, because trust covers all folders inside, and when the variables do
+/// not say where these are.
 pub async fn trust_in_claude_code(
     environment: &Environment,
     folder: &Path,
 ) -> Result<(), ClaudeTrustError> {
-    let home = environment.get("HOME").map(PathBuf::from);
-    let settings = environment.get("CLAUDE_CONFIG_DIR").map(PathBuf::from);
-    let settings = settings.filter(|path| path.as_os_str() != OsStr::new(""));
-    let place = settings.or_else(|| home.clone());
-    // A relative path means something else in every folder.
-    let Some(place) = place.filter(|place| place.is_absolute()) else {
+    let home = environment.get("HOME");
+    let settings = environment.get("CLAUDE_CONFIG_DIR");
+    let settings = settings.filter(|path| !path.is_empty());
+    let (Some(home), Some(place)) = (home, settings.or(home)) else {
         return Ok(());
     };
+    let (home, place) = (PathBuf::from(home), Path::new(place));
+    // A relative path means something else in every folder.
+    if home.is_relative() || place.is_relative() {
+        return Ok(());
+    }
     let file = place.join(FILE);
     let (path, folder) = (file.clone(), folder.to_owned());
     let written = tokio::task::spawn_blocking(move || {
-        let home = home.and_then(|home| fs::canonicalize(home).ok());
-        if home.is_some_and(|home| home.starts_with(&folder)) {
+        let home = fs::canonicalize(home).ok();
+        let home = home.as_deref().and_then(composed);
+        let (Some(home), Some(folder)) = (home, composed(&folder)) else {
+            return Ok(());
+        };
+        if Path::new(&home).starts_with(&folder) {
             return Ok(());
         }
-        // A name that is no text cannot stand in the file.
-        folder
-            .to_str()
-            .map_or(Ok(()), |folder| add(&path, folder, || ()))
+        add(&path, &folder, || ())
     });
     let written = written.await.unwrap_or_else(|error| Err(error.into()));
     written.map_err(|reason| ClaudeTrustError { file, reason })
+}
+
+/// Claude Code looks for this form of a name, whatever the disk says. A name that is no text cannot
+/// stand in the file.
+fn composed(path: &Path) -> Option<String> {
+    Some(path.to_str()?.nfc().collect())
 }
 
 /// `before_replacing` is for a test that changes the file in this moment.
@@ -87,11 +97,9 @@ fn add(path: &Path, folder: &str, mut before_replacing: impl FnMut()) -> io::Res
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
         real => real?,
     };
-    // Claude Code looks for the composed form of a name, whatever the disk says.
-    let folder: String = folder.nfc().collect();
     for _ in 0..ATTEMPTS {
         let old = fs::read_to_string(&real)?;
-        let Some(new) = with_trust(&old, &folder)? else {
+        let Some(new) = with_trust(&old, folder)? else {
             return Ok(());
         };
         if replace(&real, &old, &new, &mut before_replacing)? {

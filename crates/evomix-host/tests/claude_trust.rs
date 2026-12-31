@@ -1,6 +1,7 @@
 //! The entry in Claude Code's own file that says that a person trusts a folder.
 
 use std::fs;
+use std::io::Read as _;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
@@ -127,6 +128,11 @@ async fn the_last_of_two_entries_counts() -> TestResult {
 
     assert_eq!(difference(twice, &config), ("fals", "tru"));
     assert!(config.ends_with(r#""/a":{"hasTrustDialogAccepted":true}}}"#));
+
+    let twice = r#"{"projects":{"/a":{"hasTrustDialogAccepted":true}},"projects":{}}"#;
+    let home = Home::with(twice)?;
+    let config = home.trust("/a").await?;
+    assert!(config.ends_with(r#""projects":{"/a":{"hasTrustDialogAccepted":true}}}"#));
     Ok(())
 }
 
@@ -253,6 +259,70 @@ async fn the_home_folder_and_the_ones_around_it_never_get_an_entry() -> TestResu
     trust_in_claude_code(&home.environment(), &inside).await?;
     let config = fs::read_to_string(home.config())?;
     assert!(is_trusted(&config, &inside.to_string_lossy())?);
+    Ok(())
+}
+
+/// macOS keeps the spelling with which a folder was made, and opens it under both.
+#[tokio::test]
+async fn the_home_folder_is_known_in_both_spellings() -> TestResult {
+    let around = tempfile::tempdir()?;
+    let around = fs::canonicalize(around.path())?;
+    let spellings = [around.join("Jose\u{301}"), around.join("Jos\u{e9}")];
+    fs::create_dir(&spellings[0])?;
+    let config = spellings[0].join(".claude.json");
+    fs::write(&config, "{}")?;
+
+    let environment: Environment = [("HOME", &spellings[0])].into_iter().collect();
+    for folder in &spellings {
+        trust_in_claude_code(&environment, folder).await?;
+
+        assert_eq!(fs::read_to_string(&config)?, "{}", "{folder:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_link_to_the_home_folder_hides_it_from_nobody() -> TestResult {
+    let home = Home::with("{}")?;
+    let elsewhere = tempfile::tempdir()?;
+    let link = elsewhere.path().join("home");
+    symlink(home.folder.path(), &link)?;
+    let environment: Environment = [("HOME", &link)].into_iter().collect();
+
+    trust_in_claude_code(&environment, &fs::canonicalize(home.folder.path())?).await?;
+
+    assert_eq!(fs::read_to_string(home.config())?, "{}");
+    Ok(())
+}
+
+/// Then nobody can tell whether the folder is the home folder or one around it.
+#[tokio::test]
+async fn without_a_known_home_folder_nothing_is_written() -> TestResult {
+    let settings = Home::with("{}")?;
+    let place = ("CLAUDE_CONFIG_DIR", settings.folder.path());
+    let homes = [None, Some("/no/such/home"), Some("no/such/home")];
+    for home in homes {
+        let home = home.map(|home| ("HOME", Path::new(home)));
+        let environment: Environment = home.into_iter().chain([place]).collect();
+
+        trust_in_claude_code(&environment, Path::new("/")).await?;
+
+        assert_eq!(fs::read_to_string(settings.config())?, "{}", "{home:?}");
+    }
+    Ok(())
+}
+
+/// Claude Code can be reading the file in this moment.
+#[tokio::test]
+async fn whoever_has_the_file_open_still_reads_all_of_the_old_text() -> TestResult {
+    let home = Home::with(CONFIG)?;
+    let mut open = fs::File::open(home.config())?;
+
+    home.trust("/code/new").await?;
+
+    let mut text = String::new();
+    open.read_to_string(&mut text)?;
+    assert_eq!(text, CONFIG);
     Ok(())
 }
 
