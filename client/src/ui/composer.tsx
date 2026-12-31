@@ -30,6 +30,8 @@ interface ComposerBase {
   /** The tooltip of Stop. Without it, Stop shows its label. */
   stopHint?: string;
   placeholder?: string;
+  /** The text field takes the keyboard focus as soon as it shows. */
+  autoFocus?: boolean;
   /** What sits at the start of the row below the text, such as the menu of agents. */
   leading?: JSX.Element;
 }
@@ -61,6 +63,7 @@ export function Composer(props: ComposerProps) {
         class="max-h-40 min-h-12 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground"
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
+        autoFocus={props.autoFocus}
         multiline
         submitBehavior="submit"
         value={props.value}

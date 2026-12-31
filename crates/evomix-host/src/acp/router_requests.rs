@@ -1,0 +1,265 @@
+use std::future::Future;
+use std::sync::Arc;
+
+use agent_client_protocol::v1::schema::{
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, LoadSessionRequest, NewSessionRequest,
+    PromptRequest, ResumeSessionRequest,
+};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Client, Error as AcpError};
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::acp::capabilities::initialize_response;
+use crate::acp::error::{
+    close_failed, concurrent_prompt, invalid_params, invalid_request, method_not_found,
+    session_not_found,
+};
+use crate::acp::outbound_budget::OutboundBudget;
+use crate::acp::prompt::{PromptJob, spawn_prompt};
+use crate::acp::prompt_rules;
+use crate::acp::session::ConnectionState;
+use crate::acp::session_parts::SessionParts;
+use crate::acp::session_setup::start_session;
+use crate::acp::turn::{format_prompt_text, has_control_character};
+
+/// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
+pub(crate) fn respond(
+    outbound: &OutboundBudget,
+    responder: Responder<Value>,
+    result: Result<Value, AcpError>,
+) {
+    if let Err(error) = responder.respond_with_result(result) {
+        outbound.close();
+        tracing::debug!(%error, "response not sent; the client connection closed");
+    }
+}
+
+fn respond_error(outbound: &OutboundBudget, responder: Responder<Value>, error: AcpError) {
+    respond(outbound, responder, Err(error));
+}
+
+fn spawn_json_task<F>(outbound: OutboundBudget, responder: Responder<Value>, task: F)
+where
+    F: Future<Output = Result<Value, AcpError>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        let result = task.await;
+        respond(&outbound, responder, result);
+    });
+}
+
+pub(crate) fn handle_initialize(
+    state: &ConnectionState,
+    params: &Value,
+    responder: Responder<Value>,
+) {
+    if !params.is_object() && !params.is_null() {
+        respond_error(
+            &state.outbound,
+            responder,
+            invalid_params("initialize params must be an object"),
+        );
+        return;
+    }
+    let response =
+        serde_json::to_value(initialize_response()).map_err(AcpError::into_internal_error);
+    respond(&state.outbound, responder, response);
+    state
+        .initialized
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+fn decode_params<T: DeserializeOwned>(params: &Value, what: &str) -> Result<T, AcpError> {
+    serde_json::from_value(params.clone())
+        .map_err(|_| invalid_params(&format!("Invalid {what} parameters")))
+}
+
+/// Crate schema marks `args`/`env` non-default on missing keys although ACP v1 makes them optional.
+fn fill_stdio_defaults(params: &Value) -> Value {
+    let mut patched = params.clone();
+    if let Some(list) = patched.get_mut("mcpServers").and_then(Value::as_array_mut) {
+        for item in list.iter_mut() {
+            if let Some(obj) = item.as_object_mut() {
+                let is_stdio = match obj.get("type") {
+                    None => true,
+                    Some(Value::String(tag)) => tag == "stdio",
+                    _ => false,
+                };
+                if is_stdio {
+                    obj.entry("args".to_owned()).or_insert_with(|| json!([]));
+                    obj.entry("env".to_owned()).or_insert_with(|| json!([]));
+                }
+            }
+        }
+    }
+    patched
+}
+
+fn spawn_session_start(
+    state: &Arc<ConnectionState>,
+    cx: &ConnectionTo<Client>,
+    responder: Responder<Value>,
+    parts: Result<SessionParts, AcpError>,
+) {
+    match parts {
+        Ok(parts)
+            if parts
+                .requested_id
+                .as_ref()
+                .is_some_and(|id| !is_session_id(&id.0)) =>
+        {
+            respond_error(&state.outbound, responder, invalid_params(SESSION_ID_RULE));
+        }
+        Ok(parts) => {
+            let state = state.clone();
+            let cx = cx.clone();
+            let cancellation = responder.cancellation();
+            spawn_json_task(state.outbound.clone(), responder, async move {
+                start_session(&state, &cx, parts, cancellation).await
+            });
+        }
+        Err(error) => respond_error(&state.outbound, responder, error),
+    }
+}
+
+const MAX_SESSION_ID_BYTES: usize = 128;
+const SESSION_ID_RULE: &str =
+    "sessionId must be 1 to 128 letters, digits, _ or -, and must not start with -";
+
+/// A requested id names a transcript and reaches the driver's command line, so it carries no path or option.
+fn is_session_id(value: &str) -> bool {
+    (1..=MAX_SESSION_ID_BYTES).contains(&value.len())
+        && !value.starts_with('-')
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+}
+
+fn handle_close(state: &Arc<ConnectionState>, params: &Value, responder: Responder<Value>) {
+    match decode_params::<CloseSessionRequest>(params, "session/close") {
+        Ok(request) => {
+            let state = state.clone();
+            spawn_json_task(state.outbound.clone(), responder, async move {
+                state
+                    .close_session(&request.session_id.0)
+                    .await
+                    .map_err(|error| close_failed(&error))?;
+                serde_json::to_value(CloseSessionResponse::new())
+                    .map_err(AcpError::into_internal_error)
+            });
+        }
+        Err(error) => respond_error(&state.outbound, responder, error),
+    }
+}
+
+fn valid_prompt_blocks(blocks: &[ContentBlock]) -> bool {
+    !blocks.is_empty()
+        && blocks
+            .iter()
+            .all(|block| matches!(block, ContentBlock::Text(_) | ContentBlock::ResourceLink(_)))
+}
+
+/// The reason a prompt is not passed on, or `None` when Claude Code can take it as one message.
+fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
+    if !valid_prompt_blocks(blocks) {
+        let reason = "Only non-empty text and resource_link prompt blocks are supported";
+        return Some(reason.to_owned());
+    }
+    let reason = if has_control_character(blocks) {
+        "the path of a linked file has a line break or another control character"
+    } else {
+        prompt_rules::refusal(&format_prompt_text(blocks))?
+    };
+    Some(format!("prompt refused: {reason}"))
+}
+
+fn handle_prompt_request(
+    state: &Arc<ConnectionState>,
+    params: &Value,
+    responder: Responder<Value>,
+) {
+    let request: PromptRequest = match decode_params(params, "session/prompt") {
+        Ok(request) => request,
+        Err(error) => return respond_error(&state.outbound, responder, error),
+    };
+    if let Some(reason) = prompt_refusal(&request.prompt) {
+        return respond_error(&state.outbound, responder, invalid_params(&reason));
+    }
+    let session_key = request.session_id.0.to_string();
+    let Some(entry) = state
+        .get_session(&session_key)
+        .filter(|entry| !entry.is_closed())
+    else {
+        return respond_error(&state.outbound, responder, session_not_found(&session_key));
+    };
+    match entry.start_turn() {
+        Some((slot, cancel_rx)) => {
+            let cancellation = responder.cancellation();
+            let job = PromptJob {
+                entry,
+                slot,
+                cancel_rx,
+                cancellation,
+                blocks: request.prompt,
+            };
+            spawn_prompt(job, responder, state.config.clone(), state.outbound.clone());
+        }
+        None if entry.is_closed() => {
+            respond_error(&state.outbound, responder, session_not_found(&session_key));
+        }
+        None => respond_error(&state.outbound, responder, concurrent_prompt(&session_key)),
+    }
+}
+
+/// Hands the responder back unchanged when `method` is not a session method.
+pub(crate) fn route_session_method(
+    state: &Arc<ConnectionState>,
+    cx: &ConnectionTo<Client>,
+    method: &str,
+    params: &Value,
+    responder: Responder<Value>,
+) -> Option<Responder<Value>> {
+    match method {
+        "session/new" => {
+            let parts =
+                decode_params::<NewSessionRequest>(&fill_stdio_defaults(params), "session/new")
+                    .map(Into::into);
+            spawn_session_start(state, cx, responder, parts);
+        }
+        "session/load" => {
+            let parts =
+                decode_params::<LoadSessionRequest>(&fill_stdio_defaults(params), "session/load")
+                    .map(Into::into);
+            spawn_session_start(state, cx, responder, parts);
+        }
+        "session/resume" => {
+            let parts = decode_params::<ResumeSessionRequest>(
+                &fill_stdio_defaults(params),
+                "session/resume",
+            )
+            .map(Into::into);
+            spawn_session_start(state, cx, responder, parts);
+        }
+        "session/close" => handle_close(state, params, responder),
+        "session/prompt" => handle_prompt_request(state, params, responder),
+        _ => return Some(responder),
+    }
+    None
+}
+
+pub(crate) fn handle_unknown_or_uninit(state: &ConnectionState, responder: Responder<Value>) {
+    if !state.initialized.load(std::sync::atomic::Ordering::SeqCst) {
+        respond_error(
+            &state.outbound,
+            responder,
+            invalid_request("initialize must be called before other requests"),
+        );
+    } else {
+        respond_error(&state.outbound, responder, AcpError::request_cancelled());
+    }
+}
+
+pub(crate) fn handle_unrecognized_method(outbound: &OutboundBudget, responder: Responder<Value>) {
+    respond_error(outbound, responder, method_not_found());
+}

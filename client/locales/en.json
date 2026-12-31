@@ -1,4 +1,102 @@
 {
+  "agents": {
+    "codex": "Codex",
+    "claudeCode": "Claude Code"
+  },
+  "agentStatus": {
+    "ready": "%{name} %{found}",
+    "missing": "%{name} (not installed)",
+    "tooOld": "%{name} (%{found} is too old, %{needed} is needed)",
+    "noVersion": "%{name} (does not start)"
+  },
+  "states": {
+    "working": "Working",
+    "needsAnswer": "Needs an answer",
+    "finished": "Finished",
+    "stopped": "Stopped",
+    "failed": "Failed"
+  },
+  "separator": " · ",
+  "time": {
+    "yesterday": "Yesterday"
+  },
+  "finder": {
+    "show": "Show in Finder",
+    "failed": "The Finder cannot show this.",
+    "ok": "OK"
+  },
+  "sidebar": {
+    "sessions": "Sessions",
+    "newSession": "New Session",
+    "opening": "Opening your sessions…",
+    "empty": "No sessions yet. Write what an agent should do to start the first one.",
+    "server": "Server"
+  },
+  "session": {
+    "more": "More"
+  },
+  "newSession": {
+    "title": "What should the agent do?",
+    "placeholder": "Describe the task",
+    "chooseFolder": "Choose a Folder",
+    "anotherFolder": "Choose Another Folder…",
+    "chooseAgent": "Choose an Agent",
+    "looking": "Looking for agents…",
+    "checkAgain": "Check Again",
+    "defaultModel": "Default Model",
+    "loadingModels": "Loading models…",
+    "noModels": "The models could not be loaded",
+    "works": "%{agent} works in %{folder} with your own sign-in.",
+    "needsFolder": "Choose a folder to start.",
+    "needsAgent": "Choose an agent to start."
+  },
+  "noAgent": {
+    "title": "No agent is ready.",
+    "installIt": "EvoMix works with %{agents}. Install it, and then check again.",
+    "installOne": "EvoMix works with %{agents}. Install one of them, and then check again.",
+    "needed": "%{agent} %{version} or later",
+    "and": " and ",
+    "broken": "%{agent} does not start.",
+    "shell": "EvoMix cannot read the settings of your shell, so it cannot find your agents."
+  },
+  "draft": {
+    "full": "EvoMix cannot keep this text until you send it.",
+    "fullText": "The space for unsent text is full. Send it, or make it shorter."
+  },
+  "refusal": {
+    "database": "EvoMix could not save your message, so the agent did not get it.",
+    "folder": "EvoMix cannot open \"%{folder}\".",
+    "allow": "Allow EvoMix to use it in System Settings > Privacy & Security > Files and Folders.",
+    "reused": "EvoMix could not send this message.",
+    "tooLong": "This message is too long for %{agent}."
+  },
+  "trust": {
+    "title": "Do you trust the files in \"%{folder}\"?",
+    "text": "Agents can read, change and run what is in this folder. Programs that the folder itself sets up, such as hooks and MCP servers, can start without asking you. Continue only if you know where these files come from.",
+    "repository": "Claude Code applies your answer to the whole Git repository: %{repository}",
+    "once": "EvoMix asks once for each folder, for all agents.",
+    "cancel": "Cancel",
+    "start": "Trust and Start"
+  },
+  "opening": {
+    "tryAgain": "Try Again",
+    "quit": "Quit",
+    "inUse": {
+      "title": "EvoMix is already open.",
+      "text": "Another copy is using your sessions. Close it, and then try again."
+    },
+    "newer": {
+      "title": "Your sessions need a newer EvoMix.",
+      "text": "A newer version has saved them in a new form. Update this app to open them."
+    },
+    "damaged": {
+      "title": "The file with your sessions is damaged.",
+      "text": "EvoMix has not changed it. Put back a copy from your backup, and then try again."
+    },
+    "database": {
+      "title": "EvoMix cannot open your sessions."
+    }
+  },
   "versions": {
     "app": "Version %{version}",
     "protocol": "Protocol %{version}"

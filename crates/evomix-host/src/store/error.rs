@@ -14,6 +14,9 @@ pub enum StoreError {
     Damaged { path: PathBuf, reason: String },
     /// Anything else, such as a full disk or a missing permission.
     Failed { path: PathBuf, reason: String },
+    /// What an agent did could not be stored, and so the host has stopped it. Only those who wait for
+    /// its events get this, with the reason.
+    Unsaved(Box<StoreError>),
 }
 
 impl StoreError {
@@ -66,6 +69,7 @@ impl fmt::Display for StoreError {
             Self::Failed { path, reason } => {
                 write!(formatter, "cannot use {}: {reason}", path.display())
             }
+            Self::Unsaved(reason) => reason.fmt(formatter),
         }
     }
 }

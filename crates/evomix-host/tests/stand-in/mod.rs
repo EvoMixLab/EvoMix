@@ -6,9 +6,14 @@ use std::path::{Path, PathBuf};
 
 /// The folder with the program that stands in for Codex.
 pub fn programs() -> PathBuf {
-    [env!("CARGO_MANIFEST_DIR"), "tests", "stand-in"]
-        .iter()
-        .collect()
+    // The crate that is being tested can also be the one of the app.
+    let crate_folder = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let here = |folder: &Path| folder.join("crates/evomix-host/tests/stand-in");
+    let mut found = crate_folder.ancestors().map(here);
+    let Some(programs) = found.find(|folder| folder.is_dir()) else {
+        panic!("no stand-in above {}", crate_folder.display());
+    };
+    programs
 }
 
 /// Makes this file a login shell that finds only the programs in `programs`, and sets these

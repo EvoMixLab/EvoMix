@@ -5,8 +5,8 @@ use std::path::PathBuf;
 use evomix_protocol::{Content, Event, ToolStatus, Transcript};
 
 use crate::support::{
-    answer, ended, failed, finished, has_ended, message, numbered, problem, rows, said, started,
-    text, tool,
+    BLOCKED, WAITING, answer, blocked, ended, failed, finished, has_ended, message, numbered,
+    problem, rows, said, started, text, tool,
 };
 
 #[test]
@@ -29,7 +29,7 @@ fn an_answer_goes_on_after_some_events_and_ends_with_others() {
     let others = [
         started("t", "ls"),
         failed("x"),
-        blocked(1, "x"),
+        blocked(1, 1, "x"),
         Event::Taken { through: 1 },
     ];
     for between in ends.into_iter().chain(others) {
@@ -42,7 +42,10 @@ fn an_answer_goes_on_after_some_events_and_ends_with_others() {
 #[test]
 fn a_message_in_between_stands_below_the_whole_answer() {
     let shown = rows(&[message("a"), text("1"), message("b"), text("2")]);
-    assert_eq!(shown, [said("a", false), answer("12"), said("b", false)]);
+    assert_eq!(
+        shown,
+        [said("a", WAITING), answer("12"), said("b", WAITING)]
+    );
 }
 
 #[test]
@@ -101,7 +104,7 @@ fn what_still_runs_when_its_agent_goes_is_stopped() {
             finished("t", false),
         ];
         let stopped = tool("ls", ToolStatus::Stopped, None);
-        assert_eq!(rows(&events), [said("a", false), stopped, row]);
+        assert_eq!(rows(&events), [said("a", WAITING), stopped, row]);
     }
 }
 
@@ -109,14 +112,14 @@ fn what_still_runs_when_its_agent_goes_is_stopped() {
 fn an_agent_that_only_waited_is_not_missed() {
     for event in [Event::Stopped, Event::Interrupted] {
         let shown = rows(&[message("a"), text("1"), Event::Waiting, event.clone()]);
-        assert_eq!(shown, [said("a", false), answer("1")]);
+        assert_eq!(shown, [said("a", WAITING), answer("1")]);
 
         // The second one ends an agent that nobody has asked anything.
         let shown = rows(&[message("a"), Event::Stopped, event]);
-        assert_eq!(shown, [said("a", false), Content::Stopped]);
+        assert_eq!(shown, [said("a", WAITING), Content::Stopped]);
     }
     let shown = rows(&[message("a"), Event::Waiting, ended()]);
-    assert_eq!(shown, [said("a", false), has_ended()]);
+    assert_eq!(shown, [said("a", WAITING), has_ended()]);
 }
 
 #[test]
@@ -124,14 +127,6 @@ fn an_agent_is_at_work_from_its_first_sign_on() {
     for work in [message("b"), text("1"), started("t", "ls")] {
         let shown = rows(&[Event::Waiting, work.clone(), Event::Stopped]);
         assert_eq!(shown.last(), Some(&Content::Stopped), "{work:?}");
-    }
-}
-
-fn blocked(through: u64, reason: &str) -> Event {
-    Event::Blocked {
-        first: through,
-        through,
-        reason: reason.to_owned(),
     }
 }
 
@@ -147,25 +142,39 @@ fn the_same_problem_twice_in_a_row_is_one_row() {
     assert_eq!(rows(&events), [problem("x"), problem("y"), problem("x")]);
 
     let shown = rows(&[failed("x"), message("a"), failed("x")]);
-    assert_eq!(shown, [problem("x"), said("a", false), problem("x")]);
+    assert_eq!(shown, [problem("x"), said("a", WAITING), problem("x")]);
 
-    let twice = [message("a"), message("b"), blocked(1, "x"), blocked(2, "x")];
-    assert_eq!(
-        rows(&twice),
-        [said("a", true), said("b", true), problem("x")]
-    );
+    let hooks = [blocked(1, 1, "x"), blocked(2, 2, "x")];
+    let shown = rows(&[&[message("a"), message("b")][..], &hooks].concat());
+    let expected = [said("a", BLOCKED), said("b", BLOCKED), problem("x")];
+    assert_eq!(shown, expected);
 }
 
 #[test]
-fn no_message_up_to_a_taken_or_blocked_one_waits() {
-    let messages = [message("a"), message("b"), message("c")];
-    let expected = [said("a", true), said("b", true), said("c", false)];
-
+fn no_message_up_to_a_taken_one_waits() {
+    let events = [message("a"), message("b"), message("c")];
     let taken = Event::Taken { through: 2 };
-    assert_eq!(rows(&[&messages[..], &[taken]].concat()), expected);
+    let expected = [said("a", None), said("b", None), said("c", WAITING)];
+    assert_eq!(rows(&[&events[..], &[taken]].concat()), expected);
+}
 
-    let shown = rows(&[&messages[..], &[blocked(2, "x")]].concat());
-    assert_eq!(shown, [&expected[..], &[problem("x")]].concat());
+#[test]
+fn every_message_that_a_hook_has_blocked_is_marked() {
+    let messages = ["a", "b", "c", "d"].map(message);
+    // An agent that starts fresh gets "a" and "c" together, because it never gets "b" again.
+    let twice = vec![blocked(2, 2, "x"), blocked(1, 3, "x")];
+    for (hooks, marks) in [
+        (vec![blocked(2, 2, "x")], [None, BLOCKED, WAITING, WAITING]),
+        (vec![blocked(2, 3, "x")], [None, BLOCKED, BLOCKED, WAITING]),
+        (twice, [BLOCKED, BLOCKED, BLOCKED, WAITING]),
+    ] {
+        let shown = rows(&[&messages[..], &hooks].concat());
+
+        let marked = ["a", "b", "c", "d"].iter().zip(marks);
+        let mut expected: Vec<_> = marked.map(|(text, mark)| said(text, mark)).collect();
+        expected.push(problem("x"));
+        assert_eq!(shown, expected);
+    }
 }
 
 /// The line that a conversation shows for a tool with this input.
