@@ -62,10 +62,12 @@ impl Frames {
     }
 
     /// Takes over what is new on the screen. Only a view asks for this, so without a view it costs
-    /// nothing.
+    /// nothing. After a crash of the emulator, everything stays as it was.
     pub(super) fn take(&mut self, screen: &mut Screen, text_waits: bool) {
+        if screen.has_crashed() {
+            return;
+        }
         let count = screen.rows();
-        // Rows that a larger screen adds are new, also if the emulator has crashed since then.
         let next = self.revision + 1;
         self.rows
             .resize_with(usize::from(count), || Row::blank(next));
@@ -103,6 +105,7 @@ impl Frames {
         let shape = Frame {
             above: above..above,
             wants: Wants::default(),
+            text_waits: false,
             ended: true,
             ..self.shape.clone()
         };

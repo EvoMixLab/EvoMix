@@ -9,12 +9,18 @@ use super::Screen;
 const MOTION: u8 = 32;
 /// The button code of no button: a release in the old form, and a move without a button.
 const NO_BUTTON: u8 = 3;
+const PASTE_BEGINS: &str = "\x1b[200~";
+const PASTE_ENDS: &str = "\x1b[201~";
 
 /// What the program gets when a person does this. Empty: nothing.
 pub(super) fn bytes(input: &Input, screen: &Screen, line_break: &str) -> Vec<u8> {
     match input {
         Input::Keys(text) => text.as_bytes().to_vec(),
         Input::LineBreak => line_break.as_bytes().to_vec(),
+        // A terminal sends an empty paste for a picture, and the program looks at the clipboard.
+        Input::Paste(text) if text.is_empty() && screen.wants().marked_paste => {
+            [PASTE_BEGINS, PASTE_ENDS].concat().into_bytes()
+        }
         Input::Paste(text) => paste(text, screen.wants().marked_paste),
         Input::Mouse {
             action,
@@ -29,12 +35,11 @@ pub(super) fn bytes(input: &Input, screen: &Screen, line_break: &str) -> Vec<u8>
     }
 }
 
-/// Clean text as a paste. Without marks, a line break is Return. An empty paste keeps its marks,
-/// because a terminal sends it for a picture, and the program looks at the clipboard then.
+/// Clean text as a paste. Without marks, a line break is Return.
 pub(crate) fn paste(text: &str, marked: bool) -> Vec<u8> {
     let cleaned = clean(text);
-    if marked && (text.is_empty() || !cleaned.is_empty()) {
-        format!("\x1b[200~{cleaned}\x1b[201~").into_bytes()
+    if marked && !cleaned.is_empty() {
+        [PASTE_BEGINS, &cleaned, PASTE_ENDS].concat().into_bytes()
     } else {
         cleaned.replace('\n', "\r").into_bytes()
     }

@@ -2,12 +2,9 @@
 //! do later.
 
 use evomix_protocol::terminal::Input;
-use unicode_width::UnicodeWidthChar;
+use unicode_segmentation::UnicodeSegmentation;
 
 use super::input::clean;
-
-/// The joiner that holds the pictures of an emoji together.
-const JOINER: char = '\u{200d}';
 
 #[derive(Default)]
 pub(super) struct Waiting {
@@ -46,32 +43,12 @@ impl Waiting {
         }
     }
 
-    /// Takes away the last letter, with the marks and joined pictures that belong to it.
+    /// Takes away the last letter, with everything that belongs to it.
     fn take_letter(&mut self) {
-        let Some(mut removed) = self.text.pop() else {
-            return;
-        };
-        while let Some(before) = self.text.chars().next_back() {
-            // A word can end with a joiner as well, and a mark can follow a line break.
-            let belongs = is_mark(removed) || before == JOINER && is_picture(removed);
-            if before.is_control() || !belongs {
-                break;
-            }
-            self.text.pop();
-            removed = before;
+        if let Some((start, _)) = self.text.grapheme_indices(true).next_back() {
+            self.text.truncate(start);
         }
     }
-}
-
-/// Whether a letter belongs to the one before it. A skin tone has a width of its own, so it is
-/// named here.
-fn is_mark(letter: char) -> bool {
-    letter == JOINER || ('\u{1f3fb}'..='\u{1f3ff}').contains(&letter) || letter.width() == Some(0)
-}
-
-/// Whether a joiner can hold this to the picture before it.
-fn is_picture(letter: char) -> bool {
-    matches!(letter, '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
 }
 
 #[cfg(test)]
@@ -131,6 +108,9 @@ mod tests {
             "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
             "\u{1f469}\u{1f3fd}\u{200d}\u{2695}\u{fe0f}",
             "\u{1f441}\u{fe0f}\u{200d}\u{1f5e8}\u{fe0f}",
+            // A flag, and a vowel that has a column of its own.
+            "\u{1f1e9}\u{1f1ea}",
+            "\u{915}\u{93f}",
         ];
         for (index, letter) in letters.into_iter().enumerate() {
             let mut waiting = Waiting::default();
@@ -147,8 +127,13 @@ mod tests {
             // In some scripts a word can end with a joiner.
             ("\u{d28}\u{d4d}\u{200d} ", "\u{d28}\u{d4d}\u{200d}"),
             ("\u{647}\u{200d}\u{60c}", "\u{647}\u{200d}"),
+            ("\u{d28}\u{d4d}\u{200d}\u{1f600}", "\u{d28}\u{d4d}\u{200d}"),
             // A mark without a letter in front of it.
             ("a\r\u{301}", "a\n"),
+            ("\u{1f1e9}\u{1f1ea}\u{1f1eb}\u{1f1f7}", "\u{1f1e9}\u{1f1ea}"),
+            // The blank between two words of Khmer cannot be seen, but it is a letter of its own.
+            ("a\u{200b}", "a"),
+            ("a\u{ad}", "a"),
         ];
         for (index, (typed, left)) in cases.into_iter().enumerate() {
             let mut waiting = Waiting::default();

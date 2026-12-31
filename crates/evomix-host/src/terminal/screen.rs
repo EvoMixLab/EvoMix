@@ -260,6 +260,10 @@ impl Screen {
         self.last_input
     }
 
+    pub(super) fn has_crashed(&self) -> bool {
+        self.crashed
+    }
+
     fn alive(&self) -> Result<(), Crashed> {
         if self.crashed { Err(Crashed) } else { Ok(()) }
     }

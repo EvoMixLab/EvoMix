@@ -89,6 +89,14 @@ fn an_empty_paste_passes_in_its_marks() {
 }
 
 #[test]
+fn an_empty_text_of_the_host_is_no_paste() {
+    assert!(
+        super::paste("", true).is_empty(),
+        "no look at the clipboard"
+    );
+}
+
+#[test]
 fn a_press_without_a_mouse_mode_is_nothing() {
     assert!(sent("", &mouse(MouseAction::Press(Button::Left))).is_empty());
 }

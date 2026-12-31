@@ -226,17 +226,22 @@ fn after_the_end_nothing_waits_and_nothing_is_wanted() -> Result<(), String> {
 }
 
 #[test]
-fn a_crash_after_a_new_size_loses_no_row() -> Result<(), String> {
-    let mut screen = Screen::with_kitty_keyboard(20, 3, 0);
-    let mut frames = Frames::new(20, 3);
-    read(&mut screen, b"one\r\ntwo");
-    frames.take(&mut screen, false);
-    assert!(screen.resize(20, 6).is_ok(), "the screen gets larger");
-    let crash = b"\x1b[>1u".repeat(5000);
-    assert!(screen.read(&crash).is_err(), "the emulator crashes");
-    frames.end(&mut screen);
-    let whole = frame_of(&frames, 0)?;
-    assert!(numbers(&whole) == [0, 1, 2, 3, 4, 5], "all six rows");
+fn after_a_crash_the_last_whole_screen_stays() -> Result<(), String> {
+    for (columns, rows) in [(20, 6), (10, 3)] {
+        let mut screen = Screen::with_kitty_keyboard(20, 3, 0);
+        let mut frames = Frames::new(20, 3);
+        read(&mut screen, b"one\r\ntwenty letters stand");
+        frames.take(&mut screen, true);
+        let before = frame_of(&frames, 0)?;
+        assert!(screen.resize(columns, rows).is_ok(), "a new size");
+        let crash = b"\x1b[>1u".repeat(5000);
+        assert!(screen.read(&crash).is_err(), "the emulator crashes");
+        frames.end(&mut screen);
+        let whole = frame_of(&frames, 0)?;
+        assert!((whole.columns, whole.rows) == (20, 3), "the old size");
+        assert!(whole.changed == before.changed, "the rows of that size");
+        assert!(whole.ended && !whole.text_waits, "nobody listens");
+    }
     Ok(())
 }
 
