@@ -5,7 +5,8 @@ use std::iter;
 use evomix_protocol::{Content, Event, News, Row, ToolStatus, Transcript};
 
 use crate::support::{
-    answer, ended, failed, finished, has_ended, message, numbered, rows, said, started, text, tool,
+    BLOCKED, WAITING, answer, blocked, ended, failed, finished, has_ended, message, numbered,
+    problem, rows, said, started, text, tool,
 };
 
 /// What a conversation shows when each part begins at one of these events. The first one comes last.
@@ -27,7 +28,7 @@ fn in_parts(events: &[Event], beginnings: &[usize]) -> Vec<Content> {
 fn an_answer_is_not_shown_before_its_beginning_is_known() {
     let pieces = iter::repeat_n(text("x"), 2_500);
     let events: Vec<Event> = iter::once(message("a")).chain(pieces).collect();
-    let shown = [said("a", false), answer(&"x".repeat(2_500))];
+    let shown = [said("a", WAITING), answer(&"x".repeat(2_500))];
     assert_eq!(in_parts(&events, &[1_502, 502]), []);
     assert_eq!(in_parts(&events, &[1_502, 502, 1]), shown);
 }
@@ -73,7 +74,7 @@ fn results_find_their_calls_in_earlier_parts() {
         finished("t", true),
     ];
     let expected = [
-        said("a", false),
+        said("a", WAITING),
         tool("a", ToolStatus::Failed, Some(7)),
         tool("b", ToolStatus::Done, Some(5)),
         tool("c", ToolStatus::Running, None),
@@ -112,7 +113,7 @@ fn a_result_after_the_end_of_its_agent_comes_too_late() {
     let call = [message("a"), started("t", "a")];
     let end = [started("u", "b"), Event::Stopped, finished("t", false)];
     let expected = [
-        said("a", false),
+        said("a", WAITING),
         tool("a", ToolStatus::Stopped, None),
         tool("b", ToolStatus::Stopped, None),
         Content::Stopped,
@@ -132,8 +133,26 @@ fn messages_in_earlier_parts_are_taken_too() {
     let taken = Event::Taken { through: 2 };
     let events = [message("a"), message("b"), started("t", "ls"), taken];
     let call = tool("ls", ToolStatus::Running, None);
-    let expected = [said("a", true), said("b", true), call];
+    let expected = [said("a", None), said("b", None), call];
     assert_eq!(in_parts(&events, &[3, 1]), expected);
+}
+
+#[test]
+fn messages_in_earlier_parts_are_blocked_too() {
+    let texts = ["a", "b", "c", "d"].map(message);
+    let hooks = [failed("y"), blocked(2, 3, "x")];
+    let expected = [
+        said("a", None),
+        said("b", BLOCKED),
+        said("c", BLOCKED),
+        said("d", WAITING),
+        problem("y"),
+        problem("x"),
+    ];
+    let events = [&texts[..], &hooks].concat();
+    for beginnings in [&[1][..], &[5, 1], &[5, 3, 1]] {
+        assert_eq!(in_parts(&events, beginnings), expected, "{beginnings:?}");
+    }
 }
 
 fn row(number: u64, content: Content) -> Row {
@@ -158,7 +177,7 @@ fn news_go_on_with_the_last_answer() {
     ];
     let expected = News {
         text: "23".to_owned(),
-        rows: vec![row(4, said("b", false)), row(7, answer("4"))],
+        rows: vec![row(4, said("b", WAITING)), row(7, answer("4"))],
         ..News::default()
     };
     assert_eq!(news(&[message("a"), text("1")], &later), expected);
@@ -212,11 +231,28 @@ fn news_finish_the_latest_call_first() {
 fn news_with_a_message_that_is_taken_at_once() {
     let expected = News {
         taken: Some(2),
-        rows: vec![row(2, said("b", true))],
+        rows: vec![row(2, said("b", None))],
         ..News::default()
     };
     let later = [message("b"), Event::Taken { through: 2 }];
     assert_eq!(news(&[message("a")], &later), expected);
+}
+
+#[test]
+fn news_name_the_messages_that_a_hook_has_blocked() {
+    let known = [message("a"), message("b"), message("c")];
+    let later = [blocked(2, 2, "x"), message("d"), blocked(3, 5, "y")];
+    let expected = News {
+        taken: Some(5),
+        blocked: vec![(2, 2), (3, 5)],
+        rows: vec![
+            row(4, problem("x")),
+            row(5, said("d", BLOCKED)),
+            row(6, problem("y")),
+        ],
+        ..News::default()
+    };
+    assert_eq!(news(&known, &later), expected);
 }
 
 #[test]
@@ -238,7 +274,7 @@ fn an_answer_stays_whole_when_it_is_followed_before_it_is_shown() {
 
     let shown = transcript.earlier(numbered(1, &[message("a")]));
 
-    assert_eq!(shown, [row(1, said("a", false)), row(2, answer("xx"))]);
+    assert_eq!(shown, [row(1, said("a", WAITING)), row(2, answer("xx"))]);
 }
 
 #[test]
@@ -248,8 +284,8 @@ fn a_session_can_be_followed_before_anything_is_shown() {
     assert_eq!(news, News::default());
 
     let news = transcript.later(numbered(5, &[Event::Waiting, message("b")]));
-    assert_eq!(news.rows, [row(6, said("b", false))]);
+    assert_eq!(news.rows, [row(6, said("b", WAITING))]);
 
     let shown = transcript.earlier(numbered(1, &[message("a"), text("1")]));
-    assert_eq!(shown, [row(1, said("a", false)), row(2, answer("123"))]);
+    assert_eq!(shown, [row(1, said("a", WAITING)), row(2, answer("123"))]);
 }

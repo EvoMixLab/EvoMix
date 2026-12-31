@@ -10,5 +10,5 @@ pub use event::{Event, SessionEvent};
 pub use health::{Health, HealthError};
 pub use identifiers::{MessageId, SessionId};
 pub use session::{AgentKind, SessionState, SessionSummary};
-pub use transcript::{Content, News, Row, ToolStatus, Transcript};
+pub use transcript::{Content, Mark, News, Row, ToolStatus, Transcript};
 pub use version::{IncompatibleVersion, ProtocolVersion};
