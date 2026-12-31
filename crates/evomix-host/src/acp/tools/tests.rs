@@ -1,16 +1,17 @@
 //! Bookkeeping over a long session: finished calls leave the tables when their turn ends.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{SessionId, SessionUpdate};
+use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCallStatus};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc, watch};
 
 use super::{ToolHandle, lock_states};
+use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
-use crate::acp::outgoing::UpdateSender;
+use crate::acp::outgoing::{UpdateSender, UpdateSink};
 use crate::acp::pairing::PoolCounts;
 use crate::acp::retired::RETIRED_IDS_CAP;
 
@@ -318,4 +319,87 @@ async fn a_late_tool_use_gives_its_permission_call_the_prompt_id()
     drop(handle);
     drain.await?;
     Ok(())
+}
+
+/// Holds the failed status of a call until the test opens the gate; a flush answers at once, as the real barrier does.
+struct HeldFailure {
+    gate: watch::Receiver<bool>,
+    held: Arc<Notify>,
+    written: Arc<std::sync::Mutex<Vec<SessionUpdate>>>,
+}
+
+impl UpdateSink for HeldFailure {
+    fn send_update(&self, update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async move {
+            if is_failed(&update) {
+                self.held.notify_one();
+                let mut gate = self.gate.clone();
+                let _ = gate.wait_for(|open| *open).await;
+            }
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(update);
+            Ok(())
+        })
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn is_failed(update: &SessionUpdate) -> bool {
+    matches!(
+        update,
+        SessionUpdate::ToolCallUpdate(update) if update.fields.status == Some(ToolCallStatus::Failed)
+    )
+}
+
+#[tokio::test]
+async fn a_turn_end_waits_for_a_failed_status_that_is_still_being_queued() {
+    let (open, gate) = watch::channel(false);
+    let held = Arc::new(Notify::new());
+    let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = HeldFailure {
+        gate,
+        held: held.clone(),
+        written: written.clone(),
+    };
+    let tools = ToolHandle::new(
+        SessionId::new("s-held"),
+        UpdateSender::new(sink),
+        Duration::ZERO,
+    );
+    tools
+        .record_pre_tool("s-held", "toolu_held", "Bash", &json!({"command": "ls"}))
+        .await;
+
+    let failing = tokio::spawn({
+        let tools = tools.clone();
+        async move { tools.complete_tool("toolu_held", true, "boom", None).await }
+    });
+    // The failed status is set and waits in the sink, not yet queued.
+    held.notified().await;
+    let turn_end = tokio::spawn({
+        let tools = tools.clone();
+        let written = written.clone();
+        async move {
+            tools.sweep_open("Not completed").await;
+            let _ = tools.flush().await;
+            let written = written.lock().unwrap_or_else(PoisonError::into_inner);
+            written.iter().any(is_failed)
+        }
+    });
+    // A turn end that does not wait finishes in these turns, while the failed status is still held.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    open.send_replace(true);
+    let saw_failure = turn_end.await.unwrap_or(false);
+    let _ = failing.await;
+    assert!(
+        saw_failure,
+        "the turn end passed the failed status before it was queued"
+    );
 }

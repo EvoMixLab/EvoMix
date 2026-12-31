@@ -50,6 +50,8 @@ struct TrackerInner {
     pool: PairingPool,
     pairing_wait: Duration,
     states: Mutex<ToolStates>,
+    /// Held from a status change until its update is queued, and by a flush, so a flush never passes a status that is not queued yet.
+    order: tokio::sync::Mutex<()>,
     refused: AtomicU64,
 }
 
@@ -84,6 +86,7 @@ impl ToolHandle {
                 pool: PairingPool::new(),
                 pairing_wait,
                 states: Mutex::new(ToolStates::default()),
+                order: tokio::sync::Mutex::new(()),
                 refused: AtomicU64::new(0),
             }),
         }
@@ -253,6 +256,7 @@ impl ToolHandle {
         input: &Value,
         prompt_id: Option<&str>,
     ) -> Result<bool, DriverError> {
+        let _order = self.inner.order.lock().await;
         match self.reserve_tool(
             canonical,
             tool_name,
@@ -272,6 +276,7 @@ impl ToolHandle {
     }
 
     pub async fn mark_in_progress(&self, raw_id: &str) -> bool {
+        let _order = self.inner.order.lock().await;
         let canonical = {
             let mut states = lock_states(&self.inner);
             let Some(id) = states.aliases.get(raw_id).cloned() else {
@@ -293,6 +298,19 @@ impl ToolHandle {
 
     /// Completes a tool once; later completions (for example a JSONL `tool_result`) are ignored.
     pub async fn complete_tool(
+        &self,
+        raw_id: &str,
+        failed: bool,
+        content_text: &str,
+        raw_output: Option<Value>,
+    ) -> bool {
+        let _order = self.inner.order.lock().await;
+        self.complete_tool_locked(raw_id, failed, content_text, raw_output)
+            .await
+    }
+
+    /// `complete_tool` for a caller that already holds the order lock.
+    async fn complete_tool_locked(
         &self,
         raw_id: &str,
         failed: bool,
@@ -352,6 +370,8 @@ impl ToolHandle {
 
     /// Waits until queued tool updates reach the outgoing session queue.
     pub async fn flush(&self) -> Result<(), DriverError> {
+        // Taking the lock waits for every status change in progress, so each one is queued before the barrier.
+        drop(self.inner.order.lock().await);
         self.inner.updates.flush().await
     }
 }

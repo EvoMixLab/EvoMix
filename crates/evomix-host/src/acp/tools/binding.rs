@@ -99,9 +99,10 @@ impl ToolHandle {
         input: &Value,
         failure: (&str, Option<Value>),
     ) -> ToolCallId {
+        let _order = self.inner.order.lock().await;
         let (error_text, raw_output) = failure;
         if let Some(existing) = self.lookup_tool_id(tool_use_id) {
-            self.complete_tool(&existing.0, true, error_text, raw_output)
+            self.complete_tool_locked(&existing.0, true, error_text, raw_output)
                 .await;
             return existing;
         }
@@ -124,7 +125,7 @@ impl ToolHandle {
                 tracing::warn!(%error, "failed tool call update was not delivered");
             }
         }
-        self.complete_tool(tool_use_id, true, error_text, raw_output)
+        self.complete_tool_locked(tool_use_id, true, error_text, raw_output)
             .await;
         ToolCallId::new(tool_use_id.to_owned())
     }

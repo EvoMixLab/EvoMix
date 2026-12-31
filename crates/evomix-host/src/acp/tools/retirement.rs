@@ -9,18 +9,21 @@ use super::{ToolHandle, ToolStates, TrackedTool, TrackerInner, lock_states};
 impl ToolHandle {
     /// Fails the calls a turn left open, then retires every call of the turn; late hooks for them are refused.
     pub async fn sweep_open(&self, reason: &str) -> usize {
+        let _order = self.inner.order.lock().await;
         let open = self.retire_turn();
         self.fail_open(&open, reason).await
     }
 
     /// Closes the open calls of one ended prompt and retires them; calls of other prompts stay open.
     pub(crate) async fn end_prompt_turn(&self, prompt_id: &str) -> usize {
+        let _order = self.inner.order.lock().await;
         let (open, reason) = self.retire_prompt(prompt_id);
         self.fail_open(&open, reason).await
     }
 
     /// Closes the open calls of the turn that a driver answer names, whether or not a turn-end hook came.
     pub(crate) async fn close_answered_prompt(&self, prompt_id: &str, reason: &str) -> usize {
+        let _order = self.inner.order.lock().await;
         let open = retire_calls_of(&self.inner, &mut lock_states(&self.inner), prompt_id);
         self.fail_open(&open, reason).await
     }
