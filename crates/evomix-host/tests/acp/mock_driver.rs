@@ -33,7 +33,13 @@ pub struct MockDriver {
     close_failure: Mutex<Option<DriverError>>,
     session_meta: Mutex<Option<Meta>>,
     start_end: Mutex<Option<String>>,
+    create_script: Mutex<Option<CreateScript>>,
 }
+
+/// What a session does inside its `create_session`, after it is built and before the driver answers.
+pub type CreateScript = Arc<
+    dyn Fn(Arc<MockSessionRecord>) -> BoxFuture<'static, Result<(), DriverError>> + Send + Sync,
+>;
 
 impl MockDriver {
     pub fn new() -> Arc<Self> {
@@ -68,6 +74,7 @@ impl MockDriver {
             close_failure: Mutex::new(None),
             session_meta: Mutex::new(None),
             start_end: Mutex::new(None),
+            create_script: Mutex::new(None),
         })
     }
 
@@ -95,6 +102,17 @@ impl MockDriver {
     /// Makes every session started from now on say, during its start, that Claude Code has ended.
     pub fn end_on_start(&self, detail: &str) {
         *lock(&self.start_end) = Some(detail.to_owned());
+    }
+
+    /// Runs `script` inside every `create_session`, after the session is built and before the driver answers.
+    pub fn on_create<F>(&self, script: F)
+    where
+        F: Fn(Arc<MockSessionRecord>) -> BoxFuture<'static, Result<(), DriverError>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        *lock(&self.create_script) = Some(Arc::new(script));
     }
 
     pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
@@ -181,8 +199,13 @@ impl Driver for MockDriver {
         }
         let built = self.build_session(spec, false, false);
         let meta = lock(&self.session_meta).clone();
+        let script = lock(&self.create_script).clone();
         Box::pin(async move {
-            built.map(|(session, _)| CreatedSession {
+            let (session, _) = built?;
+            if let Some(script) = script {
+                script(session.record.clone()).await?;
+            }
+            Ok(CreatedSession {
                 session: Box::new(session) as Box<dyn DriverSession>,
                 meta,
             })

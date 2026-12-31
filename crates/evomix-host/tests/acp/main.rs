@@ -42,6 +42,7 @@ mod session_startup;
 mod settings;
 mod slow_client;
 mod stalled_disconnect;
+mod start_notices;
 mod startup_settings;
 mod subagent_hooks;
 mod tools;

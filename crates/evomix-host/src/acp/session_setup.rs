@@ -14,7 +14,7 @@ use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSessi
 use crate::acp::error::from_driver_error;
 use crate::acp::fault_notice::{FaultNotice, watch_fault};
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
+use crate::acp::outgoing::{AcpUpdateQueue, QueueRelease, UpdateSender};
 use crate::acp::session::{ConnectionState, StartGuard};
 use crate::acp::session_entry::{SessionEntry, close_and_log};
 use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
@@ -27,6 +27,8 @@ struct PreparedEnv {
     tools: ToolHandle,
     forwarder_handle: tokio::task::JoinHandle<()>,
     hook_rx: Option<crate::acp::hook_types::HookEventStream>,
+    /// Opened by the caller once the answer is written; `None` when the queue already runs.
+    release: Option<QueueRelease>,
 }
 
 impl PreparedEnv {
@@ -36,18 +38,31 @@ impl PreparedEnv {
     }
 }
 
+/// A new session's queue waits for its answer; a loaded or resumed session replays its history through its queue first, so that queue runs at once.
+fn queue_hold(kind: SessionKind, release: QueueRelease) -> Option<QueueRelease> {
+    match kind {
+        SessionKind::New => Some(release),
+        SessionKind::Load | SessionKind::Resume => {
+            release.open();
+            None
+        }
+    }
+}
+
 async fn prepare_env(
     state: &Arc<ConnectionState>,
     session_id: &SessionId,
     cx: &ConnectionTo<Client>,
+    kind: SessionKind,
 ) -> Result<PreparedEnv, AcpError> {
-    let (updates, forwarder_handle) = AcpUpdateQueue::start(
+    let (updates, forwarder_handle, release) = AcpUpdateQueue::start(
         session_id.clone(),
         cx.clone(),
         state.config.update_queue_capacity,
         state.outbound.clone(),
         state.notices(),
     );
+    let release = queue_hold(kind, release);
     let (hook_tx, hook_rx) = hook_event_channel(state.config.hook_queue_capacity);
     let tools = ToolHandle::new(
         session_id.clone(),
@@ -78,6 +93,7 @@ async fn prepare_env(
         tools,
         forwarder_handle,
         hook_rx: Some(hook_rx),
+        release,
     })
 }
 
@@ -104,6 +120,12 @@ impl Started {
             meta: loaded.meta,
         }
     }
+}
+
+/// The answer to a start, with the release of its queue, which the caller opens once the answer is written.
+pub(crate) struct StartAnswer {
+    pub(crate) response: Value,
+    pub(crate) release: Option<QueueRelease>,
 }
 
 async fn run_driver_startup(
@@ -214,7 +236,7 @@ pub(crate) async fn start_session(
     cx: &ConnectionTo<Client>,
     parts: SessionParts,
     cancellation: RequestCancellation,
-) -> Result<Value, AcpError> {
+) -> Result<StartAnswer, AcpError> {
     if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AcpError::request_cancelled());
     }
@@ -233,7 +255,7 @@ pub(crate) async fn start_session(
         () = cancellation.cancelled() => return Err(AcpError::request_cancelled()),
         started = ConnectionState::begin_start(state, &session_id.0) => started?,
     };
-    let mut env = prepare_env(state, &session_id, cx).await?;
+    let mut env = prepare_env(state, &session_id, cx, kind).await?;
     let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
     // Taken before the stream moves into the driver, which owns it from then on.
     let hook_faults = hook_events.fault_watch();
@@ -266,14 +288,21 @@ pub(crate) async fn start_session(
         }
         started = startup => started?,
     };
+    let release = env.release.take();
     let entry = build_entry(session_id.clone(), env, session, hook_faults, end.clone());
     publish_entry(state, guard, &entry, &end).await?;
-    if let Err(error) = replay_history(&entry, history).await {
+    // A new session has no history, and its queue waits for the answer, so nothing is flushed before it.
+    if kind != SessionKind::New
+        && let Err(error) = replay_history(&entry, history).await
+    {
         entry.close_sync();
         entry.close_unawaited(state.config.close_deadline).await;
         return Err(from_driver_error(&error, &session_id.0));
     }
-    session_response(kind, session_id, meta)
+    Ok(StartAnswer {
+        response: session_response(kind, session_id, meta)?,
+        release,
+    })
 }
 
 /// Registers the started session; a session whose end came before it is registered starts that end now.

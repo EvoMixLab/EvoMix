@@ -21,7 +21,7 @@ use crate::acp::prompt_rules;
 use crate::acp::session::ConnectionState;
 use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::SessionParts;
-use crate::acp::session_setup::start_session;
+use crate::acp::session_setup::{StartAnswer, start_session};
 use crate::acp::turn::{format_prompt_text, has_control_character};
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
@@ -47,6 +47,24 @@ where
     tokio::spawn(async move {
         let result = task.await;
         respond(&outbound, responder, result);
+    });
+}
+
+/// Answers a start, then opens the queue of its session, so the notices of a new session follow its answer.
+fn spawn_session_task<F>(outbound: OutboundBudget, responder: Responder<Value>, task: F)
+where
+    F: Future<Output = Result<StartAnswer, AcpError>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        match task.await {
+            Ok(answer) => {
+                respond(&outbound, responder, Ok(answer.response));
+                if let Some(release) = answer.release {
+                    release.open();
+                }
+            }
+            Err(error) => respond_error(&outbound, responder, error),
+        }
     });
 }
 
@@ -117,7 +135,7 @@ fn spawn_session_start(
             let state = state.clone();
             let cx = cx.clone();
             let cancellation = responder.cancellation();
-            spawn_json_task(state.outbound.clone(), responder, async move {
+            spawn_session_task(state.outbound.clone(), responder, async move {
                 start_session(&state, &cx, parts, cancellation).await
             });
         }

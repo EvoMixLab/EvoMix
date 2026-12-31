@@ -12,7 +12,7 @@ use crate::http_client::post_url;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::wire_frames::{error_code, has_method, response_index, written_frames};
-use crate::wire_harness::fast_config;
+use crate::wire_harness::{WireClient, fast_config};
 use crate::wire_session::{WireSession, asking_session};
 
 const HOOK_FAULT_CODE: i64 = -32603;
@@ -55,7 +55,11 @@ async fn lose_an_event(session: &WireSession) -> TestResult {
 
 /// The `_evomix/problem` notices written so far.
 fn problems(session: &WireSession) -> TestResult<Vec<Value>> {
-    let frames = written_frames(&session.client)?;
+    problems_on(&session.client)
+}
+
+fn problems_on(client: &WireClient) -> TestResult<Vec<Value>> {
+    let frames = written_frames(client)?;
     Ok(frames
         .into_iter()
         .filter(|frame| has_method(frame, "_evomix/problem"))
@@ -277,6 +281,51 @@ async fn a_turn_the_client_closes_after_a_fault_gets_no_notice() -> TestResult {
         "a closed session sends no notice"
     );
     session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_event_during_the_start_is_written_after_the_answer() -> TestResult {
+    let (release, gate) = watch::channel(false);
+    let driver = MockDriver::new();
+    driver.on_create(move |_record| {
+        let mut gate = gate.clone();
+        Box::pin(async move {
+            let _ = gate.wait_for(|done| *done).await;
+            Ok(())
+        })
+    });
+    let client = WireClient::start(driver.clone());
+    let capabilities = json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}});
+    client.initialize_with(json!(1), capabilities).await?;
+    let pending = client
+        .start_call("session/new", json!({"cwd": "/tmp", "mcpServers": []}))
+        .await?;
+    let answer_id = pending.id();
+    // The driver holds its start until the event is lost, so the fault is recorded before the answer.
+    eventually(|| driver.count() == 1).await?;
+    let url = driver.record(0)?.hook_url("PostToolUse")?;
+    let reply = post_url(&url, &json!("not an object")).await?;
+    assert_eq!(reply.status, 400);
+    release.send_replace(true);
+
+    let answer = pending.wait().await?;
+    assert!(answer.get("error").is_none(), "{answer}");
+    eventually(|| problems_on(&client).is_ok_and(|found| !found.is_empty())).await?;
+    let frames = written_frames(&client)?;
+    let answered = response_index(&frames, &answer_id).ok_or("the answer was not written")?;
+    let notices = problem_indices(&frames);
+    assert_eq!(notices.len(), 1, "{frames:?}");
+    assert!(
+        answered < notices[0],
+        "the notice follows the answer: {frames:?}"
+    );
+    assert_eq!(
+        frames[notices[0]]["params"]["kind"],
+        json!("hook_fault"),
+        "{frames:?}"
+    );
+    client.shutdown_and_join().await??;
     Ok(())
 }
 

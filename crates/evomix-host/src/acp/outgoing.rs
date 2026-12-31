@@ -188,17 +188,29 @@ impl UpdateSink for ChannelQueueSink {
 /// Single bounded FIFO feeding one session's `session/update` notifications to the ACP writer.
 pub(crate) struct AcpUpdateQueue;
 
+/// Lets a queue's forwarder write; a release dropped unopened ends the queue without writing anything.
+pub(crate) struct QueueRelease(oneshot::Sender<()>);
+
+impl QueueRelease {
+    pub(crate) fn open(self) {
+        // A forwarder that has already ended has nothing left to release.
+        let _ = self.0.send(());
+    }
+}
+
 impl AcpUpdateQueue {
+    /// Returns the queue and the release that lets its forwarder write; nothing is written before the release opens.
     pub(crate) fn start(
         session_id: SessionId,
         connection: ConnectionTo<Client>,
         capacity: usize,
         outbound: OutboundBudget,
         notices: ClientNotices,
-    ) -> (UpdateSender, JoinHandle<()>) {
+    ) -> (UpdateSender, JoinHandle<()>, QueueRelease) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
         let budget = Arc::new(Semaphore::new(UPDATE_BYTE_BUDGET));
-        let handle = tokio::spawn(run_forwarder(connection, receiver, outbound));
+        let (release_sender, release) = oneshot::channel();
+        let handle = tokio::spawn(run_forwarder(connection, receiver, outbound, release));
         (
             UpdateSender::new(ChannelQueueSink {
                 session_id,
@@ -207,6 +219,7 @@ impl AcpUpdateQueue {
                 notices,
             }),
             handle,
+            QueueRelease(release_sender),
         )
     }
 }
@@ -215,7 +228,12 @@ async fn run_forwarder(
     connection: ConnectionTo<Client>,
     mut receiver: mpsc::Receiver<QueueItem>,
     outbound: OutboundBudget,
+    release: oneshot::Receiver<()>,
 ) {
+    // A release dropped unopened means the start failed, so the queue is dropped unwritten.
+    if release.await.is_err() {
+        return;
+    }
     while let Some(item) = receiver.recv().await {
         match item {
             QueueItem::Notification(notification, _charge) => {

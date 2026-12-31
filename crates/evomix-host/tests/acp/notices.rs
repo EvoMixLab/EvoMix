@@ -18,7 +18,7 @@ fn asking_for_both() -> Value {
     json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}})
 }
 
-fn message_chunk(text: &str) -> Result<SessionUpdate, DriverError> {
+pub(crate) fn message_chunk(text: &str) -> Result<SessionUpdate, DriverError> {
     serde_json::from_value(json!({
         "sessionUpdate": "agent_message_chunk",
         "content": {"type": "text", "text": text}

@@ -148,7 +148,9 @@ pub struct SessionSpec {
     pub mcp_servers: Vec<McpServerStdio>,
     /// Existing `0600` hook settings file to pass to the backend.
     pub settings_path: PathBuf,
-    /// Ordered `session/update` sender for this session.
+    /// Ordered `session/update` sender for this session. Nothing sent during `create_session` is written before
+    /// its answer, so a `flush`, or a send that waits for room, awaited there waits for that answer, which waits
+    /// for `create_session`.
     pub updates: UpdateSender,
     /// Tool-call coordination; JSONL tool uses and results are bound through it.
     pub tools: ToolHandle,
