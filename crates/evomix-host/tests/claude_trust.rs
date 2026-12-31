@@ -1,0 +1,280 @@
+//! The entry in Claude Code's own file that says that a person trusts a folder.
+
+use std::fs;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::{Path, PathBuf};
+
+use evomix_host::{Environment, trust_in_claude_code};
+use serde_json::{Value, json};
+use tempfile::TempDir;
+
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+/// Written by hand, so its order and its spaces are not the ones that a program would choose.
+const CONFIG: &str = r#"{
+  "zeta": 12345678901234567890123, "numStartups":  7,
+  "projects": {
+    "/code/größe": { "hasTrustDialogAccepted": false , "history": ["a\u00e9", 1.50] },
+    "/code/shop": {"allowedTools": [ ], "hasTrustDialogAccepted": true},
+    "/code/empty": { }
+  },
+  "alpha": null
+}
+"#;
+
+/// A home folder with Claude Code's file in it.
+struct Home {
+    folder: TempDir,
+}
+
+impl Home {
+    fn with(config: &str) -> TestResult<Self> {
+        let home = Self {
+            folder: tempfile::tempdir()?,
+        };
+        fs::write(home.config(), config)?;
+        fs::set_permissions(home.config(), fs::Permissions::from_mode(0o600))?;
+        Ok(home)
+    }
+
+    fn config(&self) -> PathBuf {
+        self.folder.path().join(".claude.json")
+    }
+
+    fn environment(&self) -> Environment {
+        [("HOME", self.folder.path())].into_iter().collect()
+    }
+
+    async fn trust(&self, folder: &str) -> TestResult<String> {
+        trust_in_claude_code(&self.environment(), Path::new(folder)).await?;
+        Ok(fs::read_to_string(self.config())?)
+    }
+
+    fn names(&self) -> TestResult<Vec<String>> {
+        let entries = fs::read_dir(self.folder.path())?;
+        let name = |entry: std::io::Result<fs::DirEntry>| {
+            Ok(entry?.file_name().to_string_lossy().into_owned())
+        };
+        entries.map(name).collect()
+    }
+}
+
+fn is_trusted(config: &str, folder: &str) -> TestResult<bool> {
+    let config: Value = serde_json::from_str(config)?;
+    Ok(config["projects"][folder]["hasTrustDialogAccepted"] == json!(true))
+}
+
+/// What has to be taken out of the new text, or put back, to get the old one.
+fn difference<'a>(old: &'a str, new: &'a str) -> (&'a str, &'a str) {
+    let same = |(left, right): &(u8, u8)| left == right;
+    let start = old.bytes().zip(new.bytes()).take_while(same).count();
+    let shorter = old.len().min(new.len()) - start;
+    let from_end = old.bytes().rev().zip(new.bytes().rev());
+    let end = from_end.take(shorter).take_while(same).count();
+    (&old[start..old.len() - end], &new[start..new.len() - end])
+}
+
+#[tokio::test]
+async fn a_new_folder_is_added_and_nothing_else_changes() -> TestResult {
+    let home = Home::with(CONFIG)?;
+
+    let config = home.trust("/code/new \"one\"").await?;
+
+    assert!(is_trusted(&config, "/code/new \"one\"")?, "{config}");
+    let (removed, added) = difference(CONFIG, &config);
+    assert_eq!(removed, "", "only something new comes in: {config}");
+    assert!(added.len() < 70, "and not more than the entry: {added}");
+    assert_eq!(home.names()?, [".claude.json"], "no copy is left behind");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_that_is_known_and_not_trusted_keeps_the_rest_of_its_entry() -> TestResult {
+    for (folder, removed, added) in [
+        ("/code/größe", "fals", "tru"),
+        ("/code/empty", "", "\"hasTrustDialogAccepted\":true"),
+    ] {
+        let home = Home::with(CONFIG)?;
+
+        let config = home.trust(folder).await?;
+
+        assert!(is_trusted(&config, folder)?, "{config}");
+        assert_eq!(difference(CONFIG, &config), (removed, added));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_without_folders_gets_its_first_one() -> TestResult {
+    for before in ["{}", "{ \"numStartups\": 1 }", "{\"projects\":{}}"] {
+        let home = Home::with(before)?;
+
+        let config = home.trust("/code/new").await?;
+
+        assert!(is_trusted(&config, "/code/new")?, "{before} -> {config}");
+        assert_eq!(difference(before, &config).0, "", "{before} -> {config}");
+    }
+    Ok(())
+}
+
+/// JavaScript takes the last one of two members with the same name.
+#[tokio::test]
+async fn the_last_of_two_entries_counts() -> TestResult {
+    let twice = r#"{"projects":{"/a":{"hasTrustDialogAccepted":true},"/a":{"hasTrustDialogAccepted":false}}}"#;
+    let home = Home::with(twice)?;
+
+    let config = home.trust("/a").await?;
+
+    assert_eq!(difference(twice, &config), ("fals", "tru"));
+    assert!(config.ends_with(r#""/a":{"hasTrustDialogAccepted":true}}}"#));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_that_is_trusted_already_leaves_the_file_alone() -> TestResult {
+    let home = Home::with(CONFIG)?;
+    let before = fs::metadata(home.config())?;
+
+    let config = home.trust("/code/shop").await?;
+
+    let after = fs::metadata(home.config())?;
+    assert_eq!(config, CONFIG);
+    assert_eq!(after.ino(), before.ino(), "the file was not replaced");
+    assert_eq!(after.modified()?, before.modified()?);
+    Ok(())
+}
+
+/// The same letter can be stored in two ways. Claude Code looks for the composed one.
+#[tokio::test]
+async fn a_name_with_an_accent_is_written_as_claude_code_looks_for_it() -> TestResult {
+    let home = Home::with("{}")?;
+
+    let config = home.trust("/code/Cafe\u{301}").await?;
+
+    assert!(is_trusted(&config, "/code/Caf\u{e9}")?, "{config}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_link_stays_a_link_and_the_permissions_stay() -> TestResult {
+    let home = Home::with("{}")?;
+    let elsewhere = tempfile::tempdir()?;
+    let real = elsewhere.path().join("settings.json");
+    fs::rename(home.config(), &real)?;
+    fs::set_permissions(&real, fs::Permissions::from_mode(0o640))?;
+    symlink(&real, home.config())?;
+
+    let config = home.trust("/code/new").await?;
+
+    assert!(is_trusted(&config, "/code/new")?);
+    assert_eq!(fs::read_link(home.config())?, real);
+    assert_eq!(fs::metadata(&real)?.mode() & 0o7777, 0o640);
+    Ok(())
+}
+
+#[tokio::test]
+async fn without_a_file_nothing_is_created() -> TestResult {
+    let home = tempfile::tempdir()?;
+    let environment: Environment = [("HOME", home.path())].into_iter().collect();
+
+    trust_in_claude_code(&environment, Path::new("/code/new")).await?;
+
+    assert_eq!(fs::read_dir(home.path())?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_that_cannot_be_changed_is_named_in_the_error() -> TestResult {
+    let broken = ["{\"projects\": {", "", "[]", "{\"projects\": 3}"];
+    for (config, mode) in broken
+        .map(|config| (config, 0o600))
+        .into_iter()
+        .chain([("{}", 0o400)])
+    {
+        let home = Home::with(config)?;
+        fs::set_permissions(home.config(), fs::Permissions::from_mode(mode))?;
+
+        let failed = trust_in_claude_code(&home.environment(), Path::new("/code/new")).await;
+
+        let error = failed
+            .err()
+            .ok_or_else(|| format!("{config:?} was taken"))?;
+        assert_eq!(error.file, home.config());
+        assert_eq!(
+            fs::read_to_string(home.config())?,
+            config,
+            "it is as it was"
+        );
+        assert_eq!(home.names()?, [".claude.json"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_folder_for_the_settings_of_claude_code_decides_which_file_it_is() -> TestResult {
+    let (home, other) = (Home::with("{}")?, Home::with("{}")?);
+    let with = |folder: &str| -> Environment {
+        let home = home.folder.path().display().to_string();
+        let variables = [("HOME", home), ("CLAUDE_CONFIG_DIR", folder.to_owned())];
+        variables.into_iter().collect()
+    };
+    let chosen = other.folder.path().display().to_string();
+
+    trust_in_claude_code(&with(&chosen), Path::new("/code/new")).await?;
+    trust_in_claude_code(&with("relative"), Path::new("/code/new")).await?;
+
+    assert!(is_trusted(
+        &fs::read_to_string(other.config())?,
+        "/code/new"
+    )?);
+    assert_eq!(fs::read_to_string(home.config())?, "{}");
+
+    trust_in_claude_code(&with(""), Path::new("/code/new")).await?;
+
+    assert!(is_trusted(
+        &fs::read_to_string(home.config())?,
+        "/code/new"
+    )?);
+    Ok(())
+}
+
+/// Trust covers the folders inside, so this would be almost everything that the person has.
+#[tokio::test]
+async fn the_home_folder_and_the_ones_around_it_never_get_an_entry() -> TestResult {
+    let home = Home::with("{}")?;
+    let real = fs::canonicalize(home.folder.path())?;
+
+    for folder in real.ancestors() {
+        trust_in_claude_code(&home.environment(), folder).await?;
+
+        assert_eq!(fs::read_to_string(home.config())?, "{}", "{folder:?}");
+    }
+    let inside = real.join("code");
+    trust_in_claude_code(&home.environment(), &inside).await?;
+    let config = fs::read_to_string(home.config())?;
+    assert!(is_trusted(&config, &inside.to_string_lossy())?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn sessions_that_start_at_the_same_time_all_get_their_entry() -> TestResult {
+    let home = Home::with(CONFIG)?;
+    let folders: Vec<String> = (0..24).map(|number| format!("/code/{number}")).collect();
+
+    let trust = |folder: String, environment: Environment| async move {
+        trust_in_claude_code(&environment, Path::new(&folder)).await
+    };
+    let started = folders.iter().cloned();
+    let started: Vec<_> = started
+        .map(|folder| tokio::spawn(trust(folder, home.environment())))
+        .collect();
+    for one in started {
+        one.await??;
+    }
+
+    let config = fs::read_to_string(home.config())?;
+    for folder in &folders {
+        assert!(is_trusted(&config, folder)?, "{folder}: {config}");
+    }
+    Ok(())
+}

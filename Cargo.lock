@@ -366,6 +366,7 @@ dependencies = [
  "sqlx",
  "tempfile",
  "tokio",
+ "unicode-normalization",
 ]
 
 [[package]]
