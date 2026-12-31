@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use evomix_host::acp::DriverError;
+use evomix_host::acp::{AcpServerConfig, DriverError};
 use serde_json::json;
 
 use crate::TestResult;
 use crate::cancel::driver_ignoring_cancel;
+use crate::http_client::post_url;
 use crate::mock::eventually;
 use crate::wire_frames::error_code;
 use crate::wire_harness::fast_config;
@@ -15,12 +16,17 @@ use crate::wire_session::WireSession;
 /// Long enough that the held driver close cannot time out while a test checks it.
 const HELD_CLOSE_DEADLINE: Duration = Duration::from_secs(10);
 
+fn held_close_config() -> AcpServerConfig {
+    AcpServerConfig {
+        cancel_fallback: Duration::from_millis(200),
+        close_deadline: HELD_CLOSE_DEADLINE,
+        ..fast_config()
+    }
+}
+
 #[tokio::test]
 async fn a_close_during_a_wedged_driver_close_is_answered_after_that_close() -> TestResult {
-    let mut config = fast_config();
-    config.cancel_fallback = Duration::from_millis(200);
-    config.close_deadline = HELD_CLOSE_DEADLINE;
-    let session = WireSession::start_with(driver_ignoring_cancel(), config).await?;
+    let session = WireSession::start_with(driver_ignoring_cancel(), held_close_config()).await?;
     let release = session.record.hold_close();
     let pending = session.start_prompt("hang on 401", 1).await?;
     session.cancel().await?;
@@ -48,13 +54,46 @@ async fn a_close_during_a_wedged_driver_close_is_answered_after_that_close() -> 
     Ok(())
 }
 
+/// The turn has no answer yet, so the person can still stop it, whichever way the client says so.
+#[tokio::test]
+async fn a_faulted_turn_stopped_during_a_wedged_driver_close_is_cancelled() -> TestResult {
+    for method in ["session/cancel", "session/close", "$/cancel_request"] {
+        let session =
+            WireSession::start_with(driver_ignoring_cancel(), held_close_config()).await?;
+        let release = session.record.hold_close();
+        let mut pending = session.start_prompt("hang on 401", 1).await?;
+        let url = session.record.hook_url("PostToolUse")?;
+        assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
+        eventually(|| session.record.close_count() == 1).await?;
+
+        let by_session = json!({"sessionId": session.id});
+        match method {
+            "session/close" => drop(session.client.start_call(method, by_session).await?),
+            "session/cancel" => session.client.send_notification(method, by_session).await?,
+            _ => {
+                let by_request = json!({"requestId": pending.id()});
+                session.client.send_notification(method, by_request).await?;
+            }
+        }
+        let early = pending.reply_within(Duration::from_millis(300)).await;
+        assert!(early.is_none(), "{method}: the driver still runs: {early:?}");
+        release.send_replace(true);
+
+        let reply = pending.wait_within(Duration::from_secs(5)).await?;
+        assert_eq!(
+            reply["result"]["stopReason"],
+            json!("cancelled"),
+            "{method}: {reply}"
+        );
+        session.client.shutdown_and_join().await??;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_ends() -> TestResult {
-    let mut config = fast_config();
-    config.cancel_fallback = Duration::from_millis(200);
-    config.close_deadline = HELD_CLOSE_DEADLINE;
     let driver = driver_ignoring_cancel();
-    let session = WireSession::start_with(driver.clone(), config).await?;
+    let session = WireSession::start_with(driver.clone(), held_close_config()).await?;
     let release = session.record.hold_close();
     let pending = session.start_prompt("hang on 401", 1).await?;
     session.cancel().await?;
@@ -93,11 +132,8 @@ async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_end
 
 #[tokio::test]
 async fn a_failed_wedged_close_keeps_its_id_until_a_close_reports_it() -> TestResult {
-    let mut config = fast_config();
-    config.cancel_fallback = Duration::from_millis(200);
-    config.close_deadline = HELD_CLOSE_DEADLINE;
     let driver = driver_ignoring_cancel();
-    let session = WireSession::start_with(driver.clone(), config).await?;
+    let session = WireSession::start_with(driver.clone(), held_close_config()).await?;
     session
         .record
         .fail_close(DriverError::general("the driver did not stop"));

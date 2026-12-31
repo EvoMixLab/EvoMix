@@ -33,8 +33,8 @@ impl PoolState {
     /// Takes the call of a request that found no unfinished call with its input.
     ///
     /// The closest unfinished call of the same tool comes first, because a hook can have changed the input. A finished
-    /// call with this input only counts when no other is open, and a permission for it is denied: Claude Code waits for
-    /// the answer before it runs a call.
+    /// call with this input only counts when no other is open. The client is asked about it like about any other, but
+    /// an allow comes too late, so the hook gets a denial.
     pub(super) fn take_without_exact(
         &mut self,
         scope: &str,
