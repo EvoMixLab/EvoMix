@@ -37,6 +37,7 @@ mod session_reservation;
 mod session_start_bridge;
 mod session_startup;
 mod settings;
+mod settled_elsewhere;
 mod slow_client;
 mod stalled_disconnect;
 mod startup_settings;

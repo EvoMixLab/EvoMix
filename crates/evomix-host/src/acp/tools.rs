@@ -7,6 +7,7 @@ use agent_client_protocol::v1::schema::{
     SessionId, SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use serde_json::Value;
+use tokio::sync::oneshot;
 
 use crate::acp::driver::DriverError;
 use crate::acp::outgoing::UpdateSender;
@@ -26,6 +27,8 @@ struct TrackedTool {
     status: ToolCallStatus,
     /// The prompt id of the hook or transcript row that announced the call; `None` until one names it.
     prompt_id: Option<String>,
+    /// Ends the question that waits on this call: sending on it, or dropping it, ends the wait.
+    ended: Option<oneshot::Sender<()>>,
 }
 
 #[derive(Default)]
@@ -37,6 +40,8 @@ struct ToolStates {
     turn_ends: u64,
     /// Set when the client cancels, so the calls a turn end closes say `Cancelled`.
     cancel_requested: bool,
+    /// Questions that wait on a subagent's call: the agent id, the tool use id, and the sender that ends the wait.
+    subagent_waits: Vec<(String, String, oneshot::Sender<()>)>,
 }
 
 struct TrackerInner {
@@ -123,12 +128,53 @@ impl ToolHandle {
             .await
     }
 
+    /// The wait that ends with the call: it resolves at once when the call has already ended.
+    pub(crate) fn watch_call_end(&self, raw_id: &str) -> oneshot::Receiver<()> {
+        let (ended, receiver) = oneshot::channel();
+        let mut guard = lock_states(&self.inner);
+        let states = &mut *guard;
+        if let Some(canonical) = states.aliases.get(raw_id)
+            && let Some(tool) = states.tools.get_mut(canonical)
+            && matches!(
+                tool.status,
+                ToolCallStatus::Pending | ToolCallStatus::InProgress
+            )
+        {
+            tool.ended = Some(ended);
+        }
+        receiver
+    }
+
+    /// The wait that ends with a subagent's call or with the subagent; it resolves at once when the call has ended.
+    pub(crate) fn watch_subagent_call_end(
+        &self,
+        agent_id: &str,
+        tool_use_id: &str,
+    ) -> oneshot::Receiver<()> {
+        let (ended, receiver) = oneshot::channel();
+        let mut guard = lock_states(&self.inner);
+        if !self.inner.pool.is_ended(tool_use_id) {
+            guard
+                .subagent_waits
+                .push((agent_id.to_owned(), tool_use_id.to_owned(), ended));
+        }
+        receiver
+    }
+
     pub(crate) fn end_subagent_call(&self, tool_use_id: &str) {
         self.inner.pool.end_subagent_call(tool_use_id);
+        self.inner.pool.mark_ended(tool_use_id);
+        // Removing a wait drops its sender, which ends the question that waits on the call.
+        lock_states(&self.inner)
+            .subagent_waits
+            .retain(|(_, id, _)| id != tool_use_id);
     }
 
     pub(crate) fn forget_subagent(&self, agent_id: &str) {
         self.inner.pool.forget_subagent(agent_id);
+        lock_states(&self.inner)
+            .subagent_waits
+            .retain(|(agent, _, _)| agent != agent_id);
     }
 
     /// Records a `PreToolUse` hook and announces `tool_call` (`pending`) once per `tool_use_id`.
@@ -181,6 +227,7 @@ impl ToolHandle {
             TrackedTool {
                 status: ToolCallStatus::Pending,
                 prompt_id: prompt_id.map(str::to_owned),
+                ended: None,
             },
         );
         states.order.push(canonical.to_owned());
@@ -272,6 +319,8 @@ impl ToolHandle {
                 return false;
             }
             tool.status = new_status;
+            // Dropping the sender ends the question that waits on this call.
+            drop(tool.ended.take());
             self.inner.pool.mark_ended(raw_id);
             id
         };

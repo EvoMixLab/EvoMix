@@ -4,14 +4,14 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
 use serde_json::Value;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::permission_race::{RaceResult, race_request};
 use crate::acp::permissions::{
     CANCELLED_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionChannel, PermissionContext,
-    PermissionTicket, TOOL_CLOSED_MESSAGE, TicketOutcome, deny_decision, is_unsupported_ask_user,
-    multi_question_deny_reply, permission_hook_reply, permission_options,
+    PermissionTicket, TicketOutcome, deny_decision, is_unsupported_ask_user,
+    multi_question_deny_reply, permission_hook_reply, permission_options, withdrawn_reply,
 };
 use crate::acp::tools::ToolHandle;
 
@@ -178,7 +178,9 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     *lock(&guard.shared.tool_id) = Some(tool_id.clone());
 
     let request = permission_request(&flow, &context, tool_update);
-    let outcome = run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard).await;
+    let ended = flow.tools.watch_call_end(&tool_id);
+    let outcome =
+        run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard, ended).await;
     let shared = guard.shared.clone();
     let http_body = apply_outcome(&flow, &shared, &tool_id, outcome).await;
     guard.finished = true;
@@ -219,6 +221,7 @@ fn fallback_cancel_outcome() -> TicketOutcome {
         cancel_acp_request: true,
         tool_allowed: false,
         tool_message: CANCELLED_MESSAGE.to_owned(),
+        call_ended: false,
     }
 }
 
@@ -248,6 +251,7 @@ async fn run_standard_permission(
     request: RequestPermissionRequest,
     cancel_rx: &mut watch::Receiver<u64>,
     guard: &TicketGuard,
+    mut ended: oneshot::Receiver<()>,
 ) -> TicketOutcome {
     if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();
@@ -255,10 +259,18 @@ async fn run_standard_permission(
     let mut handle = flow.channel.send_permission_request(request);
     *lock(&guard.shared.acp_request_id) = Some(handle.request_id.clone());
     let mut ticket = PermissionTicket::new();
-    match race_request(flow.approval_expiry, &mut handle.response, cancel_rx).await {
+    match race_request(
+        flow.approval_expiry,
+        &mut handle.response,
+        cancel_rx,
+        &mut ended,
+    )
+    .await
+    {
         RaceResult::Response(result) => ticket.settle_response(&result, context),
         RaceResult::Cancelled => ticket.cancel(),
         RaceResult::Expired => ticket.expire(),
+        RaceResult::Ended => ticket.withdraw(),
     }
     .unwrap_or_else(fallback_cancel_outcome)
 }
@@ -273,9 +285,12 @@ async fn apply_outcome(
     if outcome.cancel_acp_request {
         shared.cancel_outstanding(&*flow.channel);
     }
-    if outcome.tool_allowed {
+    if outcome.call_ended {
+        // The call ended on its own, so its status is final and nothing more is written to it.
+    } else if outcome.tool_allowed {
         if !flow.tools.mark_in_progress(tool_id).await {
-            return permission_hook_reply(deny_decision(TOOL_CLOSED_MESSAGE, false));
+            // The call ended before the answer could start it, so the question is withdrawn as well.
+            return withdrawn_reply();
         }
         if flow.tools.flush().await.is_err() {
             return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
