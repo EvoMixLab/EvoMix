@@ -25,10 +25,16 @@ enum Command {
 }
 
 impl Tailer {
-    /// Starts following `path` from `offset` bytes on.
-    pub(crate) fn start(path: PathBuf, offset: u64, shared: Arc<Shared>) -> (Self, JoinHandle<()>) {
+    /// Starts following `path` from `offset` bytes on, where `inode` is the file that held those
+    /// bytes when the offset was taken, or `None` when there was no file yet.
+    pub(crate) fn start(
+        path: PathBuf,
+        offset: u64,
+        inode: Option<u64>,
+        shared: Arc<Shared>,
+    ) -> (Self, JoinHandle<()>) {
         let (commands, receiver) = mpsc::channel(QUEUE);
-        let task = tokio::spawn(run(path, offset, shared, receiver));
+        let task = tokio::spawn(run(path, offset, inode, shared, receiver));
         (Self { commands }, task)
     }
 
@@ -44,10 +50,11 @@ impl Tailer {
 async fn run(
     path: PathBuf,
     offset: u64,
+    inode: Option<u64>,
     shared: Arc<Shared>,
     mut commands: mpsc::Receiver<Command>,
 ) {
-    let mut follower = match Follower::new(&path, offset).await {
+    let mut follower = match Follower::new(&path, offset, inode).await {
         Ok(follower) => follower,
         Err(error) => {
             tracing::warn!(%error, "the transcript could not be followed");
