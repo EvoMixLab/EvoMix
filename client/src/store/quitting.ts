@@ -27,17 +27,27 @@ export interface Question {
 const question = signal<Question | null>(null);
 export const quitQuestion: Accessor<Question | null> = question;
 
+/** EvoMix quits without a question. */
+let isQuitting = false;
+
 /** nsh gives an app that quits only 200 ms, so everything happens before. */
 export function listenForQuitting() {
   Application.setQuitRequestOptions({ system: true });
   Application.on("quitRequest", () => {
+    if (isQuitting) return;
     // The person can have closed the window with the question.
     if (untracked(question)) return showWindow();
     const agents = untracked(sessions).filter(({ state }) => isAtWork(state)).length;
     if (agents > 0) return ask({ of: "work", agents });
+    isQuitting = true;
     windowClosed();
     void storeText();
   });
+}
+
+/** Opens the window again, unless what the person writes there could be lost. */
+export function reopenWindow() {
+  if (!isQuitting) showWindow();
 }
 
 export function answerQuitting(isYes: boolean) {
@@ -55,6 +65,7 @@ export function answerQuitting(isYes: boolean) {
 }
 
 function ask(loss: Loss) {
+  isQuitting = false;
   question.set({ loss, isLeaving: false });
   showWindow();
 }

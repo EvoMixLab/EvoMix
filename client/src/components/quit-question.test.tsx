@@ -244,16 +244,30 @@ describe("quitting", () => {
   });
 
   test("closes the window without a question when no agent is at work", async () => {
-    let finish = () => {};
-    const close = () => new Promise<void>((resolve) => (finish = resolve));
+    const closings: (() => void)[] = [];
+    const close = () => new Promise<void>((resolve) => closings.push(resolve));
     const waiting = [session({ running: true })];
     const { app } = await openScreens({ sessions: waiting, answers: { "Host.close": close } });
 
     await app.quitRequest();
     expect(app.windowIds()).toEqual([]);
     expect(app.quit()).toBe(false);
-    finish();
+    // What somebody writes now could be lost, so the window stays closed.
+    await app.keyboard.press("mod+n");
+    await app.quitRequest();
+    expect(app.windowIds()).toEqual([]);
+    expect(closings.length).toBe(1);
+    closings[0]!();
 
     await app.waitUntil(() => app.quit());
+  });
+
+  test("opens the window again if there is a question after all", async () => {
+    const close = async () => problem("database", null, "a mistake");
+    const { app } = await openScreens({ sessions: [session()], answers: { "Host.close": close } });
+
+    await app.quitRequest();
+
+    await app.waitUntil(() => app.count("role:dialog[EvoMix could not close your sessions]") === 1);
   });
 });

@@ -7,7 +7,7 @@ import { showMenus } from "./menu-bar";
 import type { Source } from "./store/conversation";
 import { listenForQuitting } from "./store/quitting";
 import { openSessions, take } from "./store/sessions";
-import { isWindowOpen } from "./store/window";
+import { isWindowOpen, windowClosed } from "./store/window";
 
 host.on<SessionSummary[]>("sessions", take);
 
@@ -29,7 +29,13 @@ mount(() => {
   listenForQuitting();
   showMenus();
   return (
-    <Window id="main" open={isWindowOpen()}>
+    <Window
+      id="main"
+      open={isWindowOpen()}
+      onOpenChange={({ open }) => {
+        if (!open) windowClosed();
+      }}
+    >
       <Shell source={source} />
     </Window>
   );

@@ -1,8 +1,8 @@
 import { computed, effect } from "nsh";
 import { Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { reopenWindow } from "./store/quitting";
 import { canStop, page, session, show, stopAgent } from "./store/sessions";
-import { showWindow } from "./store/window";
 
 /** Shows the menus of EvoMix. nsh adds the standard ones, such as Edit and Window. */
 export function showMenus() {
@@ -23,7 +23,7 @@ export function showMenus() {
             shortcut: "mod+n",
             onSelect: () => {
               show({ name: "new" });
-              showWindow();
+              reopenWindow();
             },
           },
         ],
