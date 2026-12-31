@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_host::ClaudeCode;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::claude_fake::{
@@ -88,6 +88,16 @@ async fn a_message_claude_code_works_on_without_its_hooks_fails_with_hooks_unrea
     assert!(
         message.contains("had already taken it"),
         "Claude Code took the message, so it must not be sent again: {failed}"
+    );
+    let detail = failed
+        .pointer("/error/data/detail")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    assert!(
+        detail.contains("no HTTP hook of this session reached EvoMix within 1 seconds")
+            && !detail.contains("allowedHttpHookUrls")
+            && !detail.contains("close the session"),
+        "the detail has only facts; the advice is in the message: {failed}"
     );
     assert!(
         fake.events("hook-blocked")

@@ -11,7 +11,6 @@ use crate::acp::driver::{BoxFuture, DriverError, DriverSession, SessionSpec, Tur
 use crate::acp::turn::{TurnEndSignal, map_turn_end};
 use crate::claude_code::ClaudeCode;
 use crate::claude_code::command;
-use crate::claude_code::failure;
 use crate::claude_code::history;
 use crate::claude_code::ready::Startup;
 use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime};
@@ -20,6 +19,7 @@ use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
 use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::{failure, failure_advice};
 use crate::claude_pty::transcript::Record;
 
 /// A live Claude Code session.
@@ -129,15 +129,17 @@ async fn start_with(
 /// needs from Claude Code, whatever its version.
 fn refuse_environment(environment: &Environment) -> Result<(), DriverError> {
     if is_set(environment, "CLAUDE_CODE_SKIP_PROMPT_HISTORY") {
-        return Err(failure(
+        return Err(failure_advice(
             "claude_environment",
-            "CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code would keep no transcript. EvoMix needs the transcript to show and continue the session. Unset it and try again.".to_owned(),
+            "CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code would keep no transcript. EvoMix needs the transcript to show and continue the session.".to_owned(),
+            "Unset it and try again.",
         ));
     }
     if is_set(environment, "CLAUDE_CODE_DISABLE_TERMINAL_TITLE") {
-        return Err(failure(
+        return Err(failure_advice(
             "claude_environment",
-            "CLAUDE_CODE_DISABLE_TERMINAL_TITLE is set, so Claude Code would not report its state and EvoMix could not tell when it is ready. Unset it and try again.".to_owned(),
+            "CLAUDE_CODE_DISABLE_TERMINAL_TITLE is set, so Claude Code would not report its state and EvoMix could not tell when it is ready.".to_owned(),
+            "Unset it and try again.",
         ));
     }
     Ok(())
@@ -148,11 +150,14 @@ fn refuse_child_session(environment: &Environment, program: &Program) -> Result<
     if program.version < command::CHILD_SESSION_SAVED_FROM
         && is_set(environment, "CLAUDE_CODE_CHILD_SESSION")
     {
-        return Err(failure(
+        return Err(failure_advice(
             "claude_environment",
             format!(
-                "CLAUDE_CODE_CHILD_SESSION is set, and Claude Code {} does not save a session that was started inside another one, so EvoMix would have no transcript. Unset it, or update Claude Code to {} or later, and try again.",
-                program.version,
+                "CLAUDE_CODE_CHILD_SESSION is set, and Claude Code {} does not save a session that was started inside another one, so EvoMix would have no transcript.",
+                program.version
+            ),
+            &format!(
+                "Unset it, or update Claude Code to {} or later, and try again.",
                 command::CHILD_SESSION_SAVED_FROM
             ),
         ));
@@ -194,13 +199,17 @@ impl ClaudeSession {
                 self.shared.abandon_turn().await;
                 Err(error)
             }
-            Err(SendFailure::End { kind, detail }) => {
+            Err(SendFailure::End {
+                kind,
+                detail,
+                advice,
+            }) => {
                 // Ending Claude Code here, after the select, keeps the turn end it sets from
                 // racing the error the message failed with.
                 self.shared.agent_ended(detail.clone()).await;
                 let _ = self.runtime.begin_teardown();
                 self.shared.abandon_turn().await;
-                Err(failure(kind, detail))
+                Err(failure_advice(kind, detail, &advice))
             }
         }
     }
@@ -223,7 +232,11 @@ impl ClaudeSession {
                     .await;
                 self.shared.finish_turn(false).await;
                 let _ = self.shared.updates.flush().await;
-                Err(failure("not_saved", self.shared.not_saved_message()))
+                Err(failure_advice(
+                    "not_saved",
+                    self.shared.not_saved_detail(),
+                    "Check that the disk has free space and that the folder is writable, then try again.",
+                ))
             }
             TurnEnd::Signal { prompt_id, signal } => {
                 self.shared

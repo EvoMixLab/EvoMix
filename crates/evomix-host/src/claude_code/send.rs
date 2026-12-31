@@ -16,8 +16,13 @@ const KEY_REPEAT: Duration = Duration::from_millis(250);
 
 /// Why a message did not go out or was not confirmed.
 pub(super) enum SendFailure {
-    /// Claude Code must be ended: the prompt fails with `kind` and `detail`.
-    End { kind: &'static str, detail: String },
+    /// Claude Code must be ended: the prompt fails with `kind`, a `detail` of what happened and
+    /// `advice` on what to do.
+    End {
+        kind: &'static str,
+        detail: String,
+        advice: String,
+    },
     /// The terminal could not be written, such as one whose Claude Code is gone.
     Write(DriverError),
 }
@@ -123,11 +128,13 @@ impl ClaudeSession {
     /// ended, and the prompt fails with `hooks_unreachable`.
     fn hooks_unreachable(&self, waited: Duration) -> SendFailure {
         let waited = ready::seconds(waited);
+        let detail = format!(
+            "Claude Code took the message and started working on it, but no HTTP hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does."
+        );
         SendFailure::End {
             kind: "hooks_unreachable",
-            detail: format!(
-                "Claude Code took the message and started working on it, but no HTTP hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
-            ),
+            detail,
+            advice: "Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it.".to_owned(),
         }
     }
 
@@ -138,8 +145,9 @@ impl ClaudeSession {
         SendFailure::End {
             kind: "message_not_accepted",
             detail: format!(
-                "Claude Code did not accept the message within {waited} and was ended. Close the session, resume it and send the message again."
+                "Claude Code did not accept the message within {waited} and was ended."
             ),
+            advice: "Close the session, resume it and send the message again.".to_owned(),
         }
     }
 
@@ -151,8 +159,11 @@ impl ClaudeSession {
         SendFailure::End {
             kind: "message_not_accepted",
             detail: format!(
-                "EvoMix did not see Claude Code accept the message within {waited}, and a line of its transcript could not be read, so EvoMix cannot tell whether Claude Code took the message. Claude Code is ended; close the session and resume it to see whether the message is in the conversation."
+                "EvoMix did not see Claude Code accept the message within {waited}, and a line of its transcript could not be read, so EvoMix cannot tell whether Claude Code took the message. Claude Code is ended."
             ),
+            advice:
+                "Close the session and resume it to see whether the message is in the conversation."
+                    .to_owned(),
         }
     }
 }

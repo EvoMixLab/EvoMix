@@ -6,7 +6,7 @@ use semver::Version;
 use tokio::process::Command;
 
 use crate::acp::driver::{DriverError, SessionSpec};
-use crate::claude_code::failure;
+use crate::claude_code::{failure, failure_advice};
 use crate::{Environment, Program, ProgramError};
 
 /// The oldest Claude Code version whose hooks and terminal behavior the driver relies on.
@@ -22,22 +22,22 @@ const INSTALL_DOCS: &str = "https://code.claude.com/docs/en/setup";
 pub(crate) async fn find(environment: &Environment) -> Result<Program, DriverError> {
     match Program::find_named("claude", LOWEST_VERSION, environment.clone()).await {
         Ok(program) => Ok(program),
-        Err(ProgramError::Missing { .. }) => Err(failure(
+        Err(ProgramError::Missing { .. }) => Err(failure_advice(
             "claude_not_found",
-            format!(
-                "Claude Code is not installed: `claude` is not in your PATH. Install it from {INSTALL_DOCS} and try again."
-            ),
+            "Claude Code is not installed: `claude` is not in your PATH.".to_owned(),
+            &format!("Install it from {INSTALL_DOCS} and try again."),
         )),
         Err(ProgramError::TooOld {
             path,
             found,
             lowest,
-        }) => Err(failure(
+        }) => Err(failure_advice(
             "claude_version",
             format!(
-                "Claude Code at {} is version {found}, and EvoMix needs {lowest} or later. Update Claude Code and try again.",
+                "Claude Code at {} is version {found}, and EvoMix needs {lowest} or later.",
                 path.display()
             ),
+            "Update Claude Code and try again.",
         )),
         Err(ProgramError::NoVersion { path, reason }) => Err(failure(
             "claude_version",

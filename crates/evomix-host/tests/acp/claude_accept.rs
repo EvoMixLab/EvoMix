@@ -108,7 +108,18 @@ async fn a_message_not_accepted_in_time_ends_claude_code_and_fails_the_prompt() 
         .pointer("/error/data/detail")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    assert!(detail.contains("Close the session, resume it"), "{failed}");
+    assert!(
+        detail.contains("did not accept the message within 2 seconds"),
+        "the detail says what happened: {failed}"
+    );
+    assert!(
+        !detail.contains("Close the session") && !detail.contains("send the message again"),
+        "the detail has only facts; the advice is in the message: {failed}"
+    );
+    assert!(
+        error_message(&failed).contains("Close the session, resume it"),
+        "the message tells the person what to do: {failed}"
+    );
     assert!(
         gone_within(pid, Duration::from_secs(10)).await?,
         "claude is gone after the message was not accepted"

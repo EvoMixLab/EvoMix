@@ -173,10 +173,10 @@ impl Shared {
         self.changed.subscribe()
     }
 
-    /// The error for a turn Claude Code did not write to its transcript.
-    pub(crate) fn not_saved_message(&self) -> String {
+    /// What happened to a turn Claude Code did not write to its transcript, without advice.
+    pub(crate) fn not_saved_detail(&self) -> String {
         format!(
-            "Claude Code did not save this turn to its transcript at {}. Check that the disk has free space and that the folder is writable, then try again.",
+            "Claude Code did not save this turn to its transcript at {}.",
             self.transcript_path().display()
         )
     }

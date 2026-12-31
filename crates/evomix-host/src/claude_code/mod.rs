@@ -86,6 +86,17 @@ pub(crate) fn failure(label: &str, message: String) -> DriverError {
     }
 }
 
+/// A failure whose `detail` says only what happened, while `message` also tells the person what
+/// to do: the app writes its own advice from the kind, so `detail` must not repeat it.
+pub(crate) fn failure_advice(label: &str, detail: String, advice: &str) -> DriverError {
+    DriverError {
+        kind: DriverErrorKind::General,
+        message: format!("{detail} {advice}"),
+        detail,
+        hook_kind: Some(label.to_owned()),
+    }
+}
+
 impl Driver for ClaudeCode {
     fn create_session(
         &self,
