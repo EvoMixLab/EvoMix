@@ -147,7 +147,7 @@ pub fn read(bytes: &[u8]) -> History {
                     unreadable_message(link, &chain, &mut shown);
                 }
             }
-            Ok(None) | Ok(Some(Record::TurnEnd(_))) => {}
+            Ok(None) | Ok(Some(Record::TurnEnd(_))) | Ok(Some(Record::FailedMcpServers(_))) => {}
             Ok(Some(record)) => {
                 if counts(&record, row_detached, &chain, &mut shown) {
                     records.push(record);
@@ -286,7 +286,7 @@ fn on_chain(record: &Record, chain: &Chain) -> bool {
         | Record::Prompt { uuid }
         | Record::Assistant { uuid, .. }
         | Record::ToolResults { uuid, .. } => uuid,
-        Record::TurnEnd(_) => return false,
+        Record::TurnEnd(_) | Record::FailedMcpServers(_) => return false,
     };
     chain.on_chain.contains(uuid)
 }

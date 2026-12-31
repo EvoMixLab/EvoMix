@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
-use crate::claude_pty::transcript::{Block, Record, ToolResult, ToolUse, Transcript};
+use crate::claude_pty::transcript::{
+    Block, FailedMcpServer, Record, ToolResult, ToolUse, Transcript,
+};
 use crate::common::{assistant, take, user};
 
 #[test]
@@ -284,5 +286,44 @@ fn an_empty_text_block_is_left_out() {
             uuid: "u1".to_owned(),
             text: "Hi.".to_owned(),
         })
+    );
+}
+
+#[test]
+fn failed_mcp_servers_are_read_once_though_every_row_repeats_them() {
+    let mut transcript = Transcript::default();
+    let row = json!({"type": "attachment", "uuid": "m1", "attachment": {
+        "type": "deferred_tools_delta", "pendingMcpServers": [],
+        "failedMcpServers": [
+            {"name": "fs", "errorCode": "ENOENT", "error": "spawn /nope ENOENT"},
+            {"name": "slow", "errorCode": "CONNECT_TIMEOUT", "error": "no answer in 30 s"},
+        ],
+    }});
+    let failed = |name: &str, code: &str, error: Option<&str>| FailedMcpServer {
+        name: name.to_owned(),
+        error_code: Some(code.to_owned()),
+        error: error.map(str::to_owned),
+    };
+
+    assert_eq!(
+        take(&mut transcript, &row),
+        Some(Record::FailedMcpServers(vec![
+            failed("fs", "ENOENT", Some("spawn /nope ENOENT")),
+            failed("slow", "CONNECT_TIMEOUT", Some("no answer in 30 s")),
+        ]))
+    );
+    let mut again = row.clone();
+    again["uuid"] = json!("m2");
+    again["attachment"]["failedMcpServers"] = json!([
+        {"name": "fs", "errorCode": "ENOENT", "error": "spawn /nope ENOENT"},
+        {"name": "third", "errorCode": "CONNECTION_CLOSED"},
+    ]);
+    assert_eq!(
+        take(&mut transcript, &again),
+        Some(Record::FailedMcpServers(vec![failed(
+            "third",
+            "CONNECTION_CLOSED",
+            None
+        )]))
     );
 }

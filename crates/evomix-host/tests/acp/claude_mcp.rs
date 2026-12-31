@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::claude_fake::{FakeClaude, call, config, error_message, new_session, settings_path};
-use crate::claude_session::{open, resume_params};
+use crate::claude_session::{open, open_with, resume_params};
 use crate::wire_frames::error_code;
 use crate::wire_harness::WireClient;
 
@@ -132,6 +132,18 @@ async fn a_resumed_session_gets_the_servers_of_its_own_request() -> TestResult {
         config,
         json!({"mcpServers": {"fs": {"command": "/bin/true", "args": [], "env": {}}}})
     );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn mcp_servers_that_fail_to_connect_do_not_hold_up_the_turn() -> TestResult {
+    let session = open_with(&[("FAKE_CLAUDE_MCP_FAILED", "1")]).await?;
+
+    let reply = session.prompt("hello").await?;
+
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(session.spoken(), "Hello from the fake.");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

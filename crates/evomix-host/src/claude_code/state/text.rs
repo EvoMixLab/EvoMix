@@ -4,7 +4,7 @@
 use std::time::Instant;
 
 use crate::claude_pty::display::{Batch, Chunk};
-use crate::claude_pty::transcript::{Block, Record};
+use crate::claude_pty::transcript::{Block, FailedMcpServer, Record};
 
 use crate::claude_code::state::{Shared, lock};
 use crate::claude_code::turn::TurnEnd;
@@ -120,6 +120,11 @@ impl Shared {
             }
             Record::Prompt { .. } => self.on_user_row().await,
             Record::TurnEnd(row) => self.on_turn_row(EndKind::of_row(row)).await,
+            Record::FailedMcpServers(servers) => {
+                for server in &servers {
+                    report_failed_mcp_server(server);
+                }
+            }
         }
     }
 
@@ -208,6 +213,17 @@ impl Shared {
         *lock(&self.ended) = Some(detail.clone());
         self.turns().end(TurnEnd::AgentEnded(detail));
     }
+}
+
+/// Says that an MCP server did not connect. The client's notice for it comes with the problem
+/// channel of the ACP server (line S1).
+pub(super) fn report_failed_mcp_server(server: &FailedMcpServer) {
+    tracing::warn!(
+        server = %server.name,
+        error_code = server.error_code.as_deref().unwrap_or_default(),
+        error = server.error.as_deref().unwrap_or_default(),
+        "an MCP server of the session did not connect"
+    );
 }
 
 /// What the client is told when lines of the turn's transcript could not be read.
