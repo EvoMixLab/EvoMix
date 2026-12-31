@@ -13,6 +13,7 @@ fn queue_sink(sender: mpsc::Sender<QueueItem>, budget_bytes: usize) -> ChannelQu
         session_id: SessionId::new("session-1".to_owned()),
         sender,
         budget: Arc::new(Semaphore::new(budget_bytes)),
+        notices: ClientNotices::default(),
     }
 }
 
@@ -63,7 +64,7 @@ async fn an_allowed_update_is_queued_as_its_session_notification()
     let updates = UpdateSender::new(queue_sink(sender, UPDATE_BYTE_BUDGET));
     updates.send(tool_update("tool-1")).await?;
     match queued.recv().await.ok_or("the update is queued")? {
-        QueueItem::Update(notification, _charge) => {
+        QueueItem::Notification(notification, _charge) => {
             assert_eq!(notification.method(), "session/update");
             assert_eq!(notification.params()["sessionId"], "session-1");
         }
@@ -106,6 +107,35 @@ async fn a_disallowed_update_is_refused_and_named() -> Result<(), Box<dyn std::e
     assert!(
         queued.try_recv().is_err(),
         "a refused update never reaches the forwarder"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sender_made_from_a_channel_refuses_a_notice() -> Result<(), Box<dyn std::error::Error>> {
+    let (sender, mut queued) = mpsc::channel(8);
+    let updates = UpdateSender::from_channel(sender);
+    assert!(
+        updates.message_taken().await.is_err(),
+        "a channel sender passes on updates only"
+    );
+    assert!(
+        queued.try_recv().is_err(),
+        "a refused notice never reaches the forwarder"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_notice_is_not_queued_for_a_client_that_did_not_ask()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (sender, mut queued) = mpsc::channel(8);
+    let updates = UpdateSender::new(queue_sink(sender, UPDATE_BYTE_BUDGET));
+    updates.problem("hook_fault", "lost one event").await?;
+    updates.message_taken().await?;
+    assert!(
+        queued.try_recv().is_err(),
+        "nothing is queued for a client that did not ask"
     );
     Ok(())
 }

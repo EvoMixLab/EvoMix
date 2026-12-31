@@ -10,14 +10,17 @@ use serde_json::json;
 
 use crate::TestResult;
 use crate::http_client::post_url;
-use crate::mock::eventually;
+use crate::mock::eventually_within;
 use crate::mock_driver::MockDriver;
 use crate::wire_harness::fast_config;
-use crate::wire_session::WireSession;
+use crate::wire_session::{WireSession, asking_session};
 
 /// More than the server queues for a client that takes nothing, so the last updates have to wait.
 const UPDATES: usize = 500;
 const PAYLOAD_BYTES: usize = 20 * 1024;
+
+/// A busy computer needs its time for so much text.
+const PATIENCE: Duration = Duration::from_secs(10);
 
 /// How a turn ends that nobody stops.
 #[derive(Debug, Clone, Copy)]
@@ -25,6 +28,7 @@ enum End {
     Done,
     Error,
     LostEvent,
+    AgentEnded,
 }
 
 #[tokio::test]
@@ -34,6 +38,7 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
         (End::LostEvent, "session/cancel"),
         (End::LostEvent, "session/close"),
         (End::LostEvent, "$/cancel_request"),
+        (End::AgentEnded, "session/cancel"),
         (End::Error, "session/cancel"),
         (End::Done, "session/cancel"),
     ] {
@@ -42,27 +47,44 @@ async fn a_turn_stopped_while_its_last_updates_go_out_is_cancelled() -> TestResu
             update_queue_capacity: UPDATES,
             ..fast_config()
         };
-        let session = WireSession::start_with(driver_ending(end, sent.clone()), config).await?;
+        let session = asking_session(driver_ending(end, sent.clone()), config).await?;
         session.client.set_reading(false);
         let pending = session.start_prompt("go", 1).await?;
-        eventually(|| sent.load(Ordering::SeqCst) == UPDATES).await?;
+        eventually_within(PATIENCE, || sent.load(Ordering::SeqCst) == UPDATES).await?;
         if matches!(end, End::LostEvent) {
             let url = session.record.hook_url("PostToolUse")?;
             assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
-            eventually(|| session.record.cancel_count() == 1).await?;
+            eventually_within(PATIENCE, || session.record.cancel_count() == 1).await?;
         }
 
         session.stop(stop, &pending).await?;
         session.client.set_reading(true);
 
-        let reply = pending.wait_within(Duration::from_secs(10)).await?;
+        let reply = pending.wait_within(PATIENCE).await?;
         if reply["result"]["stopReason"] != json!("cancelled") {
             wrong.push(format!("{end:?}, {stop}: {reply}"));
+        }
+        let unsaid = match end {
+            End::LostEvent => Some("hook_fault"),
+            End::AgentEnded => Some("agent_ended"),
+            End::Done | End::Error => None,
+        };
+        if let Some(kind) = unsaid
+            && stop != "session/close"
+        {
+            // The answer does not say it any more.
+            eventually_within(PATIENCE, || says(&session, kind)).await?;
         }
         session.client.shutdown_and_join().await??;
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
     Ok(())
+}
+
+fn says(session: &WireSession, kind: &str) -> bool {
+    let kind = json!(kind).to_string();
+    let lines = session.client.raw_lines();
+    lines.iter().any(|line| line.contains(&kind))
 }
 
 /// A driver that sends all its updates and then ends the turn like this.
@@ -77,6 +99,10 @@ fn driver_ending(end: End, sent: Arc<AtomicUsize>) -> Arc<MockDriver> {
             match end {
                 End::Done => Ok(TurnOutcome::end_turn()),
                 End::Error => Err(DriverError::model_error("overloaded", "try again later")),
+                End::AgentEnded => {
+                    ctx.record.agent_end.ended("it has crashed");
+                    Err(DriverError::model_error("agent_ended", "it has crashed"))
+                }
                 End::LostEvent => {
                     let _ = ctx.cancel_rx.changed().await;
                     Ok(TurnOutcome::cancelled())

@@ -80,8 +80,12 @@ pub(crate) async fn run_subagent_permission(
         }
     };
     let context = subagent_context_of(&hook);
+    let ended = flow
+        .tools
+        .watch_subagent_call_end(&subagent.id, &tool_use_id);
     let request = subagent_request(&flow, &context, &hook, &subagent, tool_use_id);
-    let outcome = run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard).await;
+    let outcome =
+        run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard, ended).await;
     let shared = guard.shared.clone();
     let reply = apply_subagent_outcome(&flow, &shared, outcome).await;
     guard.finished = true;

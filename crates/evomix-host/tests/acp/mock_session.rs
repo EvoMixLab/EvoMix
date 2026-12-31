@@ -1,14 +1,14 @@
 //! One in-memory session of the mock driver, with counters and channels that tests observe.
 
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{ContentBlock, McpServerStdio, SessionId};
 use evomix_host::acp::{
-    BoxFuture, DriverError, DriverSession, HookEvent, HookEventStream, SessionSpec, ToolHandle,
-    TurnOutcome, UpdateSender,
+    AgentEnd, BoxFuture, DriverError, DriverSession, HookEvent, HookEventStream, SessionSpec,
+    TerminalQuestions, ToolHandle, TurnOutcome, UpdateSender,
 };
 use serde_json::Value;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
@@ -46,6 +46,9 @@ pub struct MockSessionRecord {
     pub settings_json_at_create: Option<Value>,
     pub updates: UpdateSender,
     pub tools: ToolHandle,
+    pub terminal_questions: TerminalQuestions,
+    pub agent_end: AgentEnd,
+    pub session_dropped: AtomicBool,
     pub prompt_calls: AtomicUsize,
     pub cancel_calls: AtomicUsize,
     pub close_calls: AtomicUsize,
@@ -92,6 +95,9 @@ impl MockSessionRecord {
             settings_json_at_create: settings_json,
             updates: spec.updates,
             tools: spec.tools,
+            terminal_questions: spec.terminal_questions,
+            agent_end: spec.agent_end,
+            session_dropped: AtomicBool::new(false),
             prompt_calls: AtomicUsize::new(0),
             cancel_calls: AtomicUsize::new(0),
             close_calls: AtomicUsize::new(0),
@@ -124,6 +130,10 @@ impl MockSessionRecord {
 
     pub fn settings_dir_exists(&self) -> bool {
         self.settings_path.parent().is_some_and(Path::exists)
+    }
+
+    pub fn session_dropped(&self) -> bool {
+        self.session_dropped.load(Ordering::SeqCst)
     }
 
     pub fn cancel_count(&self) -> usize {
@@ -165,22 +175,26 @@ pub(crate) struct MockDriverSession {
     pub(crate) create_error_on_prompt: Arc<Mutex<Option<DriverError>>>,
 }
 
+impl Drop for MockDriverSession {
+    fn drop(&mut self) {
+        self.record.session_dropped.store(true, Ordering::SeqCst);
+    }
+}
+
 impl DriverSession for MockDriverSession {
     fn prompt(&self, prompt: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>> {
         if let Some(error) = lock(&self.create_error_on_prompt).clone() {
             return Box::pin(async move { Err(error) });
         }
-        let record = self.record.clone();
         let behavior = self.behavior.clone();
-        let call_index = record.prompt_calls.fetch_add(1, Ordering::SeqCst);
-        Box::pin(async move {
-            let ctx = MockSessionCtx {
-                cancel_rx: record.cancel_watch.subscribe(),
-                close_rx: record.close_watch.subscribe(),
-                record,
-            };
-            behavior(ctx, call_index, prompt).await
-        })
+        // Before the prompt counts, because a test can stop it from then on.
+        let ctx = MockSessionCtx {
+            cancel_rx: self.record.cancel_watch.subscribe(),
+            close_rx: self.record.close_watch.subscribe(),
+            record: self.record.clone(),
+        };
+        let call_index = self.record.prompt_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async move { behavior(ctx, call_index, prompt).await })
     }
 
     fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>> {

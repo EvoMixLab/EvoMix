@@ -4,7 +4,7 @@ use agent_client_protocol::v1::schema::SessionId;
 
 use super::*;
 use crate::acp::driver::{BoxFuture, DriverError};
-use crate::acp::outgoing::{UpdateSender, UpdateSink};
+use crate::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use crate::acp::tools::ToolHandle;
 use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::turn::TurnEnd;
@@ -18,6 +18,11 @@ struct RefusingSink(DriverError);
 
 impl UpdateSink for RefusingSink {
     fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
         let error = self.0.clone();
         Box::pin(async move { Err(error) })
     }
@@ -38,6 +43,10 @@ struct AcceptingSink;
 
 impl UpdateSink for AcceptingSink {
     fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
         Box::pin(async { Ok(()) })
     }
 

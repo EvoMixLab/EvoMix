@@ -1,7 +1,7 @@
 //! Unfinished calls of subagents. They pair a subagent's permission request with its own tool use id, so no
 //! `tool_call` is announced for them.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -15,6 +15,8 @@ const SUBAGENT_CALL_CAPACITY: usize = 1024;
 #[derive(Debug, Default)]
 pub(super) struct SubagentCalls {
     calls: VecDeque<SubagentCall>,
+    /// The tool use ids that each subagent has ended, so `forget` can release them from the pool's ended set.
+    ended_by_agent: HashMap<String, Vec<String>>,
 }
 
 #[derive(Debug)]
@@ -81,13 +83,19 @@ impl SubagentCalls {
         self.calls.remove(position).map(|call| call.tool_use_id)
     }
 
-    /// A finished call never answers a later permission request.
-    pub(super) fn end(&mut self, tool_use_id: &str) {
+    /// A finished call never answers a later permission request, and its subagent remembers that it ended.
+    pub(super) fn end(&mut self, agent_id: &str, tool_use_id: &str) {
         self.calls.retain(|call| call.tool_use_id != tool_use_id);
+        self.ended_by_agent
+            .entry(agent_id.to_owned())
+            .or_default()
+            .push(tool_use_id.to_owned());
     }
 
-    pub(super) fn forget(&mut self, agent_id: &str) {
+    /// Forgets a subagent's unfinished calls, and returns the tool use ids that it ended.
+    pub(super) fn forget(&mut self, agent_id: &str) -> Vec<String> {
         self.calls.retain(|call| call.agent_id != agent_id);
+        self.ended_by_agent.remove(agent_id).unwrap_or_default()
     }
 }
 
@@ -140,12 +148,17 @@ impl PairingPool {
         }
     }
 
-    pub(crate) fn end_subagent_call(&self, tool_use_id: &str) {
-        lock_unpoison(&self.state).subagents.end(tool_use_id);
+    pub(crate) fn end_subagent_call(&self, agent_id: &str, tool_use_id: &str) {
+        let mut state = lock_unpoison(&self.state);
+        state.subagents.end(agent_id, tool_use_id);
+        state.ended.insert(tool_use_id.to_owned());
     }
 
     pub(crate) fn forget_subagent(&self, agent_id: &str) {
-        lock_unpoison(&self.state).subagents.forget(agent_id);
+        let mut state = lock_unpoison(&self.state);
+        for tool_use_id in state.subagents.forget(agent_id) {
+            state.ended.remove(&tool_use_id);
+        }
     }
 }
 
@@ -153,7 +166,7 @@ impl PairingPool {
 mod tests {
     use serde_json::json;
 
-    use super::{SUBAGENT_CALL_CAPACITY, SubagentCalls};
+    use super::{PairingPool, SUBAGENT_CALL_CAPACITY, SubagentCalls};
 
     #[test]
     fn takes_the_oldest_call_of_the_same_subagent_tool_and_input() {
@@ -187,7 +200,7 @@ mod tests {
         let mut calls = SubagentCalls::default();
         let input = json!({"command": "ls"});
         calls.record("agent-1", "Bash", &input, "toolu_done");
-        calls.end("toolu_done");
+        calls.end("agent-1", "toolu_done");
         assert_eq!(calls.take("agent-1", "Bash", &input), None);
     }
 
@@ -216,5 +229,22 @@ mod tests {
             calls.take("agent-1", "Bash", &input),
             Some("toolu_1".to_owned())
         );
+    }
+
+    #[test]
+    fn forgetting_a_subagent_releases_the_calls_it_ended() {
+        let pool = PairingPool::new();
+        pool.end_subagent_call("agent-1", "toolu_one");
+        pool.end_subagent_call("agent-2", "toolu_two");
+        pool.forget_subagent("agent-1");
+        assert!(
+            !pool.is_ended("toolu_one"),
+            "a stopped subagent leaves no ended call in the pool"
+        );
+        assert!(
+            pool.is_ended("toolu_two"),
+            "another subagent keeps its ended call"
+        );
+        assert_eq!(pool.ended_count(), 1);
     }
 }

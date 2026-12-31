@@ -2,7 +2,7 @@ use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
     PermissionOption, RequestPermissionRequest, RequestPermissionResponse,
 };
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::acp::driver::BoxFuture;
 
@@ -25,8 +25,6 @@ pub const CANCELLED_MESSAGE: &str = "Cancelled by user";
 pub const INVALID_OPTION_MESSAGE: &str = "Invalid permission option";
 pub const INVALID_OUTCOME_MESSAGE: &str = "Invalid permission outcome";
 pub const INVALID_REQUEST_MESSAGE: &str = "Invalid permission request";
-pub const TOOL_CLOSED_MESSAGE: &str =
-    "The tool call had already ended, so this decision was not applied.";
 pub const EXPIRED_MESSAGE: &str = "Permission request expired before the user answered.";
 pub const PERMISSION_UNREADABLE_MESSAGE: &str = "EvoMix denied this action: the permission request could not be read in full (it is over 32 MiB, or the connection was interrupted).";
 pub const MULTI_QUESTION_GUIDANCE: &str = "This question needs multiple answers or selections that this dialog cannot collect. Please state your choices in plain text in your next message.";
@@ -69,6 +67,7 @@ pub enum TicketState {
     Answered,
     Expired,
     Cancelled,
+    Withdrawn,
 }
 
 /// Effects produced by the winning transition of a permission ticket (at most once).
@@ -78,6 +77,13 @@ pub struct TicketOutcome {
     pub cancel_acp_request: bool,
     pub tool_allowed: bool,
     pub tool_message: String,
+    /// The call ended while its question waited, so its status is final and nothing is written to it.
+    pub call_ended: bool,
+}
+
+/// The empty reply that Claude Code takes as no decision, for a question whose call has ended.
+pub fn withdrawn_reply() -> Value {
+    json!({})
 }
 
 /// State machine for one permission hook request. Ignores every transition after the first.
@@ -136,6 +142,7 @@ impl PermissionTicket {
                 cancel_acp_request,
                 tool_allowed,
                 tool_message,
+                call_ended: false,
             },
         )
     }
@@ -161,12 +168,26 @@ impl PermissionTicket {
         self.settle_decision(TicketState::Expired, decision, true)
     }
 
+    /// The call of the question ended first: the hook gets an empty reply and the question is cancelled at the client.
+    pub fn withdraw(&mut self) -> Option<TicketOutcome> {
+        self.transition(
+            TicketState::Withdrawn,
+            TicketOutcome {
+                http_body: Some(withdrawn_reply()),
+                cancel_acp_request: true,
+                tool_allowed: false,
+                tool_message: String::new(),
+                call_ended: true,
+            },
+        )
+    }
+
     pub fn cancel(&mut self) -> Option<TicketOutcome> {
         let decision = deny_decision(CANCELLED_MESSAGE, false);
         self.settle_decision(TicketState::Cancelled, decision, true)
     }
 }
 
-fn is_request_cancelled(error: &AcpError) -> bool {
+pub(crate) fn is_request_cancelled(error: &AcpError) -> bool {
     error.code.value() == -32800
 }

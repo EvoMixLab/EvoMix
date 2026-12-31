@@ -136,7 +136,7 @@ impl Shared {
                 Block::Thinking(text) => self.thought(&text).await,
                 Block::ToolUse(tool) => {
                     self.tools
-                        .bind_tool_use(&tool.id, &tool.name, &tool.input)
+                        .bind_tool_use(&tool.id, &tool.name, &tool.input, None)
                         .await;
                 }
                 Block::ToolResult(result) => self.complete(&result).await,

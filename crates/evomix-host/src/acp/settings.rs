@@ -48,17 +48,16 @@ const BRIDGE_OPTIONS_FILE: &str = "session-start.curl";
 /// Extra seconds added to `PermissionRequest.timeout` so HTTP deny wins over hook timeout.
 pub const PERMISSION_TIMEOUT_MARGIN_SECS: u64 = 60;
 
+/// The agent reads a hook timeout as milliseconds in a 32-bit number, so this value stays below 2^31 ms.
+pub const NO_EXPIRY_TIMEOUT_SECS: u64 = 2_000_000;
+
 /// Settings timeout in seconds for one hook event. `approval_expiry == 0` disables adapter expiry.
 pub fn hook_timeout_secs(event: &str, approval_expiry: Duration) -> u64 {
     match event {
-        "PermissionRequest" => {
-            let expiry_secs = if approval_expiry.is_zero() {
-                DEFAULT_APPROVAL_EXPIRY_SECS
-            } else {
-                approval_expiry.as_secs()
-            };
-            expiry_secs.saturating_add(PERMISSION_TIMEOUT_MARGIN_SECS)
-        }
+        "PermissionRequest" if approval_expiry.is_zero() => NO_EXPIRY_TIMEOUT_SECS,
+        "PermissionRequest" => approval_expiry
+            .as_secs()
+            .saturating_add(PERMISSION_TIMEOUT_MARGIN_SECS),
         "Interrupt" => 30,
         _ => 10,
     }

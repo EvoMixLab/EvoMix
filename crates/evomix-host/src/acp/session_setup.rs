@@ -2,17 +2,20 @@ use std::sync::Arc;
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    LoadSessionResponse, NewSessionResponse, ResumeSessionResponse, SessionId, SessionUpdate,
+    LoadSessionResponse, Meta, NewSessionResponse, ResumeSessionResponse, SessionId, SessionUpdate,
 };
 use agent_client_protocol::{Client, Error as AcpError, RequestCancellation};
 use serde_json::Value;
+use tokio::runtime::Handle;
 use tokio::sync::watch;
 
-use crate::acp::driver::{DriverError, DriverSession, SessionSpec};
+use crate::acp::agent_end::{AgentEnd, EndState};
+use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSession, SessionSpec};
 use crate::acp::error::from_driver_error;
+use crate::acp::fault_notice::{FaultNotice, watch_fault};
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::{AcpUpdateQueue, UpdateSender};
-use crate::acp::session::ConnectionState;
+use crate::acp::outgoing::{AcpUpdateQueue, QueueRelease, UpdateSender};
+use crate::acp::session::{ConnectionState, StartGuard};
 use crate::acp::session_entry::{SessionEntry, close_and_log};
 use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
 use crate::acp::tools::ToolHandle;
@@ -24,6 +27,8 @@ struct PreparedEnv {
     tools: ToolHandle,
     forwarder_handle: tokio::task::JoinHandle<()>,
     hook_rx: Option<crate::acp::hook_types::HookEventStream>,
+    /// Opened by the caller once the answer is written; `None` when the queue already runs.
+    release: Option<QueueRelease>,
 }
 
 impl PreparedEnv {
@@ -33,17 +38,31 @@ impl PreparedEnv {
     }
 }
 
+/// A new session's queue waits for its answer; a loaded or resumed session replays its history through its queue first, so that queue runs at once.
+fn queue_hold(kind: SessionKind, release: QueueRelease) -> Option<QueueRelease> {
+    match kind {
+        SessionKind::New => Some(release),
+        SessionKind::Load | SessionKind::Resume => {
+            release.open();
+            None
+        }
+    }
+}
+
 async fn prepare_env(
     state: &Arc<ConnectionState>,
     session_id: &SessionId,
     cx: &ConnectionTo<Client>,
+    kind: SessionKind,
 ) -> Result<PreparedEnv, AcpError> {
-    let (updates, forwarder_handle) = AcpUpdateQueue::start(
+    let (updates, forwarder_handle, release) = AcpUpdateQueue::start(
         session_id.clone(),
         cx.clone(),
         state.config.update_queue_capacity,
         state.outbound.clone(),
+        state.notices(),
     );
+    let release = queue_hold(kind, release);
     let (hook_tx, hook_rx) = hook_event_channel(state.config.hook_queue_capacity);
     let tools = ToolHandle::new(
         session_id.clone(),
@@ -74,7 +93,39 @@ async fn prepare_env(
         tools,
         forwarder_handle,
         hook_rx: Some(hook_rx),
+        release,
     })
+}
+
+/// What the driver started: the session, the history to replay and the meta of its response.
+struct Started {
+    session: Box<dyn DriverSession>,
+    history: Vec<SessionUpdate>,
+    meta: Option<Meta>,
+}
+
+impl Started {
+    fn created(created: CreatedSession) -> Self {
+        Self {
+            session: created.session,
+            history: Vec::new(),
+            meta: created.meta,
+        }
+    }
+
+    fn loaded(loaded: LoadedSession) -> Self {
+        Self {
+            session: loaded.session,
+            history: loaded.history,
+            meta: loaded.meta,
+        }
+    }
+}
+
+/// The answer to a start, with the release of its queue, which the caller opens once the answer is written.
+pub(crate) struct StartAnswer {
+    pub(crate) response: Value,
+    pub(crate) release: Option<QueueRelease>,
 }
 
 async fn run_driver_startup(
@@ -82,7 +133,7 @@ async fn run_driver_startup(
     kind: SessionKind,
     spec: SessionSpec,
     env: &PreparedEnv,
-) -> Result<(Box<dyn DriverSession>, Vec<SessionUpdate>), AcpError> {
+) -> Result<Started, AcpError> {
     let session_id = spec.session_id.clone();
     let startup = async {
         match kind {
@@ -90,21 +141,17 @@ async fn run_driver_startup(
                 .driver
                 .create_session(spec)
                 .await
-                .map(|session| (session, Vec::new())),
-            SessionKind::Load => state
-                .driver
-                .load_session(spec)
-                .await
-                .map(|loaded| (loaded.session, loaded.history)),
+                .map(Started::created),
+            SessionKind::Load => state.driver.load_session(spec).await.map(Started::loaded),
             SessionKind::Resume => state
                 .driver
                 .resume_session(spec)
                 .await
-                .map(|session| (session, Vec::new())),
+                .map(Started::created),
         }
     };
     match tokio::time::timeout(state.config.session_ready_timeout, startup).await {
-        Ok(Ok(pair)) => Ok(pair),
+        Ok(Ok(started)) => Ok(started),
         Ok(Err(driver_error)) => {
             env.close();
             Err(crate::acp::error::from_driver_error(
@@ -131,8 +178,17 @@ fn build_entry(
     env: PreparedEnv,
     session: Box<dyn DriverSession>,
     hook_faults: watch::Receiver<Option<String>>,
+    end: Arc<EndState>,
 ) -> Arc<SessionEntry> {
     let driver_session: Arc<dyn DriverSession> = Arc::from(session);
+    let (closing, closing_rx) = watch::channel(false);
+    let notice = Arc::new(FaultNotice::new(hook_faults.clone()));
+    tokio::spawn(watch_fault(
+        notice.clone(),
+        hook_faults.clone(),
+        closing_rx,
+        env.updates.clone(),
+    ));
     Arc::new(SessionEntry {
         session_id,
         hooks: env.hooks,
@@ -147,6 +203,9 @@ fn build_entry(
         close_failure: std::sync::Mutex::new(None),
         close_finished: watch::channel(false).0,
         hook_faults,
+        end,
+        notice,
+        closing,
     })
 }
 
@@ -160,11 +219,15 @@ async fn replay_history(
     entry.updates.flush().await
 }
 
-fn session_response(kind: SessionKind, session_id: SessionId) -> Result<Value, AcpError> {
+fn session_response(
+    kind: SessionKind,
+    session_id: SessionId,
+    meta: Option<Meta>,
+) -> Result<Value, AcpError> {
     match kind {
-        SessionKind::New => to_value(NewSessionResponse::new(session_id)),
-        SessionKind::Load => to_value(LoadSessionResponse::new()),
-        SessionKind::Resume => to_value(ResumeSessionResponse::new()),
+        SessionKind::New => to_value(NewSessionResponse::new(session_id).meta(meta)),
+        SessionKind::Load => to_value(LoadSessionResponse::new().meta(meta)),
+        SessionKind::Resume => to_value(ResumeSessionResponse::new().meta(meta)),
     }
 }
 
@@ -173,7 +236,7 @@ pub(crate) async fn start_session(
     cx: &ConnectionTo<Client>,
     parts: SessionParts,
     cancellation: RequestCancellation,
-) -> Result<Value, AcpError> {
+) -> Result<StartAnswer, AcpError> {
     if state.closed.load(std::sync::atomic::Ordering::SeqCst) {
         return Err(AcpError::request_cancelled());
     }
@@ -187,11 +250,19 @@ pub(crate) async fn start_session(
         Some(id) => id,
         None => SessionId::new(token::random_uuid_v4().map_err(AcpError::into_internal_error)?),
     };
-    let mut guard = ConnectionState::begin_start(state, &session_id.0)?;
-    let mut env = prepare_env(state, &session_id, cx).await?;
+    let guard = tokio::select! {
+        biased;
+        () = cancellation.cancelled() => return Err(AcpError::request_cancelled()),
+        started = ConnectionState::begin_start(state, &session_id.0) => started?,
+    };
+    let mut env = prepare_env(state, &session_id, cx, kind).await?;
     let hook_events = env.hook_rx.take().ok_or_else(AcpError::internal_error)?;
     // Taken before the stream moves into the driver, which owns it from then on.
     let hook_faults = hook_events.fault_watch();
+    let end = Arc::new(EndState::new(
+        Handle::current(),
+        state.config.close_deadline,
+    ));
     let spec = SessionSpec {
         session_id: session_id.clone(),
         cwd: parts.cwd,
@@ -202,9 +273,15 @@ pub(crate) async fn start_session(
         updates: env.updates.clone(),
         tools: env.tools.clone(),
         hook_events,
+        terminal_questions: env.hooks.terminal_questions(env.updates.clone()),
+        agent_end: AgentEnd::new(end.clone()),
     };
     let startup = run_driver_startup(state, kind, spec, &env);
-    let (session, history) = tokio::select! {
+    let Started {
+        session,
+        history,
+        meta,
+    } = tokio::select! {
         biased;
         () = cancellation.cancelled() => {
             env.close();
@@ -212,7 +289,30 @@ pub(crate) async fn start_session(
         }
         started = startup => started?,
     };
-    let entry = build_entry(session_id.clone(), env, session, hook_faults);
+    let release = env.release.take();
+    let entry = build_entry(session_id.clone(), env, session, hook_faults, end.clone());
+    publish_entry(state, guard, &entry, &end).await?;
+    // A new session has no history, and its queue waits for the answer, so nothing is flushed before it.
+    if kind != SessionKind::New
+        && let Err(error) = replay_history(&entry, history).await
+    {
+        entry.close_sync();
+        entry.close_unawaited(state.config.close_deadline).await;
+        return Err(from_driver_error(&error, &session_id.0));
+    }
+    Ok(StartAnswer {
+        response: session_response(kind, session_id, meta)?,
+        release,
+    })
+}
+
+/// Registers the started session; a session whose end came before it is registered starts that end now.
+async fn publish_entry(
+    state: &ConnectionState,
+    mut guard: StartGuard,
+    entry: &Arc<SessionEntry>,
+    end: &EndState,
+) -> Result<(), AcpError> {
     match guard.publish(entry.clone()) {
         Ok(Some(old)) => {
             let deadline = state.config.close_deadline;
@@ -227,12 +327,10 @@ pub(crate) async fn start_session(
             return Err(error);
         }
     }
-    if let Err(error) = replay_history(&entry, history).await {
-        entry.close_sync();
-        entry.close_unawaited(state.config.close_deadline).await;
-        return Err(from_driver_error(&error, &session_id.0));
+    if end.attach(entry) {
+        entry.on_agent_end();
     }
-    session_response(kind, session_id)
+    Ok(())
 }
 
 fn to_value<T: serde::Serialize>(value: T) -> Result<Value, AcpError> {

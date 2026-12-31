@@ -92,11 +92,16 @@ async fn approval_expiry_denies_http_sends_cancel_request_and_ignores_late_reply
         "$/cancel_request is a notification"
     );
 
-    // Late reply after expiry is ignored without crashing or reviving tool.
+    // Late reply after expiry is ignored without crashing or reviving tool. The prompt round trip after it
+    // orders the count below after any cancel that the SDK might still send for the dropped request.
     session.select_option(&permission, "allow-once").await?;
-    tokio::time::sleep(Duration::from_millis(40)).await;
     let prompt_after = session.prompt("still alive").await?;
     assert_eq!(prompt_after["result"]["stopReason"], json!("end_turn"));
+    assert_eq!(
+        session.client.cancels_of(&permission["id"]),
+        1,
+        "$/cancel_request is sent once for the request"
+    );
     session.client.shutdown_and_join().await??;
     Ok(())
 }

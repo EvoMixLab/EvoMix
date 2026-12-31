@@ -10,6 +10,8 @@ use crate::acp::prompt_rules::is_invisible;
 pub struct TurnOutcome {
     pub stop_reason: StopReason,
     pub meta: Option<Meta>,
+    /// The turn this answer ends; it never reaches the client.
+    prompt_id: Option<String>,
 }
 
 impl TurnOutcome {
@@ -17,6 +19,7 @@ impl TurnOutcome {
         Self {
             stop_reason,
             meta: None,
+            prompt_id: None,
         }
     }
 
@@ -39,6 +42,16 @@ impl TurnOutcome {
     pub fn meta(mut self, meta: Meta) -> Self {
         self.meta = Some(meta);
         self
+    }
+
+    /// Names the turn that this answer ends, so only the open calls of that turn are closed with it.
+    pub fn with_prompt_id(mut self, prompt_id: impl Into<String>) -> Self {
+        self.prompt_id = Some(prompt_id.into());
+        self
+    }
+
+    pub(crate) fn prompt_id(&self) -> Option<&str> {
+        self.prompt_id.as_deref()
     }
 }
 

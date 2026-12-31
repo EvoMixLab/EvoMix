@@ -7,9 +7,14 @@ use std::time::Duration;
 use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
 use evomix_host::acp::{AcpServer, AcpServerConfig, TurnOutcome};
 use serde_json::{Value, json};
-use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, Lines};
+use tokio::io::{
+    AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufReader, DuplexStream, Lines,
+    ReadHalf, WriteHalf,
+};
+use tokio::task::JoinHandle;
 
 use crate::TestResult;
+use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::wire_harness::fast_config;
 
@@ -27,42 +32,12 @@ async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() ->
     let sent = Arc::new(AtomicUsize::new(0));
     let finished = Arc::new(AtomicBool::new(false));
     let driver = driver_sending_updates(sent.clone(), finished.clone());
-    let config = AcpServerConfig {
-        update_queue_capacity: UPDATE_QUEUE,
-        ..fast_config()
-    };
-
-    let (client_end, server_end) = tokio::io::duplex(4 * 1024);
-    let (server_read, server_write) = tokio::io::split(server_end);
-    let server = AcpServer::new(driver, config);
-    let serving = tokio::spawn(async move { server.serve(server_read, server_write).await });
-    let (client_read, mut client_write) = tokio::io::split(client_end);
-    let mut lines = BufReader::new(client_read).lines();
-
-    send(
-        &mut client_write,
-        1,
-        "initialize",
-        json!({"protocolVersion": 1, "clientCapabilities": {}}),
-    )
-    .await?;
-    response_to(&mut lines, 1).await?;
-    send(
-        &mut client_write,
-        2,
-        "session/new",
-        json!({"cwd": "/tmp", "mcpServers": []}),
-    )
-    .await?;
-    let session = response_to(&mut lines, 2).await?;
-    let session_id = session["result"]["sessionId"].clone();
-    send(
-        &mut client_write,
-        3,
-        "session/prompt",
-        json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "go"}]}),
-    )
-    .await?;
+    let StalledClient {
+        serving,
+        lines,
+        client_write,
+        ..
+    } = StalledClient::with_prompt(driver, json!({})).await?;
 
     // The client reads nothing, so the turn is stuck: its updates cannot leave and its flush cannot finish.
     tokio::time::sleep(STALL).await;
@@ -94,6 +69,47 @@ async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() ->
     Ok(())
 }
 
+/// The driver gets stuck behind the client once it is cancelled. Its end must not wait for that client as well.
+#[tokio::test]
+async fn a_driver_that_ignores_cancel_is_closed_while_the_client_reads_nothing() -> TestResult {
+    let driver = driver_flooding_after_cancel();
+    let asks = json!({"_meta": {"evomix/problem": true}});
+    let mut client = StalledClient::with_prompt(driver.clone(), asks).await?;
+    let record = driver.record(0)?;
+    eventually(|| record.prompt_count() == 1).await?;
+    let cancel = json!({
+        "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": client.session_id},
+    });
+    client
+        .client_write
+        .write_all(format!("{cancel}\n").as_bytes())
+        .await?;
+
+    tokio::time::timeout(RELEASE_WINDOW, async {
+        while record.close_count() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .map_err(|_| "the driver kept running because the client reads nothing")?;
+    Ok(())
+}
+
+/// The server reads nothing while its output is full, so the output may only fill up after the cancel has arrived.
+fn driver_flooding_after_cancel() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, _index, _blocks| {
+        let updates = ctx.record.updates.clone();
+        let mut cancel_rx = ctx.cancel_rx.clone();
+        Box::pin(async move {
+            let _ = cancel_rx.changed().await;
+            for index in 0..UPDATES {
+                updates.send(text_update(index)).await?;
+            }
+            std::future::pending().await
+        })
+    })
+}
+
 /// The flush may fail once the forwarder has stopped; what matters is that it returns.
 fn driver_sending_updates(sent: Arc<AtomicUsize>, finished: Arc<AtomicBool>) -> Arc<MockDriver> {
     MockDriver::with_prompt(move |ctx, _index, _blocks| {
@@ -112,6 +128,45 @@ fn driver_sending_updates(sent: Arc<AtomicUsize>, finished: Arc<AtomicBool>) -> 
             Ok(TurnOutcome::end_turn())
         })
     })
+}
+
+/// A client that has sent a prompt and reads nothing from then on.
+struct StalledClient {
+    serving: JoinHandle<agent_client_protocol::Result<()>>,
+    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    client_write: WriteHalf<DuplexStream>,
+    session_id: Value,
+}
+
+impl StalledClient {
+    async fn with_prompt(driver: Arc<MockDriver>, capabilities: Value) -> TestResult<Self> {
+        let config = AcpServerConfig {
+            update_queue_capacity: UPDATE_QUEUE,
+            ..fast_config()
+        };
+        let (client_end, server_end) = tokio::io::duplex(4 * 1024);
+        let (server_read, server_write) = tokio::io::split(server_end);
+        let server = AcpServer::new(driver, config);
+        let serving = tokio::spawn(async move { server.serve(server_read, server_write).await });
+        let (client_read, mut client_write) = tokio::io::split(client_end);
+        let mut lines = BufReader::new(client_read).lines();
+
+        let initialize = json!({"protocolVersion": 1, "clientCapabilities": capabilities});
+        send(&mut client_write, 1, "initialize", initialize).await?;
+        response_to(&mut lines, 1).await?;
+        let new_session = json!({"cwd": "/tmp", "mcpServers": []});
+        send(&mut client_write, 2, "session/new", new_session).await?;
+        let session = response_to(&mut lines, 2).await?;
+        let session_id = session["result"]["sessionId"].clone();
+        let prompt = json!({"sessionId": session_id, "prompt": [{"type": "text", "text": "go"}]});
+        send(&mut client_write, 3, "session/prompt", prompt).await?;
+        Ok(Self {
+            serving,
+            lines,
+            client_write,
+            session_id,
+        })
+    }
 }
 
 fn text_update(index: usize) -> SessionUpdate {

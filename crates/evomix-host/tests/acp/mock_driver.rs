@@ -1,13 +1,14 @@
 //! In-memory mock `Driver`/`DriverSession` — never spawns a process or touches Claude credentials.
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
+use agent_client_protocol::v1::schema::{ContentBlock, Meta, SessionUpdate};
 use evomix_host::acp::{
-    BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec, TurnOutcome,
+    BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
+    TurnOutcome,
 };
 use tokio::sync::watch;
 
@@ -29,8 +30,17 @@ pub struct MockDriver {
     behavior: Mutex<Arc<PromptBehavior>>,
     forwarder_tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     startup_gate: Mutex<Option<watch::Receiver<bool>>>,
+    load_entries: AtomicUsize,
     close_failure: Mutex<Option<DriverError>>,
+    session_meta: Mutex<Option<Meta>>,
+    start_end: Mutex<Option<String>>,
+    create_script: Mutex<Option<CreateScript>>,
 }
+
+/// What a session does inside its `create_session`, after it is built and before the driver answers.
+pub type CreateScript = Arc<
+    dyn Fn(Arc<MockSessionRecord>) -> BoxFuture<'static, Result<(), DriverError>> + Send + Sync,
+>;
 
 impl MockDriver {
     pub fn new() -> Arc<Self> {
@@ -62,12 +72,21 @@ impl MockDriver {
             behavior: Mutex::new(Arc::new(prompt)),
             forwarder_tasks: Mutex::new(Vec::new()),
             startup_gate: Mutex::new(None),
+            load_entries: AtomicUsize::new(0),
             close_failure: Mutex::new(None),
+            session_meta: Mutex::new(None),
+            start_end: Mutex::new(None),
+            create_script: Mutex::new(None),
         })
     }
 
     pub fn count(&self) -> usize {
         lock(&self.records).len()
+    }
+
+    /// How many `load_session` calls have reached the driver, whether or not they are held.
+    pub fn load_entries(&self) -> usize {
+        self.load_entries.load(Ordering::SeqCst)
     }
 
     /// Holds every later `load_session` until the returned sender sends `true`.
@@ -80,6 +99,27 @@ impl MockDriver {
     /// Makes every session built from now on fail its close, as a driver that did not stop would.
     pub fn fail_closes(&self, error: DriverError) {
         *lock(&self.close_failure) = Some(error);
+    }
+
+    /// Makes every session started from now on give `meta` to the server for its response.
+    pub fn give_session_meta(&self, meta: Meta) {
+        *lock(&self.session_meta) = Some(meta);
+    }
+
+    /// Makes every session started from now on say, during its start, that Claude Code has ended.
+    pub fn end_on_start(&self, detail: &str) {
+        *lock(&self.start_end) = Some(detail.to_owned());
+    }
+
+    /// Runs `script` inside every `create_session`, after the session is built and before the driver answers.
+    pub fn on_create<F>(&self, script: F)
+    where
+        F: Fn(Arc<MockSessionRecord>) -> BoxFuture<'static, Result<(), DriverError>>
+            + Send
+            + Sync
+            + 'static,
+    {
+        *lock(&self.create_script) = Some(Arc::new(script));
     }
 
     pub fn record(&self, index: usize) -> TestResult<Arc<MockSessionRecord>> {
@@ -114,6 +154,9 @@ impl MockDriver {
             && let Some(error) = lock(&self.create_error).clone()
         {
             return Err(error);
+        }
+        if let Some(detail) = lock(&self.start_end).clone() {
+            spec.agent_end.ended(detail);
         }
         let (record, forwarder) = MockSessionRecord::start(spec);
         if let Some(error) = lock(&self.close_failure).clone() {
@@ -153,7 +196,7 @@ impl Driver for MockDriver {
     fn create_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         if self.hang_startup.load(Ordering::SeqCst) {
             lock(&self.attempted_settings).push(spec.settings_path.clone());
             return Box::pin(async move {
@@ -162,9 +205,18 @@ impl Driver for MockDriver {
             });
         }
         let built = self.build_session(spec, false, false);
-        Box::pin(
-            async move { built.map(|(session, _)| Box::new(session) as Box<dyn DriverSession>) },
-        )
+        let meta = lock(&self.session_meta).clone();
+        let script = lock(&self.create_script).clone();
+        Box::pin(async move {
+            let (session, _) = built?;
+            if let Some(script) = script {
+                script(session.record.clone()).await?;
+            }
+            Ok(CreatedSession {
+                session: Box::new(session) as Box<dyn DriverSession>,
+                meta,
+            })
+        })
     }
 
     fn load_session(&self, spec: SessionSpec) -> BoxFuture<'_, Result<LoadedSession, DriverError>> {
@@ -184,11 +236,14 @@ impl Driver for MockDriver {
         }
         let gate = lock(&self.startup_gate).clone();
         Box::pin(async move {
+            self.load_entries.fetch_add(1, Ordering::SeqCst);
             pass_gate(gate).await;
+            let meta = lock(&self.session_meta).clone();
             self.build_session(spec, true, false)
                 .map(|(session, history)| LoadedSession {
                     session: Box::new(session) as Box<dyn DriverSession>,
                     history,
+                    meta,
                 })
                 .map_err(|mut err| {
                     if matches!(err.kind, evomix_host::acp::DriverErrorKind::SessionNotFound) {
@@ -202,7 +257,7 @@ impl Driver for MockDriver {
     fn resume_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         if self.resume_not_found.load(Ordering::SeqCst) {
             let session_id = spec.session_id.0.to_string();
             lock(&self.attempted_settings).push(spec.settings_path.clone());
@@ -217,8 +272,12 @@ impl Driver for MockDriver {
             });
         }
         let built = self.build_session(spec, false, true);
-        Box::pin(
-            async move { built.map(|(session, _)| Box::new(session) as Box<dyn DriverSession>) },
-        )
+        let meta = lock(&self.session_meta).clone();
+        Box::pin(async move {
+            built.map(|(session, _)| CreatedSession {
+                session: Box::new(session) as Box<dyn DriverSession>,
+                meta,
+            })
+        })
     }
 }

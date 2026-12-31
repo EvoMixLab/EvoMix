@@ -4,14 +4,13 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::SessionUpdate;
 use evomix_host::acp::HookReceiverConfig;
-use evomix_host::acp::permissions::TOOL_CLOSED_MESSAGE;
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::http_client::HttpReply;
 use crate::mock::{MockPermissionChannel, ReceivedPermission, eventually};
 use crate::mock_session::lock;
-use crate::permission_hook::{PostedHook, decision_of, denied};
+use crate::permission_hook::{PostedHook, decision_of};
 use crate::receiver_setup::{AMPLE_QUEUE, LONG_EXPIRY, ReceiverSetup, receiver_config};
 
 fn tool_call_id(received: &ReceivedPermission) -> &str {
@@ -191,7 +190,7 @@ async fn a_call_that_another_hook_has_changed_stays_one_call() -> TestResult {
 }
 
 #[tokio::test]
-async fn allow_after_tool_call_ended_is_denied_with_its_own_message() -> TestResult {
+async fn allow_after_tool_call_ended_leaves_the_hook_without_a_decision() -> TestResult {
     let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
     let input = json!({"command": "ls"});
     announce_bash(&setup, &input, "toolu_ended").await?;
@@ -199,7 +198,7 @@ async fn allow_after_tool_call_ended_is_denied_with_its_own_message() -> TestRes
     let received = setup.mock.next_permission().await?;
     assert_eq!(tool_call_id(&received), "toolu_ended");
 
-    // The tool ends while its permission is still open, so the allow has no pending call left to start.
+    // The tool ends while its permission is still open, so the question is withdrawn and the hook has no decision.
     let failed = json!({
         "session_id": "acp-live", "tool_name": "Bash", "tool_input": input,
         "tool_use_id": "toolu_ended", "error": "interrupted",
@@ -213,8 +212,11 @@ async fn allow_after_tool_call_ended_is_denied_with_its_own_message() -> TestRes
     })
     .await?;
 
+    assert_eq!(hook.reply().await?.json()?, json!({}));
+    let cancels = setup.mock.cancelled_ids();
+    assert_eq!(cancels.iter().filter(|id| **id == received.id).count(), 1);
+    // A late answer changes nothing, and the call does not start.
     setup.select_option(&received, "allow-once");
-    assert_eq!(hook.decision().await?, denied(TOOL_CLOSED_MESSAGE));
     setup.receiver.close();
     Ok(())
 }
@@ -266,7 +268,7 @@ async fn synthetic_fallback_binds_later_jsonl_tool_without_second_tool_call() ->
     );
 
     let tools = &setup.tools;
-    let bound = tools.bind_tool_use("toolu_real_jsonl", "Bash", &input);
+    let bound = tools.bind_tool_use("toolu_real_jsonl", "Bash", &input, None);
     assert_eq!(
         bound.await.0.as_ref(),
         synthetic,
