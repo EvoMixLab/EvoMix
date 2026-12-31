@@ -31,18 +31,32 @@ enum Command {
 }
 
 impl Tailer {
-    /// Starts following `path` from `offset` bytes on, where `inode` is the file that held those
-    /// bytes when the offset was taken, or `None` when there was no file yet, with `reader` as
-    /// what it has taken so far.
-    pub(crate) fn start(
+    /// Starts following a new session's transcript at `path`, which Claude Code may not have
+    /// made yet, with `reader` as what it has taken so far.
+    pub(crate) fn start_new(
         path: PathBuf,
-        offset: u64,
-        inode: Option<u64>,
         shared: Arc<Shared>,
         reader: Transcript,
     ) -> (Self, JoinHandle<()>) {
         let (commands, receiver) = mpsc::channel(QUEUE);
-        let task = tokio::spawn(run(path, offset, inode, shared, receiver, reader));
+        let task = tokio::spawn(run(Following::New { path }, shared, receiver, reader));
+        (Self { commands }, task)
+    }
+
+    /// Starts following a conversation that exists already, whose `follower` is open, with
+    /// `reader` as what it has taken so far.
+    pub(crate) fn start_following(
+        follower: Follower,
+        shared: Arc<Shared>,
+        reader: Transcript,
+    ) -> (Self, JoinHandle<()>) {
+        let (commands, receiver) = mpsc::channel(QUEUE);
+        let task = tokio::spawn(run(
+            Following::Open(Box::new(follower)),
+            shared,
+            receiver,
+            reader,
+        ));
         (Self { commands }, task)
     }
 
@@ -55,16 +69,25 @@ impl Tailer {
     }
 }
 
+/// What the tailer starts from: a transcript Claude Code may not have made yet, or an open
+/// follower.
+enum Following {
+    New { path: PathBuf },
+    Open(Box<Follower>),
+}
+
 async fn run(
-    path: PathBuf,
-    offset: u64,
-    inode: Option<u64>,
+    beginning: Following,
     shared: Arc<Shared>,
     mut commands: mpsc::Receiver<Command>,
     mut transcript: Transcript,
 ) {
-    let Some(mut follower) = follow(&path, offset, inode, &mut commands, &shared).await else {
-        return;
+    let mut follower = match beginning {
+        Following::Open(follower) => *follower,
+        Following::New { path } => match follow(&path, &mut commands, &shared).await {
+            Some(follower) => follower,
+            None => return,
+        },
     };
     loop {
         tokio::select! {
@@ -87,21 +110,17 @@ async fn run(
     }
 }
 
-/// Starts following the transcript. A folder Claude Code has not made yet is waited for, since
-/// Claude Code makes it with the first row; catch-up requests are answered meanwhile.
+/// Starts following a new session's transcript. A folder Claude Code has not made yet is waited
+/// for, since Claude Code makes it with the first row; catch-up requests are answered meanwhile.
 async fn follow(
     path: &Path,
-    offset: u64,
-    inode: Option<u64>,
     commands: &mut mpsc::Receiver<Command>,
     shared: &Shared,
 ) -> Option<Follower> {
     loop {
-        match Follower::new(path, offset, inode).await {
+        match Follower::new(path, 0, None).await {
             Ok(follower) => return Some(follower),
-            Err(error)
-                if error.kind() == io::ErrorKind::NotFound && offset == 0 && inode.is_none() =>
-            {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 tokio::select! {
                     () = tokio::time::sleep(FOLDER_WAIT) => {}
                     command = commands.recv() => match command {
@@ -193,7 +212,7 @@ mod tests {
         let path = folder.join("session.jsonl");
         let (shared, _slave) = shared_for(&path)?;
         let (tailer, _task) =
-            Tailer::start(path.clone(), 0, None, shared.clone(), Transcript::default());
+            Tailer::start_new(path.clone(), shared.clone(), Transcript::default());
         shared.attach_tailer(tailer);
         let mut turn = shared.turns().begin()?;
         shared.begin_turn().await;
