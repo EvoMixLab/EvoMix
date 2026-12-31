@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::TestResult;
-use crate::claude_fake::{call, error_message};
+use crate::claude_fake::{call, error_kind, error_message};
 use crate::claude_session::{Session, open, resume_params};
 use crate::wire_frames::{error_code, error_session_id};
 
@@ -81,23 +81,18 @@ async fn a_prompt_after_resume_appends_to_the_same_transcript() -> TestResult {
 }
 
 #[tokio::test]
-async fn resuming_skips_the_history_when_claude_code_replaces_the_transcript() -> TestResult {
-    let (session, shown) = resumed().await?;
+async fn a_replaced_transcript_fails_the_turn_and_says_to_open_the_session_again() -> TestResult {
+    let (session, _shown) = resumed().await?;
 
     let reply = session.prompt("rewrite transcript").await?;
 
-    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
-    let all = session.updates();
-    let chunks: Vec<&Value> = all[shown..]
-        .iter()
-        .filter(|update| update["sessionUpdate"] == "agent_message_chunk")
-        .collect();
-    assert!(!chunks.is_empty(), "{:?}", &all[shown..]);
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("transcript_unreadable"), "{reply}");
+    let message = error_message(&reply);
+    assert!(message.contains("replaced"), "{message}");
     assert!(
-        chunks
-            .iter()
-            .all(|chunk| chunk["messageId"] == "display-hello-1"),
-        "the rows before the resume are not shown again: {chunks:?}"
+        message.contains("Close the session and open it again"),
+        "{message}"
     );
     session.client.shutdown_and_join().await??;
     Ok(())

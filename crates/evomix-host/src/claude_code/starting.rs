@@ -1,9 +1,11 @@
 //! A Claude Code start that is not ready yet: the process, its terminal and what it showed.
 
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 use tokio::sync::{mpsc, watch};
 
@@ -54,13 +56,23 @@ fn missing_record(path: &Path) -> DriverError {
 }
 
 /// Reads the history out of the transcript file, or out of its first `len` bytes when `len` is
-/// given, on a blocking thread: a long conversation is many megabytes. The reader it returns has
-/// taken those lines, so the live tailer skips them even when the file is replaced or cut.
-async fn read_history(path: &Path, len: Option<u64>) -> Result<History, DriverError> {
-    let bytes = tokio::fs::read(path)
+/// given, on a blocking thread: a long conversation is many megabytes. Returns the inode of the
+/// file it read. The reader it returns has taken those lines, so the live tailer goes on after
+/// them.
+async fn read_history(path: &Path, len: Option<u64>) -> Result<(History, u64), DriverError> {
+    let mut file = tokio::fs::File::open(path)
         .await
         .map_err(|error| record_error(path, &error))?;
-    tokio::task::spawn_blocking(move || {
+    let inode = file
+        .metadata()
+        .await
+        .map_err(|error| record_error(path, &error))?
+        .ino();
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .await
+        .map_err(|error| record_error(path, &error))?;
+    let history = tokio::task::spawn_blocking(move || {
         let bytes = match len {
             Some(len) => {
                 let len = usize::try_from(len).unwrap_or(usize::MAX).min(bytes.len());
@@ -76,7 +88,8 @@ async fn read_history(path: &Path, len: Option<u64>) -> Result<History, DriverEr
             "startup_failed",
             format!("EvoMix could not read Claude Code's transcript: {error}"),
         )
-    })
+    })?;
+    Ok((history, inode))
 }
 
 /// What a start owns until Claude Code is ready: the process, its terminal and what it showed.
@@ -146,27 +159,30 @@ impl Starting {
         self,
         transcript_path: String,
         transcript_len: Option<u64>,
+        transcript_ino: Option<u64>,
         start: Start,
     ) -> Result<(ClaudeSession, Vec<Record>), DriverError> {
         let transcript_path = PathBuf::from(transcript_path);
-        let (offset, reader, records, unreadable) = match start {
-            Start::New => (0, Transcript::default(), Vec::new(), 0),
+        let (offset, inode, reader, records, unreadable) = match start {
+            Start::New => (0, None, Transcript::default(), Vec::new(), 0),
             Start::Resume => {
                 let len = transcript_len.ok_or_else(|| missing_record(&transcript_path))?;
-                let history = read_history(&transcript_path, Some(len)).await?;
-                (history.offset, history.reader, Vec::new(), 0)
+                let inode = transcript_ino.ok_or_else(|| missing_record(&transcript_path))?;
+                let (history, _) = read_history(&transcript_path, Some(len)).await?;
+                (history.offset, Some(inode), history.reader, Vec::new(), 0)
             }
             Start::Load => {
-                let history = read_history(&transcript_path, None).await?;
+                let (history, inode) = read_history(&transcript_path, None).await?;
                 (
                     history.offset,
+                    Some(inode),
                     history.reader,
                     history.records,
                     history.unreadable,
                 )
             }
         };
-        let session = self.run(transcript_path, offset, reader)?;
+        let session = self.run(transcript_path, offset, inode, reader)?;
         if unreadable > 0 {
             session.shared.loaded_unreadable(unreadable);
         }
@@ -174,11 +190,13 @@ impl Starting {
     }
 
     /// Hands the ready process and its terminal to a running session whose tailer reads the
-    /// transcript from `offset` on, with `reader` as what it has taken so far.
+    /// transcript from `offset` on, where `inode` is the file that held those bytes or `None`
+    /// when there was no file yet, with `reader` as what it has taken so far.
     pub(crate) fn run(
         self,
         transcript_path: PathBuf,
         offset: u64,
+        inode: Option<u64>,
         reader: Transcript,
     ) -> Result<ClaudeSession, DriverError> {
         let (writer, writer_task) = Writer::start(self.pty.clone());
@@ -188,7 +206,8 @@ impl Starting {
             writer,
             transcript_path.clone(),
         ));
-        let (tailer, tailer_task) = Tailer::start(transcript_path, offset, shared.clone(), reader);
+        let (tailer, tailer_task) =
+            Tailer::start(transcript_path, offset, inode, shared.clone(), reader);
         shared.attach_tailer(tailer);
         let hook_task = tokio::spawn(hooks::consume(self.hook_events, shared.clone()));
         let answer_task = tokio::spawn(state::answer_timer(shared.clone()));

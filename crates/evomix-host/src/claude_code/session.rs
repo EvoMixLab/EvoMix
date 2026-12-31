@@ -91,6 +91,7 @@ async fn start_with(
         Startup::Ready {
             transcript_path,
             transcript_len,
+            transcript_ino,
         } => {
             let Some(transcript_path) = transcript_path else {
                 return Err(failure(
@@ -98,7 +99,9 @@ async fn start_with(
                     "Claude Code did not say where its transcript is".to_owned(),
                 ));
             };
-            starting.begin(transcript_path, transcript_len, start).await
+            starting
+                .begin(transcript_path, transcript_len, transcript_ino, start)
+                .await
         }
         Startup::Exited => Err(starting.exited(start, &session_id).await),
         Startup::NotReady {

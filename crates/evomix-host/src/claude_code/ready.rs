@@ -1,5 +1,6 @@
 //! Waiting until Claude Code can take a message: its start hook arrived and it reported `state=idle`.
 
+use std::os::unix::fs::MetadataExt;
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -21,6 +22,8 @@ pub(crate) enum Startup {
         /// How long the transcript file was when the start hook arrived, before Claude Code
         /// was ready: what a resumed conversation holds at spawn, which its tailer skips.
         transcript_len: Option<u64>,
+        /// The file that held those bytes when the start hook arrived.
+        transcript_ino: Option<u64>,
     },
     /// The process ended before it was ready.
     Exited,
@@ -63,6 +66,7 @@ pub(crate) async fn wait(
             return Startup::Ready {
                 transcript_path: started.transcript_path.clone(),
                 transcript_len: started.transcript_len,
+                transcript_ino: started.transcript_ino,
             };
         }
         tokio::select! {
@@ -73,16 +77,14 @@ pub(crate) async fn wait(
             event = hooks.recv(), if started.is_none() => match event {
                 Some(event) => {
                     if let Some(transcript_path) = our_start(&event, session_id) {
-                        let transcript_len = match &transcript_path {
-                            Some(path) => tokio::fs::metadata(path)
-                                .await
-                                .ok()
-                                .map(|meta| meta.len()),
+                        let meta = match &transcript_path {
+                            Some(path) => tokio::fs::metadata(path).await.ok(),
                             None => None,
                         };
                         started = Some(Started {
                             transcript_path,
-                            transcript_len,
+                            transcript_len: meta.as_ref().map(std::fs::Metadata::len),
+                            transcript_ino: meta.as_ref().map(std::fs::Metadata::ino),
                         });
                     }
                 }
@@ -100,6 +102,7 @@ pub(crate) async fn wait(
 struct Started {
     transcript_path: Option<String>,
     transcript_len: Option<u64>,
+    transcript_ino: Option<u64>,
 }
 
 /// The transcript path of this session's SessionStart, or `None` for another event or another session.
