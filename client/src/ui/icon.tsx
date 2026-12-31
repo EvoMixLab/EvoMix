@@ -13,9 +13,10 @@ function svg(icon: IconNode): string {
 }
 
 /** A Lucide icon in the color of its `tint-*` class. */
-export function Icon(props: { icon: IconNode; class?: string }) {
+export function Icon(props: { icon: IconNode; class?: string; testID?: string }) {
   return (
     <Image
+      testID={props.testID}
       class={props.class ?? "size-4 tint-foreground"}
       src={`data:image/svg+xml;utf8,${encodeURIComponent(svg(props.icon))}`}
     />

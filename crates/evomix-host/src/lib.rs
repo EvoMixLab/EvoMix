@@ -6,6 +6,7 @@ mod agent;
 mod claude_code;
 #[doc(hidden)]
 pub mod claude_pty;
+mod claude_trust;
 mod codex;
 mod conversation;
 mod environment;
@@ -20,6 +21,7 @@ mod watcher;
 
 pub use agent::{Agent, Setup, Step};
 pub use claude_code::ClaudeCode;
+pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
