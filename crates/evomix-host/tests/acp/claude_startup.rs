@@ -91,28 +91,6 @@ async fn a_chosen_permission_mode_and_model_are_passed_to_claude() -> TestResult
 }
 
 #[tokio::test]
-async fn mcp_servers_are_refused_for_now() -> TestResult {
-    let fake = FakeClaude::new()?;
-    let client = WireClient::start_with(fake.driver(), config());
-    client.initialize().await?;
-
-    let reply = call(
-        &client,
-        "session/new",
-        json!({"cwd": fake.cwd()?, "mcpServers": [{"name": "fs", "command": "/bin/true"}]}),
-    )
-    .await?;
-    assert_eq!(error_code(&reply), Some(-32602), "{reply}");
-    assert!(
-        error_message(&reply).contains("MCP"),
-        "the error says what is not supported: {reply}"
-    );
-    assert!(fake.events("start").is_empty(), "claude never starts");
-    client.shutdown_and_join().await??;
-    Ok(())
-}
-
-#[tokio::test]
 async fn a_claude_that_is_not_installed_is_reported_with_where_to_get_it() -> TestResult {
     let fake = FakeClaude::new()?;
     let environment = [("PATH", "/nonexistent")].into_iter().collect();

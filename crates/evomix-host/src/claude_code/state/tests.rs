@@ -210,6 +210,64 @@ async fn a_cancel_for_the_next_prompt_after_a_stopped_turn_waits_for_it() -> std
     Ok(())
 }
 
+/// Collects the fields of every event a test's subscriber sees.
+struct Capture(std::sync::Arc<std::sync::Mutex<Vec<String>>>);
+
+impl tracing::Subscriber for Capture {
+    fn enabled(&self, _metadata: &tracing::Metadata<'_>) -> bool {
+        true
+    }
+    fn new_span(&self, _span: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+        tracing::span::Id::from_u64(1)
+    }
+    fn record(&self, _span: &tracing::span::Id, _values: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _span: &tracing::span::Id, _follows: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        let mut lines = self.0.lock().unwrap_or_else(|error| error.into_inner());
+        lines.push(fields.text);
+    }
+    fn enter(&self, _span: &tracing::span::Id) {}
+    fn exit(&self, _span: &tracing::span::Id) {}
+}
+
+#[derive(Default)]
+struct Fields {
+    text: String,
+}
+
+impl tracing::field::Visit for Fields {
+    fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+        if !self.text.is_empty() {
+            self.text.push(' ');
+        }
+        self.text.push_str(&format!("{}={:?}", field.name(), value));
+    }
+}
+
+#[test]
+fn a_failed_mcp_server_is_reported_with_its_name_and_error() {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let _guard = tracing::subscriber::set_default(Capture(lines.clone()));
+
+    super::text::report_failed_mcp_server(&crate::claude_pty::transcript::FailedMcpServer {
+        name: "fs".to_owned(),
+        error_code: Some("ENOENT".to_owned()),
+        error: Some("spawn /nope ENOENT".to_owned()),
+    });
+
+    let lines = lines.lock().unwrap_or_else(|error| error.into_inner());
+    assert_eq!(lines.len(), 1, "{lines:?}");
+    assert!(lines[0].contains("server=fs"), "{lines:?}");
+    assert!(lines[0].contains("error_code=\"ENOENT\""), "{lines:?}");
+    assert!(lines[0].contains("spawn /nope ENOENT"), "{lines:?}");
+    assert!(
+        lines[0].contains("an MCP server of the session did not connect"),
+        "{lines:?}"
+    );
+}
+
 #[tokio::test]
 async fn an_end_of_other_work_ready_with_the_acceptance_is_settled_before_the_prompt_waits()
 -> std::io::Result<()> {
