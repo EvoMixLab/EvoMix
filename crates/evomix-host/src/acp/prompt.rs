@@ -1,5 +1,6 @@
 use std::future::Future;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use agent_client_protocol::RequestCancellation;
@@ -21,6 +22,14 @@ pub(crate) struct PromptJob {
     pub cancel_rx: watch::Receiver<bool>,
     pub cancellation: RequestCancellation,
     pub blocks: Vec<ContentBlock>,
+}
+
+impl PromptJob {
+    /// Whether the client has stopped the turn or closed its session. That the session is closed says less, because the
+    /// server also closes it for a driver that ignores a cancel, and then the turn keeps its own reason.
+    fn stopped_by_client(&self) -> bool {
+        self.slot.stopped_by_client.load(Ordering::SeqCst) || self.cancellation.is_cancelled()
+    }
 }
 
 enum TurnPhase {
@@ -57,25 +66,26 @@ pub(crate) fn spawn_prompt(
     outbound: OutboundBudget,
 ) {
     tokio::spawn(async move {
-        let response = run_turn(&job, &config).await;
+        let phase = run_turn(&job, &config).await;
         job.entry.finish_turn(&job.slot);
+        // Read only now, because the client can stop the turn until it is finished.
+        let stopped = job.stopped_by_client();
+        let response =
+            turn_result(phase, stopped, &job.entry.session_id.0).and_then(encode_prompt_outcome);
         respond(&outbound, responder, response);
     });
 }
 
-async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, AcpError> {
+/// Returns once the last updates of the turn have gone out.
+async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> TurnPhase {
     let mut cancel_rx = job.cancel_rx.clone();
     // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
     job.entry.hooks.settle_tool_actions().await;
     let ends_at_start = job.entry.tools.turn_ends();
     let phase = run_driver_phase(job, config, &mut cancel_rx).await;
-    let client_cancelled = match &phase {
-        TurnPhase::Cancelled => true,
-        TurnPhase::Finished(_) | TurnPhase::Faulted(_) => job.entry.is_closed(),
-    };
-
-    flush_turn_updates(job, client_cancelled, ends_at_start).await;
-    turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
+    let cancelled = matches!(phase, TurnPhase::Cancelled) || job.stopped_by_client();
+    flush_turn_updates(job, cancelled, ends_at_start).await;
+    phase
 }
 
 /// Runs the driver prompt; a driver that ignores cancel past the fallback has its session closed.
@@ -179,10 +189,10 @@ async fn flush_turn_updates(job: &PromptJob, cancelled: bool, ends_at_start: u64
 
 fn turn_result(
     phase: TurnPhase,
-    client_cancelled: bool,
+    stopped_by_client: bool,
     session_id: &str,
 ) -> Result<TurnOutcome, AcpError> {
-    if client_cancelled {
+    if stopped_by_client {
         return Ok(TurnOutcome::cancelled());
     }
     match phase {

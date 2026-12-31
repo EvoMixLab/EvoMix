@@ -158,6 +158,39 @@ async fn concurrent_identical_inputs_pair_without_duplicates_or_cross_answers() 
 }
 
 #[tokio::test]
+async fn a_call_that_another_hook_has_changed_stays_one_call() -> TestResult {
+    let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
+    announce_bash(&setup, &json!({"command": "git status"}), "toolu_changed").await?;
+
+    // Claude Code asks with the changed input and names no `tool_use_id`.
+    let changed = json!({"command": "wrapped git status"});
+    let hook = setup.post_bash_permission(changed.clone());
+    let received = setup.mock.next_permission().await?;
+    assert_eq!(tool_call_id(&received), "toolu_changed");
+    let fields = &received.request.tool_call.fields;
+    assert_eq!(
+        fields.raw_input.as_ref(),
+        Some(&changed),
+        "the person sees what will run"
+    );
+    setup.select_option(&received, "allow-once");
+    assert_exact_allow_reply(&hook.reply().await?, &changed)?;
+
+    post_bash_completed(&setup, &changed, "toolu_changed").await?;
+    assert_eq!(
+        setup.mock.order_summary(),
+        vec![
+            "tool_call:toolu_changed:pending",
+            "request_permission:toolu_changed",
+            "tool_update:toolu_changed:in_progress",
+            "tool_update:toolu_changed:completed",
+        ]
+    );
+    setup.receiver.close();
+    Ok(())
+}
+
+#[tokio::test]
 async fn allow_after_tool_call_ended_is_denied_with_its_own_message() -> TestResult {
     let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
     let input = json!({"command": "ls"});

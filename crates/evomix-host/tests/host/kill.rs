@@ -44,6 +44,7 @@ async fn an_app_that_writes() -> TestResult {
         message += 1;
         let id = MessageId(format!("m{message}"));
         let number = session.send(id, &format!("count {message}")).await?;
+        let number = number.ok_or("the run is over")?;
         println!("sent {message} {number}");
     }
 }

@@ -55,7 +55,6 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
     assert_eq!(store.sessions_after(0).await, []);
     let new = NewSession {
         agent: AgentKind::ClaudeCode,
-        folder: "tests/host/programs".into(),
         model: Some("m1".to_owned()),
         ..new_session("hang")
     };

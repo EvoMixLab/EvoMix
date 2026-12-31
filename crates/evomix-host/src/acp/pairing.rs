@@ -7,6 +7,7 @@ use tokio::sync::watch;
 
 use crate::acp::token;
 
+mod changed_input;
 mod state;
 mod subagent_calls;
 
@@ -33,8 +34,13 @@ fn sorted_value(value: &Value) -> Value {
     }
 }
 
+/// What the keys of all calls of one tool in one session begin with.
+fn tool_scope(session_id: &str, tool_name: &str) -> String {
+    format!("{session_id}\u{0}{tool_name}\u{0}")
+}
+
 fn pool_key(session_id: &str, tool_name: &str, input: &Value) -> String {
-    format!("{session_id}\u{0}{}", orphan_key(tool_name, input))
+    tool_scope(session_id, tool_name) + &canonical_json(input)
 }
 
 fn orphan_key(tool_name: &str, input: &Value) -> String {
@@ -55,8 +61,9 @@ pub struct PairMatch {
 
 /// Pairs `PermissionRequest` hooks to `PreToolUse` (or JSONL-registered) tool use ids.
 ///
-/// Consumption is FIFO per `(session_id, tool_name, canonical tool_input)`. An unmatched request
-/// waits asynchronously for at most `wait` and then gets a synthetic `call_<hex>` id.
+/// Consumption is FIFO per `(session_id, tool_name, canonical tool_input)`, unfinished calls first. An unmatched
+/// request waits asynchronously for at most `wait`. Then it gets the unfinished call of its tool with the closest
+/// input, or else a synthetic `call_<hex>` id.
 #[derive(Clone)]
 pub struct PairingPool {
     state: Arc<Mutex<PoolState>>,
@@ -153,19 +160,29 @@ impl PairingPool {
         let deadline = tokio::time::Instant::now() + wait;
         loop {
             let change = receiver.changed();
-            let paired = lock_unpoison(&self.state).take_fifo(&key);
+            let waited = tokio::time::Instant::now() >= deadline;
+            let paired = {
+                let mut state = lock_unpoison(&self.state);
+                match state.take_unfinished(&key) {
+                    None if waited => {
+                        let scope = tool_scope(session_id, tool_name);
+                        state.take_without_exact(&scope, &key, input)
+                    }
+                    exact => exact,
+                }
+            };
             if let Some(id) = paired {
                 return Ok(PairMatch {
                     tool_call_id: id,
                     paired_pre_tool: true,
                 });
             }
-            if tokio::time::Instant::now() >= deadline {
+            if waited {
                 break;
             }
             tokio::select! {
-                _ = change => continue,
-                () = tokio::time::sleep_until(deadline) => break,
+                _ = change => {}
+                () = tokio::time::sleep_until(deadline) => {}
             }
         }
         let synthetic = self.add_synthetic(&orphan_key(tool_name, input))?;

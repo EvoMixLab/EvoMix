@@ -42,6 +42,9 @@ pub const HTTP_HOOK_EVENTS: [&str; 12] = [
 /// Default approval expiry (30 minutes) from the approved specification.
 pub const DEFAULT_APPROVAL_EXPIRY_SECS: u64 = 1800;
 
+/// The file next to the settings file from which `curl` reads its options.
+const BRIDGE_OPTIONS_FILE: &str = "session-start.curl";
+
 /// Extra seconds added to `PermissionRequest.timeout` so HTTP deny wins over hook timeout.
 pub const PERMISSION_TIMEOUT_MARGIN_SECS: u64 = 60;
 
@@ -98,36 +101,72 @@ pub fn resolve_curl_path() -> io::Result<PathBuf> {
 
 fn quote_shell_path(path: &Path) -> io::Result<String> {
     let text = path.to_str().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidInput, "curl path is not valid UTF-8")
+        let message = format!(
+            "The SessionStart hook cannot use the path {}, because it is not valid UTF-8. TMPDIR and PATH decide which path it is.",
+            path.display()
+        );
+        io::Error::new(io::ErrorKind::InvalidInput, message)
     })?;
-    if text.contains('\'') {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "curl path must not contain single quote characters",
-        ));
-    }
     let safe_unquoted = text
         .bytes()
         .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b'.' | b'_' | b'-'));
     if safe_unquoted {
         Ok(text.to_owned())
     } else {
-        Ok(format!("'{text}'"))
+        // Nothing else is special between single quotes.
+        Ok(format!("'{}'", text.replace('\'', r"'\''")))
     }
+}
+
+/// The options with which `curl` posts its standard input to the `SessionStart` URL.
+///
+/// A proxy cannot reach the loopback address, and it would learn the token in the URL.
+fn bridge_options(hook_base_url: &str) -> String {
+    let base = hook_base_url.trim_end_matches('/');
+    format!(
+        "url = \"{base}/SessionStart\"\n\
+         noproxy = \"*\"\n\
+         silent\n\
+         show-error\n\
+         max-time = 5\n\
+         header = \"Content-Type: application/json\"\n\
+         data-binary = \"@-\"\n"
+    )
+}
+
+/// The `host:port` of the hook server.
+fn hook_address(hook_base_url: &str) -> io::Result<&str> {
+    hook_base_url
+        .strip_prefix("http://")
+        .and_then(|rest| rest.split('/').next())
+        .filter(|address| !address.is_empty())
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "The hook server has no http address",
+            )
+        })
 }
 
 /// Builds the `--settings` JSON: one `type: "http"` hook per `HTTP_HOOK_EVENTS` entry plus one `SessionStart` command curl bridge.
 ///
 /// Measured: `type: "http"` `SessionStart` sends zero HTTP requests in interactive Claude Code, while
-/// a startup-only `command` hook forwarding stdin via `curl --data-binary @-` to our loopback endpoint
-/// delivers every startup/resume reliably. All URLs are loopback-only with the random token.
-pub fn build_settings_json(hook_base_url: &str, approval_expiry: Duration) -> io::Result<Value> {
+/// a startup-only `command` hook that posts stdin with `curl` to our loopback endpoint delivers every
+/// startup/resume reliably. All URLs are loopback-only with the random token. The command names only the
+/// file with the options of `curl`, because every user of the computer can read the arguments of a program.
+///
+/// With its Bash sandbox on, Claude Code asks in its terminal before it sends an HTTP hook to an address that is not
+/// listed. The entry adds to the person's own list and does not switch the sandbox on.
+pub fn build_settings_json(
+    hook_base_url: &str,
+    approval_expiry: Duration,
+    bridge_options_path: &Path,
+) -> io::Result<Value> {
     let base = hook_base_url.trim_end_matches('/');
     let curl = quote_shell_path(&resolve_curl_path()?)?;
-    let session_start_url = format!("{base}/SessionStart");
-    let bridge_command = format!(
-        "{curl} -sS -m 5 -X POST -H 'Content-Type: application/json' --data-binary @- '{session_start_url}'"
-    );
+    let options = quote_shell_path(bridge_options_path)?;
+    // As its first argument, `-q` keeps `curl` from reading the person's own options.
+    let bridge_command = format!("{curl} -q -K {options}");
 
     let mut hooks = Map::new();
     hooks.insert(
@@ -154,10 +193,24 @@ pub fn build_settings_json(hook_base_url: &str, approval_expiry: Duration) -> io
         }
         hooks.insert(event.to_owned(), json!([{ "hooks": [handler] }]));
     }
-    Ok(json!({ "hooks": hooks }))
+    Ok(json!({
+        "hooks": hooks,
+        "sandbox": { "network": { "allowedDomains": [hook_address(base)?] } },
+    }))
 }
 
-/// Owns the private `0700` temp directory and `0600` settings file, removing both on drop.
+/// Writes a new file that only the owner can read.
+fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)?;
+    file.write_all(bytes)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+/// Owns the private `0700` temp directory with the settings file and the options of `curl`, and removes it on drop.
 #[derive(Debug)]
 pub struct TempSettings {
     dir: TempDir,
@@ -171,18 +224,12 @@ impl TempSettings {
             .permissions(std::fs::Permissions::from_mode(0o700))
             .tempdir()?;
         std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700))?;
+        let options_path = dir.path().join(BRIDGE_OPTIONS_FILE);
+        write_private(&options_path, bridge_options(hook_base_url).as_bytes())?;
+        let settings = build_settings_json(hook_base_url, approval_expiry, &options_path)?;
+        let bytes = serde_json::to_vec_pretty(&settings).map_err(io::Error::other)?;
         let path = dir.path().join("settings.json");
-        let bytes =
-            serde_json::to_vec_pretty(&build_settings_json(hook_base_url, approval_expiry)?)
-                .map_err(io::Error::other)?;
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .open(&path)?;
-        file.write_all(&bytes)?;
-        drop(file);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
+        write_private(&path, &bytes)?;
         Ok(Self { dir, path })
     }
 
