@@ -3,6 +3,7 @@ import { Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
 import { Buttons } from "./Buttons";
+import { Choices } from "./Choices";
 import { Composers } from "./Composers";
 import { Dialogs } from "./Dialogs";
 import { Lists } from "./Lists";
@@ -33,6 +34,7 @@ export function Gallery(props: { onBack: () => void }) {
         />
       </View>
       <Buttons onChoose={(name) => chosen.set(name)} />
+      <Choices />
       <TextFields onChoose={(name) => chosen.set(name)} />
       <Menus onChoose={(name) => chosen.set(name)} />
       <Dialogs onChoose={(name) => chosen.set(name)} />

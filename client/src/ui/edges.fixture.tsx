@@ -3,6 +3,7 @@ import { Ellipsis } from "lucide";
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "./button";
+import { Checkbox } from "./checkbox";
 import { Composer } from "./composer";
 import { Dialog } from "./dialog";
 import { Menu, MenuItem } from "./menu";
@@ -31,6 +32,7 @@ mount(() => (
       </View>
       <Message from="agent" name="Agent" text={MARKDOWN} />
       <Held />
+      <Checkbox label="Held checked" checked onChange={() => {}} />
       <FolderComposer />
       <IconMenu />
     </View>

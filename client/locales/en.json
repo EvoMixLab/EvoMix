@@ -38,6 +38,15 @@
       "share": "Share",
       "shareTip": "Share the session"
     },
+    "choices": {
+      "title": "Choices",
+      "host": "Allow registry.npmjs.org for this session",
+      "hostScope": "Everything over https, on the same port.",
+      "untilQuit": "Until you stop Codex or quit EvoMix.",
+      "rights": "Allow these rights for the whole session",
+      "own": "My own answer",
+      "ownTest": "Another test"
+    },
     "fields": {
       "title": "Text fields",
       "name": "Name",
