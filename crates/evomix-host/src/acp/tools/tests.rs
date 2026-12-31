@@ -11,7 +11,7 @@ use tokio::sync::{Notify, mpsc, watch};
 use super::{ToolHandle, lock_states};
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
-use crate::acp::outgoing::{UpdateSender, UpdateSink};
+use crate::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use crate::acp::pairing::PoolCounts;
 use crate::acp::retired::RETIRED_IDS_CAP;
 
@@ -342,6 +342,10 @@ impl UpdateSink for HeldFailure {
                 .push(update);
             Ok(())
         })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Err(DriverError::general("the tools send no notices")) })
     }
 
     fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
