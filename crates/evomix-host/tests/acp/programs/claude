@@ -55,6 +55,7 @@ my $no_http_hooks = $ENV{FAKE_CLAUDE_NO_HTTP_HOOKS} // 0;
 my $working_said = 0;
 my $foreign_said = 0;
 my $unreadable_said = 0;
+my $own_work_said = 0;
 my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
@@ -255,6 +256,16 @@ sub take_prompt {
             transcript_raw("{this line cannot be read");
             $unreadable_said = 1;
         }
+        if ($ENV{FAKE_CLAUDE_OWN_WORK_ON_DROP} && !$own_work_said) {
+            # Work Claude Code started itself ends while the message is still in the box.
+            stop("prompt-own", "Own answer.");
+            transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+                origin => { kind => "task-notification" },
+                message => { role => "user", content => "A background task has finished." } });
+            transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own answer." }]));
+            transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => $FALSE });
+            $own_work_said = 1;
+        }
         substr($$input, $after, 2, "");
         if ($stray_prompt) {
             # Work that Claude Code started itself reports a prompt of its own.
@@ -421,6 +432,13 @@ sub answer {
     }
     my $prompt_id = "prompt-$prompts";
     my $turn_id = "turn-$prompts";
+    if ($ENV{FAKE_CLAUDE_OWN_WORK_CLOSE} && $prompts > 1) {
+        # The work Claude Code started itself before this message ends while the message is sent.
+        stop("prompt-own", "Own answer.");
+        transcript(assistant_row("row-own-2", "msg_own_2", [{ type => "text", text => "Own answer." }]));
+        transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => $FALSE });
+        select(undef, undef, undef, 0.3);
+    }
     my $late_ms = $ENV{FAKE_CLAUDE_LATE_HOOK_MS} // 0;
     if ($late_ms || $ENV{FAKE_CLAUDE_OTHER_HOOK}) {
         # Claude Code reports that it works before a hook of the message reaches EvoMix.

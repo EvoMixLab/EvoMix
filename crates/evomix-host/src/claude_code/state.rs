@@ -184,21 +184,23 @@ impl Shared {
         &self.transcript_path
     }
 
-    pub(crate) fn set_fault(&self, kind: &str, message: String) {
+    pub(crate) fn set_fault(&self, kind: &str, detail: String, message: String) {
         let mut fault = lock(&self.fault);
         if fault.is_none() {
             *fault = Some(Fault {
                 kind: kind.to_owned(),
+                detail,
                 message,
             });
         }
     }
 
     /// Ends the running turn with a fault that stays for the life of the session.
-    pub(crate) fn fail(&self, kind: &str, message: String) {
-        self.set_fault(kind, message.clone());
+    pub(crate) fn fail(&self, kind: &str, detail: String, message: String) {
+        self.set_fault(kind, detail.clone(), message.clone());
         self.turns().end(TurnEnd::Fault(Fault {
             kind: kind.to_owned(),
+            detail,
             message,
         }));
     }
@@ -257,12 +259,13 @@ impl Shared {
                 // The connection is closed, so nobody is left to tell.
                 return;
             }
+            let detail = format!("a session update could not be sent ({})", error.message);
             // An update the server does not pass on is never dropped; it counts as a lost event.
             self.fail(
                 "hook_fault",
+                detail.clone(),
                 format!(
-                    "a session update could not be sent ({}), so EvoMix no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record.",
-                    error.message
+                    "{detail}, so EvoMix no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
                 ),
             );
         }
