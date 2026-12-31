@@ -1,6 +1,11 @@
 //! Short names for events and for what a conversation shows.
 
-use evomix_protocol::{Content, Event, MessageId, News, Row, SessionEvent, ToolStatus, Transcript};
+use evomix_protocol::{
+    Content, Event, Mark, MessageId, News, Row, SessionEvent, ToolStatus, Transcript,
+};
+
+pub const WAITING: Option<Mark> = Some(Mark::Waiting);
+pub const BLOCKED: Option<Mark> = Some(Mark::Blocked);
 
 pub fn message(text: &str) -> Event {
     Event::Message {
@@ -29,6 +34,15 @@ pub fn finished(id: &str, failed: bool) -> Event {
     }
 }
 
+/// A hook has blocked the messages from the first of these numbers to the other.
+pub fn blocked(first: u64, through: u64, reason: &str) -> Event {
+    Event::Blocked {
+        first,
+        through,
+        reason: reason.to_owned(),
+    }
+}
+
 pub fn failed(reason: &str) -> Event {
     Event::Failed(reason.to_owned())
 }
@@ -40,11 +54,11 @@ pub fn ended() -> Event {
     }
 }
 
-pub fn said(text: &str, taken: bool) -> Content {
+pub fn said(text: &str, mark: Option<Mark>) -> Content {
     Content::Message {
         id: MessageId(text.to_owned()),
         text: text.to_owned(),
-        taken,
+        mark,
     }
 }
 
@@ -94,7 +108,14 @@ pub fn show(rows: &mut Vec<Row>, news: News) {
     for row in rows.iter_mut().rev() {
         match &mut row.content {
             Content::Answer(answer) => answer.push_str(&rest.take().unwrap_or_default()),
-            Content::Message { taken, .. } => *taken |= Some(row.number) <= news.taken,
+            Content::Message { mark, .. } => {
+                let mut blocked = news.blocked.iter();
+                if blocked.any(|(first, through)| (*first..=*through).contains(&row.number)) {
+                    *mark = BLOCKED;
+                } else if *mark == WAITING && Some(row.number) <= news.taken {
+                    *mark = None;
+                }
+            }
             Content::Tool { status, output, .. } => {
                 let mut ends = news.tools.iter();
                 if let Some((_, end, event)) = ends.find(|(number, ..)| *number == row.number) {

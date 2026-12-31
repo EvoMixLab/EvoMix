@@ -1,28 +1,21 @@
 import { Server, SquarePen } from "lucide";
-import { cleanup, effect, signal, View } from "nsh";
+import { View } from "nsh";
 import { TitleBar } from "nsh/base";
 import { t } from "nsh/i18n";
 import { today } from "../format";
+import { takesLong } from "../patience";
 import { areKnown, page, show } from "../store/sessions";
 import { Button } from "../ui/button";
 import { List } from "../ui/list";
 import { sessionLines } from "./session-lines";
 
-/** Opening shorter than this shows nothing, so that the text does not flicker. */
-const PATIENCE = 300;
-
 /** Every session, and the ways to a new one and to the server. */
 export function Sidebar() {
   const lines = sessionLines(today());
-  const takesLong = signal(false);
-  effect(() => {
-    if (areKnown()) return;
-    const timer = setTimeout(() => takesLong.set(true), PATIENCE);
-    cleanup(() => clearTimeout(timer));
-  });
+  const isSlow = takesLong(areKnown);
   const empty = () => {
     if (areKnown()) return t("sidebar.empty");
-    return takesLong() ? t("sidebar.opening") : "";
+    return isSlow() ? t("sidebar.opening") : "";
   };
   const selected = () => {
     const current = page();

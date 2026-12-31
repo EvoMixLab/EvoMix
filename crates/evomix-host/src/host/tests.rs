@@ -103,6 +103,7 @@ async fn a_failed_write_follows_the_last_event_as_an_error() -> TestResult {
     assert_eq!(in_time(read).await??, [waiting(2)]);
     let failure = in_time(host.events_after(&session, 2)).await?;
     let failure = failure.err().ok_or("nothing has failed")?;
+    assert!(matches!(failure, StoreError::Unsaved(_)), "{failure:?}");
     assert!(
         failure.to_string().contains("the disk is full"),
         "{failure}"

@@ -47,6 +47,26 @@ impl World {
         fs::read_to_string(self.0.path().join("codex-home/opened"))
     }
 
+    /// What the stand-in knows of the person's only session, a line of JSON for each text.
+    pub fn known(&self) -> io::Result<String> {
+        let mut threads = fs::read_dir(self.0.path().join("codex-home/threads"))?;
+        let thread = threads.next().ok_or(io::ErrorKind::NotFound)??;
+        fs::read_to_string(thread.path())
+    }
+
+    /// The same Mac after a power failure at this moment, with the project of this one.
+    pub fn after_power_failure(&self) -> io::Result<Self> {
+        let later = Self::new(&[])?;
+        for file in fs::read_dir(self.0.path().join("data"))? {
+            let file = file?;
+            fs::copy(
+                file.path(),
+                later.0.path().join("data").join(file.file_name()),
+            )?;
+        }
+        Ok(later)
+    }
+
     pub fn database(&self) -> PathBuf {
         self.0.path().join("data/sessions.db")
     }
