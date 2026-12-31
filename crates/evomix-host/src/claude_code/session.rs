@@ -88,7 +88,7 @@ async fn start_with(
         None => command::find(&driver.environment).await?,
     };
     command::refuse_child_session(&driver.environment, &program)?;
-    let mcp_config = mcp::write_config(&spec)?;
+    let mcp_config = mcp::write_config(&spec).await?;
     let launch_command = match start {
         Start::New => command::new_session(&program, &spec, mcp_config.as_deref()),
         Start::Resume | Start::Load => command::resume(&program, &spec, mcp_config.as_deref()),

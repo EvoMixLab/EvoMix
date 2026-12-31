@@ -85,6 +85,29 @@ async fn two_mcp_servers_with_one_name_are_refused() -> TestResult {
 }
 
 #[tokio::test]
+async fn one_variable_named_twice_in_a_server_is_refused() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let client = WireClient::start_with(fake.driver(), config());
+    client.initialize().await?;
+    let reply = call(
+        &client,
+        "session/new",
+        json!({"cwd": fake.cwd()?, "mcpServers": [
+            {"name": "fs", "command": "/bin/true", "env": [
+                {"name": "TOKEN", "value": "a"},
+                {"name": "TOKEN", "value": "b"}
+            ]}
+        ]}),
+    )
+    .await?;
+    assert_eq!(error_code(&reply), Some(-32602), "{reply}");
+    assert!(error_message(&reply).contains("`TOKEN` twice"), "{reply}");
+    assert!(fake.events("start").is_empty(), "claude never starts");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_resumed_session_gets_the_servers_of_its_own_request() -> TestResult {
     let session = open().await?;
     let first = session.prompt("hello").await?;

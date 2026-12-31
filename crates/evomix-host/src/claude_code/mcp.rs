@@ -11,7 +11,7 @@ use crate::acp::driver::{DriverError, SessionSpec};
 
 /// Writes the session's stdio MCP servers into a `0600` file next to its settings file and
 /// returns its path; `None` when the session names no servers.
-pub(crate) fn write_config(spec: &SessionSpec) -> Result<Option<PathBuf>, DriverError> {
+pub(crate) async fn write_config(spec: &SessionSpec) -> Result<Option<PathBuf>, DriverError> {
     if spec.mcp_servers.is_empty() {
         return Ok(None);
     }
@@ -22,7 +22,14 @@ pub(crate) fn write_config(spec: &SessionSpec) -> Result<Option<PathBuf>, Driver
     let bytes = serde_json::to_vec_pretty(&config_json(&spec.mcp_servers)?).map_err(|error| {
         DriverError::general(format!("the MCP config could not be encoded: {error}"))
     })?;
-    write_private(&path, &bytes).map_err(|error| {
+    // The file is written off the async workers, as the settings file is.
+    let target = path.clone();
+    let written = tokio::task::spawn_blocking(move || write_private(&target, &bytes))
+        .await
+        .map_err(|error| {
+            DriverError::general(format!("the MCP config was not written: {error}"))
+        })?;
+    written.map_err(|error| {
         DriverError::general(format!(
             "the MCP config at {} could not be written: {error}",
             path.display()
@@ -41,11 +48,16 @@ fn config_json(servers: &[McpServerStdio]) -> Result<Value, DriverError> {
                 server.name
             ))
         })?;
-        let env: Map<String, Value> = server
-            .env
-            .iter()
-            .map(|variable| (variable.name.clone(), Value::String(variable.value.clone())))
-            .collect();
+        let mut env = Map::new();
+        for variable in &server.env {
+            let value = Value::String(variable.value.clone());
+            if env.insert(variable.name.clone(), value).is_some() {
+                return Err(DriverError::invalid_params(format!(
+                    "The MCP server `{}` names the variable `{}` twice",
+                    server.name, variable.name
+                )));
+            }
+        }
         let entry = json!({"command": command, "args": server.args, "env": env});
         if entries.insert(server.name.clone(), entry).is_some() {
             return Err(DriverError::invalid_params(format!(
