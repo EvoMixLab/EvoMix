@@ -117,12 +117,14 @@ impl Shared {
 
     /// The transcript file itself can no longer be read, so no turn can end at its last row.
     pub(crate) async fn transcript_unreadable(&self, reason: &str) {
+        let detail = format!(
+            "EvoMix can no longer read Claude Code's transcript at {}: {reason}",
+            self.transcript_path.display()
+        );
         self.fail(
             "transcript_unreadable",
-            format!(
-                "EvoMix can no longer read Claude Code's transcript at {}: {reason}. Close the session and open it again.",
-                self.transcript_path.display()
-            ),
+            detail.clone(),
+            format!("{detail}. Close the session and open it again."),
         );
     }
 }

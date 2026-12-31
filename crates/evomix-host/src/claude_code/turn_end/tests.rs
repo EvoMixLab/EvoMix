@@ -307,3 +307,13 @@ fn a_cancel_after_a_stopped_turn_still_finds_it_over_and_after_a_normal_one_idle
     normal.finish();
     assert_eq!(normal.cancel_phase(), CancelPhase::Idle);
 }
+
+#[test]
+fn a_cancel_after_a_stop_hook_while_the_turn_goes_on_is_live_until_the_last_row() {
+    let mut turn = open_turn();
+    turn.mark_accepted();
+    assert!(turn.hook_end(None, stop(), Instant::now()).is_none());
+    assert_eq!(turn.cancel_phase(), CancelPhase::Live);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    assert_eq!(turn.cancel_phase(), CancelPhase::Idle);
+}

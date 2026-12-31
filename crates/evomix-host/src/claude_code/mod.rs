@@ -30,6 +30,7 @@ use crate::acp::driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
 };
 use crate::claude_code::cancel::FALLBACK;
+use crate::claude_code::turn::Fault;
 use crate::{Environment, Program, Version};
 
 /// How long Claude Code has to report that it started and to leave line mode.
@@ -119,6 +120,16 @@ pub(crate) fn failure_advice(label: &str, detail: String, advice: &str) -> Drive
         message: format!("{detail} {advice}"),
         detail,
         hook_kind: Some(label.to_owned()),
+    }
+}
+
+/// The error a prompt gets for a fault of the session, such as a lost hook event.
+pub(crate) fn fault_failure(fault: &Fault) -> DriverError {
+    DriverError {
+        kind: DriverErrorKind::General,
+        message: fault.message.clone(),
+        detail: fault.detail.clone(),
+        hook_kind: Some(fault.kind.clone()),
     }
 }
 

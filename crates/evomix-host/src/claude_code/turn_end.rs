@@ -60,7 +60,7 @@ pub(crate) enum CancelPhase {
     Pending,
     /// Claude Code accepted the message and no end hook has come.
     Live,
-    /// A stop hook came, or the turn ended after one.
+    /// An `Interrupt` or `StopFailure` hook came: the turn is over and a draft may be in the box.
     Over,
 }
 
@@ -88,12 +88,24 @@ pub(crate) struct TurnState {
 
 impl TurnState {
     /// A new turn starts: the text of the last one is gone, and late rows of it count for nothing
-    /// until this turn's `user` row stands before them.
+    /// until this turn's `user` row stands before them. Text of work Claude Code started itself
+    /// that is still open stays: its rows go on being shown while the message is sent.
     pub(crate) fn begin(&mut self) {
+        let open = self.boundary.then(|| {
+            (
+                std::mem::take(&mut self.messages),
+                std::mem::take(&mut self.unreadable),
+            )
+        });
         *self = Self {
             active: true,
             ..Self::default()
         };
+        if let Some((messages, unreadable)) = open {
+            self.boundary = true;
+            self.messages = messages;
+            self.unreadable = unreadable;
+        }
     }
 
     pub(crate) fn abandon(&mut self) {
@@ -109,19 +121,22 @@ impl TurnState {
     }
 
     pub(crate) fn cancel_phase(&self) -> CancelPhase {
+        // `Stop` alone is not the end: Claude Code can go on after it, and the stop keys still work.
+        let stopped = self
+            .hook
+            .as_ref()
+            .is_some_and(|hook| hook.kind != EndKind::Stop);
         if self.active {
-            if self.ended || self.hook.is_some() {
+            if stopped {
                 CancelPhase::Over
+            } else if self.ended {
+                CancelPhase::Idle
             } else if self.accepted {
                 CancelPhase::Live
             } else {
                 CancelPhase::Pending
             }
-        } else if self
-            .hook
-            .as_ref()
-            .is_some_and(|hook| hook.kind != EndKind::Stop)
-        {
+        } else if stopped {
             // A stop by Interrupt or StopFailure can put the message back into the box, so a
             // cancel that comes after the turn ended still has a draft to clear.
             CancelPhase::Over
