@@ -63,7 +63,7 @@ impl Perform for Found {
 
 #[test]
 fn what_passes_has_the_expected_effect() {
-    let cases: [(&[u8], &[u8]); 24] = [
+    let cases: [(&[u8], &[u8]); 25] = [
         (b"\x1b]0;a;b\x07ok", b"\x1b]0;a;b\x07ok"),
         (b"\x1b]2;a\x1b\\ok", b"\x1b]2;a\x07ok"),
         (b"\x1b]0;a\x1b[31mok", b"\x1b]0;a\x07\x1b[31mok"),
@@ -87,6 +87,7 @@ fn what_passes_has_the_expected_effect() {
         (&marks("e", 17), &marks("e", 16)),
         (&marks("e\x1b[0m\x1b[K", 1), &marks("e\x1b[0m\x1b[K", 1)),
         (&marks("e\x1b[C\x1b[D", 1), b"e\x1b[C\x1b[D"),
+        (&marks("e\r", 1), b"e\r"),
         // Without wrapping, a wide letter that does not fit is not written.
         (
             &marks("\x1b[?25;7l\u{4e16}", 1),
@@ -166,7 +167,10 @@ fn no_output_puts_more_than_16_marks_on_a_cell() {
     let parts = "\x7f|\r|\n|\x08|\t|\x1b[C|\x1b[D|\x1b[H|\x1b[6G|\x1b[9b|\x1b[K|\x1b[1K|\x1b[m|\x1b[P|\x1b[@|\
         \x1b7|\x1b8|\x1b[?7l|\x1b[?7h|\x1bc|\x1b[4h|\x1b[?1049h|\x1b[?1049l|\x1b[?2026h|\x1b[?2026l|\
         \x1b]8;;a\x07";
-    let parts: Vec<&str> = parts.split('|').chain([&*many, &narrow, &wide]).collect();
+    let parts: Vec<&str> = parts
+        .split('|')
+        .chain(["a", &many, &narrow, &wide])
+        .collect();
     let mut rng = Rng::with_seed(60);
     let mut most = 0;
     for history in 0..5_000 {
@@ -200,6 +204,28 @@ fn long_text_is_dropped() {
     let with_id = |count: usize| format!("\x1b]8;{};a\x07", "i".repeat(count)).into_bytes();
     assert!(passed(&with_id(256)) == with_id(256));
     assert!(passed(&with_id(257)) == end);
+}
+
+#[test]
+fn a_command_that_was_cut_never_passes() {
+    let end = b"\x1b]8;;\x07";
+    let link = |rest: &str| format!("\x1b]8;{rest}\x07").into_bytes();
+    // The parser gets 8 KiB of it, and keeps what stands before the 16th semicolon.
+    let cut = [
+        "p".repeat(9000) + ";https://a.example",
+        "p;".to_owned() + &"\u{1f44b}".repeat(2049),
+        ";https://a.example/".to_owned() + &";x".repeat(20),
+    ];
+    for rest in cut {
+        assert!(passed(&link(&rest)) == end, "{} bytes", rest.len());
+    }
+    let whole = link(&(";https://a.example/".to_owned() + &";x".repeat(12)));
+    assert!(passed(&whole) == whole);
+    let title = |parts: usize| format!("\x1b]0;a{}\x07", ";x".repeat(parts)).into_bytes();
+    assert!(passed(&title(20)).is_empty());
+    assert!(passed(&title(13)) == title(13));
+    // For the emulator, this is no link.
+    assert!(passed(b"\x1b]8;x\x07").is_empty());
 }
 
 #[test]

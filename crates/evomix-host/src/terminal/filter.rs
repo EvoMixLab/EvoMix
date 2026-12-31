@@ -143,11 +143,10 @@ impl Perform for Writer {
         if let [b"7501", body, ..] = params {
             return self.report(body);
         }
-        let command = params.join(&b';');
-        if let Some(command) = allowed(&command) {
+        if let Some(command) = allowed(params) {
             let output = &mut self.passed.output;
             output.extend_from_slice(b"\x1b]");
-            output.extend_from_slice(command);
+            output.extend(command);
             output.extend_from_slice(if bell_terminated { b"\x07" } else { b"\x1b\\" });
         }
     }

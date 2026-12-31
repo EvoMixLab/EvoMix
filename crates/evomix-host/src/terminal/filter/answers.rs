@@ -63,7 +63,13 @@ mod tests {
                 assert!(!may_pass(&changed), "an answer with a letter at {at}");
             }
         }
-        for answer in ["\x1b[?0u", "\x1b]52;c;aGk=\x07", "\x1b[4;72;160t"] {
+        for answer in [
+            "\x1b[?0u",
+            "\x1b]52;c;aGk=\x07",
+            "\x1b[4;72;160t",
+            "\x1b[>0;;1c",
+            "\x1b[;1R",
+        ] {
             assert!(!may_pass(answer), "a sequence that is not an answer");
         }
     }

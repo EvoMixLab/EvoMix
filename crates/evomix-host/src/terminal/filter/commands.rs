@@ -4,6 +4,8 @@ use super::{BEL, CAN, ESC, SUB};
 
 /// How much of a command the parser gets.
 const COMMAND_LIMIT: usize = 8192;
+/// How many parts of a command the parser keeps. It drops what stands behind them.
+const PARTS_LIMIT: usize = 16;
 /// The longest title that passes. The emulator can save 4,096 titles, so a longer one could fill
 /// memory.
 const TITLE_LIMIT: usize = 1024;
@@ -51,22 +53,31 @@ impl Shortener {
     }
 }
 
-/// What passes of a command, which comes here without the `ESC ]` and its end.
-pub(super) fn allowed(command: &[u8]) -> Option<&[u8]> {
-    let (number, rest) = split(command);
-    match (number, rest?) {
-        (b"0" | b"2", title) if title.len() <= TITLE_LIMIT => Some(command),
+/// What passes of a command. It comes here as the parser gives it: in its parts between semicolons,
+/// without the `ESC ]` and its end.
+pub(super) fn allowed(parts: &[&[u8]]) -> Option<Vec<u8>> {
+    let command = parts.join(&b';');
+    // A part of an address would be another address.
+    let is_whole = parts.len() < PARTS_LIMIT && command.len() < COMMAND_LIMIT;
+    let (number, rest) = split(&command);
+    let passes = match (number, rest?) {
+        (b"0" | b"2", title) => is_whole && title.len() <= TITLE_LIMIT,
         (b"8", link) => {
             let (parameters, address) = split(link);
-            let address = String::from_utf8_lossy(address?);
-            let fits =
-                parameters.len() <= LINK_PARAMETERS_LIMIT && address.chars().count() <= LINK_LIMIT;
-            // A link without an address ends the one before it.
-            Some(if fits { command } else { b"8;;" })
+            let characters = String::from_utf8_lossy(address.unwrap_or_default())
+                .chars()
+                .count();
+            let fits = parameters.len() <= LINK_PARAMETERS_LIMIT && characters <= LINK_LIMIT;
+            if !is_whole || !fits {
+                // Without this, the link before it would go on.
+                return Some(b"8;;".to_vec());
+            }
+            address.is_some()
         }
-        (b"10" | b"11" | b"12", b"?") => Some(command),
-        _ => None,
-    }
+        (b"10" | b"11" | b"12", question) => question == b"?",
+        _ => false,
+    };
+    passes.then_some(command)
 }
 
 /// The part before the first semicolon, and the part after it.
