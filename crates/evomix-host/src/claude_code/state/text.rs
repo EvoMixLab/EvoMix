@@ -88,8 +88,8 @@ impl Shared {
                 }
             }
             Record::ToolResults { results, text, .. } => {
-                if text.is_some() {
-                    self.mark_taken();
+                if let Some(text) = text.as_deref() {
+                    self.mark_taken(text);
                 }
                 if self.text_open().await {
                     for result in results {
@@ -97,8 +97,8 @@ impl Shared {
                     }
                 }
             }
-            Record::User { .. } => {
-                self.mark_taken();
+            Record::User { text, .. } => {
+                self.mark_taken(&text);
                 self.on_user_row().await;
             }
             Record::Prompt { .. } => self.on_user_row().await,

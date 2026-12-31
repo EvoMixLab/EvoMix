@@ -120,16 +120,23 @@ impl Shared {
         }
     }
 
-    /// A transcript row with text of the person was read: Claude Code took the pending message.
-    pub(crate) fn mark_taken(&self) {
+    /// A transcript row with the text of the person was read: Claude Code took the pending
+    /// message when the text is that message. A person can write in the terminal while a message
+    /// waits, and that row is not the message.
+    pub(crate) fn mark_taken(&self, text: &str) {
         let mut pending = lock(&self.pending);
         let Some(pending) = pending.as_mut() else {
             return;
         };
-        if !pending.taken {
+        if !pending.taken && same_message(&pending.text, text) {
             pending.taken = true;
             self.taken.send_modify(|count| *count += 1);
         }
+    }
+
+    /// How many lines of the running turn's transcript could not be read.
+    pub(crate) async fn turn_unreadable(&self) -> usize {
+        self.turn.lock().await.unreadable_lines()
     }
 
     /// Whether the pending message reached the transcript.

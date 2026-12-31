@@ -53,6 +53,8 @@ my $stray_prompt = $ENV{FAKE_CLAUDE_STRAY_PROMPT} // 0;
 my $exit_on_drop = $ENV{FAKE_CLAUDE_EXIT_ON_DROP} // 0;
 my $no_http_hooks = $ENV{FAKE_CLAUDE_NO_HTTP_HOOKS} // 0;
 my $working_said = 0;
+my $foreign_said = 0;
+my $unreadable_said = 0;
 my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
@@ -223,6 +225,16 @@ sub take_prompt {
             # The terminal reports working, but the message never reaches the transcript.
             print "\x1b]7501;state=working:app=claude-code\x07";
             $working_said = 1;
+        }
+        if ($ENV{FAKE_CLAUDE_FOREIGN_ROW} && !$foreign_said) {
+            # The person typed in the terminal while the message waited: a row of the person that is not the message.
+            transcript({ type => "user", uuid => "row-foreign-1", promptId => "prompt-foreign",
+                message => { role => "user", content => "Typed in the terminal." } });
+            $foreign_said = 1;
+        }
+        if ($ENV{FAKE_CLAUDE_UNREADABLE_ON_DROP} && !$unreadable_said) {
+            transcript_raw("{this line cannot be read");
+            $unreadable_said = 1;
         }
         substr($$input, $after, 2, "");
         if ($stray_prompt) {

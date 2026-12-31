@@ -39,15 +39,22 @@ impl ClaudeSession {
             }
             let now = tokio::time::Instant::now();
             if watch.clock_expired(now) {
+                self.shared.catch_up().await;
+                watch.refresh(&self.shared);
                 if watch.taken() {
-                    return Err(self.hooks_unreachable().await);
+                    return Err(self.hooks_unreachable(self.hooks_timeout).await);
                 }
                 // The report was not this message's: it is still in the box or still being read.
                 watch.stop_clock();
             }
             if now >= deadline {
+                self.shared.catch_up().await;
+                watch.refresh(&self.shared);
                 if watch.taken() {
-                    return Err(self.hooks_unreachable().await);
+                    return Err(self.hooks_unreachable(self.accept_timeout).await);
+                }
+                if self.shared.turn_unreadable().await > 0 {
+                    return Err(self.not_confirmed().await);
                 }
                 return Err(self.not_accepted().await);
             }
@@ -93,12 +100,12 @@ impl ClaudeSession {
     }
 
     /// Claude Code took the message and works on it, but no HTTP hook reaches EvoMix: the
-    /// transcript has the message and no hook came within the wait. Claude Code is ended and the
-    /// prompt fails with `hooks_unreachable`.
-    async fn hooks_unreachable(&self) -> DriverError {
-        let waited = ready::seconds(self.hooks_timeout);
+    /// transcript has the message and no HTTP hook came within `waited`. Claude Code is ended and
+    /// the prompt fails with `hooks_unreachable`.
+    async fn hooks_unreachable(&self, waited: Duration) -> DriverError {
+        let waited = ready::seconds(waited);
         let detail = format!(
-            "Claude Code took the message and started working on it, but no hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
+            "Claude Code took the message and started working on it, but no HTTP hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
         );
         self.shared.agent_ended(detail.clone()).await;
         let _ = self.runtime.begin_teardown();
@@ -111,6 +118,19 @@ impl ClaudeSession {
         let waited = ready::seconds(self.accept_timeout);
         let detail = format!(
             "Claude Code did not accept the message within {waited} and was ended. Close the session, resume it and send the message again."
+        );
+        self.shared.agent_ended(detail.clone()).await;
+        let _ = self.runtime.begin_teardown();
+        failure("message_not_accepted", detail)
+    }
+
+    /// The message was not confirmed: a line of the transcript could not be read, so it may hold
+    /// the message's `user` row. Claude Code is ended, and the person has to look at the
+    /// conversation instead of sending the message again.
+    async fn not_confirmed(&self) -> DriverError {
+        let waited = ready::seconds(self.accept_timeout);
+        let detail = format!(
+            "Claude Code did not accept the message within {waited} and was ended, and a line of its transcript could not be read, so EvoMix cannot tell whether Claude Code took the message. Close the session and resume it to see whether the message is in the conversation."
         );
         self.shared.agent_ended(detail.clone()).await;
         let _ = self.runtime.begin_teardown();
@@ -157,6 +177,13 @@ impl HookWatch {
 
     fn stop_clock(&mut self) {
         self.clock = None;
+    }
+
+    /// Takes the transcript as it stands now, after the tailer caught up.
+    fn refresh(&mut self, shared: &Shared) {
+        if shared.prompt_taken() {
+            self.taken = true;
+        }
     }
 
     /// Whether the transcript holds the message and HTTP hooks reach EvoMix.

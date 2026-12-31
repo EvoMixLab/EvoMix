@@ -172,6 +172,8 @@ impl ClaudeSession {
         self.shared.expect_prompt(text);
         let deadline = tokio::time::Instant::now() + self.accept_timeout;
         let sent = tokio::select! {
+            // A message that is not accepted ends Claude Code and the turn itself; its error must win.
+            biased;
             result = self.send_prompt(text, deadline) => result,
             end = turn.wait() => {
                 self.shared.clear_prompt();
