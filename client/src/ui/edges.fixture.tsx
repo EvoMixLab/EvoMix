@@ -39,13 +39,12 @@ mount(() => (
       </View>
       <FolderComposer />
       <IconMenu />
-      <Gapped label="Gapped" original={null} />
-      <Gapped label="Gap with original" original="head and tail of the original" />
+      <Gapped label="Gapped" />
     </View>
   </Window>
 ));
 
-function Gapped(props: { label: string; original: string | null }) {
+function Gapped(props: { label: string }) {
   return (
     <ExactText
       label={props.label}
@@ -55,7 +54,7 @@ function Gapped(props: { label: string; original: string | null }) {
         end: [{ kind: "text", text: "tail", count: 1 }],
         onShowAll: () => {},
       }}
-      original={props.original}
+      original={null}
     />
   );
 }

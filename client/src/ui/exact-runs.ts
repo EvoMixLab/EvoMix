@@ -54,9 +54,8 @@ function words({ kind, text, count }: ExactPiece): string {
   return count > 1 ? t("ui.repeated", { text, count: many }) : text;
 }
 
-/** What screen readers say in place of a text with marks. */
-export function spokenText(pieces: readonly ExactPiece[]): string | undefined {
-  if (pieces.every(({ kind }) => kind === "text")) return undefined;
+/** What screen readers say for a text: its words, and each mark in words. */
+export function spokenText(pieces: readonly ExactPiece[]): string {
   return pieces.map(spokenPiece).join("");
 }
 

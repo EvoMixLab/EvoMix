@@ -45,6 +45,9 @@ export function TextField(props: TextFieldProps) {
   const warning = () => (props.secret && props.value.includes(" ") ? t("ui.secretHasSpaces") : null);
   const spoken = () =>
     [props.error, warning(), props.description].filter(Boolean).join(" ") || undefined;
+  // A secret is spoken as dots, one for each character, never as the characters.
+  const spokenValue = () =>
+    props.secret ? { text: "•".repeat(Array.from(props.value).length) } : undefined;
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <If when={!props.isLabelHidden}>
@@ -58,6 +61,7 @@ export function TextField(props: TextFieldProps) {
           accessibilityLabel={props.label}
           accessibilityDescription={spoken()}
           accessibilityState={{ invalid: Boolean(props.error) }}
+          accessibilityValue={spokenValue()}
           value={props.value}
           placeholder={props.placeholder}
           multiline={multiline()}

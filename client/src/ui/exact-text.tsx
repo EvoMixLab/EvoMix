@@ -17,22 +17,31 @@ export interface ExactGap {
   onShowAll: () => void;
 }
 
-export interface ExactTextProps {
+interface ExactTextBase {
   /** Names it for screen readers, such as "Command". */
   label: string;
   pieces: readonly ExactPiece[];
-  /** What is left out after the pieces. */
-  gap?: ExactGap | null;
-  /** What the button copies. Without it, there is no button. */
+}
+
+/** A text with nothing left out: Copy copies `original`, and without one there is no button. */
+interface WholeText extends ExactTextBase {
+  gap?: null;
   original?: string | null;
 }
+
+/** A text with something left out has no whole original, so it never has a Copy button. */
+interface GappedText extends ExactTextBase {
+  /** What is left out after the pieces. */
+  gap: ExactGap;
+  original?: null;
+}
+
+export type ExactTextProps = WholeText | GappedText;
 
 /** What an agent wants to run or send, so that nothing in it stays unseen. */
 export function ExactText(props: ExactTextProps) {
   const hasHidden = () =>
     [...props.pieces, ...(props.gap?.end ?? [])].some(({ kind }) => kind === "character");
-  // A text with a gap has no whole original to copy, so Copy is never shown for it.
-  const copyable = () => (props.gap ? null : props.original);
   return (
     <View
       role="group"
@@ -61,7 +70,7 @@ export function ExactText(props: ExactTextProps) {
           <Warning message={t("ui.hasHidden")} />
         </If>
       </View>
-      <If when={copyable()}>
+      <If when={props.original}>
         {(original) => (
           <Button
             label={t("ui.copy")}

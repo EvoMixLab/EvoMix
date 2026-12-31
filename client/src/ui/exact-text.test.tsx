@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { runs } from "./exact-runs";
+import { runs, spokenText } from "./exact-runs";
 import { openDirection, openEdges, openNarrow, picture } from "./open-edges";
 
 const COMMAND = "label:Command";
@@ -108,13 +108,6 @@ describe("exact texts", () => {
     expect(app.count("label:Gapped >> role:button[Copy]")).toBe(0);
   });
 
-  test("a gap gives no Copy button even when the text has an original", async () => {
-    const app = await openEdges({ height: 1600 });
-
-    expect(app.count("label:Gap with original >> role:button[Show All]")).toBe(1);
-    expect(app.count("label:Gap with original >> role:button[Copy]")).toBe(0);
-  });
-
   test("screen readers hear a mark in words", async () => {
     const app = await openGallery();
 
@@ -127,6 +120,10 @@ describe("exact texts", () => {
     expect(heard(LONG)).toBe(
       "one 58 empty lines two 40 spaces three 20 tabs four 30 spaces and tabs five hidden character U+200B × 3,000",
     );
+  });
+
+  test("a text without marks is spoken as it is, so its label is never missing", () => {
+    expect(spokenText([{ kind: "text", text: `${PHRASE} 2`, count: 1 }])).toBe(`${PHRASE} 2`);
   });
 
   test("words from right to left change nothing around them", () => {
@@ -156,9 +153,10 @@ describe("exact texts", () => {
     expect(await afterPress()).toBe(marked);
   });
 
-  test("what keeps the order is not shown", async () => {
+  test("the gallery line keeps its order with a mark after the words from right to left", async () => {
     const app = await openGallery();
 
     expect(app.texts()).toContain(`rm "${FILE}" safe.txt`);
+    expect(drawn(`rm "${FILE}" safe.txt`)).toEqual([`rm "${FILE}`, "[\u200e]", '" safe.txt']);
   });
 });

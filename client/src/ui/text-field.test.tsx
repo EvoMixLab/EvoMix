@@ -128,6 +128,14 @@ describe("text fields", () => {
     expect(app.accessibility("label:Access token")?.description).toContain(warning);
   });
 
+  test("screen readers hear dots for a secret, never its characters", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Access token", "xyz");
+
+    expect(app.accessibility("label:Access token")?.value).toBe("•••");
+  });
+
   test("a field of several lines keeps them", async () => {
     const app = await openGallery();
 
