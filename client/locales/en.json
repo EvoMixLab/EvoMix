@@ -23,7 +23,9 @@
   "size": "%{kilobytes} KB",
   "finder": {
     "show": "Show in Finder",
-    "failed": "The Finder cannot show this.",
+    "failed": "The Finder cannot show this."
+  },
+  "failure": {
     "ok": "OK"
   },
   "sidebar": {
@@ -37,6 +39,7 @@
     "more": "More",
     "stopAgent": "Stop Agent",
     "stopHint": "Stop the agent and everything it started",
+    "notStopped": "EvoMix could not stop the agent.",
     "you": "You",
     "loading": "Loading…",
     "working": "Working…",

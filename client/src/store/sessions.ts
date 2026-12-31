@@ -1,7 +1,9 @@
 import { batch, computed, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
+import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { Problem, SessionState, SessionSummary } from "evomix-native";
+import { tellFailure } from "../failure";
 import { lookForAgents } from "./agents";
 import { mistake } from "./mistake";
 
@@ -56,6 +58,8 @@ export async function stopAgent(id: string) {
   stopping.update((ids) => new Set(ids).add(id));
   try {
     await Host.stop(id);
+  } catch (error) {
+    void tellFailure(t("session.notStopped"), String(error));
   } finally {
     stopping.update((ids) => new Set([...ids].filter((other) => other !== id)));
   }

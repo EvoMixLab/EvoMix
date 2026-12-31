@@ -128,22 +128,27 @@ function watchEnd(rows: Rows) {
 
 /** Why the conversation does not go on. */
 function Loss(props: { problem: Problem; onTryAgain: () => void }) {
-  const isUnsaved = () => props.problem.code === "unsaved";
-  effect(() => announce(t(isUnsaved() ? "session.notSaved" : "session.unreadable")));
   return (
     <View class="pb-3">
       <Column>
         <If
-          when={isUnsaved()}
+          when={props.problem.code === "unsaved"}
           else={<Unreadable problem={props.problem} onTryAgain={props.onTryAgain} />}
         >
-          <Notice
-            tone="destructive"
-            title={t("session.notSaved")}
-            text={props.problem.reason ?? undefined}
-          />
+          <Unsaved reason={props.problem.reason} />
         </If>
       </Column>
     </View>
+  );
+}
+
+function Unsaved(props: { reason: string | null }) {
+  effect(() => announce(t("session.notSaved")));
+  return (
+    <Notice
+      tone="destructive"
+      title={t("session.notSaved")}
+      text={props.reason ?? undefined}
+    />
   );
 }

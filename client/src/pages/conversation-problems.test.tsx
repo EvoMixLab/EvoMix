@@ -2,7 +2,17 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import type { Row } from "evomix-native";
 import { openSession, problem, session } from "../open-screens";
-import { answer, calls, DISK_FULL, end, failure, message, part, tool } from "../rows-for-tests";
+import {
+  answer,
+  calls,
+  DISK_FULL,
+  end,
+  failure,
+  message,
+  part,
+  tool,
+  toolText as textOf,
+} from "../rows-for-tests";
 
 const LIST = "id:conversation";
 const COMPOSER = "label:Message Codex";
@@ -13,6 +23,11 @@ const NOT_SAVED = "EvoMix could not save what the agent did, so it stopped the a
 const UNSAVED = problem("unsaved", null, "disk is full");
 
 const shows = (app: App, text: string) => app.texts().includes(text);
+
+/** Takes down what VoiceOver would say. */
+const listening = (said: string[]) => ({
+  modules: { nsh: { announce: (text: string) => said.push(text) } },
+});
 
 describe("what cannot be read", () => {
   test("is a problem also when a call of the host fails", async () => {
@@ -54,6 +69,37 @@ describe("what cannot be read", () => {
     expect(shows(app, "The end is near")).toBe(true);
   });
 
+  test("is read aloud each time that somebody tries", async () => {
+    const said: string[] = [];
+    const failed = () => part([], { more: true, problem: { ...DISK_FULL } });
+    const parts = [part(calls(60, 201), { more: true }), failed(), failed()];
+    const { app } = await openSession({ earlier: () => parts.shift()! }, listening(said));
+
+    expect(said).toEqual([]);
+    await app.scroll(LIST, -10_000);
+    expect(said).toEqual([NOT_READ]);
+    await app.press(TRY_AGAIN);
+
+    expect(said).toEqual([NOT_READ, NOT_READ]);
+  });
+
+  test("is not read aloud again when it comes back into view", async () => {
+    const said: string[] = [];
+    const toolText = ({ event }: { event: number }) =>
+      event === 1 ? textOf("npm test") : textOf("", { problem: DISK_FULL });
+    const { app } = await openSession(part(calls(60)), { toolText, ...listening(said) });
+
+    await app.scroll(LIST, -10_000);
+    await app.press("role:button[/^shell, step 1,/]");
+    await app.waitUntil(() => shows(app, NOT_READ));
+    await app.scroll(LIST, 10_000);
+    expect(shows(app, NOT_READ)).toBe(false);
+    await app.scroll(LIST, -10_000);
+    expect(shows(app, NOT_READ)).toBe(true);
+
+    expect(said).toEqual([NOT_READ]);
+  });
+
   test("shows at the end if it is new, and can be tried again there", async () => {
     const { app, report } = await openSession(part([message(1, "Go")]));
 
@@ -71,10 +117,8 @@ describe("what cannot be read", () => {
 describe("what goes wrong in a session", () => {
   test("is read aloud when it happens, and not when it is old", async () => {
     const said: string[] = [];
-    const announce = (text: string) => said.push(text);
-    const { report } = await openSession(part([message(1, "Go"), failure(2, "Old")]), {
-      modules: { nsh: { announce } },
-    });
+    const rows = [message(1, "Go"), failure(2, "Old")];
+    const { report } = await openSession(part(rows), listening(said));
 
     await report("s1", {
       rows: [answer(3, "Nearly"), tool(4), failure(6, "No network\nTry it later"), end(7, "ended")],
@@ -162,6 +206,23 @@ describe("what goes wrong in a session", () => {
     finish();
 
     await app.waitUntil(() => app.count(SEND_AGAIN) === 1);
+  });
+
+  test("tells when the agent cannot be stopped", async () => {
+    const { app } = await openSession(part([message(1, "Go")]), {
+      sessions: [session({ state: "working", running: true })],
+      answers: { "Host.stop": () => Promise.reject(new Error("a mistake")) },
+    });
+    const asked: string[] = [];
+    app.onDialog(({ title, message }) => {
+      asked.push(`${title} ${message}`);
+      return "OK";
+    });
+
+    await app.press("role:button[Stop]");
+
+    expect(asked).toEqual(["EvoMix could not stop the agent. Error: a mistake"]);
+    expect(app.accessibility("role:button[Stop]")?.disabled).toBeFalsy();
   });
 
   test("is answered with one message at a time", async () => {
