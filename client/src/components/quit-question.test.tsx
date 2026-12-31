@@ -59,10 +59,19 @@ describe("quitting", () => {
     expect(app.count("role:dialog[Two agents are still working]")).toBe(1);
   });
 
+  test("asks also while an agent waits for an answer", async () => {
+    const { app } = await openScreens({ sessions: [session({ state: "needsAnswer" })] });
+
+    await app.quitRequest();
+
+    expect(app.count("role:dialog[An agent is still working]")).toBe(1);
+  });
+
   test("Return says no", async () => {
     const { app } = await openScreens({ sessions: busy(1) });
 
     await app.quitRequest();
+    expect(app.count(STOP)).toBe(1);
     await app.keyboard.press("enter");
 
     await app.waitUntil(() => app.count(STOP) === 0);

@@ -44,3 +44,17 @@ test("Stop Agent is on only while the agent of the open session can be stopped",
 
   expect(isOff()).toBe(true);
 });
+
+test("New Session opens the window again", async () => {
+  let finish = () => {};
+  const close = () => new Promise<void>((resolve) => (finish = resolve));
+  const { app } = await openScreens({ sessions: [session()], answers: { "Host.close": close } });
+  // The window closes at once when somebody quits, and the host may need longer.
+  await app.quitRequest();
+  expect(app.windowIds()).toEqual([]);
+
+  await app.keyboard.press("mod+n");
+
+  await app.waitUntil(() => app.windowIds().length === 1);
+  finish();
+});
