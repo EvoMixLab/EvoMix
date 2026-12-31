@@ -167,7 +167,14 @@ impl ClaudeSession {
         self.shared.clear_prompt();
         match sent {
             Ok(()) => {
-                self.shared.message_accepted().await;
+                if self.shared.message_accepted().await {
+                    // An end of other work that was ready in the same poll as the acceptance is
+                    // settled first; the prompt waits for the end of its own turn.
+                    let end = turn.wait().await;
+                    let normal = end.other_work().unwrap_or(false);
+                    self.shared.finish_other_work(normal).await;
+                    self.shared.message_accepted().await;
+                }
                 self.finish(turn.wait().await).await
             }
             Err(SendFailure::Write(error)) => self.after_write_failed(error, &mut turn).await,

@@ -67,7 +67,11 @@ pub(crate) fn hook_fault(reason: &str, session_id: &str) -> AcpError {
             "EvoMix lost an event from Claude Code ({reason}), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
         )),
     )
-    .data(Some(json!({"kind": "hook_fault", "sessionId": session_id})))
+    .data(Some(json!({
+        "kind": "hook_fault",
+        "detail": redact_hook_urls(reason),
+        "sessionId": session_id,
+    })))
 }
 
 /// The session is closed in EvoMix even when this error is returned, so a repeated close answers success.
