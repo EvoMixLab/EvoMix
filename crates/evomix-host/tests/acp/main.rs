@@ -8,6 +8,7 @@ mod hook_bodies;
 mod hook_delivery;
 mod hooks_http;
 mod http_client;
+mod late_stop;
 mod mock;
 mod mock_driver;
 mod mock_session;

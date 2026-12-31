@@ -66,15 +66,9 @@ async fn a_faulted_turn_stopped_during_a_wedged_driver_close_is_cancelled() -> T
         assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
         eventually(|| session.record.close_count() == 1).await?;
 
-        let by_session = json!({"sessionId": session.id});
-        match method {
-            "session/close" => drop(session.client.start_call(method, by_session).await?),
-            "session/cancel" => session.client.send_notification(method, by_session).await?,
-            _ => {
-                let by_request = json!({"requestId": pending.id()});
-                session.client.send_notification(method, by_request).await?;
-            }
-        }
+        session.stop(method, &pending).await?;
+        // The server takes messages in their order, so with this answer it has taken the stop as well.
+        session.client.call("evomix/unknown", json!({})).await?;
         let early = pending.reply_within(Duration::from_millis(300)).await;
         assert!(
             early.is_none(),
