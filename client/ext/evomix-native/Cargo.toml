@@ -8,10 +8,18 @@ publish = false
 [workspace]
 
 [dependencies]
+evomix-host = { path = "../../../crates/evomix-host" }
 evomix-protocol = { path = "../../../crates/evomix-protocol" }
+log = "0.4.29"
 nsh-core = "=0.11.1"
-tokio = { version = "1.55.1", default-features = false, features = ["macros"] }
+tokio = { version = "1.55.1", default-features = false, features = ["fs", "macros", "rt", "sync"] }
 url = "2.5.8"
+
+[dev-dependencies]
+nsh-base = "=0.11.1"
+nsh-engine = "=0.11.1"
+nsh-testing = { version = "=0.11.1", features = ["bundle"] }
+tempfile = "3.27.0"
 
 [lints.rust]
 unsafe_code = "forbid"
