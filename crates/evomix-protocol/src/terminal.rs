@@ -54,7 +54,7 @@ pub struct Cell {
 }
 
 /// What the program has asked for.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 pub struct Wants {
     /// Clicks, dragging and the wheel.
     pub mouse: bool,
@@ -254,12 +254,7 @@ mod tests {
             cursor: None,
             input: Cell { column: 0, row: 0 },
             above: 0..0,
-            wants: Wants {
-                mouse: false,
-                full_screen: false,
-                marked_paste: false,
-                application_arrows: false,
-            },
+            wants: Wants::default(),
             text_waits: false,
             ended: false,
         }

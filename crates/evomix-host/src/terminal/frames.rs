@@ -1,12 +1,13 @@
 //! The rows of the screen as the views know them. Each row has the number of its last change, so
 //! that a view which asks gets what is newer than its own number, and nothing else.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use evomix_protocol::terminal::{Cell, Frame, Line, Wants};
 
 use super::Screen;
 
-/// One row as the views know it, with the number of its last change. A row that a larger screen
-/// has just added has number 0 until `take` gives it one.
+/// One row as the views know it, with the number of its last change.
 #[derive(Clone)]
 struct Row {
     number: u64,
@@ -35,8 +36,11 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// An empty screen without a program.
+    /// An empty screen without a program. The numbers begin with the time in microseconds, or a
+    /// view that has slept over a restart of the host could know one that is handed out again.
     pub(super) fn new(columns: u16, rows: u16) -> Self {
+        let now = SystemTime::now().duration_since(UNIX_EPOCH);
+        let first = now.unwrap_or_default().as_micros().max(1) as u64;
         let shape = Frame {
             revision: 0,
             columns,
@@ -45,20 +49,15 @@ impl Frames {
             cursor: Some(Cell { column: 0, row: 0 }),
             input: Cell { column: 0, row: 0 },
             above: 0..0,
-            wants: Wants {
-                mouse: false,
-                full_screen: false,
-                marked_paste: false,
-                application_arrows: false,
-            },
+            wants: Wants::default(),
             text_waits: false,
             ended: true,
         };
         Self {
-            revision: 1,
-            shape_revision: 1,
+            revision: first,
+            shape_revision: first,
             shape,
-            rows: vec![Row::blank(1); usize::from(rows)],
+            rows: vec![Row::blank(first); usize::from(rows)],
         }
     }
 
@@ -66,15 +65,17 @@ impl Frames {
     /// nothing.
     pub(super) fn take(&mut self, screen: &mut Screen, text_waits: bool) {
         let count = screen.rows();
-        self.rows.resize_with(usize::from(count), || Row::blank(0));
+        // Rows that a larger screen adds are new, also if the emulator has crashed since then.
+        let next = self.revision + 1;
+        self.rows
+            .resize_with(usize::from(count), || Row::blank(next));
         let mut changed = Vec::new();
         for row in screen.take_changed_rows() {
             let Some(slot) = self.rows.get_mut(usize::from(row)) else {
                 continue;
             };
             let line = screen.line(i32::from(row));
-            // A row that a larger screen has just added counts as new, even when it is empty.
-            if row >= self.shape.rows || slot.line != line {
+            if slot.line != line {
                 slot.line = line;
                 changed.push(usize::from(row));
             }
@@ -94,11 +95,17 @@ impl Frames {
         self.publish(shape, changed);
     }
 
-    /// The program has ended. The rows stay, and nothing above them can be read any more.
-    pub(super) fn end(&mut self) {
-        let mut shape = self.shape.clone();
-        shape.ended = true;
-        shape.above = shape.above.end..shape.above.end;
+    /// The program has ended. Its last screen stays, but nothing above it can be read any more, and
+    /// nobody takes what people do.
+    pub(super) fn end(&mut self, screen: &mut Screen) {
+        self.take(screen, false);
+        let above = self.shape.above.end;
+        let shape = Frame {
+            above: above..above,
+            wants: Wants::default(),
+            ended: true,
+            ..self.shape.clone()
+        };
         self.publish(shape, Vec::new());
     }
 

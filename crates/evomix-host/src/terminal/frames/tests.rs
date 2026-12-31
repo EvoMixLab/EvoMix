@@ -1,4 +1,4 @@
-use evomix_protocol::terminal::{Cell, Frame};
+use evomix_protocol::terminal::{Cell, Frame, Wants};
 use fastrand::Rng;
 
 use super::Frames;
@@ -159,12 +159,10 @@ fn a_view_from_another_time_gets_everything() -> Result<(), String> {
     let mut screen = Screen::new(80, 50, 0);
     let mut frames = Frames::new(80, 50);
     frames.take(&mut screen, false);
-    for since in [0, 1_000_000] {
+    // The beginning, a number of the host before a restart, and one that never was.
+    for since in [0, 1_000_000, u64::MAX] {
         let frame = frame_of(&frames, since)?;
-        assert!(
-            frame.changed.len() == 50,
-            "all 50 rows for an unknown number"
-        );
+        assert!(frame.changed.len() == 50, "all 50 rows after {since}");
     }
     Ok(())
 }
@@ -179,7 +177,7 @@ fn the_last_screen_stays_and_the_next_program_takes_its_place() -> Result<(), St
     let running = frame_of(&frames, 0)?;
     assert!(!running.ended, "a program runs");
     assert!(!running.above.is_empty(), "lines are above the screen");
-    frames.end();
+    frames.end(&mut screen);
     let ended = frame_of(&frames, running.revision)?;
     assert!(ended.ended, "the program has ended");
     assert!(ended.above.is_empty(), "nothing above can be read");
@@ -193,6 +191,52 @@ fn the_last_screen_stays_and_the_next_program_takes_its_place() -> Result<(), St
     assert!(!again.ended, "the next program runs");
     assert!(numbers(&again) == [3], "only the row that differs is sent");
     assert!(again.revision > ended.revision, "the numbers go on");
+    Ok(())
+}
+
+#[test]
+fn before_the_first_program_the_screen_is_empty() -> Result<(), String> {
+    let frame = frame_of(&Frames::new(4, 2), 0)?;
+    assert!(frame.ended && !frame.text_waits, "no program runs");
+    assert!((frame.columns, frame.rows) == (4, 2), "the size");
+    assert!(numbers(&frame) == [0, 1], "both rows are there");
+    assert!(frame.changed.iter().all(|(_, line)| line.runs.is_empty()));
+    // A view that has slept over a restart of the host must not know a new number.
+    let begin_of_2026 = 1_767_225_600_000_000;
+    assert!(frame.revision > begin_of_2026, "the numbers begin too low");
+    Ok(())
+}
+
+#[test]
+fn after_the_end_nothing_waits_and_nothing_is_wanted() -> Result<(), String> {
+    let mut screen = Screen::new(20, 2, 0);
+    let mut frames = Frames::new(20, 2);
+    read(&mut screen, b"\x1b[?1049h\x1b[?1002h\x1b[?2004h\x1b[?1h");
+    frames.take(&mut screen, true);
+    let running = frame_of(&frames, 0)?;
+    assert!(running.text_waits && running.wants.mouse, "a program runs");
+    read(&mut screen, b"last words");
+    frames.end(&mut screen);
+    let ended = frame_of(&frames, running.revision)?;
+    assert!(ended.ended && !ended.text_waits, "nothing goes in any more");
+    assert!(ended.wants == Wants::default(), "nobody wants the mouse");
+    let words = &ended.changed[0].1.runs[0].text;
+    assert!(words == "last words", "the last output is on the screen");
+    Ok(())
+}
+
+#[test]
+fn a_crash_after_a_new_size_loses_no_row() -> Result<(), String> {
+    let mut screen = Screen::with_kitty_keyboard(20, 3, 0);
+    let mut frames = Frames::new(20, 3);
+    read(&mut screen, b"one\r\ntwo");
+    frames.take(&mut screen, false);
+    assert!(screen.resize(20, 6).is_ok(), "the screen gets larger");
+    let crash = b"\x1b[>1u".repeat(5000);
+    assert!(screen.read(&crash).is_err(), "the emulator crashes");
+    frames.end(&mut screen);
+    let whole = frame_of(&frames, 0)?;
+    assert!(numbers(&whole) == [0, 1, 2, 3, 4, 5], "all six rows");
     Ok(())
 }
 
