@@ -37,6 +37,9 @@ pub fn ends_answer(event: &Event) -> bool {
             | Event::ToolFinished { .. }
             | Event::FileChanged { .. }
             | Event::Usage { .. }
+            | Event::Asked { .. }
+            | Event::Answered { .. }
+            | Event::Withdrawn { .. }
     )
 }
 
@@ -81,6 +84,7 @@ impl Fold {
                 self.gone(number, Some(Content::Ended { status, errors }));
             }
             Event::Ready { .. } | Event::FileChanged { .. } | Event::Usage { .. } => {}
+            Event::Asked { .. } | Event::Answered { .. } | Event::Withdrawn { .. } => {}
         }
     }
 

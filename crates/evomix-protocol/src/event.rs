@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::MessageId;
+use crate::{Answer, MessageId, Request, Why};
 
 /// Something that happened in a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -37,6 +37,12 @@ pub enum Event {
     Failed(String),
     /// The agent has finished and waits for the next message.
     Waiting,
+    /// The agent asks a person, and waits for the answer.
+    Asked { id: String, request: Box<Request> },
+    /// A person has answered the open request with this identifier.
+    Answered { id: String, answer: Answer },
+    /// The agent does not wait any more for the answer to the open request with this identifier.
+    Withdrawn { id: String, why: Why },
     /// The agent has taken the messages up to this number into its own conversation.
     Taken { through: u64 },
     /// A hook in the person's settings of the agent has blocked every message from the first of

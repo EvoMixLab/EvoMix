@@ -102,6 +102,7 @@ impl Standing {
             Event::Waiting | Event::Stopped | Event::Ended { .. } | Event::Interrupted => {}
             Event::Ready { .. } | Event::Taken { .. } | Event::ToolFinished { .. } => {}
             Event::FileChanged { .. } | Event::Usage { .. } => {}
+            Event::Asked { .. } | Event::Answered { .. } | Event::Withdrawn { .. } => {}
         }
     }
 }
