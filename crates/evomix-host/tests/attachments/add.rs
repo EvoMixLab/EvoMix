@@ -68,6 +68,20 @@ async fn a_picture_is_copied_byte_by_byte() -> TestResult {
 }
 
 #[tokio::test]
+async fn nobody_else_can_open_the_folder_for_copies_even_if_it_was_there() -> TestResult {
+    let computer = Computer::new()?;
+    let host = computer.host().await?;
+    fs::create_dir(computer.attachments())?;
+    fs::set_permissions(computer.attachments(), Permissions::from_mode(0o755))?;
+    let path = computer.file("login.png", &png(3, 2))?;
+
+    host.attach(Source::Path(path)).await?;
+
+    assert_eq!(mode(&computer.attachments())?, 0o700);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_file_and_a_folder_keep_only_their_path() -> TestResult {
     let computer = Computer::new()?;
     let host = computer.host().await?;

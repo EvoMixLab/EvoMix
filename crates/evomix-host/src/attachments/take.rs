@@ -1,6 +1,6 @@
-use std::fs::{self, DirBuilder, File, Metadata};
+use std::fs::{self, DirBuilder, File, Metadata, Permissions};
 use std::io::{self, ErrorKind, Read, Write};
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::Path;
 use std::time::UNIX_EPOCH;
 
@@ -151,6 +151,11 @@ fn make_folder(id: &str, attachments: &Path) -> io::Result<TempDir> {
     // Only this account may look at what people have sent.
     let mut private = DirBuilder::new();
     private.recursive(true).mode(0o700).create(attachments)?;
+    // It can have been there already, and be open to others.
+    let rights = fs::metadata(attachments)?.permissions().mode();
+    if rights & 0o077 != 0 {
+        fs::set_permissions(attachments, Permissions::from_mode(rights & 0o700))?;
+    }
     let mut builder = tempfile::Builder::new();
     let made = builder.prefix(id).rand_bytes(0).tempdir_in(attachments);
     // Its own text would name the path, and that has the name of the account.
