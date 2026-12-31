@@ -211,9 +211,6 @@ impl SessionEntry {
 
     /// Holds the turn lock while cancelling, so a turn that ends first is not cancelled in place of the next one.
     pub fn cancel_if_turn_active(&self) {
-        if self.is_closed() {
-            return;
-        }
         let turn = lock(&self.turn);
         if let Some(slot) = turn.as_ref() {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
@@ -336,6 +333,8 @@ pub(crate) async fn close_driver_entry(
     close_deadline: Duration,
 ) -> Result<(), DriverError> {
     if !entry.claim_driver_close() {
+        // The server closes the session of a driver that ignores a cancel, and that turn still waits for its answer.
+        entry.cancel_if_turn_active();
         entry.wait_driver_close_finished().await;
         return entry.take_close_failure();
     }
