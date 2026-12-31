@@ -64,6 +64,21 @@ impl WireSession {
             .await
     }
 
+    /// Stops the turn of this prompt in one of the three ways that a client has. Waits for no answer.
+    pub(crate) async fn stop(&self, method: &str, prompt: &PendingResponse) -> TestResult {
+        match method {
+            "session/cancel" => self.cancel().await,
+            "session/close" => {
+                let params = json!({"sessionId": self.id});
+                self.client.start_call(method, params).await.map(drop)
+            }
+            _ => {
+                let params = json!({"requestId": prompt.id()});
+                self.client.send_notification(method, params).await
+            }
+        }
+    }
+
     /// Posts the hook that Claude Code sends when `tool` needs a permission.
     pub(crate) fn post_permission(
         &self,

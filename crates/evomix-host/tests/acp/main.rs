@@ -10,6 +10,7 @@ mod hook_delivery;
 mod hook_fault_notice;
 mod hooks_http;
 mod http_client;
+mod late_stop;
 mod mock;
 mod mock_driver;
 mod mock_session;
