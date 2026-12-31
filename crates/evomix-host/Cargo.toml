@@ -21,7 +21,6 @@ sqlx = { version = "0.9.1", default-features = false, features = ["macros", "mig
 tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
 tokio-util = { version = "0.7.20", features = ["compat"] }
-unicode-normalization = "0.1.26"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 libc = "0.2.192"

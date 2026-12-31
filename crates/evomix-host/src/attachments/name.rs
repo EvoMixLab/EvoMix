@@ -1,7 +1,8 @@
 use std::io;
 use std::path::Path;
 
-use unicode_normalization::char::is_combining_mark;
+use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup};
+use icu_properties::{CodePointMapData, CodePointSetData};
 
 use super::format::Format;
 
@@ -66,22 +67,17 @@ pub(super) fn plain(path: &Path) -> Option<&str> {
 
 fn harmless(sign: char) -> char {
     match sign {
-        // Unicode calls these letters or accents, but nobody can see them.
-        '\u{34f}'
-        | '\u{115f}'
-        | '\u{1160}'
-        | '\u{17b4}'
-        | '\u{17b5}'
-        | '\u{180b}'..='\u{180f}'
-        | '\u{3164}'
-        | '\u{fe00}'..='\u{fe0f}'
-        | '\u{ffa0}'
-        | '\u{e0100}'..='\u{e01ef}' => '_',
         ' ' | '.' | '-' | '_' | '(' | ')' => sign,
+        // Unicode calls some of them letters or accents, but nobody can see them.
+        _ if CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(sign) => '_',
         // macOS separates accents from their letters.
-        _ if sign.is_alphanumeric() || is_combining_mark(sign) => sign,
+        _ if sign.is_alphanumeric() || is_accent(sign) => sign,
         _ => '_',
     }
+}
+
+fn is_accent(sign: char) -> bool {
+    GeneralCategoryGroup::Mark.contains(CodePointMapData::<GeneralCategory>::new().get(sign))
 }
 
 /// Not everything behind a dot is one, such as the rest of a sentence.
