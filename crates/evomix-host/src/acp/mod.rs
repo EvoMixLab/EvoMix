@@ -40,6 +40,7 @@ pub mod transport;
 pub use capabilities::initialize_response;
 pub use driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
+    TerminalAnswer, TerminalQuestion, TerminalQuestions,
 };
 pub use hook_types::{
     HookEvent, HookEventSender, HookEventStream, InterruptHook, MessageDisplayHook,

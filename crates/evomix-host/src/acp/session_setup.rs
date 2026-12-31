@@ -202,6 +202,7 @@ pub(crate) async fn start_session(
         updates: env.updates.clone(),
         tools: env.tools.clone(),
         hook_events,
+        terminal_questions: env.hooks.terminal_questions(env.updates.clone()),
     };
     let startup = run_driver_startup(state, kind, spec, &env);
     let (session, history) = tokio::select! {

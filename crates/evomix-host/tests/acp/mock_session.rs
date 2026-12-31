@@ -7,8 +7,8 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{ContentBlock, McpServerStdio, SessionId};
 use evomix_host::acp::{
-    BoxFuture, DriverError, DriverSession, HookEvent, HookEventStream, SessionSpec, ToolHandle,
-    TurnOutcome, UpdateSender,
+    BoxFuture, DriverError, DriverSession, HookEvent, HookEventStream, SessionSpec,
+    TerminalQuestions, ToolHandle, TurnOutcome, UpdateSender,
 };
 use serde_json::Value;
 use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
@@ -46,6 +46,7 @@ pub struct MockSessionRecord {
     pub settings_json_at_create: Option<Value>,
     pub updates: UpdateSender,
     pub tools: ToolHandle,
+    pub terminal_questions: TerminalQuestions,
     pub prompt_calls: AtomicUsize,
     pub cancel_calls: AtomicUsize,
     pub close_calls: AtomicUsize,
@@ -92,6 +93,7 @@ impl MockSessionRecord {
             settings_json_at_create: settings_json,
             updates: spec.updates,
             tools: spec.tools,
+            terminal_questions: spec.terminal_questions,
             prompt_calls: AtomicUsize::new(0),
             cancel_calls: AtomicUsize::new(0),
             close_calls: AtomicUsize::new(0),

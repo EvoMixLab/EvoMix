@@ -26,6 +26,9 @@ use agent_client_protocol::v1::schema::{ContentBlock, McpServerStdio, SessionId,
 
 use crate::acp::hook_types::HookEventStream;
 use crate::acp::outgoing::UpdateSender;
+pub use crate::acp::permission_flow::terminal::{
+    TerminalAnswer, TerminalQuestion, TerminalQuestions,
+};
 use crate::acp::tools::ToolHandle;
 pub use crate::acp::turn::TurnOutcome;
 
@@ -164,6 +167,8 @@ pub struct SessionSpec {
     pub tools: ToolHandle,
     /// Non-permission hook events. Permission requests never reach the driver.
     pub hook_events: HookEventStream,
+    /// Asks the client about questions that stand only in the terminal.
+    pub terminal_questions: TerminalQuestions,
 }
 
 /// A loaded session together with its history to replay before the `session/load` response.

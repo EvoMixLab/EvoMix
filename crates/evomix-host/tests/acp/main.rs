@@ -41,6 +41,7 @@ mod slow_client;
 mod stalled_disconnect;
 mod startup_settings;
 mod subagent_hooks;
+mod terminal_question;
 mod tools;
 mod turn;
 mod turn_end_updates;

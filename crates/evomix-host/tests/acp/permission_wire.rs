@@ -13,16 +13,6 @@ use crate::wire_frames::{has_method, written_frames};
 use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
 
-/// How many `$/cancel_request` notifications name this permission request.
-fn cancels_of(session: &WireSession, permission: &Value) -> usize {
-    session
-        .client
-        .cancel_request_notifications()
-        .iter()
-        .filter(|note| note.pointer("/params/requestId") == Some(&permission["id"]))
-        .count()
-}
-
 fn assert_tool_call_precedes_permission(frames: &[Value], tool_call_id: &Value) -> TestResult {
     let tool_call = frames
         .iter()
@@ -108,7 +98,7 @@ async fn approval_expiry_denies_http_sends_cancel_request_and_ignores_late_reply
     let prompt_after = session.prompt("still alive").await?;
     assert_eq!(prompt_after["result"]["stopReason"], json!("end_turn"));
     assert_eq!(
-        cancels_of(&session, &permission),
+        session.client.cancels_of(&permission["id"]),
         1,
         "$/cancel_request is sent once for the request"
     );

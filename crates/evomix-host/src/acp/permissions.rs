@@ -167,6 +167,6 @@ impl PermissionTicket {
     }
 }
 
-fn is_request_cancelled(error: &AcpError) -> bool {
+pub(crate) fn is_request_cancelled(error: &AcpError) -> bool {
     error.code.value() == -32800
 }
