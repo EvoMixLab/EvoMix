@@ -42,7 +42,7 @@ impl Journal {
             text: new.text.clone(),
         };
         let mut standing = Standing::new(SessionState::Working);
-        standing.add(&first, now());
+        standing.add(1, &first, now());
         let number = insert_session(&store.pool, new, &standing, first)
             .await
             .map_err(|error| store.broken(error))?;
@@ -91,7 +91,10 @@ impl Journal {
             standing: stored.standing,
             running: false,
             events: end.into_iter().flatten().chain([message]).collect(),
-            progress: watch::Sender::default(),
+            progress: watch::Sender::new(Progress {
+                number: stored.number,
+                end: None,
+            }),
             failure: None,
         };
         // A failure is only for the sender, because nothing else has changed.
@@ -170,10 +173,12 @@ impl Journal {
     async fn commit(&mut self, running: bool) -> Result<u64, StoreError> {
         let written = self.write(running).await;
         if let Err(failure) = &written {
-            self.events.clear();
             let store = &self.store;
+            // The agent is stopped, so nobody can answer it any more.
             store.list.change(&self.session, |summary| {
                 summary.state = SessionState::Failed;
+                summary.requests.clear();
+                summary.waits_since = None;
             });
             let unsaved = StoreError::Unsaved(Box::new(failure.clone()));
             store.news.add(&self.session, Err(unsaved));
@@ -187,22 +192,30 @@ impl Journal {
     async fn write(&mut self, running: bool) -> Result<u64, StoreError> {
         let mut standing = self.standing.clone();
         let now = now();
-        for event in &self.events {
-            standing.add(event, now);
+        let before = self.number();
+        let mut numbers = before + 1..;
+        let mut events = Vec::with_capacity(self.events.len());
+        for event in self.events.drain(..) {
+            let replaced = standing.replaced_by(&event);
+            for (event, number) in replaced.into_iter().chain([event]).zip(&mut numbers) {
+                standing.add(number, &event, now);
+                events.push(event);
+            }
         }
         let has_changed = standing != self.standing || running != self.running;
         let changed = has_changed.then_some((&standing, running));
         let pool = &self.store.pool;
-        let written = insert_events(pool, &self.session, &self.events, changed).await;
+        let written = insert_events(pool, &self.session, before, &events, changed).await;
         let number = written.map_err(|error| self.store.broken(error))?;
-        self.events.clear();
         (self.standing, self.running) = (standing, running);
         // The list comes first, so that it is up to date for whoever learns of the events.
         let (store, standing) = (&self.store, &self.standing);
         store.list.change(&self.session, |summary| {
             summary.title.clone_from(&standing.title);
-            summary.state = standing.state;
+            summary.state = standing.state();
             summary.last_message = standing.last_message;
+            summary.requests = standing.requests();
+            summary.waits_since = standing.waits_since();
             summary.running = running;
         });
         store.news.add(&self.session, Ok(number));
@@ -234,31 +247,33 @@ async fn insert_session(
         .bind(new.agent.stored())
         .bind(new.folder.as_os_str().as_bytes())
         .bind(&standing.title)
-        .bind(standing.state.stored())
+        .bind(standing.below.stored())
         .bind(&new.model)
         .bind(integer(standing.last_message))
         .execute(&mut *transaction)
         .await?;
-    let number = insert(&mut transaction, &new.id, &[first]).await?;
+    let number = insert(&mut transaction, &new.id, 0, &[first]).await?;
     transaction.commit().await?;
     Ok(number)
 }
 
-/// Stores events and, if it has changed, their session. Returns the number of the last event.
+/// Stores events after the one with the number `before` and, if it has changed, their session.
+/// Returns the number of the last event.
 async fn insert_events(
     pool: &SqlitePool,
     session: &SessionId,
+    before: u64,
     events: &[Event],
     changed: Option<(&Standing, bool)>,
 ) -> sqlx::Result<u64> {
     let mut transaction = pool.begin().await?;
-    let number = insert(&mut transaction, session, events).await?;
+    let number = insert(&mut transaction, session, before, events).await?;
     if let Some((standing, running)) = changed {
         let query = "UPDATE session SET title = ?, state = ?, resume = ?, taken = ?, \
                      last_message = ?, running = ? WHERE id = ?";
         sqlx::query(query)
             .bind(&standing.title)
-            .bind(standing.state.stored())
+            .bind(standing.below.stored())
             .bind(&standing.resume)
             .bind(integer(standing.taken))
             .bind(integer(standing.last_message))
@@ -276,19 +291,21 @@ async fn insert_events(
 /// on a message already.
 pub(super) async fn interrupt_running(pool: &SqlitePool) -> sqlx::Result<()> {
     let mut transaction = pool.begin().await?;
-    let running: Vec<(String, String)> =
-        sqlx::query_as("SELECT id, state FROM session WHERE running")
-            .fetch_all(&mut *transaction)
-            .await?;
-    for (id, state) in running {
+    let query = "SELECT id, state, \
+                 (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = session.id) \
+                 FROM session WHERE running";
+    let running: Vec<(String, String, u64)> =
+        sqlx::query_as(query).fetch_all(&mut *transaction).await?;
+    for (id, state, last) in running {
         let mut standing = Standing::new(stored_state(&id, &state)?);
-        standing.add(&Event::Interrupted, now());
+        standing.add(last + 1, &Event::Interrupted, now());
         sqlx::query("UPDATE session SET state = ?, running = 0 WHERE id = ?")
-            .bind(standing.state.stored())
+            .bind(standing.below.stored())
             .bind(&id)
             .execute(&mut *transaction)
             .await?;
-        insert(&mut transaction, &SessionId(id), &[Event::Interrupted]).await?;
+        let interrupted = [Event::Interrupted];
+        insert(&mut transaction, &SessionId(id), last, &interrupted).await?;
     }
     transaction.commit().await
 }
@@ -296,13 +313,9 @@ pub(super) async fn interrupt_running(pool: &SqlitePool) -> sqlx::Result<()> {
 async fn insert(
     connection: &mut SqliteConnection,
     session: &SessionId,
+    before: u64,
     events: &[Event],
 ) -> sqlx::Result<u64> {
-    let query = "SELECT COALESCE(MAX(number), 0) FROM event WHERE session = ?";
-    let before: i64 = sqlx::query_scalar(query)
-        .bind(&session.0)
-        .fetch_one(&mut *connection)
-        .await?;
     let mut rows = Vec::new();
     for (number, event) in (before + 1..).zip(events) {
         let body =
@@ -319,23 +332,23 @@ async fn insert(
             QueryBuilder::<Sqlite>::new("INSERT INTO event (session, number, body, message_id) ");
         query.push_values(rows, |mut row, (number, body, message)| {
             row.push_bind(&session.0)
-                .push_bind(number)
+                .push_bind(integer(*number))
                 .push_bind(body)
                 .push_bind(message);
         });
         query.build().execute(&mut *connection).await?;
     }
-    let last = rows.last().map_or(before, |(number, ..)| *number);
-    u64::try_from(last).map_err(|error| sqlx::Error::Decode(error.into()))
+    Ok(rows.last().map_or(before, |(number, ..)| *number))
 }
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use evomix_protocol::AgentKind;
+    use evomix_protocol::{AgentKind, Why};
 
     use super::*;
+    use crate::store::state::tests::asked;
 
     /// Stores a session with one message in this folder.
     async fn created(folder: &Path) -> Result<(Store, Journal), StoreError> {
@@ -393,6 +406,62 @@ mod tests {
 
         let expected = [(2005, "go on".to_owned()), (2009, "and on".to_owned())];
         assert_eq!(waiting, expected);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn requests_keep_the_numbers_of_their_events_when_a_session_goes_on()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (store, mut journal) = created(folder.path()).await?;
+        let id = journal.session().clone();
+        journal.add(vec![Event::Text("piece".to_owned()), asked("a")]);
+        assert!(journal.record().await);
+        assert_eq!(store.sessions_after(0).await[0].requests, [3]);
+
+        journal.end(vec![Event::Stopped]).await;
+        assert!(store.sessions_after(0).await[0].requests.is_empty());
+        let stored = store.session(&id).await?;
+        let (message, text) = (MessageId("n".to_owned()), "go on".to_owned());
+        let (mut journal, _) = Journal::go_on(&store, stored, None, message, text).await?;
+        journal.add(vec![asked("b")]);
+        assert!(journal.record().await);
+
+        assert_eq!(store.sessions_after(0).await[0].requests, [6]);
+        let last = store.events_after(&id, 5).await?;
+        assert!(
+            matches!(&last[..], [entry] if entry.event == asked("b")),
+            "{last:?}"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_request_with_the_identifier_of_an_open_one_ends_that_first()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (store, mut journal) = created(folder.path()).await?;
+        let over = |id: &str| Event::Withdrawn {
+            id: id.to_owned(),
+            why: Why::Over,
+        };
+        for (events, stored, open) in [
+            (
+                vec![asked("a"), asked("b"), asked("a")],
+                vec![asked("a"), asked("b"), over("a"), asked("a")],
+                [3, 5],
+            ),
+            (vec![asked("b")], vec![over("b"), asked("b")], [5, 7]),
+        ] {
+            let before = journal.number();
+            journal.add(events);
+            assert!(journal.record().await);
+
+            let last = store.events_after(journal.session(), before).await?;
+            let last: Vec<Event> = last.into_iter().map(|entry| entry.event).collect();
+            assert_eq!(last, stored);
+            assert_eq!(store.sessions_after(0).await[0].requests, open);
+        }
         Ok(())
     }
 

@@ -54,12 +54,14 @@ impl List {
             sessions.summaries.push(SessionSummary {
                 id: new.id.clone(),
                 title: standing.title.clone(),
-                state: standing.state,
+                state: standing.state(),
                 running: true,
                 agent: new.agent,
                 model: new.model.clone(),
                 folder: new.folder.to_string_lossy().into_owned(),
                 last_message: standing.last_message,
+                requests: standing.requests(),
+                waits_since: standing.waits_since(),
                 revision: sessions.revision,
             });
         });
@@ -96,6 +98,8 @@ fn summary(row: Row) -> sqlx::Result<SessionSummary> {
         model,
         folder: String::from_utf8_lossy(&folder).into_owned(),
         last_message,
+        requests: Vec::new(),
+        waits_since: None,
         revision: 1,
         id: SessionId(id),
     })
