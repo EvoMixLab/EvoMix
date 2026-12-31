@@ -35,6 +35,8 @@ pub enum ProblemCode {
     Damaged,
     /// The sessions cannot be read or saved for another reason, such as a full disk.
     Database,
+    /// What an agent did could not be saved, so EvoMix has stopped it.
+    Unsaved,
     /// The folder for a session cannot be opened.
     Folder,
     /// Nobody has said yes to the folder.
@@ -77,6 +79,13 @@ impl From<StoreError> for Problem {
             StoreError::Newer { path } => (ProblemCode::Newer, path, None),
             StoreError::Damaged { path, reason } => (ProblemCode::Damaged, path, Some(reason)),
             StoreError::Failed { path, reason } => (ProblemCode::Database, path, Some(reason)),
+            StoreError::Unsaved(reason) => {
+                let code = ProblemCode::Unsaved;
+                return Self {
+                    code,
+                    ..(*reason).into()
+                };
+            }
         };
         Self::new(code, Some(&path), reason)
     }
@@ -123,5 +132,25 @@ impl From<EnvironmentError> for Problem {
 impl From<ModelsError> for Problem {
     fn from(error: ModelsError) -> Self {
         Self::new(ProblemCode::Models, None, Some(error.reason))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_could_not_be_saved_has_a_code_of_its_own() {
+        let failed = StoreError::Failed {
+            path: "sessions.db".into(),
+            reason: "the disk is full".to_owned(),
+        };
+        let read = Problem::from(failed.clone());
+        assert_eq!(read.code, ProblemCode::Database);
+
+        let unsaved = Problem::from(StoreError::Unsaved(Box::new(failed)));
+
+        let code = ProblemCode::Unsaved;
+        assert_eq!(unsaved, Problem { code, ..read });
     }
 }
