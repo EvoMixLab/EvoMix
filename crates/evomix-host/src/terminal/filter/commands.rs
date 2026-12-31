@@ -59,8 +59,7 @@ impl Shortener {
 /// without the `ESC ]` and its end.
 pub(super) fn allowed(parts: &[&[u8]]) -> Option<Vec<u8>> {
     let command = parts.join(&b';');
-    // A part of an address would be another address.
-    let is_whole = parts.len() < PARTS_LIMIT && command.len() < COMMAND_LIMIT;
+    let is_whole = is_whole(parts);
     let (number, rest) = split(&command);
     let passes = match (number, rest?) {
         (b"0" | b"2", title) => is_whole && title.len() <= TITLE_LIMIT,
@@ -80,6 +79,11 @@ pub(super) fn allowed(parts: &[&[u8]]) -> Option<Vec<u8>> {
         _ => false,
     };
     passes.then_some(command)
+}
+
+/// Whether the parser has kept all of a command. A part of an address would be another address.
+pub(super) fn is_whole(parts: &[&[u8]]) -> bool {
+    parts.len() < PARTS_LIMIT && parts.join(&b';').len() < COMMAND_LIMIT
 }
 
 /// The part before the first semicolon, and the part after it.

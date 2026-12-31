@@ -5,7 +5,7 @@ use alacritty_terminal::vte::{Params, Parser, Perform};
 use unicode_width::UnicodeWidthChar;
 
 use super::{BlockedBy, ReportedState};
-use commands::{Shortener, allowed};
+use commands::{Shortener, allowed, is_whole};
 
 pub(super) mod answers;
 mod commands;
@@ -15,8 +15,8 @@ const REPORTS_ANSWER: &[u8] =
     b"\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\";
 /// How many characters without a width one letter keeps. The emulator has no limit.
 const MARKS_PER_LETTER: usize = 16;
-/// How often a letter may be repeated at once. The emulator would do it up to 65,535 times, which
-/// takes a millisecond for eight bytes. Programs use it within a row.
+/// How often a letter may be repeated at once, or a step back to a tab stop. The emulator would do
+/// it up to 65,535 times, which takes milliseconds for eight bytes. Programs use both within a row.
 const REPEATS: u16 = 1000;
 
 const ESC: u8 = 0x1b;
@@ -101,8 +101,8 @@ impl Perform for Writer {
                 self.passed.answers.extend_from_slice(name.as_bytes());
                 return;
             }
-            (b"", 'b') => {
-                if self.repeatable {
+            (b"", 'b' | 'Z') => {
+                if action == 'Z' || self.repeatable {
                     let times = numbers().next().unwrap_or(1).clamp(1, REPEATS);
                     self.write_control([[times].as_slice()], between, action);
                 }
@@ -141,7 +141,10 @@ impl Perform for Writer {
 
     fn osc_dispatch(&mut self, params: &[&[u8]], bell_terminated: bool) {
         if let [b"7501", body, ..] = params {
-            return self.report(body);
+            if is_whole(params) {
+                self.report(body);
+            }
+            return;
         }
         if let Some(command) = allowed(params) {
             let output = &mut self.passed.output;
