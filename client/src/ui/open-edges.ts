@@ -13,6 +13,11 @@ export function openNarrow() {
   return open("./narrow.fixture.tsx", WINDOW);
 }
 
+/** Attachments with unusual names, and one that changes. */
+export function openAttachments() {
+  return open("./attachments.fixture.tsx", WINDOW);
+}
+
 /** Controls that change under the focus. */
 export function openLive() {
   return open("./live.fixture.tsx", WINDOW);

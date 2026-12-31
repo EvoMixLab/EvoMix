@@ -139,6 +139,26 @@
       "warningText": "The folder does not exist.",
       "chooseAnother": "Choose Another",
       "neutral": "Codex is still starting."
+    },
+    "attachments": {
+      "title": "Attachments",
+      "message": "Message with attachments",
+      "many": "Message with many attachments",
+      "dropping": "Message under something that is dragged",
+      "drop": "Drop to add to your message",
+      "login": "login.png",
+      "whiteboard": "whiteboard.png",
+      "old": "old.png",
+      "png": "PNG, 1.5 MB",
+      "requirements": "requirements.pdf",
+      "pdf": "PDF, 2.4 MB",
+      "photo": "photo.heic",
+      "shop": "Requirements for the new web shop.pdf",
+      "smallPdf": "PDF, 119 KB",
+      "design": "design",
+      "folder": "Folder",
+      "numbered": "Screenshot %{number}.png",
+      "show": "Show in Finder"
     }
   },
   "ui": {
@@ -150,5 +170,14 @@
     "done": "Done",
     "failed": "Failed",
     "stopped": "Stopped"
+  },
+  "attachment": {
+    "picture": "Picture %{name}",
+    "broken": "This picture cannot be shown.",
+    "preparing": "Preparing…",
+    "remove": "Remove %{name}",
+    "previous": "Previous Picture",
+    "next": "Next Picture",
+    "position": "%{number} of %{count}"
   }
 }

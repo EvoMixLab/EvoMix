@@ -1,0 +1,170 @@
+import { signal, View } from "nsh";
+import type { PasteEvent, ViewRef } from "nsh";
+import { t } from "nsh/i18n";
+import { AttachmentTile } from "../ui/attachment-tile";
+import { Button } from "../ui/button";
+import { Composer } from "../ui/composer";
+import { PictureDialog } from "../ui/picture-dialog";
+import { GONE, LOGIN, WHITEBOARD } from "./pictures";
+import { Section } from "./Section";
+
+interface Example {
+  name: string;
+  about: string;
+  picture?: string;
+  folder?: boolean;
+  preparing?: boolean;
+}
+
+const examples = (): Example[] => [
+  { name: t("gallery.attachments.login"), about: t("gallery.attachments.png"), picture: LOGIN },
+  { name: t("gallery.attachments.old"), about: t("gallery.attachments.png"), picture: GONE },
+  { name: t("gallery.attachments.requirements"), about: t("gallery.attachments.pdf") },
+  { name: t("gallery.attachments.photo"), about: "", preparing: true },
+  { name: t("gallery.attachments.shop"), about: t("gallery.attachments.smallPdf") },
+  { name: t("gallery.attachments.design"), about: t("gallery.attachments.folder"), folder: true },
+];
+
+/** What people add to a message: in the composer, in a conversation, and large. */
+export function Attachments(props: { onChoose: (name: string) => void }) {
+  return (
+    <Section title={t("gallery.attachments.title")}>
+      <View class="w-full max-w-xl gap-3">
+        <Adding onChoose={props.onChoose} />
+        <Many />
+        <Dropping />
+        <Sent onChoose={props.onChoose} />
+      </View>
+    </Section>
+  );
+}
+
+function Adding(props: { onChoose: (name: string) => void }) {
+  const draft = signal("");
+  const added = signal(examples());
+  const tiles = new Map<string, ViewRef>();
+  const remove = (gone: number) => {
+    const left = added().filter((_example, index) => index !== gone);
+    added.set(left);
+    const next = left[Math.min(gone, left.length - 1)];
+    if (next) tiles.get(next.name)?.focus();
+  };
+  const paste = (pasted: PasteEvent) => {
+    const names = [...pasted.uris.map((uri) => uri.slice(uri.lastIndexOf("/") + 1))];
+    names.push(...pasted.files.map((file) => file.name));
+    added.set([...added(), ...names.map((name) => ({ name, about: t("gallery.attachments.pdf") }))]);
+    return names.length > 0 ? "" : pasted.text;
+  };
+  return (
+    <View testID="attachments-adding">
+      <Composer
+        label={t("gallery.attachments.message")}
+        placeholder={t("gallery.attachments.message")}
+        value={draft()}
+        onChange={(value) => draft.set(value)}
+        onSend={() => props.onChoose(t("ui.send"))}
+        hasMore={added().length > 0}
+        onPaste={paste}
+        above={
+          <Each of={added()} key={(example) => example.name}>
+            {(example, index) => (
+              <AttachmentTile
+                {...example()}
+                ref={(tile) => tiles.set(example().name, tile)}
+                onOpen={() => props.onChoose(example().name)}
+                onRemove={() => remove(index())}
+              />
+            )}
+          </Each>
+        }
+      />
+    </View>
+  );
+}
+
+function Many() {
+  const names = Array.from({ length: 20 }, (_unused, index) =>
+    t("gallery.attachments.numbered", { number: index + 1 }),
+  );
+  return (
+    <View testID="attachments-many">
+      <Composer
+        label={t("gallery.attachments.many")}
+        placeholder={t("gallery.attachments.many")}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        hasMore
+        canSend={false}
+        above={
+          <Each of={names}>
+            {(name) => (
+              <AttachmentTile
+                name={name()}
+                about={t("gallery.attachments.png")}
+                picture={LOGIN}
+                onOpen={() => {}}
+                onRemove={() => {}}
+              />
+            )}
+          </Each>
+        }
+      />
+    </View>
+  );
+}
+
+function Dropping() {
+  return (
+    <View testID="attachments-dropping">
+      <Composer
+        label={t("gallery.attachments.dropping")}
+        placeholder={t("gallery.attachments.dropping")}
+        value=""
+        onChange={() => {}}
+        onSend={() => {}}
+        dropHint={t("gallery.attachments.drop")}
+      />
+    </View>
+  );
+}
+
+function Sent(props: { onChoose: (name: string) => void }) {
+  const shown = signal<number | null>(null);
+  const pictures = [
+    { name: t("gallery.attachments.login"), picture: LOGIN },
+    { name: t("gallery.attachments.whiteboard"), picture: WHITEBOARD },
+    { name: t("gallery.attachments.old"), picture: GONE },
+  ];
+  const show = () => props.onChoose(pictures[shown() ?? 0]?.name ?? "");
+  return (
+    <View class="flex-row flex-wrap items-end justify-end gap-2" testID="attachments-sent">
+      <Each of={pictures}>
+        {(picture, index) => (
+          <AttachmentTile
+            {...picture()}
+            about={t("gallery.attachments.png")}
+            framed
+            onOpen={() => shown.set(index())}
+          />
+        )}
+      </Each>
+      <AttachmentTile
+        name={t("gallery.attachments.requirements")}
+        about={t("gallery.attachments.pdf")}
+        onOpen={() => props.onChoose(t("gallery.attachments.requirements"))}
+      />
+      <PictureDialog
+        pictures={pictures}
+        shown={shown()}
+        onShow={(next) => shown.set(next)}
+        actions={
+          <>
+            <Button label={t("gallery.attachments.show")} variant="outline" onPress={show} />
+            <Button label={t("ui.close")} onPress={() => shown.set(null)} />
+          </>
+        }
+      />
+    </View>
+  );
+}
