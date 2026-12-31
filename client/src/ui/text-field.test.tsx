@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { openLive } from "./open-edges";
+import { openEdges, openLive } from "./open-edges";
 
 describe("text fields", () => {
   test("a field is named by its label and reports what is typed and sent", async () => {
@@ -101,6 +101,12 @@ describe("text fields", () => {
 
     const first = await picture("abc");
     expect(first === (await picture("xyz"))).toBe(true);
+  });
+
+  test("a secret has one line, because several could not be hidden", async () => {
+    const app = await openEdges();
+
+    expect(app.layout("label:Private key")!.height).toBe(32);
   });
 
   test("a field of several lines keeps them", async () => {

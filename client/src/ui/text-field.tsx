@@ -18,7 +18,7 @@ export interface TextFieldProps {
   description?: string;
   error?: string | null;
   multiline?: boolean;
-  /** Shows dots, and nothing completes or corrects the text. */
+  /** Shows dots, on one line also if `multiline`. Nothing completes or corrects the text. */
   secret?: boolean;
   disabled?: boolean;
   keyboardType?: KeyboardType;
@@ -32,8 +32,10 @@ export interface TextFieldProps {
 
 export function TextField(props: TextFieldProps) {
   const { focused, blurred } = bindFocusKeys();
+  // nsh 0.11.1 shows a masked text of several lines as it is.
+  const multiline = () => props.multiline && !props.secret;
   const control = () => {
-    const height = props.multiline ? "min-h-20 py-2" : "h-8";
+    const height = multiline() ? "min-h-20 py-2" : "h-8";
     const edge = props.error ? "border-destructive" : "border-input";
     return `flex-1 ${height} ${edge} ${CONTROL}`;
   };
@@ -53,9 +55,9 @@ export function TextField(props: TextFieldProps) {
           accessibilityState={{ invalid: Boolean(props.error) }}
           value={props.value}
           placeholder={props.placeholder}
-          multiline={props.multiline}
+          multiline={multiline()}
           // Return keeps the focus, so that what was sent can be corrected.
-          submitBehavior={props.multiline ? "newline" : "submit"}
+          submitBehavior={multiline() ? "newline" : "submit"}
           disabled={props.disabled}
           // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
           readonly={props.disabled}

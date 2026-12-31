@@ -33,6 +33,7 @@ mount(() => (
       </View>
       <Message from="agent" name="Agent" text={MARKDOWN} />
       <Held />
+      <TextField label="Private key" value="" secret multiline onChange={() => {}} />
       <Checkbox label="Held checked" checked onChange={() => {}} />
       <RadioGroup
         label="Decided"
