@@ -1,6 +1,14 @@
-//! The terminal of an agent. So far only the limits on what a program may do with its output.
+//! The terminal of an agent: its emulator, the limits on what a program may do, and the screen that
+//! views draw.
 
+mod above;
 mod filter;
+mod lines;
+#[cfg(test)]
+mod made_up;
+mod screen;
+
+pub use screen::Screen;
 
 /// What the program has reported about its state (OSC 7501).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
