@@ -22,8 +22,8 @@ pub(crate) struct Follower {
     path: PathBuf,
     watcher: watch::Watcher,
     open: Option<Open>,
+    expected: Option<u64>,
     lines: LineBuffer,
-    start_offset: u64,
     buffer: Vec<u8>,
     read_bytes: u64,
 }
@@ -34,8 +34,12 @@ struct Open {
 }
 
 impl Follower {
-    /// Follows `path` from `offset` bytes on; a missing file is waited for, a replaced or cut file is read from its start.
-    pub(crate) async fn new(path: &Path, offset: u64) -> io::Result<Self> {
+    /// Follows `path` from `offset` bytes on. `inode` is the file that held those bytes when the
+    /// offset was taken, or `None` when there was no file yet. A file that is missing, that is
+    /// another file than `inode`, or that holds fewer bytes than `offset` is an error, and so is a
+    /// file that is later replaced or cut below the rows already read: the rows after the offset
+    /// are not the ones the follower was reading.
+    pub(crate) async fn new(path: &Path, offset: u64, inode: Option<u64>) -> io::Result<Self> {
         let folder = path.parent().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -44,10 +48,10 @@ impl Follower {
         })?;
         let mut follower = Self {
             path: path.to_path_buf(),
-            watcher: watch::Watcher::new(folder)?,
+            watcher: watch::Watcher::new(folder).await?,
             open: None,
+            expected: inode,
             lines: LineBuffer::starting_at(offset),
-            start_offset: offset,
             buffer: vec![0_u8; CHUNK],
             read_bytes: 0,
         };
@@ -86,26 +90,28 @@ impl Follower {
         self.read_bytes
     }
 
-    /// Opens the file when it appeared or was replaced. A file that was read and is gone is an
-    /// error: the transcript can no longer be read.
+    /// Opens the file when it appeared, and checks that it is the file the offset belongs to and
+    /// goes on where the last read ended. A file that is missing, replaced or cut below the rows
+    /// already read is an error.
     async fn refresh(&mut self) -> io::Result<()> {
         match tokio::fs::metadata(&self.path).await {
             Ok(meta) => {
-                let same = self
+                if self
                     .open
                     .as_ref()
-                    .is_some_and(|open| open.inode == meta.ino());
-                if same && meta.len() >= self.lines.offset() {
+                    .is_some_and(|open| open.inode == meta.ino())
+                    && meta.len() >= self.lines.offset()
+                {
                     return Ok(());
                 }
             }
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                if self.open.is_some() {
-                    return Err(error);
+            Err(error) if error.kind() == io::ErrorKind::NotFound && self.open.is_none() => {
+                if self.expected.is_some() || self.lines.offset() > 0 {
+                    return Err(unreadable("the transcript file is missing"));
                 }
                 // The folder stays watched, so a file that comes back wakes the follower; a new
                 // watch built here could lose the event of a file created meanwhile.
-                return Ok(());
+                return folder_exists(&self.path).await;
             }
             Err(error) => return Err(error),
         }
@@ -114,19 +120,17 @@ impl Follower {
         let file = File::open(&self.path).await?;
         let meta = file.metadata().await?;
         let inode = meta.ino();
-        let same = self.open.as_ref().is_some_and(|open| open.inode == inode);
-        if same && meta.len() >= self.lines.offset() {
-            return Ok(());
+        let known = self.open.as_ref().map(|open| open.inode).or(self.expected);
+        if known.is_some_and(|known| known != inode) {
+            return Err(unreadable("the transcript file was replaced"));
         }
-        // A replaced file is read from its start, and so is a file that was cut below where it
-        // was read from; the transcript keeps what was read once. A follower started at an offset
-        // waits for the file to grow past it instead of reading earlier rows again.
-        let cut = meta.len() < self.lines.offset() && self.lines.offset() > self.start_offset;
-        if self.open.is_some() && (!same || cut) {
-            self.lines = LineBuffer::starting_at(0);
+        if meta.len() < self.lines.offset() {
+            return Err(unreadable(
+                "the transcript file is shorter than the rows already read",
+            ));
         }
-        if !same {
-            self.watcher.set_file(Some(&self.path))?;
+        if self.open.is_none() {
+            self.watcher.set_file(&self.path).await?;
         }
         self.open = Some(Open { file, inode });
         Ok(())
@@ -158,4 +162,22 @@ impl Follower {
             }
         }
     }
+}
+
+/// A transcript the follower cannot go on with; the session reports it as unreadable.
+fn unreadable(reason: &'static str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, reason)
+}
+
+/// A file that has not appeared yet is waited for while its folder exists: a folder that is gone
+/// is an error, because the file cannot come back.
+async fn folder_exists(path: &Path) -> io::Result<()> {
+    let folder = path.parent().ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "the transcript path has no folder",
+        )
+    })?;
+    tokio::fs::metadata(folder).await?;
+    Ok(())
 }

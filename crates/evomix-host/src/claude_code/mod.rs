@@ -12,14 +12,14 @@ mod session;
 #[allow(dead_code)]
 mod messages;
 mod status;
-// The transcript follower is wired into the session in the next slice of this stack.
+// The transcript follower is wired into the session in the next pull request of #11.
 #[allow(dead_code)]
 mod tail;
 #[allow(dead_code)]
 mod turn;
 #[allow(dead_code)]
 mod turn_end;
-// The text of a message is wired into the session in the next slice of this stack.
+// The text of a message is wired into the session in the next pull request of #11.
 #[allow(dead_code)]
 mod text;
 

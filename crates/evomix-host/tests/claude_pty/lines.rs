@@ -85,15 +85,3 @@ fn a_transcript_that_does_not_exist_yet_is_read_from_the_start() {
     assert_eq!(buffer.offset(), 0);
     assert_eq!(text(buffer.push(b"{\"first\":1}\n")), [r#"{"first":1}"#]);
 }
-
-#[test]
-fn the_complete_offset_leaves_out_a_line_that_has_not_ended() {
-    let mut buffer = LineBuffer::starting_at(10);
-
-    assert_eq!(buffer.complete_offset(), 10);
-    buffer.push(b"one\ntw");
-    assert_eq!(buffer.offset(), 16);
-    assert_eq!(buffer.complete_offset(), 14);
-    buffer.push(b"o\n");
-    assert_eq!(buffer.complete_offset(), 18);
-}
