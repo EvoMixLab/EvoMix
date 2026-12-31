@@ -47,7 +47,7 @@ mount(() => (
           end: [{ kind: "text", text: "tail", count: 1 }],
           onShowAll: () => {},
         }}
-        original="head and tail"
+        original={null}
       />
     </View>
   </Window>

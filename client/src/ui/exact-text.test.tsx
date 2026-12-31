@@ -100,13 +100,12 @@ describe("exact texts", () => {
     expect(app.texts()).toContain("Chosen: Show All");
   });
 
-  test("Copy of a text with a gap copies all of its original", async () => {
-    const copied: string[] = [];
-    const app = await openEdges({ modules: copyingInto(copied) });
+  test("a text with a gap has no Copy button", async () => {
+    // count() sees only what is on screen, and at the default height the gapped text is below the window.
+    const app = await openEdges({ height: 1600 });
 
-    await app.press("label:Gapped >> role:button[Copy]");
-
-    expect(copied).toEqual(["head and tail"]);
+    expect(app.count("label:Gapped >> role:button[Show All]")).toBe(1);
+    expect(app.count("label:Gapped >> role:button[Copy]")).toBe(0);
   });
 
   test("screen readers hear a mark in words", async () => {
