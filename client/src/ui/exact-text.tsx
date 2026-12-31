@@ -1,20 +1,27 @@
 import { Copy } from "lucide";
-import { Clipboard, Text, View } from "nsh";
+import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
-import { runs, spoken } from "./exact-runs";
+import { copy } from "./copy";
+import { runs, spokenText } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
 
 const LOOKS = { mark: "rounded-[3px] bg-warning/25", hidden: "invisible" };
+
+export interface ExactGap {
+  /** Such as "119 KB are not shown." */
+  message: string;
+  /** What follows it. */
+  end: readonly ExactPiece[];
+  onShowAll: () => void;
+}
 
 export interface ExactTextProps {
   /** Names it for screen readers, such as "Command". */
   label: string;
   pieces: readonly ExactPiece[];
-  /** Says how much is left out before `end`, such as "119 KB are not shown." */
-  gap?: string;
-  end?: readonly ExactPiece[];
-  onShowAll?: () => void;
+  /** What is left out after the pieces. */
+  gap?: ExactGap | null;
   /** What the button copies. Without it, there is no button. */
   original?: string | null;
 }
@@ -33,15 +40,15 @@ export function ExactText(props: ExactTextProps) {
           {(gap) => (
             <>
               <View class="flex-row flex-wrap items-center gap-3">
-                <Text class="text-xs text-muted-foreground">{gap()}</Text>
+                <Text class="text-xs text-muted-foreground">{gap().message}</Text>
                 <Button
                   label={t("ui.showAll")}
                   variant="outline"
                   size="small"
-                  onPress={() => props.onShowAll?.()}
+                  onPress={() => gap().onShowAll()}
                 />
               </View>
-              <MarkedText pieces={props.end ?? []} />
+              <MarkedText pieces={gap().end} />
             </>
           )}
         </If>
@@ -55,7 +62,7 @@ export function ExactText(props: ExactTextProps) {
             variant="ghost"
             size="small"
             class="m-1"
-            onPress={() => void Clipboard.writeText(original())}
+            onPress={() => void copy(original())}
           />
         )}
       </If>
@@ -69,7 +76,7 @@ export function MarkedText(props: { pieces: readonly ExactPiece[] }) {
     <Text
       class="select-text font-mono text-sm text-foreground"
       style={{ writingDirection: "ltr" }}
-      accessibilityLabel={spoken(props.pieces)}
+      accessibilityLabel={spokenText(props.pieces)}
     >
       {runs(props.pieces).map(({ text, look }) =>
         look === "plain" ? text : <Text class={LOOKS[look]}>{text}</Text>,

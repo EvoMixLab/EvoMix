@@ -53,7 +53,7 @@ function words({ kind, text, count }: ExactPiece): string {
 }
 
 /** What screen readers say in place of a text with marks. */
-export function spoken(pieces: readonly ExactPiece[]): string | undefined {
+export function spokenText(pieces: readonly ExactPiece[]): string | undefined {
   if (pieces.every(({ kind }) => kind === "text")) return undefined;
   return pieces.map(spokenPiece).join("");
 }

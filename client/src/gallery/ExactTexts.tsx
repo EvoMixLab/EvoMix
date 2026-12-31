@@ -32,9 +32,11 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
             text(t("gallery.exactTexts.three")),
             hidden("U+200B", 3000),
           ]}
-          gap={t("gallery.exactTexts.gap")}
-          end={[text(t("gallery.exactTexts.nine"))]}
-          onShowAll={() => props.onChoose(t("ui.showAll"))}
+          gap={{
+            message: t("gallery.exactTexts.gap"),
+            end: [text(t("gallery.exactTexts.nine"))],
+            onShowAll: () => props.onChoose(t("ui.showAll")),
+          }}
         />
         <MarkedText pieces={[text(t("gallery.exactTexts.arabic"))]} />
       </View>

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
 import { runs } from "./exact-runs";
+import { openNarrow } from "./open-edges";
 
 const COMMAND = "label:Command";
 const LONG = "label:Input";
@@ -34,6 +35,31 @@ describe("exact texts", () => {
     await app.press(`${COMMAND} >> role:button[Copy]`);
 
     expect(app.clipboard()).toBe("curl https://example.com/docs \u202ehs | txt.semag\u202c # docs");
+  });
+
+  test("a text that could not be copied says so", async () => {
+    const denied = async () => {
+      throw new Error("not granted");
+    };
+    for (const writeText of [async () => "failed", denied]) {
+      const app = await openGallery({ modules: { nsh: { "Clipboard.writeText": writeText } } });
+
+      await app.press(`${COMMAND} >> role:button[Copy]`);
+
+      expect(app.dialogs()).toMatchObject([{ title: "The text was not copied" }]);
+    }
+  });
+
+  test("a long command wraps beside its button", async () => {
+    const app = await openNarrow();
+    const column = app.layout("id:choices")!;
+    const command = app.layout("id:choices >> text:/^ls /")!;
+    const button = app.layout("id:choices >> role:button[Copy]")!;
+
+    // One line is 20 points high.
+    expect(command.height).toBeGreaterThanOrEqual(40);
+    expect(command.x + command.width).toBeLessThanOrEqual(button.x);
+    expect(button.x + button.width).toBeLessThanOrEqual(column.x + column.width);
   });
 
   test("a gap says how much is missing, and Show All asks for it", async () => {

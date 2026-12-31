@@ -182,6 +182,8 @@
     "stop": "Stop",
     "close": "Close",
     "copy": "Copy",
+    "notCopied": "The text was not copied",
+    "copyAgain": "The clipboard did not take it. Try again.",
     "showAll": "Show All",
     "hiddenCharacter": "hidden character %{name}",
     "emptyLines": "%{count} empty lines",

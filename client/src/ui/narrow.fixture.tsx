@@ -2,13 +2,18 @@
 import { mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "./button";
+import { Checkbox } from "./checkbox";
 import { Dialog } from "./dialog";
+import { ExactText } from "./exact-text";
 import { Message } from "./message";
+import { RadioGroup } from "./radio-group";
 import { ToolCall, ToolText } from "./tool-call";
 
 const COMMAND =
   "cargo clippy --all-targets --manifest-path client/ext/native/Cargo.toml -- -D warnings";
 const ANSWER = `One line.\n\n# Heading\n\n- One item\n\n> One quote\n\n#### Small heading\n\n- [ ] One task\n\n> [!WARNING]\n> One warning\n\n| File | State |\n|---|---|\n| src/main.rs | Ready |\n\n\`\`\`sh\necho ok\necho two\n\`\`\`\n\n\`\`\`sh\n${COMMAND}\n\`\`\``;
+const FOLDER =
+  "/Users/ada/Library/Mobile_Documents/archive_of_everything_since_2019/notes_and_drafts";
 const ACTIONS = [
   "Abbrechen und zurück",
   "Änderungen verwerfen",
@@ -36,10 +41,39 @@ mount(() => (
           <Message from="agent" name="Agent" text={"```\necho ok\necho two\n```"} />
         </View>
       </View>
+      <LongChoices />
       <LongActions />
     </View>
   </Window>
 ));
+
+/** Beside the column, because the window ends below it. */
+function LongChoices() {
+  return (
+    <View class="absolute top-4 left-100 w-90 gap-3" testID="choices">
+      <Checkbox
+        label={`Allow changes in ${FOLDER} until this session ends`}
+        details={[COMMAND, "Also for subagents."]}
+        checked={false}
+        onChange={() => {}}
+      />
+      <RadioGroup
+        label="Where"
+        options={[
+          { value: "long", label: `Only in ${FOLDER}`, details: [COMMAND] },
+          { value: "short", label: "Everywhere" },
+        ]}
+        value={null}
+        onChange={() => {}}
+      />
+      <ExactText
+        label="Command"
+        pieces={[{ kind: "text", text: `ls ${FOLDER}`, count: 1 }]}
+        original={FOLDER}
+      />
+    </View>
+  );
+}
 
 function LongActions() {
   const asking = signal(false);
