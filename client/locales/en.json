@@ -1,4 +1,56 @@
 {
+  "agents": {
+    "codex": "Codex",
+    "claudeCode": "Claude Code"
+  },
+  "states": {
+    "working": "Working",
+    "needsAnswer": "Needs an answer",
+    "finished": "Finished",
+    "stopped": "Stopped",
+    "failed": "Failed"
+  },
+  "separator": " · ",
+  "time": {
+    "yesterday": "Yesterday"
+  },
+  "finder": {
+    "show": "Show in Finder",
+    "failed": "The Finder cannot show this.",
+    "ok": "OK"
+  },
+  "sidebar": {
+    "sessions": "Sessions",
+    "newSession": "New Session",
+    "opening": "Opening your sessions…",
+    "empty": "No sessions yet. Write what an agent should do to start the first one.",
+    "server": "Server"
+  },
+  "session": {
+    "more": "More"
+  },
+  "newSession": {
+    "title": "What should the agent do?"
+  },
+  "opening": {
+    "tryAgain": "Try Again",
+    "quit": "Quit",
+    "inUse": {
+      "title": "EvoMix is already open.",
+      "text": "Another copy is using your sessions. Close it, and then try again."
+    },
+    "newer": {
+      "title": "Your sessions need a newer EvoMix.",
+      "text": "A newer version has saved them in a new form. Update this app to open them."
+    },
+    "damaged": {
+      "title": "The file with your sessions is damaged.",
+      "text": "EvoMix has not changed it. Put back a copy from your backup, and then try again."
+    },
+    "database": {
+      "title": "EvoMix cannot open your sessions."
+    }
+  },
   "versions": {
     "app": "Version %{version}",
     "protocol": "Protocol %{version}"
