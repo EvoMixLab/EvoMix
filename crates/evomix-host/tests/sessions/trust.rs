@@ -163,16 +163,22 @@ async fn the_question_names_the_repository() -> TestResult {
     }
     git(&main, &["submodule", "--quiet", "add", "../library"])?;
     git(&main, &["worktree", "add", "--quiet", "../linked"])?;
+    git(&main, &["worktree", "add", "--quiet", "../before"])?;
+    // Git still works in a worktree that somebody has moved without telling it.
+    fs::rename(place.join("before"), place.join("moved"))?;
     git(&place, &["clone", "--quiet", "--bare", "main", "bare.git"])?;
     git(
         &place.join("bare.git"),
         &["worktree", "add", "--quiet", "../only", "-b", "only"],
     )?;
     // Anybody can write into a folder that it belongs to a repository of somebody else.
-    for folder in ["copied", "invented"] {
+    for folder in ["copied", "invented", "endless"] {
         fs::create_dir_all(place.join(folder).join("src"))?;
     }
     fs::copy(place.join("linked/.git"), place.join("copied/.git"))?;
+    let link = fs::read_to_string(place.join("moved/.git"))?;
+    let padding = " ".repeat(9_000);
+    fs::write(place.join("endless/.git"), link.replacen(' ', &padding, 1))?;
     let entry = place.join("invented/entry");
     fs::create_dir(&entry)?;
     fs::write(place.join("invented/.git"), "gitdir: entry")?;
@@ -184,6 +190,8 @@ async fn the_question_names_the_repository() -> TestResult {
         ("main/src", Some("main")),
         ("linked", Some("main")),
         ("linked/src", Some("main")),
+        ("moved", Some("main")),
+        ("moved/src", Some("main")),
         ("main/library", None),
         ("main/library/src", Some("main/library")),
         ("only", None),
@@ -192,6 +200,8 @@ async fn the_question_names_the_repository() -> TestResult {
         ("copied/src", Some("copied")),
         ("invented", None),
         ("invented/src", Some("invented")),
+        ("endless", None),
+        ("endless/src", Some("endless")),
         ("web-shop", None),
     ] {
         let folder = place.join(folder);

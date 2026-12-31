@@ -73,6 +73,14 @@ fn reaction<const LINES: usize, const EVENTS: usize>(
     }
 }
 
+fn missed() -> Event {
+    Event::Failed(
+        "Codex has not got every message.\n\
+         Send a message to start Codex again. It then gets everything that it has missed."
+            .to_owned(),
+    )
+}
+
 fn ready() -> Event {
     let session = "s1".to_owned();
     Event::Ready { session }
@@ -279,11 +287,6 @@ fn an_agent_has_to_go_after_some_turns() {
 /// The list says "Finished" about a session whose turn has ended without an error at last.
 #[test]
 fn a_turn_does_not_end_well_if_the_agent_misses_a_message() {
-    let missed = Event::Failed(
-        "Codex has not got every message.\n\
-         Send a message to start Codex again. It then gets everything that it has missed."
-            .to_owned(),
-    );
     for (before, message, after, is_said) in [
         // The agent goes on with its work after it has refused the second message.
         (&["taken"][..], "b", &["failed, again", "x"][..], true),
@@ -307,7 +310,7 @@ fn a_turn_does_not_end_well_if_the_agent_misses_a_message() {
 
         let end = delivery.receive("waiting");
 
-        let said = is_said.then(|| missed.clone());
+        let said = is_said.then(missed);
         let expected: Vec<_> = said.into_iter().chain([Event::Waiting]).collect();
         assert_eq!((end.events, end.stop), (expected, true), "{before:?}");
     }
@@ -339,18 +342,18 @@ fn an_adapter_knows_every_message_of_a_text() {
 /// The database keeps such an event, so a wrong one would hide messages from the agent for good.
 #[test]
 fn an_adapter_is_believed_only_about_open_texts() {
-    for (reports, wrong) in [
+    for (reports, wrong, is_missing) in [
         // The agent never got this one.
-        (vec![], taken(4)),
+        (vec![], taken(4), true),
         // A text is named by its last message.
-        (vec![], taken(1)),
-        (vec![], blocked(1..=1)),
+        (vec![], taken(1), true),
+        (vec![], blocked(1..=1), true),
         // Nobody has told what became of the text before it.
-        (vec![], blocked(3..=3)),
+        (vec![], blocked(3..=3), true),
         // This was told already.
-        (vec![taken(2)], taken(2)),
-        (vec![taken(3)], taken(2)),
-        (vec![blocked(1..=2)], blocked(1..=2)),
+        (vec![taken(2)], taken(2), true),
+        (vec![taken(3)], taken(2), false),
+        (vec![blocked(1..=2)], blocked(1..=2), true),
     ] {
         let mut delivery = begun::<true>(&["a", "b"]);
         delivery.receive("ready");
@@ -368,7 +371,9 @@ fn an_adapter_is_believed_only_about_open_texts() {
         assert!(reason.starts_with("EvoMix has lost track of what Codex knows.\n"));
         // The next start brings it everything that nobody has told of.
         let end = delivery.receive("x, waiting");
-        assert_eq!((end.events.last(), end.stop), (Some(&Event::Waiting), true));
+        let mut expected = vec![text("x"), missed(), Event::Waiting];
+        expected.retain(|event| is_missing || *event != missed());
+        assert_eq!((end.events, end.stop), (expected, true));
     }
 }
 
@@ -399,6 +404,19 @@ fn an_agent_without_a_session_has_to_go() {
     assert!(lost.stop);
 }
 
+/// Without a turn, too, nobody would know why nothing happens.
+#[test]
+fn an_agent_does_not_go_silently_while_a_message_waits() {
+    let mut delivery = begun::<true>(&["a"]);
+
+    let end = delivery.receive("again");
+
+    assert_eq!(
+        (end.events, end.stop),
+        (vec![missed(), Event::Waiting], true)
+    );
+}
+
 /// It would never wait again, so the next message would wait for good.
 #[test]
 fn an_agent_that_waits_and_has_to_be_started_again_goes_at_once() {
@@ -422,6 +440,10 @@ fn an_agent_that_has_to_be_started_again_gets_nothing_more() {
 
     let end = delivery.receive("waiting");
 
-    assert_eq!((end.lines, end.stop), (vec![], true));
+    assert_eq!(
+        (end.lines, end.events),
+        (vec![], vec![missed(), Event::Waiting])
+    );
+    assert!(end.stop);
     assert_eq!(delivery.message(3, "c".to_owned()), Reaction::default());
 }

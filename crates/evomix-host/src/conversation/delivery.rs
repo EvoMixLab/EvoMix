@@ -22,8 +22,8 @@ pub struct Delivery<A> {
     has_answered: bool,
     /// Whether there was an error in this turn that the agent has not got over.
     has_failed: bool,
-    /// Whether the agent has failed since the last message, and has not written or done anything
-    /// after that.
+    /// Whether an error came after the last message, and nothing that the agent has written or done
+    /// came after the error.
     error_is_last: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
@@ -107,7 +107,12 @@ impl<A: Agent> Delivery<A> {
             self.give(reaction);
         }
         // It ends its turn first, if it has one.
-        reaction.stop |= self.is_over && !self.is_working;
+        if self.is_over && !self.is_working {
+            reaction.stop = true;
+            if !self.waiting.is_empty() && !self.error_is_last {
+                self.end_turn(reaction);
+            }
+        }
     }
 
     /// The database keeps `Taken` and `Blocked`, so a wrong one would hide messages from the agent for
@@ -154,6 +159,7 @@ impl<A: Agent> Delivery<A> {
         if self.is_over && misses_messages && !self.error_is_last {
             // Otherwise the session would be finished, and nobody would look after the messages.
             reaction.events.push(misses(A::KIND));
+            self.error_is_last = true;
         }
         if self.is_over || self.waiting.is_empty() {
             reaction.events.push(Event::Waiting);
