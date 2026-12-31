@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use evomix_host::acp::TurnOutcome;
+use evomix_host::acp::{AcpServerConfig, TurnOutcome};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -16,6 +16,7 @@ use crate::wire_harness::fast_config;
 use crate::wire_session::{WireSession, asking_session};
 
 const HOOK_FAULT_CODE: i64 = -32603;
+const CONCURRENT_PROMPT_CODE: i64 = -31002;
 
 /// A driver whose first prompt waits until `release` is set, then ends its turn.
 fn driver_holding_first_prompt(release: watch::Receiver<bool>) -> Arc<MockDriver> {
@@ -158,6 +159,112 @@ async fn a_fault_that_lands_while_a_cancelled_prompt_ends_is_reported_after_its_
         frames[notice]["params"]["kind"],
         json!("hook_fault"),
         "{frames:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// A driver whose first prompt ends once it is cancelled and `release` is set, as a driver that is slow to stop does.
+fn driver_stopping_after_release(release: watch::Receiver<bool>) -> Arc<MockDriver> {
+    MockDriver::with_prompt(move |ctx, index, _blocks| {
+        let mut release = release.clone();
+        Box::pin(async move {
+            if index == 0 {
+                let mut cancel_rx = ctx.cancel_rx.clone();
+                let _ = cancel_rx.changed().await;
+                let _ = release.wait_for(|done| *done).await;
+                return Ok(TurnOutcome::cancelled());
+            }
+            Ok(TurnOutcome::end_turn())
+        })
+    })
+}
+
+/// A config whose cancel fallback is long enough that a driver which is slow to stop is not taken for one that ignores cancel.
+fn slow_to_stop_config() -> AcpServerConfig {
+    let mut config = fast_config();
+    config.cancel_fallback = Duration::from_secs(5);
+    config
+}
+
+/// The positions of the `_evomix/problem` notices among `frames`.
+fn problem_indices(frames: &[Value]) -> Vec<usize> {
+    frames
+        .iter()
+        .enumerate()
+        .filter(|(_, frame)| has_method(frame, "_evomix/problem"))
+        .map(|(index, _)| index)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_turn_the_client_stops_after_a_fault_is_answered_cancelled_and_then_reported()
+-> TestResult {
+    let (release, gate) = watch::channel(false);
+    let session =
+        asking_session(driver_stopping_after_release(gate), slow_to_stop_config()).await?;
+    let pending = session.start_prompt("work", 1).await?;
+    let answer_id = pending.id();
+    lose_an_event(&session).await?;
+    eventually(|| session.record.cancel_count() == 1).await?;
+    session.cancel().await?;
+    // The server reads the cancel before this prompt, and the turn still runs, so the prompt is refused.
+    let probe = session.prompt("probe").await?;
+    assert_eq!(error_code(&probe), Some(CONCURRENT_PROMPT_CODE), "{probe}");
+    release.send_replace(true);
+
+    let answer = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(
+        answer["result"]["stopReason"],
+        json!("cancelled"),
+        "{answer}"
+    );
+    eventually(|| problem_written(&session)).await?;
+    let frames = written_frames(&session.client)?;
+    let answered =
+        response_index(&frames, &answer_id).ok_or("the prompt answer was not written")?;
+    let notices = problem_indices(&frames);
+    assert_eq!(notices.len(), 1, "exactly one notice: {frames:?}");
+    assert!(
+        answered < notices[0],
+        "the notice follows the answer: {frames:?}"
+    );
+    assert_eq!(
+        frames[notices[0]]["params"]["kind"],
+        json!("hook_fault"),
+        "{frames:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_turn_the_client_closes_after_a_fault_gets_no_notice() -> TestResult {
+    let (release, gate) = watch::channel(false);
+    let session =
+        asking_session(driver_stopping_after_release(gate), slow_to_stop_config()).await?;
+    let pending = session.start_prompt("work", 1).await?;
+    lose_an_event(&session).await?;
+    eventually(|| session.record.cancel_count() == 1).await?;
+    let closed = session
+        .client
+        .call("session/close", json!({"sessionId": session.id}))
+        .await?;
+    assert!(closed.get("error").is_none(), "{closed}");
+    release.send_replace(true);
+
+    let answer = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(
+        answer["result"]["stopReason"],
+        json!("cancelled"),
+        "{answer}"
+    );
+    // The refusal comes after the answer; a closed session writes nothing more.
+    let refused = session.prompt("after close").await?;
+    assert_eq!(error_code(&refused), Some(-32002), "{refused}");
+    assert!(
+        problems(&session)?.is_empty(),
+        "a closed session sends no notice"
     );
     session.client.shutdown_and_join().await??;
     Ok(())

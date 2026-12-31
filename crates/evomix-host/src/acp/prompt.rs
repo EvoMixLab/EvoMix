@@ -77,7 +77,6 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> (Result<Value, A
     job.entry.hooks.settle_tool_actions().await;
     let ends_at_start = job.entry.tools.turn_ends();
     let phase = run_driver_phase(job, config, &mut cancel_rx).await;
-    let said_fault = matches!(phase, TurnPhase::Faulted(_));
     let client_cancelled = match &phase {
         TurnPhase::Cancelled => true,
         // Otherwise the fault stays the reason, even when the server had to close the session of a driver that ignored
@@ -85,6 +84,8 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> (Result<Value, A
         TurnPhase::Faulted(_) => job.stopped_by_client(),
         TurnPhase::Finished(_) => job.entry.is_closed(),
     };
+    // A turn the client stopped is answered `cancelled`, so no answer has said the fault and its notice must follow.
+    let said_fault = !client_cancelled && matches!(phase, TurnPhase::Faulted(_));
 
     flush_turn_updates(job, client_cancelled, ends_at_start).await;
     let response = turn_result(phase, client_cancelled, &job.entry.session_id.0)
