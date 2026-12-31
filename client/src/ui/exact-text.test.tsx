@@ -15,7 +15,7 @@ const FILE = "ملف";
 /** The runs of one piece of text, with what is hidden in square brackets. */
 function drawn(text: string) {
   const parts = runs([{ kind: "text", text, count: 1 }]);
-  return parts.map((run) => (run.look === "hidden" ? `[${run.text}]` : run.text));
+  return parts.map((run) => (run.look === "invisible" ? `[${run.text}]` : run.text));
 }
 
 describe("exact texts", () => {

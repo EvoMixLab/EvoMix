@@ -15,8 +15,8 @@ export interface ExactPiece {
 
 export interface Run {
   text: string;
-  /** What is hidden takes part in the order of the text, but nobody sees, copies or hears it. */
-  look: "plain" | "mark" | "hidden";
+  /** What is invisible takes part in the order of the text, but nobody sees, copies or hears it. */
+  look: "plain" | "mark" | "invisible";
 }
 
 const FROM_RIGHT =
@@ -24,7 +24,7 @@ const FROM_RIGHT =
 const PHRASES = new RegExp(`${FROM_RIGHT}(?: +${FROM_RIGHT})*`, "gu");
 
 // Without this mark, words from right to left also turn the numbers and quotation marks after them.
-const LEFT_TO_RIGHT: Run = { text: "\u200e", look: "hidden" };
+const LEFT_TO_RIGHT: Run = { text: "\u200e", look: "invisible" };
 
 /** Making one takes much longer than using it. */
 const numbers = computed(() => new Intl.NumberFormat(locale()));

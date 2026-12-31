@@ -189,6 +189,7 @@
     "showAll": "Show All",
     "hiddenCharacter": "hidden character %{name}",
     "hasHidden": "This has characters that you would not see. They are marked.",
+    "secretHasSpaces": "This has spaces. Pasted line breaks become spaces.",
     "emptyLines": "%{count} empty lines",
     "spaces": "%{count} spaces",
     "tabs": "%{count} tabs",

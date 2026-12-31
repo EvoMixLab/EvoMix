@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { LOOKS } from "./exact-text";
 import theme from "./theme.json";
 
 interface Color {
@@ -68,8 +69,8 @@ describe("the theme", () => {
 
     test(`${mode}: text is 4.5:1 in a choice and in an exact text, on a mark too`, () => {
       const box = on(colors.card, colors.muted);
-      // As `bg-warning/25` in exact-text.tsx.
-      const mark = over({ ...color(colors.warning), alpha: 0.25 }, box);
+      const alpha = Number(/bg-warning\/(\d+)/.exec(LOOKS.mark)?.[1]) / 100;
+      const mark = over({ ...color(colors.warning), alpha }, box);
       for (const behind of [on(colors.card), box]) {
         expect(contrast(color(colors["muted-foreground"]), behind)).toBeGreaterThanOrEqual(4.5);
       }

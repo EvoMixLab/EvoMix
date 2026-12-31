@@ -12,7 +12,10 @@ const CIRCLE = `mt-0.5 size-4 items-center justify-center rounded-full border bo
 export interface RadioOption extends ChoiceTextProps {
   /** Different for each option. An agent can offer the same label twice. */
   value: string;
-  /** Below the option, such as a preview or a field. A press there does not reach the option. */
+  /**
+   * Below the option, such as a preview or a field. A press there does not reach the option, and
+   * `disabled` does not reach this.
+   */
   content?: JSX.Element;
 }
 

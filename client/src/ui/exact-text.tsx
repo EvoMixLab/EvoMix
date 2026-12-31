@@ -1,13 +1,13 @@
-import { Copy, TriangleAlert } from "lucide";
+import { Copy } from "lucide";
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
 import { copy } from "./copy";
 import { runs, spokenText } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
-import { Icon } from "./icon";
+import { Warning } from "./warning";
 
-const LOOKS = { mark: "rounded-[3px] bg-warning/25", hidden: "invisible" };
+export const LOOKS = { mark: "rounded-[3px] bg-warning/25", invisible: "invisible" };
 
 export interface ExactGap {
   /** Such as "119 KB are not shown." */
@@ -56,10 +56,7 @@ export function ExactText(props: ExactTextProps) {
           )}
         </If>
         <If when={hasHidden()}>
-          <View class="flex-row items-center gap-1.5">
-            <Icon icon={TriangleAlert} class="size-3.5 tint-warning" />
-            <Text class="flex-1 text-xs text-foreground">{t("ui.hasHidden")}</Text>
-          </View>
+          <Warning message={t("ui.hasHidden")} />
         </If>
       </View>
       <If when={props.original}>

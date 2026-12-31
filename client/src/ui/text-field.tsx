@@ -1,8 +1,10 @@
 import { Text, View } from "nsh";
 import type { AutoCapitalize, JSX, KeyboardType } from "nsh";
 import { Input } from "nsh/base";
+import { t } from "nsh/i18n";
 import { bindFocusKeys } from "./focus";
 import { quick } from "./motion";
+import { Warning } from "./warning";
 
 const CONTROL = `rounded-md border bg-background px-3 text-sm text-foreground placeholder:text-muted-foreground ${quick} focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
 
@@ -39,7 +41,10 @@ export function TextField(props: TextFieldProps) {
     const edge = props.error ? "border-destructive" : "border-input";
     return `flex-1 ${height} ${edge} ${CONTROL}`;
   };
-  const spoken = () => [props.error, props.description].filter(Boolean).join(" ") || undefined;
+  // Dots hide that nsh 0.11.1 has put spaces in place of the line breaks in a pasted text.
+  const warning = () => (props.secret && props.value.includes(" ") ? t("ui.secretHasSpaces") : null);
+  const spoken = () =>
+    [props.error, warning(), props.description].filter(Boolean).join(" ") || undefined;
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
       <If when={!props.isLabelHidden}>
@@ -74,6 +79,7 @@ export function TextField(props: TextFieldProps) {
       <If when={props.description}>
         <Text class="text-xs text-muted-foreground">{props.description}</Text>
       </If>
+      <If when={warning()}>{(message) => <Warning message={message()} />}</If>
       <If when={props.error}>
         <Text role="alert" class="text-sm text-destructive-text">
           {props.error}

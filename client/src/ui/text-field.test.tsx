@@ -108,10 +108,22 @@ describe("text fields", () => {
   test("a secret has one line, because several could not be hidden", async () => {
     const app = await openEdges();
 
-    await app.type("label:Private key", "one\ntwo");
-
-    expect(app.value("label:Private key")).toBe("onetwo");
     expect(app.layout("label:Private key")!.height).toBe(32);
+  });
+
+  test("a secret with spaces warns, because a pasted line break becomes one", async () => {
+    const app = await openGallery();
+    const warning = "This has spaces. Pasted line breaks become spaces.";
+
+    // Tests cannot paste into a secret in a real window.
+    await app.paste("label:Name", { text: "one\ntwo" });
+    expect(app.value("label:Name")).toBe("one two");
+    await app.type("label:Access token", "one");
+    expect(app.texts()).not.toContain(warning);
+    await app.type("label:Access token", " two");
+
+    expect(app.texts()).toContain(warning);
+    expect(app.accessibility("label:Access token")?.description).toContain(warning);
   });
 
   test("a field of several lines keeps them", async () => {
