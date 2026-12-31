@@ -173,6 +173,7 @@
   },
   "attachment": {
     "picture": "Picture %{name}",
+    "card": "%{name}, %{about}",
     "broken": "This picture cannot be shown.",
     "preparing": "Preparing…",
     "remove": "Remove %{name}",

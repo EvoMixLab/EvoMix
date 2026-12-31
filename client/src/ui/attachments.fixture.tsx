@@ -78,6 +78,7 @@ function Shrinking() {
   return (
     <>
       <Button label="Show the last" onPress={() => shown.set(2)} />
+      <Text class="text-foreground">{`Shown: ${shown() ?? "none"}`}</Text>
       <PictureDialog
         pictures={names().map((name) => ({ name, picture: `file:///there/${name}` }))}
         shown={shown()}

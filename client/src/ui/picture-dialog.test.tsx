@@ -97,12 +97,15 @@ describe("the large picture", () => {
     await app.press("role:button[Keep 2]");
     expect(app.count("role:image[Picture two.png]")).toBe(1);
     expect(app.texts()).toContain("2 of 2");
+    // The screen has to know, too.
+    expect(app.texts()).toContain("Shown: 1");
     expect(app.enabled("role:button[Next Picture]")).toBe(false);
     await app.press("role:button[Keep 1]");
     expect(app.count("role:image[Picture one.png]")).toBe(1);
 
     await app.press("role:button[Keep 0]");
     expect(app.count("role:button[Keep 0]")).toBe(0);
+    expect(app.texts()).toContain("Shown: none");
   });
 
   test("Escape and Close close it, and the focus returns to the picture", async () => {

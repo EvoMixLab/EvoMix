@@ -68,12 +68,9 @@ describe("the tile of an attachment", () => {
   });
 
   test("the Delete keys do nothing once the focus has left", async () => {
-    const app = await openGallery();
-    // Send is off while something is being prepared. The next tile gets the focus.
+    const app = await openAtTheLastTile();
+    // Send is off while something is being prepared.
     await app.press("role:button[Remove photo.heic]");
-    await app.keyboard.press("delete");
-    expect(app.count(`${ADDING} >> role:button[${SHOP}]`)).toBe(0);
-
     // From the last tile over the text to Send.
     await app.keyboard.press("tab");
     await app.keyboard.press("tab");

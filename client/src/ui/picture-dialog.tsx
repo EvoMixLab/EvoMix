@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide";
-import { computed, Image, keymap, Text, View } from "nsh";
+import { computed, effect, Image, keymap, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -13,6 +13,7 @@ export interface PictureDialogProps {
   pictures: readonly { name: string; picture: string }[];
   /** Which one shows. Without a number, the dialog is closed. */
   shown: number | null;
+  /** A person goes to another one or closes the dialog, or the list has got too short. */
   onShow: (shown: number | null) => void;
   /** The buttons, the one that closes last. */
   actions: JSX.Element;
@@ -26,6 +27,9 @@ export function PictureDialog(props: PictureDialogProps) {
   const name = () => props.pictures[index()]?.name ?? "";
   const picture = () => props.pictures[index()]?.picture;
   const { isBroken, failed } = useBroken(picture);
+  effect(() => {
+    if (props.shown !== null && props.shown > end()) props.onShow(end() < 0 ? null : end());
+  });
   return (
     <BaseDialog
       open={props.shown !== null && end() >= 0}

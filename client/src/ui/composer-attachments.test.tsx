@@ -5,6 +5,7 @@ import { openAttachments } from "./open-edges";
 const ADDING = "id:attachments-adding";
 const SEND = `${ADDING} >> role:button[Send]`;
 const TEXT = "label:Message with attachments";
+const SHOP = "Requirements for the new web shop.pdf, PDF, 2.4 MB";
 const THEME = new URL("./theme.json", import.meta.url).href;
 
 describe("a composer with attachments", () => {
@@ -70,6 +71,19 @@ describe("a composer with attachments", () => {
     expect(app.count(`${ADDING} >> role:button[theme.json, PDF, 2.4 MB]`)).toBe(0);
   });
 
+  test("a picture that comes with its address counts", async () => {
+    const app = await openGallery();
+    const address = "https://example.com/theme";
+
+    // Some browsers copy both.
+    await app.paste(TEXT, { text: address, files: [THEME] });
+    expect(app.value(TEXT)).toBe("");
+    expect(app.count(`${ADDING} >> role:button[theme.json, PDF, 2.4 MB]`)).toBe(1);
+
+    await app.paste(TEXT, { text: address });
+    expect(app.value(TEXT)).toBe(address);
+  });
+
   test("two attachments can have the same name", async () => {
     const app = await openGallery();
     const notes = `${ADDING} >> role:button[notes.md, PDF, 2.4 MB]`;
@@ -92,6 +106,28 @@ describe("a composer with attachments", () => {
     await app.keyboard.press("y");
 
     expect(app.value(TEXT)).toBe("xy");
+  });
+
+  test("the text keeps the focus when an attachment goes with a click", async () => {
+    const app = await openGallery();
+    await app.type(TEXT, "x");
+
+    await app.press(`${ADDING} >> role:button[Remove login.png]`);
+    await app.keyboard.press("y");
+
+    expect(app.value(TEXT)).toBe("xy");
+  });
+
+  test("the next attachment gets the focus of one that goes with a click", async () => {
+    const app = await openGallery();
+    await app.type(TEXT, "x");
+    await app.keyboard.press("shift+tab");
+    await app.press(`${ADDING} >> role:button[Remove design]`);
+
+    // It was the last one, so the one before it has the focus now.
+    await app.keyboard.press("delete");
+
+    expect(app.count(`${ADDING} >> role:button[${SHOP}]`)).toBe(0);
   });
 
   test("the focus stays where it is when they did not have it", async () => {

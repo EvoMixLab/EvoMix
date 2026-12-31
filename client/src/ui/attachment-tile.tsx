@@ -18,8 +18,11 @@ export interface AttachmentTileProps {
   /** The whole picture in a frame, as in a conversation. Otherwise it is cut to a square. */
   framed?: boolean;
   onOpen: () => void;
-  /** Shows the cross. The Delete keys do the same. */
-  onRemove?: () => void;
+  /**
+   * Shows the cross. The Delete keys do the same. If the tile had the focus, the screen has to give
+   * it to another one. Otherwise a person may be writing.
+   */
+  onRemove?: (hadFocus: boolean) => void;
   ref?: (tile: ViewRef) => void;
 }
 
@@ -31,7 +34,7 @@ const CARD =
 /** Something that a person adds to a message, or has sent with it. */
 export function AttachmentTile(props: AttachmentTileProps) {
   const { isBroken, failed } = useBroken(() => props.picture);
-  const { focused, blurred } = bindDelete(() => props.onRemove?.());
+  const { focused, blurred, remove } = bindDelete((hadFocus) => props.onRemove?.(hadFocus));
   const inFrame = () => Boolean(props.framed && props.picture && !props.preparing);
   const shows = () => Boolean(props.picture && !props.preparing && !isBroken());
   const about = () => {
@@ -49,7 +52,9 @@ export function AttachmentTile(props: AttachmentTileProps) {
         ref={(tile) => props.ref?.(tile)}
         class={`${TILE} ${look()}`}
         accessibilityLabel={
-          shows() ? t("attachment.picture", { name: props.name }) : `${props.name}, ${about()}`
+          shows()
+            ? t("attachment.picture", { name: props.name })
+            : t("attachment.card", { name: props.name, about: about() })
         }
         busy={Boolean(props.preparing)}
         onFocusIn={focused}
@@ -67,14 +72,15 @@ export function AttachmentTile(props: AttachmentTileProps) {
         </If>
       </BaseButton>
       <If when={props.onRemove}>
-        <Cross name={props.name} onPress={() => props.onRemove?.()} />
+        <Cross name={props.name} onPress={remove} />
       </If>
     </View>
   );
 }
 
-function bindDelete(remove: () => void) {
+function bindDelete(onRemove: (hadFocus: boolean) => void) {
   let unbind: (() => void) | undefined;
+  const remove = () => onRemove(unbind !== undefined);
   const blurred = () => {
     unbind?.();
     unbind = undefined;
@@ -85,7 +91,7 @@ function bindDelete(remove: () => void) {
   };
   // A tile that disappears hears that it lost the focus only if something else gets it.
   cleanup(blurred);
-  return { focused, blurred };
+  return { focused, blurred, remove };
 }
 
 function Words(props: { tile: AttachmentTileProps; about: string; broken: boolean }) {

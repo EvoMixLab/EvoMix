@@ -47,16 +47,18 @@ function Adding(props: { onChoose: (name: string) => void }) {
   const added = signal(examples().map(numbered));
   const hasSome = computed(() => added().length > 0);
   const tiles = new Map<number, ViewRef>();
-  const remove = (gone: number) => {
+  const remove = (gone: number, hadFocus: boolean) => {
     const left = added().filter((_example, index) => index !== gone);
     added.set(left);
     const next = left[Math.min(gone, left.length - 1)];
-    if (next) tiles.get(next.id)?.focus();
+    if (next && hadFocus) tiles.get(next.id)?.focus();
   };
   const paste = (pasted: PasteEvent) => {
     const names = pasted.uris.map((uri) => uri.slice(uri.lastIndexOf("/") + 1));
-    // The text of files is only their names. Word and spreadsheets copy a picture of their text.
-    if (names.length === 0 && pasted.text) return pasted.text;
+    // The text of files is only their names. Word and spreadsheets copy a picture of their text, and
+    // some browsers the address of a picture.
+    const hasAddress = pasted.files.length > 0 && /^https?:\/\/\S+$/.test(pasted.text.trim());
+    if (names.length === 0 && pasted.text && !hasAddress) return pasted.text;
     names.push(...pasted.files.map((file) => file.name));
     const about = t("gallery.attachments.pdf");
     added.set([...added(), ...names.map((name) => numbered({ name, about }))]);
@@ -81,7 +83,7 @@ function Adding(props: { onChoose: (name: string) => void }) {
                   {...example()}
                   ref={(tile) => tiles.set(example().id, tile)}
                   onOpen={() => props.onChoose(example().name)}
-                  onRemove={() => remove(index())}
+                  onRemove={(hadFocus) => remove(index(), hadFocus)}
                 />
               )}
             </Each>
