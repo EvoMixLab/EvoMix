@@ -71,9 +71,13 @@ impl Given {
             }
             Hook::IsDone(blocked) => {
                 self.hooks_begin = false;
-                let mut texts = self.texts.iter_mut();
-                if let Some(text) = texts.find(|text| Some(text.number()) == self.shown) {
-                    text.blocked = text.blocked.take().or(blocked);
+                let is_shown = |text: &&mut Text| Some(text.number()) == self.shown;
+                // The first reason counts, and a hook can block a text without one.
+                if let Some(said) = blocked
+                    && let Some(text) = self.texts.iter_mut().find(is_shown)
+                    && text.blocked.as_deref().is_none_or(str::is_empty)
+                {
+                    text.blocked = Some(said);
                 }
             }
         }

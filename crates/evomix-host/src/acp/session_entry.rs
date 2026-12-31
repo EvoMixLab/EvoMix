@@ -1,0 +1,273 @@
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::SessionId;
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+
+use crate::acp::driver::{DriverError, DriverSession};
+use crate::acp::hooks::HookReceiver;
+use crate::acp::outgoing::UpdateSender;
+use crate::acp::tools::ToolHandle;
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Driver-side state of a turn, under one lock so prompt start, cancel and prompt end order against each other.
+#[derive(Default)]
+struct DriverPrompt {
+    running: bool,
+    /// A cancel accepted while the prompt ran; the prompt ends only after the caller has awaited it.
+    pending_cancel: Option<JoinHandle<()>>,
+}
+
+pub(crate) struct TurnControl {
+    pub cancel_tx: watch::Sender<bool>,
+    pub cancel_started: AtomicBool,
+    /// Whether the client has cancelled the turn or closed the session. The server also cancels turns by itself.
+    pub stopped_by_client: AtomicBool,
+    /// Orders prompt start against cancel, so the driver only receives cancel for a prompt it was given.
+    driver: Mutex<DriverPrompt>,
+}
+
+impl TurnControl {
+    /// Starts the driver prompt unless cancel already arrived; the prompt is created before cancel can see it running.
+    pub fn start_driver_prompt<F>(&self, start: impl FnOnce() -> F) -> Option<F> {
+        let mut driver = lock(&self.driver);
+        if *self.cancel_tx.borrow() {
+            return None;
+        }
+        let prompt = start();
+        driver.running = true;
+        Some(prompt)
+    }
+
+    /// Ends the prompt when no cancel is in flight; otherwise returns that cancel for the caller to await first.
+    pub fn finish_driver_prompt(&self) -> Option<JoinHandle<()>> {
+        let mut driver = lock(&self.driver);
+        if let Some(cancel) = driver.pending_cancel.take() {
+            return Some(cancel);
+        }
+        driver.running = false;
+        None
+    }
+}
+
+pub(crate) struct SessionEntry {
+    pub session_id: SessionId,
+    pub hooks: HookReceiver,
+    pub tools: ToolHandle,
+    pub updates: UpdateSender,
+    pub driver_session: Arc<dyn DriverSession>,
+    pub forwarder_task: Mutex<Option<JoinHandle<()>>>,
+    pub turn: Mutex<Option<Arc<TurnControl>>>,
+    pub closed: AtomicBool,
+    pub close_started: AtomicBool,
+    /// Set only when the driver's close returned `Ok`; until then the driver may still run.
+    pub close_ok: AtomicBool,
+    /// A failed close that no client awaited, kept for the next close to report once.
+    pub close_failure: Mutex<Option<DriverError>>,
+    /// Turns to `true` when the driver's close ends, so a caller that finds the close already started can wait for it.
+    pub close_finished: watch::Sender<bool>,
+    /// Carries the session's first hook fault, which stays for the life of the session.
+    pub hook_faults: watch::Receiver<Option<String>>,
+}
+
+impl SessionEntry {
+    pub fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    /// Whether the driver may still run; a failed close keeps the session's id held.
+    pub fn driver_running(&self) -> bool {
+        !self.close_ok.load(Ordering::SeqCst)
+    }
+
+    /// The first hook fault recorded for this session, if any.
+    pub fn hook_fault_reason(&self) -> Option<String> {
+        self.hook_faults.borrow().clone()
+    }
+
+    pub fn start_turn(&self) -> Option<(Arc<TurnControl>, watch::Receiver<bool>)> {
+        let mut guard = lock(&self.turn);
+        if self.is_closed() || guard.is_some() {
+            return None;
+        }
+        self.hooks.begin_turn();
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        let slot = Arc::new(TurnControl {
+            cancel_tx,
+            cancel_started: AtomicBool::new(false),
+            stopped_by_client: AtomicBool::new(false),
+            driver: Mutex::new(DriverPrompt::default()),
+        });
+        *guard = Some(slot.clone());
+        Some((slot, cancel_rx))
+    }
+
+    pub fn finish_turn(&self, slot: &Arc<TurnControl>) {
+        let mut guard = lock(&self.turn);
+        if guard
+            .as_ref()
+            .is_some_and(|current| Arc::ptr_eq(current, slot))
+        {
+            *guard = None;
+            // Under the turn lock, so the next turn cannot start before the cancel state is cleared.
+            self.hooks.end_turn();
+        }
+    }
+
+    pub fn active_turn(&self) -> Option<Arc<TurnControl>> {
+        lock(&self.turn).clone()
+    }
+
+    /// Sets the cancel flag; forwards `driver.cancel()` once, and only while the driver prompt runs.
+    pub fn trigger_cancel(&self, slot: &Arc<TurnControl>) {
+        let mut driver = lock(&slot.driver);
+        slot.cancel_tx.send_replace(true);
+        if slot.cancel_started.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        self.hooks.cancel_pending_permissions();
+        if driver.running {
+            driver.pending_cancel = self.spawn_driver_cancel();
+        }
+    }
+
+    /// Spawned under the driver lock, so a prompt that ends next cannot miss the handle.
+    fn spawn_driver_cancel(&self) -> Option<JoinHandle<()>> {
+        // No runtime means no task for `cancel`; the driver's `Drop` must end its process group.
+        let runtime = tokio::runtime::Handle::try_current().ok()?;
+        let session = self.driver_session.clone();
+        Some(runtime.spawn(async move {
+            if let Err(error) = session.cancel().await {
+                tracing::warn!(%error, "driver did not accept cancel");
+            }
+        }))
+    }
+
+    /// Holds the turn lock while cancelling, so a turn that ends first is not cancelled in place of the next one.
+    pub fn cancel_if_turn_active(&self) {
+        let turn = lock(&self.turn);
+        if let Some(slot) = turn.as_ref() {
+            slot.stopped_by_client.store(true, Ordering::SeqCst);
+            self.trigger_cancel(slot);
+        }
+    }
+
+    /// Closes a session that no client awaits, keeping a failure for the next close to report.
+    ///
+    /// The forwarder goes on, because a turn whose driver ignored the cancel still sends its last updates.
+    pub async fn close_unawaited(&self, close_deadline: Duration) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.hooks.close();
+        if !self.claim_driver_close() {
+            self.wait_driver_close_finished().await;
+            return;
+        }
+        // Dropped after the failure is stored, so a waiter that wakes finds it.
+        let _finished = DriverCloseFinished(&self.close_finished);
+        if let Err(error) = self.run_driver_close(close_deadline).await {
+            tracing::warn!(%error, "driver close failed");
+            *lock(&self.close_failure) = Some(error);
+        }
+    }
+
+    /// Whether this caller is the first to start the driver's close, and so must run it.
+    fn claim_driver_close(&self) -> bool {
+        !self.close_started.swap(true, Ordering::SeqCst)
+    }
+
+    /// Waits until the driver's close, which another caller started, has ended.
+    async fn wait_driver_close_finished(&self) {
+        let mut finished = self.close_finished.subscribe();
+        let _ = finished.wait_for(|done| *done).await;
+    }
+
+    /// Takes the failure of a close that no client awaited, so exactly one later close reports it.
+    fn take_close_failure(&self) -> Result<(), DriverError> {
+        let failure = lock(&self.close_failure).take();
+        match failure {
+            Some(error) => Err(error),
+            None => Ok(()),
+        }
+    }
+
+    /// Runs the driver's close for the caller that claimed it, bounded by `close_deadline`.
+    async fn run_driver_close(&self, close_deadline: Duration) -> Result<(), DriverError> {
+        let result = match tokio::time::timeout(close_deadline, self.driver_session.close()).await {
+            Ok(result) => result,
+            Err(_elapsed) => Err(DriverError::general(format!(
+                "the driver did not answer the close within {} seconds, so EvoMix stopped waiting for it",
+                close_deadline.as_secs_f64()
+            ))),
+        };
+        if result.is_ok() {
+            self.close_ok.store(true, Ordering::SeqCst);
+        }
+        result
+    }
+
+    /// Idempotent synchronous teardown of hooks, forwarder and turn cancellation.
+    pub fn close_sync(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+        if let Some(slot) = self.active_turn() {
+            slot.stopped_by_client.store(true, Ordering::SeqCst);
+            self.trigger_cancel(&slot);
+        }
+        self.hooks.close();
+        if let Some(task) = lock(&self.forwarder_task).take() {
+            task.abort();
+        }
+        *lock(&self.turn) = None;
+    }
+}
+
+impl Drop for SessionEntry {
+    fn drop(&mut self) {
+        self.closed.store(true, Ordering::SeqCst);
+        self.hooks.close();
+        // Aborts the forwarder even when a panic poisoned its lock.
+        let slot = self
+            .forwarder_task
+            .get_mut()
+            .unwrap_or_else(PoisonError::into_inner);
+        if let Some(task) = slot.take() {
+            task.abort();
+        }
+    }
+}
+
+/// Marks the driver's close as finished when dropped, so a close that is cancelled still wakes its waiters.
+struct DriverCloseFinished<'entry>(&'entry watch::Sender<bool>);
+
+impl Drop for DriverCloseFinished<'_> {
+    fn drop(&mut self) {
+        self.0.send_replace(true);
+    }
+}
+
+/// Closes one session's driver runtime once, bounded by `close_deadline`; a repeated close waits for that close and reports a failure nobody has reported.
+pub(crate) async fn close_driver_entry(
+    entry: &Arc<SessionEntry>,
+    close_deadline: Duration,
+) -> Result<(), DriverError> {
+    if !entry.claim_driver_close() {
+        // The server closes the session of a driver that ignores a cancel, and that turn still waits for its answer.
+        entry.cancel_if_turn_active();
+        entry.wait_driver_close_finished().await;
+        return entry.take_close_failure();
+    }
+    entry.close_sync();
+    let _finished = DriverCloseFinished(&entry.close_finished);
+    entry.run_driver_close(close_deadline).await
+}
+
+/// For a close that no client awaits, so a failure can only be logged.
+pub(crate) async fn close_and_log(entry: &Arc<SessionEntry>, close_deadline: Duration) {
+    if let Err(error) = close_driver_entry(entry, close_deadline).await {
+        tracing::warn!(%error, "driver close failed");
+    }
+}
