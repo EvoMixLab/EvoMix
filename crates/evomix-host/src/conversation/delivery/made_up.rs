@@ -74,7 +74,9 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
     /// A person writes this, or sends their last message again.
     fn say(&mut self, new: Option<Message>) {
         let last = self.messages.last().map(|(_, message)| message.clone());
-        let message = new.or(last).expect("there is a first message");
+        let Some(message) = new.or(last) else {
+            return;
+        };
         let number = self.store(&message.clone().into());
         self.messages.push((number, message.clone()));
         if let Some(mut run) = self.run.take() {
