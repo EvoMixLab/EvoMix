@@ -45,6 +45,14 @@ impl From<Message> for Event {
     }
 }
 
+/// A message as the app sends it.
+pub(crate) struct Draft {
+    pub id: MessageId,
+    pub text: String,
+    /// The identifiers of what is attached.
+    pub attachments: Vec<String>,
+}
+
 /// How much an agent gets at once.
 #[derive(Clone, Copy)]
 pub(crate) struct Load {

@@ -8,10 +8,10 @@ use tokio::task::JoinSet;
 use super::launch::{Launch, cannot_open, longest_text};
 use super::trust::real_folder;
 use super::{Host, SendError, StartError};
-use crate::message::Message;
+use crate::message::{Draft, Load, MOST_ATTACHMENTS, Message};
 use crate::session::number_of;
 use crate::store::Journal;
-use crate::{Event, MessageId, NewSession, Session, SessionId};
+use crate::{AgentKind, MessageId, NewSession, Session, SessionId, Unsendable};
 
 /// The latest agent of a session. Only the holder of the lock starts another one.
 type Run = Arc<Mutex<Option<Session>>>;
@@ -39,21 +39,21 @@ impl Host {
     }
 
     async fn start_now(&self, mut new: NewSession) -> Result<(), StartError> {
-        if new.text.chars().count() > longest_text(new.agent) {
-            return Err(StartError::TooLong);
-        }
         let run = self.runs.of(&new.id).await;
         let mut run = run.lock().await;
-        if let Some(known) = self.store.event(&new.id, 1).await? {
-            let (id, text, attachments) = (new.message, new.text, Vec::new());
-            let first = Event::Message {
-                id,
-                text,
-                attachments,
-            };
-            let is_same = known.event == first;
-            return is_same.then_some(()).ok_or(StartError::Reused);
+        if let Some(known) = self.store.message(&new.id, &new.message).await? {
+            let number = number_of(known, &new.text, &new.attachments)?;
+            return (number == 1).then_some(()).ok_or(StartError::Reused);
         }
+        if self.store.event(&new.id, 1).await?.is_some() {
+            return Err(StartError::Reused);
+        }
+        let first = Draft {
+            id: new.message.clone(),
+            text: new.text.clone(),
+            attachments: new.attachments.clone(),
+        };
+        let first = self.checked(&new.id, new.agent, first).await?;
         let folder = real_folder(&new.folder).await;
         let folders = folder.and_then(|real| Ok((real, absolute(&new.folder)?)));
         let (real, folder) = folders.map_err(|reason| StartError::Folder {
@@ -64,12 +64,7 @@ impl Host {
             return Err(StartError::NotTrusted(asked));
         }
         new.folder = folder;
-        let journal = Journal::create(&self.store, &new, Vec::new()).await?;
-        let first = Message {
-            id: new.message,
-            text: new.text,
-            attachments: Vec::new(),
-        };
+        let journal = Journal::create(&self.store, &new, first.attachments.clone()).await?;
         *run = Some(self.launch(Launch {
             agent: new.agent,
             folder: Ok(real),
@@ -87,32 +82,30 @@ impl Host {
         session: &SessionId,
         id: MessageId,
         text: &str,
-        _attachments: &[String],
+        attachments: &[String],
     ) -> Result<u64, SendError> {
-        let (host, session, text) = (self.clone(), session.clone(), text.to_owned());
+        let (host, session) = (self.clone(), session.clone());
+        let draft = Draft {
+            id,
+            text: text.to_owned(),
+            attachments: attachments.to_vec(),
+        };
         // On a task of its own, as in `start`.
-        let work = async move { host.send_now(&session, id, text).await };
+        let work = async move { host.send_now(&session, draft).await };
         self.store.on_own_task(work).await?
     }
 
-    async fn send_now(
-        &self,
-        session: &SessionId,
-        id: MessageId,
-        text: String,
-    ) -> Result<u64, SendError> {
+    async fn send_now(&self, session: &SessionId, draft: Draft) -> Result<u64, SendError> {
         let run = self.runs.of(session).await;
         let mut run = run.lock().await;
-        if let Some(known) = self.store.message(session, &id).await? {
-            return number_of(known, &text, &[]);
+        if let Some(known) = self.store.message(session, &draft.id).await? {
+            return number_of(known, &draft.text, &draft.attachments);
         }
         let agent = self.store.session(session).await?.agent;
-        if text.chars().count() > longest_text(agent) {
-            return Err(SendError::TooLong);
-        }
+        let message = self.checked(session, agent, draft).await?;
         let mut failure = None;
         if let Some(run) = &*run {
-            if let Some(number) = run.send(id.clone(), &text).await? {
+            if let Some(number) = run.deliver(message.clone()).await? {
                 return Ok(number);
             }
             // The old agent has to be gone before another one starts.
@@ -122,11 +115,6 @@ impl Host {
         let stored = self.store.session(session).await?;
         let folder = self.folder_of(&stored.folder).await?;
         let model = stored.model.clone();
-        let message = Message {
-            id,
-            text,
-            attachments: Vec::new(),
-        };
         let (journal, waiting) = Journal::go_on(&self.store, stored, failure, message).await?;
         let number = journal.number();
         *run = Some(self.launch(Launch {
@@ -137,6 +125,29 @@ impl Host {
             waiting,
         }));
         Ok(number)
+    }
+
+    /// Finds what is attached to a message. Fails if it is too much for the agent, or if not all of it
+    /// is there. This takes two seconds at most, in which nothing else can be sent in this session.
+    async fn checked(
+        &self,
+        session: &SessionId,
+        agent: AgentKind,
+        draft: Draft,
+    ) -> Result<Message, SendError> {
+        if draft.attachments.len() > MOST_ATTACHMENTS {
+            return Err(Unsendable::TooMany.into());
+        }
+        let attachments = self.store.attachments_for(session, &draft.attachments);
+        let message = Message {
+            id: draft.id,
+            text: draft.text,
+            attachments: attachments.await?,
+        };
+        let files = self.attachments.files();
+        Load::of(&message, files).check(longest_text(agent))?;
+        files.are_there(&message.attachments).await?;
+        Ok(message)
     }
 
     /// Where the agent of a stored session has to start. If the folder cannot be opened, the message

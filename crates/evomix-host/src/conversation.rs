@@ -1,7 +1,7 @@
 mod delivery;
 
 use std::collections::VecDeque;
-use std::future::poll_fn;
+use std::future::{pending, poll_fn};
 use std::io;
 use std::mem::take;
 use std::path::Path;
@@ -16,6 +16,7 @@ use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout_at};
 
 use self::delivery::{Delivery, Reaction};
+use crate::attachments::Files;
 use crate::message::Message;
 use crate::output::last_errors;
 use crate::process::{End, Process, Streams};
@@ -23,7 +24,7 @@ use crate::running::{Over, Running};
 use crate::server::Server;
 use crate::session::{Unread, number_of};
 use crate::store::Journal;
-use crate::{Agent, AgentKind, Event, MessageId, SendError, Setup, Start};
+use crate::{Agent, AgentKind, Event, MessageId, Part, SendError, Setup, Start};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.
@@ -47,10 +48,14 @@ pub enum Request {
 
 type Requests = mpsc::UnboundedReceiver<Request>;
 type Output = Split<BufReader<pipe::Receiver>>;
+type Looking = Pin<Box<dyn Future<Output = Vec<Vec<Part>>> + Send>>;
 
 /// Connects the program of an agent with its session.
 pub struct Conversation<A> {
     delivery: Delivery<A>,
+    files: Files,
+    /// The files of the next text, while somebody looks at them.
+    looking: Option<Looking>,
     /// What the agent has not read yet.
     unsent: VecDeque<u8>,
     journal: Journal,
@@ -62,6 +67,8 @@ impl<A: Agent> Conversation<A> {
     /// Begins with the messages that the agent does not know. The journal has stored them already.
     pub fn new(agent: A, setup: &Setup, journal: Journal, unread: Unread) -> Self {
         let mut conversation = Self {
+            files: unread.files.clone(),
+            looking: None,
             delivery: Delivery::new(agent, unread),
             unsent: VecDeque::new(),
             journal,
@@ -198,6 +205,11 @@ impl<A: Agent> Conversation<A> {
                         return true;
                     }
                 },
+                files = found(&mut self.looking) => {
+                    self.looking = None;
+                    let reaction = self.delivery.found(files);
+                    self.apply(reaction);
+                }
                 written = input.write_buf(&mut self.unsent), if !self.unsent.is_empty() => {
                     if written.is_err() {
                         return false;
@@ -245,6 +257,10 @@ impl<A: Agent> Conversation<A> {
             self.unsent.push_back(b'\n');
         }
         self.journal.add(reaction.events);
+        if !reaction.wanted.is_empty() {
+            let files = self.files.clone();
+            self.looking = Some(Box::pin(files.choose(reaction.wanted)));
+        }
         self.must_stop |= reaction.stop;
     }
 
@@ -286,6 +302,14 @@ impl<A: Agent> Conversation<A> {
             self.journal.record().await;
         }
         server.stop(A::KIND).await
+    }
+}
+
+/// Waits for whoever looks at files, and for ever if nobody does.
+async fn found(looking: &mut Option<Looking>) -> Vec<Vec<Part>> {
+    match looking {
+        Some(files) => files.await,
+        None => pending().await,
     }
 }
 

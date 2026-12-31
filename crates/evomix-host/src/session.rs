@@ -177,15 +177,18 @@ impl Session {
     }
 }
 
-/// The number of a stored message, if it is the one that is being sent. The attachments are the
-/// identifiers of what is in it.
+/// The number of a stored message, if it is the one that is being sent with these attachments.
 pub(crate) fn number_of(
     stored: SessionEvent,
     text: &str,
     attachments: &[String],
 ) -> Result<u64, SendError> {
     match stored.event {
-        Event::Message { text: known, .. } if known == text => Ok(stored.number),
+        Event::Message {
+            text: known,
+            attachments: attached,
+            ..
+        } if known == text && attached.iter().map(|it| &it.id).eq(attachments) => Ok(stored.number),
         _ => Err(SendError::Reused {
             number: stored.number,
         }),
