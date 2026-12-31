@@ -24,13 +24,15 @@ mod turn;
 mod turn_end;
 mod writer;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::acp::driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
 };
 use crate::claude_code::cancel::FALLBACK;
-use crate::{Environment, Program};
+use crate::claude_code::turn::Fault;
+use crate::{Environment, Program, Version};
 
 /// How long Claude Code has to report that it started and to leave line mode.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -58,12 +60,13 @@ impl ClaudeCode {
         Self::with_ready_timeout(environment, READY_TIMEOUT)
     }
 
-    /// A driver that starts `program`, which the caller has already found, instead of looking
-    /// for `claude` and running `claude --version` again.
-    pub fn with_program(program: Program) -> Self {
-        let environment = program.environment().clone();
+    /// A driver that starts the program the caller found at `path`, of `version`, instead of
+    /// looking for `claude` and running `claude --version` again. The caller must have found the
+    /// program right before the start: Claude Code updates itself, so the version asked for
+    /// earlier can be stale by the time the program runs.
+    pub fn with_program(path: PathBuf, version: Version, environment: Environment) -> Self {
         Self {
-            program: Some(program),
+            program: Some(Program::found(path, version, environment.clone())),
             ..Self::with_ready_timeout(environment, READY_TIMEOUT)
         }
     }
@@ -118,6 +121,16 @@ pub(crate) fn failure_advice(label: &str, detail: String, advice: &str) -> Drive
         message: format!("{detail} {advice}"),
         detail,
         hook_kind: Some(label.to_owned()),
+    }
+}
+
+/// The error a prompt gets for a fault of the session, such as a lost hook event.
+pub(crate) fn fault_failure(fault: &Fault) -> DriverError {
+    DriverError {
+        kind: DriverErrorKind::General,
+        message: fault.message.clone(),
+        detail: fault.detail.clone(),
+        hook_kind: Some(fault.kind.clone()),
     }
 }
 

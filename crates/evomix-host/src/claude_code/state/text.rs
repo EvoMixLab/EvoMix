@@ -20,6 +20,21 @@ impl Shared {
         self.changed.send_modify(|count| *count += 1);
     }
 
+    /// The turn that ended was work Claude Code started itself, while a message was still being
+    /// sent: its text is settled like any other turn's, and a turn for the message begins.
+    pub(crate) async fn finish_other_work(&self, normal: bool) {
+        let mut turn = self.turn.lock().await;
+        let unreadable = turn.unreadable_lines();
+        let outgoing = turn.messages.turn_end(normal, unreadable > 0);
+        turn.begin();
+        self.turns().clear_end();
+        self.changed.send_modify(|count| *count += 1);
+        self.emit(outgoing).await;
+        if unreadable > 0 {
+            self.problem("transcript_unreadable", missing_lines_detail(unreadable));
+        }
+    }
+
     /// The turn could not be sent to Claude Code, so nothing runs.
     pub(crate) async fn abandon_turn(&self) {
         self.turn.lock().await.abandon();

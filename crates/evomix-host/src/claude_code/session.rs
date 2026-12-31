@@ -19,7 +19,7 @@ use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
 use crate::claude_code::turn::{TurnEnd, TurnGuard};
-use crate::claude_code::{failure, failure_advice};
+use crate::claude_code::{failure, failure_advice, fault_failure};
 use crate::claude_pty::transcript::Record;
 
 /// A live Claude Code session.
@@ -127,15 +127,16 @@ impl ClaudeSession {
         }
         let text = CleanedText::from_blocks(blocks)?;
         if let Some(fault) = self.shared.fault() {
-            return Err(failure(&fault.kind, fault.message));
+            return Err(fault_failure(&fault));
         }
         let turn = self.shared.turns().begin()?;
         Ok((text, turn))
     }
 
-    /// Sends the message and waits for the end of the turn it starts. A turn that ends before
-    /// Claude Code accepted the message ends the prompt with that end; a turn that ends in the
-    /// same tick as the send's failure does not hide the failure.
+    /// Sends the message and waits for the end of the turn it starts. Until Claude Code has
+    /// accepted the message, an end of a turn is the end of other work and does not end the
+    /// prompt; only the end of Claude Code itself or a fault does. A turn that ends in the same
+    /// tick as the send's failure does not hide the failure.
     async fn run_prompt(
         &self,
         text: &CleanedText,
@@ -144,14 +145,20 @@ impl ClaudeSession {
         self.shared.begin_turn().await;
         self.shared.expect_prompt(text);
         let deadline = tokio::time::Instant::now() + self.accept_timeout;
-        let sent = tokio::select! {
-            // The send is polled first, so a turn end ready in the same poll cannot win over the
-            // error of a message that was never accepted.
-            biased;
-            result = self.send_prompt(text, deadline) => result,
-            end = turn.wait() => {
-                self.shared.clear_prompt();
-                return self.finish(end).await;
+        let mut sending = std::pin::pin!(self.send_prompt(text, deadline));
+        let sent = loop {
+            tokio::select! {
+                // The send is polled first, so a turn end ready in the same poll cannot win over
+                // the error of a message that was never accepted.
+                biased;
+                result = sending.as_mut() => break result,
+                end = turn.wait() => {
+                    let Some(normal) = end.other_work() else {
+                        self.shared.clear_prompt();
+                        return self.finish(end).await;
+                    };
+                    self.shared.finish_other_work(normal).await;
+                }
             }
         };
         self.shared.clear_prompt();
@@ -199,7 +206,7 @@ impl ClaudeSession {
             TurnEnd::Fault(fault) => {
                 self.shared.finish_turn(false).await;
                 let _ = self.shared.updates.flush().await;
-                Err(failure(&fault.kind, fault.message))
+                Err(fault_failure(&fault))
             }
             TurnEnd::AgentEnded(detail) => {
                 let _ = self.shared.updates.flush().await;

@@ -18,17 +18,25 @@ pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
             event = hooks.recv() => match event {
                 Some(event) => on_event(event, &shared).await,
                 None => {
-                    shared.fail("hook_fault", LOST_HOOKS.to_owned());
+                    shared.fail(
+                        "hook_fault",
+                        LOST_HOOKS_DETAIL.to_owned(),
+                        LOST_HOOKS.to_owned(),
+                    );
                     break;
                 }
             },
             changed = fault.changed() => {
                 if changed.is_err() {
-                    shared.fail("hook_fault", LOST_HOOKS.to_owned());
+                    shared.fail(
+                        "hook_fault",
+                        LOST_HOOKS_DETAIL.to_owned(),
+                        LOST_HOOKS.to_owned(),
+                    );
                     break;
                 }
                 if let Some(reason) = fault.borrow().clone() {
-                    shared.fail("hook_fault", lost_event(&reason));
+                    shared.fail("hook_fault", reason.clone(), lost_event(&reason));
                     break;
                 }
             }
@@ -49,6 +57,9 @@ pub(crate) async fn consume(mut hooks: HookEventStream, shared: Arc<Shared>) {
         }
     }
 }
+
+/// What was wrong when the hooks of Claude Code are gone for good.
+const LOST_HOOKS_DETAIL: &str = "the hook stream of Claude Code ended";
 
 /// What the session says when the hooks of Claude Code are gone for good.
 const LOST_HOOKS: &str = "EvoMix lost the hooks of Claude Code, so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record.";
