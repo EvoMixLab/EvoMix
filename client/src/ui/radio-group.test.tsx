@@ -39,7 +39,7 @@ describe("groups of options", () => {
     expect(chosen(app)).toEqual([DAY]);
   });
 
-  test("the arrow keys go through all options, and Tab leaves the group", async () => {
+  test("the arrow keys go through all options, and Tab goes on to the field below them", async () => {
     const app = await openGallery();
 
     await enterGroup(app);

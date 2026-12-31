@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { openEdges, openLive } from "./open-edges";
+import { openEdges, openLive, picture } from "./open-edges";
 
 describe("text fields", () => {
   test("a field is named by its label and reports what is typed and sent", async () => {
@@ -91,21 +91,26 @@ describe("text fields", () => {
   // Only a real window (`--target macos`) fails this: a headless run draws nothing.
   test("a secret looks the same whatever it is", async () => {
     const app = await openGallery();
-    const picture = async (secret: string) => {
+    const shown = async (secret: string) => {
       await app.clear("label:Access token");
       await app.type("label:Access token", secret);
       // The caret would blink in the picture.
       await app.keyboard.press("tab");
-      return app.screenshot().then(String, () => "");
+      return picture(app);
     };
 
-    const first = await picture("abc");
-    expect(first === (await picture("xyz"))).toBe(true);
+    const first = await shown("abc");
+    expect((await shown("xyz")) === first).toBe(true);
+    // Another number of dots shows that the field is in the picture.
+    if (first) expect((await shown("abcdef")) === first).toBe(false);
   });
 
   test("a secret has one line, because several could not be hidden", async () => {
     const app = await openEdges();
 
+    await app.type("label:Private key", "one\ntwo");
+
+    expect(app.value("label:Private key")).toBe("onetwo");
     expect(app.layout("label:Private key")!.height).toBe(32);
   });
 

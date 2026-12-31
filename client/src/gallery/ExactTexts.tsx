@@ -5,7 +5,7 @@ import { ExactText, MarkedText } from "../ui/exact-text";
 import { Section } from "./Section";
 
 const text = (words: string): ExactPiece => ({ kind: "text", text: words, count: 1 });
-const hidden = (name: string, count = 1): ExactPiece => ({ kind: "character", text: name, count });
+const mark = (name: string, count = 1): ExactPiece => ({ kind: "character", text: name, count });
 
 export function ExactTexts(props: { onChoose: (name: string) => void }) {
   return (
@@ -15,9 +15,9 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
           label={t("gallery.exactTexts.command")}
           pieces={[
             text(t("gallery.exactTexts.docs")),
-            hidden("U+202E"),
+            mark("U+202E"),
             text(t("gallery.exactTexts.turned")),
-            hidden("U+202C"),
+            mark("U+202C"),
             text(t("gallery.exactTexts.comment")),
           ]}
           original={t("gallery.exactTexts.original")}
@@ -30,7 +30,7 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
             text(t("gallery.exactTexts.two")),
             { kind: "spaces", text: "", count: 40 },
             text(t("gallery.exactTexts.three")),
-            hidden("U+200B", 3000),
+            mark("U+200B", 3000),
           ]}
           gap={{
             message: t("gallery.exactTexts.gap"),

@@ -75,6 +75,7 @@ export function MarkedText(props: { pieces: readonly ExactPiece[] }) {
   return (
     <Text
       class="select-text font-mono text-sm text-foreground"
+      // Otherwise a line that begins with Hebrew or Arabic would go from right to left.
       style={{ writingDirection: "ltr" }}
       accessibilityLabel={spokenText(props.pieces)}
     >

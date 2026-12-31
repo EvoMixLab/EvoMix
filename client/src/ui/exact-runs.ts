@@ -1,7 +1,10 @@
 import { computed, locale } from "nsh";
 import { t } from "nsh/i18n";
 
-/** A part of a text that people have to see as it is, or a mark for what they could not see. */
+/**
+ * A part of a text that people have to see as it is, or a mark for what they could not see. The parts
+ * are drawn as they are, so whoever makes them has to find what is hidden.
+ */
 export interface ExactPiece {
   kind: "text" | "character" | "emptyLines" | "spaces";
   /** The text, or the name of the hidden character, such as "U+202E". */

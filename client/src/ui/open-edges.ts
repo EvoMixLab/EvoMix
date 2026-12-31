@@ -1,4 +1,4 @@
-import { open } from "nsh/test";
+import { expect, open } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
 
 const WINDOW: OpenOptions = { platform: "macos", width: 900, height: 1000 };
@@ -16,6 +16,19 @@ export function openNarrow() {
 /** Controls that change under the focus. */
 export function openLive() {
   return open("./live.fixture.tsx", WINDOW);
+}
+
+/** One line of a text that begins from right to left. */
+export function openDirection() {
+  return open("./direction.fixture.tsx", { platform: "macos", width: 400, height: 200 });
+}
+
+/** What the window looks like, or undefined in a headless run, which draws nothing. */
+export async function picture(app: App) {
+  const drawn = await app.screenshot().catch((error: unknown) => {
+    expect(String(error)).toContain("needs a real platform");
+  });
+  return drawn && String(drawn);
 }
 
 /** Wait for Stop to leave, optionally waiting for the composer to take focus. */

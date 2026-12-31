@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
 import { runs } from "./exact-runs";
-import { openNarrow } from "./open-edges";
+import { openDirection, openNarrow, picture } from "./open-edges";
 
 const COMMAND = "label:Command";
 const LONG = "label:Input";
@@ -98,6 +98,20 @@ describe("exact texts", () => {
 
   test("several words from right to left stay one phrase, up to the end of their line", () => {
     expect(drawn(`${PHRASE}\n${FILE}`)).toEqual([PHRASE, "[\u200e]", `\n${FILE}`, "[\u200e]"]);
+  });
+
+  // Only a real window (`--target macos`) fails this: a headless run draws nothing.
+  test("a line that begins from right to left still goes from left to right", async () => {
+    const app = await openDirection();
+    const afterPress = async () => {
+      await app.press("role:button[Switch]");
+      return picture(app);
+    };
+
+    // After the first press the line has a hidden mark, with which it always goes that way.
+    const marked = await afterPress();
+
+    expect((await afterPress()) === marked).toBe(true);
   });
 
   test("what keeps the order is not shown", async () => {

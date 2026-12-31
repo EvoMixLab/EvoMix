@@ -44,7 +44,7 @@ describe("check boxes", () => {
     });
   });
 
-  test("what stands below it is no part of it, so a press there does not check it", async () => {
+  test("what stands below it is no part of it", async () => {
     const app = await openGallery();
 
     expect(app.count("label:Another test")).toBe(1);
