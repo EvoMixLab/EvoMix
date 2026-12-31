@@ -15,6 +15,8 @@ pub(super) enum RawLine {
     User(RawUser),
     #[serde(rename = "assistant")]
     Assistant(RawAssistant),
+    #[serde(rename = "system")]
+    System(RawSystem),
     /// Everything else: `api-request-blob`, `attachment` rows such as `queued_command` prompts
     /// typed while Claude works (not read yet), and other internal kinds.
     #[serde(other)]
@@ -47,7 +49,22 @@ impl RawLine {
 }
 
 fn is_conversation(kind: Option<&Value>) -> bool {
-    matches!(kind.and_then(Value::as_str), Some("user" | "assistant"))
+    matches!(
+        kind.and_then(Value::as_str),
+        Some("user" | "assistant" | "system")
+    )
+}
+
+/// A `system` row; only `turn_duration` matters here, the row that ends a turn that Claude
+/// finished. The fields are optional so that any other `system` row stays readable.
+#[derive(Deserialize)]
+pub(super) struct RawSystem {
+    #[serde(default)]
+    pub(super) subtype: Option<String>,
+    #[serde(default)]
+    pub(super) uuid: Option<String>,
+    #[serde(default, rename = "isSidechain")]
+    pub(super) is_sidechain: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -85,6 +102,12 @@ impl RawUser {
     /// Whether the line is something the person wrote, not text Claude Code put in the
     /// conversation itself (`rowSource`, `isMeta`, `isCompactSummary`, `interruptedMessageId`,
     /// another `origin.kind`).
+    /// Whether the line is the mark of a stopped turn: `rowSource: "harness"` and no `isMeta`.
+    /// The feedback of a `Stop` hook has the same source but also `isMeta: true`.
+    pub(super) fn is_harness_marker(&self) -> bool {
+        self.row_source.as_deref() == Some("harness") && self.is_meta != Some(true)
+    }
+
     pub(super) fn is_person(&self) -> bool {
         self.interrupted_message_id.is_none()
             && self.row_source.is_none()
