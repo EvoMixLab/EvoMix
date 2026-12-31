@@ -22,7 +22,7 @@ pub fn plain(text: &str) -> String {
                 rest = after;
             }
             '\t' => screen.write("\t"),
-            '\n' => screen.end_line(),
+            '\n' => screen.begin_below(1),
             '\r' => screen.begins_again = true,
             '\u{8}' => screen.back += 1,
             _ => {}
@@ -72,15 +72,21 @@ impl Screen {
         }
     }
 
-    fn end_line(&mut self) {
-        if self.current + 1 == self.lines.len() {
-            self.lines.push(String::new());
-        }
-        self.begin(self.current + 1);
-    }
-
     fn begin(&mut self, line: usize) {
         (self.current, self.begins_again, self.back) = (line, true, 0);
+    }
+
+    /// Goes down, but only to the first line behind the last one: "[999B" means the end of a screen.
+    fn go_down(&mut self, count: usize) {
+        self.current = self.current.saturating_add(count).min(self.lines.len());
+        if self.current == self.lines.len() {
+            self.lines.push(String::new());
+        }
+    }
+
+    fn begin_below(&mut self, count: usize) {
+        self.go_down(count);
+        self.begin(self.current);
     }
 
     /// Progress goes back to earlier lines, and is often erased when it is done.
@@ -90,12 +96,11 @@ impl Screen {
         };
         let count = number.parse().unwrap_or(1).max(1);
         let above = self.current.saturating_sub(count);
-        let below = self.current.saturating_add(count).min(self.lines.len() - 1);
         match (number, kind) {
             ("" | "0" | "1", 'G') => self.begins_again = true,
             (_, 'A') => self.current = above,
-            (_, 'B') => self.current = below,
-            (_, 'E') => self.begin(below),
+            (_, 'B') => self.go_down(count),
+            (_, 'E') => self.begin_below(count),
             (_, 'F') => self.begin(above),
             ("1" | "2", 'K') => self.lines[self.current].clear(),
             ("" | "0", 'K') => self.erase_rest(),
@@ -229,7 +234,9 @@ mod tests {
             ("first\n\u{1b}[9Alast", "last\n"),
             ("one\ntwo\u{1b}[FONE", "ONE\ntwo"),
             ("one\n\u{1b}[0AONE", "ONE\n"),
-            ("last\u{1b}[9B line", "last line"),
+            ("last\u{1b}[9B line", "last\n line"),
+            ("one\ntwo\u{1b}[Ethree", "one\ntwo\nthree"),
+            ("one\ntwo\n\u{1b}[2A\u{1b}[9B\rthree", "one\ntwo\n\nthree"),
         ] {
             assert_eq!(plain(written), read, "{written:?}");
         }
