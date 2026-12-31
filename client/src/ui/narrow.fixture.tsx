@@ -1,8 +1,10 @@
 /** Long texts in a narrow column, as commands, file names and translations make them. */
+import { X } from "lucide";
 import { mount, signal, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "./button";
 import { Checkbox } from "./checkbox";
+import { DecisionNote } from "./decision-note";
 import { Dialog } from "./dialog";
 import { ExactText } from "./exact-text";
 import { Message } from "./message";
@@ -19,6 +21,7 @@ const ACTIONS = [
   "Änderungen verwerfen",
   "Save this session and start a new one with the changes that were made",
 ];
+const REFUSAL = "You refused this: the agent wanted to run npm install in this folder, which uses pnpm";
 
 mount(() => (
   <Window id="main">
@@ -71,6 +74,7 @@ function LongChoices() {
         pieces={[{ kind: "text", text: `ls ${FOLDER}`, count: 1 }]}
         original={`ls ${FOLDER}`}
       />
+      <DecisionNote icon={X} text={REFUSAL} />
     </View>
   );
 }
