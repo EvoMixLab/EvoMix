@@ -76,7 +76,10 @@ async fn a_faulted_turn_stopped_during_a_wedged_driver_close_is_cancelled() -> T
             }
         }
         let early = pending.reply_within(Duration::from_millis(300)).await;
-        assert!(early.is_none(), "{method}: the driver still runs: {early:?}");
+        assert!(
+            early.is_none(),
+            "{method}: the driver still runs: {early:?}"
+        );
         release.send_replace(true);
 
         let reply = pending.wait_within(Duration::from_secs(5)).await?;
