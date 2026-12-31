@@ -6,7 +6,19 @@
   "nsh": "=0.11.1",
   "theme": "src/ui/theme.json",
   "window": {
-    "title": "EvoMix"
+    "title": "EvoMix",
+    "defaultSize": {
+      "width": 1080,
+      "height": 720
+    },
+    "minSize": {
+      "width": 720,
+      "height": 480
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 48
+    }
   },
   "dependencies": {
     "evomix-native": {

@@ -1,14 +1,21 @@
 //! The Rust code that the screens can call.
 
+mod background;
+mod host;
+mod problem;
 mod server;
+mod types;
 
 use evomix_protocol::ProtocolVersion;
 use nsh_core::prelude::*;
 
+use host::Host;
+pub use host::LoginShell;
 use server::Server;
 
 #[native_module("evomix-native")]
 fn native(registry: &mut Registry) {
+    registry.module::<Host>();
     registry.module::<Protocol>();
     registry.module::<Server>();
 }

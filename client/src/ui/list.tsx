@@ -75,6 +75,7 @@ export function List(props: ListProps) {
 }
 
 function Row(props: { item: ListItem | undefined; selected: boolean }) {
+  const testID = () => `${props.item?.id}-icon`;
   return (
     // The tree puts this in a view of its own, so the row's direction is set here.
     <View class="flex-row items-center gap-2">
@@ -88,7 +89,11 @@ function Row(props: { item: ListItem | undefined; selected: boolean }) {
           else={
             <If when={props.item?.icon}>
               {(icon) => (
-                <Icon icon={icon()} class={`size-4 ${TINTS[props.item?.tone ?? "neutral"]}`} />
+                <Icon
+                  icon={icon()}
+                  class={`size-4 ${TINTS[props.item?.tone ?? "neutral"]}`}
+                  testID={testID()}
+                />
               )}
             </If>
           }
@@ -96,6 +101,7 @@ function Row(props: { item: ListItem | undefined; selected: boolean }) {
           <Icon
             icon={LoaderCircle}
             class="size-4 animate-spin tint-muted-foreground motion-reduce:animate-none"
+            testID={testID()}
           />
         </If>
       </View>
