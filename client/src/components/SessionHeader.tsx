@@ -12,7 +12,7 @@ import { Menu, MenuItem } from "../ui/menu";
 export function SessionHeader(props: { session: SessionSummary }) {
   const detail = () => {
     const { agent, model, folder } = props.session;
-    return [t(`agents.${agent}`), model, shortPath(folder)].filter(Boolean).join(" · ");
+    return [t(`agents.${agent}`), model, shortPath(folder)].filter(Boolean).join(t("separator"));
   };
   return (
     <TitleBar class="h-14 border-b border-border">

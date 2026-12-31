@@ -22,7 +22,7 @@ function line(session: SessionSummary, now: number): ListItem {
   return {
     id,
     title,
-    detail: `${t(`states.${state}`)} · ${folderName(folder)}`,
+    detail: [t(`states.${state}`), folderName(folder)].join(t("separator")),
     trailing: when(lastMessage, now),
     ...SIGNS[state],
   };

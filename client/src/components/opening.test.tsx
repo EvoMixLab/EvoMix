@@ -66,6 +66,19 @@ describe("sessions that cannot be opened", () => {
     });
   }
 
+  test("a mistake in EvoMix is a problem like any other", async () => {
+    const open = () => Promise.reject(new Error("a mistake"));
+    const { app } = await openScreens({ answers: { "Host.open": open } });
+
+    const reason = "Error: a mistake";
+    expect(app.texts()).toEqual([
+      "EvoMix cannot open your sessions.",
+      reason,
+      "Quit",
+      "Try Again",
+    ]);
+  });
+
   test("Try Again shows the sessions once they can be opened", async () => {
     let answer: Problem | null = IN_USE;
     const { app } = await openScreens({ answers: { "Host.open": async () => answer } });

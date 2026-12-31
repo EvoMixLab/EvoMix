@@ -24,7 +24,7 @@ where
 {
     joined(work).await.map_or_else(
         |_| {
-            let reason = "This is a mistake in EvoMix. Its log says more.".to_owned();
+            let reason = "This is a mistake in EvoMix.".to_owned();
             Err(Problem::new(ProblemCode::Database, None, Some(reason)))
         },
         |result| result.map_err(Into::into),
@@ -67,7 +67,7 @@ mod tests {
     async fn a_mistake_becomes_a_problem() {
         let problem = attempt(make_a_mistake()).await.err();
 
-        let reason = "This is a mistake in EvoMix. Its log says more.".to_owned();
+        let reason = "This is a mistake in EvoMix.".to_owned();
         let expected = Problem::new(ProblemCode::Database, None, Some(reason));
         assert_eq!(problem, Some(expected));
     }

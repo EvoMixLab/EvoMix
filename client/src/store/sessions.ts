@@ -2,6 +2,7 @@ import { batch, computed, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { Host } from "evomix-native";
 import type { Problem, SessionSummary } from "evomix-native";
+import { mistake } from "./mistake";
 
 /** What stands beside the list. */
 export type Page =
@@ -54,6 +55,8 @@ export async function openSessions() {
     const found = await Host.open();
     if (found === null) stopListening ??= Host.onSessions(take);
     trouble.set(found);
+  } catch (error) {
+    trouble.set(mistake(error));
   } finally {
     isBusy.set(false);
   }
