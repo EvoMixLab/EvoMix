@@ -49,6 +49,22 @@ pub(crate) async fn find(environment: &Environment) -> Result<Program, DriverErr
     }
 }
 
+/// Refuses a program the caller found when its version is below what the driver needs.
+pub(crate) fn check_version(program: &Program) -> Result<(), DriverError> {
+    if program.version < LOWEST_VERSION {
+        return Err(failure_advice(
+            "claude_version",
+            format!(
+                "Claude Code at {} is version {}, and EvoMix needs {LOWEST_VERSION} or later.",
+                program.path.display(),
+                program.version
+            ),
+            "Update Claude Code and try again.",
+        ));
+    }
+    Ok(())
+}
+
 /// The command that starts a new conversation under the session's id.
 pub(crate) fn new_session(program: &Program, spec: &SessionSpec) -> Command {
     let mut command = program.command();

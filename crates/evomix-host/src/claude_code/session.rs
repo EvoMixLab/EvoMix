@@ -84,7 +84,13 @@ async fn start_with(
         ));
     }
     command::refuse_environment(&driver.environment)?;
-    let program = command::find(&driver.environment).await?;
+    let program = match driver.program.as_ref() {
+        Some(program) => {
+            command::check_version(program)?;
+            program.clone()
+        }
+        None => command::find(&driver.environment).await?,
+    };
     command::refuse_child_session(&driver.environment, &program)?;
     let launch_command = match start {
         Start::New => command::new_session(&program, &spec),

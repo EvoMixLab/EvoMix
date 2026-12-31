@@ -31,6 +31,7 @@ my $FALSE = JSON::PP::false;
 my @argv = @ARGV;
 my $version = $ENV{FAKE_CLAUDE_VERSION} // "2.1.335 (Claude Code)";
 if (grep { $_ eq "--version" } @argv) {
+    record({ event => "version", argv => \@argv });
     print "$version\n";
     exit 0;
 }

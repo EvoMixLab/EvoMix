@@ -23,13 +23,14 @@ mod turn;
 mod turn_end;
 mod writer;
 
+use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::Environment;
 use crate::acp::driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
 };
 use crate::claude_code::cancel::FALLBACK;
+use crate::{Environment, Program, Version};
 
 /// How long Claude Code has to report that it started and to leave line mode.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -44,6 +45,8 @@ pub const HOOKS_TIMEOUT: Duration = Duration::from_secs(10);
 /// The Claude Code driver: it runs `claude` from the person's own installation.
 pub struct ClaudeCode {
     environment: Environment,
+    /// The program the caller found; `None` lets the driver look for `claude` itself.
+    program: Option<Program>,
     ready_timeout: Duration,
     accept_timeout: Duration,
     hooks_timeout: Duration,
@@ -55,10 +58,20 @@ impl ClaudeCode {
         Self::with_ready_timeout(environment, READY_TIMEOUT)
     }
 
+    /// A driver that starts the program the caller has already found at `path`, of `version`,
+    /// instead of looking for `claude` and running `claude --version` again.
+    pub fn with_program(path: PathBuf, version: Version, environment: Environment) -> Self {
+        Self {
+            program: Some(Program::found(path, version, environment.clone())),
+            ..Self::with_ready_timeout(environment, READY_TIMEOUT)
+        }
+    }
+
     /// A driver that gives up on readiness after `ready_timeout`.
     pub fn with_ready_timeout(environment: Environment, ready_timeout: Duration) -> Self {
         Self {
             environment,
+            program: None,
             ready_timeout,
             accept_timeout: ACCEPT_TIMEOUT,
             hooks_timeout: HOOKS_TIMEOUT,
