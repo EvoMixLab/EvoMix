@@ -1386,6 +1386,7 @@ dependencies = [
  "getrandom 0.4.4",
  "icu_normalizer",
  "icu_properties",
+ "imagesize",
  "libc",
  "rustix",
  "semver",
@@ -1396,6 +1397,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "tracing",
+ "unicode-normalization",
 ]
 
 [[package]]
