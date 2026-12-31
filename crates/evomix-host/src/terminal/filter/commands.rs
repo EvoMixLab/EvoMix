@@ -45,6 +45,8 @@ impl Shortener {
             // on after both.
             (Place::Escape, ..=0x1f | 0x7f..) => Place::Escape,
             (Place::Command(_), BEL) => Place::Outside,
+            // The parser leaves these out. If they counted, a command that was cut could look whole.
+            (Place::Command(_), ..=0x1f) => return false,
             (Place::Command(COMMAND_LIMIT), _) => return false,
             (Place::Command(length), _) => Place::Command(length + 1),
             _ => Place::Outside,

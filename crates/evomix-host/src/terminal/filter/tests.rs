@@ -228,6 +228,12 @@ fn a_command_that_was_cut_never_passes() {
     assert!(passed(&title(13)) == title(13));
     // For the emulator, this is no link.
     assert!(passed(b"\x1b]8;x\x07").is_empty());
+    // The parser leaves control characters out, so they are not a part of its 8 KiB.
+    let ends = [BEL, CAN, SUB, ESC];
+    let left_out = (0..0x20).filter(|byte| !ends.contains(byte));
+    let left_out: String = left_out.map(char::from).collect();
+    let with = |inside: &str| link(&format!(";https://a.example/{inside}{}", "x".repeat(1000)));
+    assert!(passed(&with(&left_out.repeat(300))) == with(""));
 }
 
 #[test]
