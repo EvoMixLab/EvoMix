@@ -9,7 +9,7 @@ mod summary;
 use self::fold::Fold;
 pub use self::line::{Outcome, Reply, RequestLine, Topic};
 use self::part::beginning;
-use crate::{MessageId, SessionEvent};
+use crate::{Attachment, MessageId, SessionEvent};
 
 /// One row of a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -25,6 +25,7 @@ pub enum Content {
     Message {
         id: MessageId,
         text: String,
+        attachments: Vec<Attachment>,
         mark: Option<Mark>,
     },
     Answer(String),

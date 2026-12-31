@@ -137,6 +137,7 @@ pub fn said(text: impl Into<String>) -> Event {
     Event::Message {
         id: MessageId(String::new()),
         text: text.into(),
+        attachments: Vec::new(),
     }
 }
 

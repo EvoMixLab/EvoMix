@@ -2,14 +2,19 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Answer, MessageId, Request, Why};
+use crate::{Answer, Attachment, MessageId, Request, Why};
 
 /// Something that happened in a session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Event {
     /// A message from a person.
-    Message { id: MessageId, text: String },
+    Message {
+        id: MessageId,
+        text: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        attachments: Vec<Attachment>,
+    },
     /// The agent can work. The identifier resumes this session later.
     Ready { session: String },
     /// A piece of the agent's answer.
@@ -73,6 +78,7 @@ pub struct SessionEvent {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AttachmentKind;
 
     /// Sessions in databases have these forms, so a change here makes them unreadable.
     #[test]
@@ -89,6 +95,20 @@ mod tests {
         let message = Event::Message {
             id: MessageId(owned("m1")),
             text: owned("hello"),
+            attachments: Vec::new(),
+        };
+        let attached = Event::Message {
+            id: MessageId(owned("m2")),
+            text: String::new(),
+            attachments: vec![Attachment {
+                id: owned("7c9f"),
+                kind: AttachmentKind::Folder,
+                name: owned("design"),
+                path: Some(owned("/work/design")),
+                size: None,
+                modified: None,
+                copy: None,
+            }],
         };
         let ready = Event::Ready {
             session: owned("s1"),
@@ -106,6 +126,10 @@ mod tests {
             (
                 message,
                 r#"{"type":"message","data":{"id":"m1","text":"hello"}}"#,
+            ),
+            (
+                attached,
+                r#"{"type":"message","data":{"id":"m2","text":"","attachments":[{"id":"7c9f","kind":"folder","name":"design","path":"/work/design"}]}}"#,
             ),
             (ready, r#"{"type":"ready","data":{"session":"s1"}}"#),
             (Event::Text(owned("a")), r#"{"type":"text","data":"a"}"#),

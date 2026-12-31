@@ -40,6 +40,7 @@ impl Journal {
         let first = Event::Message {
             id: new.message.clone(),
             text: new.text.clone(),
+            attachments: Vec::new(),
         };
         let mut standing = Standing::new(SessionState::Working);
         standing.add(1, &first, now());
@@ -84,6 +85,7 @@ impl Journal {
         let message = Event::Message {
             id,
             text: text.clone(),
+            attachments: Vec::new(),
         };
         let mut journal = Self {
             store: store.clone(),
@@ -149,7 +151,12 @@ impl Journal {
         if let Some(failure) = &self.failure {
             return Err(failure.clone());
         }
-        self.add(vec![Event::Message { id, text }]);
+        let attachments = Vec::new();
+        self.add(vec![Event::Message {
+            id,
+            text,
+            attachments,
+        }]);
         self.commit(true).await
     }
 

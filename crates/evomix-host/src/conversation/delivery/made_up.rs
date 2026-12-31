@@ -65,7 +65,11 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         let last = self.messages.last().map(|(_, text)| text.clone());
         let text = text.map(ToOwned::to_owned).or(last).unwrap_or_default();
         let (id, stored) = (MessageId(String::new()), text.clone());
-        let number = self.store(&Event::Message { id, text: stored });
+        let number = self.store(&Event::Message {
+            id,
+            text: stored,
+            attachments: Vec::new(),
+        });
         self.messages.push((number, text.clone()));
         if let Some(mut run) = self.run.take() {
             run.waiting.push((number, text.clone()));

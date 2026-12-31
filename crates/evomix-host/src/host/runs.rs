@@ -44,8 +44,13 @@ impl Host {
         let run = self.runs.of(&new.id).await;
         let mut run = run.lock().await;
         if let Some(known) = self.store.event(&new.id, 1).await? {
-            let (id, text) = (new.message, new.text);
-            let is_same = known.event == Event::Message { id, text };
+            let (id, text, attachments) = (new.message, new.text, Vec::new());
+            let first = Event::Message {
+                id,
+                text,
+                attachments,
+            };
+            let is_same = known.event == first;
             return is_same.then_some(()).ok_or(StartError::Reused);
         }
         let folder = real_folder(&new.folder).await;
