@@ -1,5 +1,8 @@
 //! What an agent does, as a person sees it, and how they go on with it.
 
+use std::fs;
+use std::os::unix::fs::symlink;
+
 use nsh_core::{Point, Points};
 use nsh_testing::Headless;
 
@@ -120,6 +123,24 @@ fn an_agent_can_be_stopped_and_goes_on() -> TestResult {
 
     let texts = ["say hello", "wait", "say more"].map(|text| format!("[\"{text}\"]\n"));
     assert_eq!(world.known()?, texts.concat());
+    Ok(())
+}
+
+#[test]
+fn a_session_whose_folder_leads_elsewhere_asks_again() -> TestResult {
+    let world = World::new(&[])?;
+    world.work_before("say hello")?;
+    let mut app = open(&world, "say hello")?;
+    let (project, other) = (world.project(), world.project().with_file_name("other"));
+    fs::rename(&project, &other)?;
+    symlink(&other, &project)?;
+
+    send(&mut app, "say more")?;
+    app.expect("role:dialog[Do you trust the files in \"other\"?]")?;
+    assert_eq!(world.known()?, "[\"say hello\"]\n");
+    app.press("role:button[Trust and Start]")?;
+
+    app.expect("text:more")?;
     Ok(())
 }
 

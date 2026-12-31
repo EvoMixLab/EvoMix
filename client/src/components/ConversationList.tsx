@@ -15,7 +15,7 @@ export interface ConversationListProps {
   conversation: OpenConversation;
   /** The name of the agent. */
   agent: string;
-  /** Whether the agent is at work. */
+  /** Whether the agent is at work, or on its way out. */
   isBusy: boolean;
   onSendAgain: (text: string) => void;
   listRef: (list: ListRef) => void;
@@ -68,7 +68,13 @@ export function ConversationList(props: ConversationListProps) {
             )}
           </If>
         }
-        footer={<If when={loss()}>{(problem) => <NotSaved problem={problem()} />}</If>}
+        footer={
+          <If when={loss()}>
+            {(problem) => (
+              <Loss problem={problem()} onTryAgain={() => props.conversation.follow()} />
+            )}
+          </If>
+        }
       >
         {(entry) => (
           <ConversationRow
@@ -120,16 +126,23 @@ function watchEnd(rows: Rows) {
   return { isFar, scrolled, resized };
 }
 
-function NotSaved(props: { problem: Problem }) {
-  effect(() => announce(t("session.notSaved")));
+/** Why the conversation does not go on. */
+function Loss(props: { problem: Problem; onTryAgain: () => void }) {
+  const isUnsaved = () => props.problem.code === "unsaved";
+  effect(() => announce(t(isUnsaved() ? "session.notSaved" : "session.unreadable")));
   return (
     <View class="pb-3">
       <Column>
-        <Notice
-          tone="destructive"
-          title={t("session.notSaved")}
-          text={props.problem.reason ?? undefined}
-        />
+        <If
+          when={isUnsaved()}
+          else={<Unreadable problem={props.problem} onTryAgain={props.onTryAgain} />}
+        >
+          <Notice
+            tone="destructive"
+            title={t("session.notSaved")}
+            text={props.problem.reason ?? undefined}
+          />
+        </If>
       </Column>
     </View>
   );

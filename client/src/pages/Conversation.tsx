@@ -42,7 +42,7 @@ export function Conversation(props: ConversationProps) {
   // EvoMix can end after the host has stored a message, and before it has answered.
   effect(() => {
     const sent = box.doubtful();
-    if (!sent || !(conversation.isRead() || conversation.gap() !== null)) return;
+    if (!sent || !conversation.isRead()) return;
     const hasArrived = conversation.rows.has(sent.message);
     queueMicrotask(() => box.settle(hasArrived));
   });
@@ -56,7 +56,7 @@ export function Conversation(props: ConversationProps) {
       <ConversationList
         conversation={conversation}
         agent={agent()}
-        isBusy={isAtWork(props.session.state)}
+        isBusy={isAtWork(props.session.state) || isStopping(id)}
         onSendAgain={(text) => void send(box.sendAgain(text, deliver))}
         listRef={(node) => (list = node)}
       />

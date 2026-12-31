@@ -15,7 +15,7 @@ export interface ConversationRowProps {
   conversation: OpenConversation;
   /** The name of the agent. */
   agent: string;
-  /** Whether the agent is at work. */
+  /** Whether the agent is at work, or on its way out. */
   isBusy: boolean;
   /** Whether the agent still writes this answer. */
   isGrowing: boolean;

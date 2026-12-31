@@ -10,7 +10,14 @@ host.on<SessionSummary[]>("sessions", take);
 
 const source = (session: string): Source => ({
   earlier: () => host.call<Part>("earlier", session),
-  follow: (listener) => host.on<News>(`news.${session}`, listener),
+  follow: (listener) => {
+    const stop = host.on<News>(`news.${session}`, (news) => {
+      // As in the host, nothing comes after a problem.
+      if (news.problem) stop();
+      listener(news);
+    });
+    return stop;
+  },
   toolText: (event, whole) => host.call<ToolText>("toolText", { event, whole }),
 });
 

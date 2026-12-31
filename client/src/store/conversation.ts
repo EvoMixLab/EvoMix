@@ -1,5 +1,6 @@
 import { batch, computed, signal, untracked } from "nsh";
-import type { Conversation, News, Problem, Row, RowKind } from "evomix-native";
+import type { Conversation, News, Part, Problem, Row, RowKind } from "evomix-native";
+import { mistake } from "./mistake";
 import { Rows } from "./rows";
 import { ToolCalls } from "./tool-calls";
 
@@ -12,6 +13,8 @@ const TROUBLES: readonly RowKind[] = ["problem", "ended", "interrupted"];
 
 export const isTrouble = (kind: RowKind) => TROUBLES.includes(kind);
 
+const unread = (error: unknown): Part => ({ rows: [], more: true, problem: mistake(error) });
+
 /** One session on the screen. */
 export class OpenConversation {
   readonly rows = new Rows();
@@ -20,7 +23,7 @@ export class OpenConversation {
   readonly isRead = signal(false);
   /** Why the rows before the known ones cannot be read. */
   readonly gap = signal<Problem | null>(null);
-  /** Why nothing new comes any more. */
+  /** Why nothing new comes any more. `follow` tries again. */
   readonly loss = signal<Problem | null>(null);
   readonly #source: Source;
   readonly #lastMessage: number;
@@ -43,26 +46,28 @@ export class OpenConversation {
 
   /** Reads the rows before those that are known. The first call reads the end of the session. */
   async earlier() {
-    if (this.#isReading || !this.#hasMore) return;
+    if (this.#isReading || this.#isClosed || !this.#hasMore) return;
     this.#isReading = true;
     this.gap.set(null);
-    const { rows, more, problem } = await this.#source.earlier();
+    const { rows, more, problem } = await this.#source.earlier().catch(unread);
     this.#isReading = false;
     if (this.#isClosed) return;
     this.#hasMore = more;
+    const isEnd = !untracked(this.isRead) && (problem === null || rows.length > 0);
     batch(() => {
       this.rows.addEarlier(rows);
       this.gap.set(problem);
-      if (untracked(this.isRead) || (problem && rows.length === 0)) return;
+      if (!isEnd) return;
       this.isRead.set(true);
       this.#waitFor(rows.at(-1)?.number ?? 0, this.#lastMessage + PATIENCE - Date.now());
     });
-    this.follow();
+    if (isEnd) this.follow();
   }
 
-  /** Shows what happens from now on. After `loss`, it has to be called again. */
+  /** Shows what happens from now on, or first reads the end if nobody could do that yet. */
   follow() {
-    if (this.#stop || this.#isClosed || !untracked(this.isRead)) return;
+    if (!untracked(this.isRead)) return void this.earlier();
+    if (this.#stop || this.#isClosed) return;
     this.loss.set(null);
     this.#stop = this.#source.follow((news) => this.#take(news));
   }

@@ -1,8 +1,16 @@
 import { signal, untracked } from "nsh";
 import type { Row, ToolNews, ToolText } from "evomix-native";
+import { mistake } from "./mistake";
 
 /** Reads the input or output of a tool that is in an event. */
 export type ReadToolText = (event: number, whole: boolean) => Promise<ToolText>;
+
+const unread = (error: unknown): ToolText => ({
+  text: "",
+  end: "",
+  missing: 0,
+  problem: mistake(error),
+});
 
 /** Which tool calls of a conversation are open, and what they show. */
 export class ToolCalls {
@@ -11,7 +19,7 @@ export class ToolCalls {
   readonly #texts = signal<ReadonlyMap<number, ToolText>>(new Map());
 
   constructor(read: ReadToolText) {
-    this.#read = read;
+    this.#read = (event, whole) => read(event, whole).catch(unread);
   }
 
   isOpen(row: Row) {

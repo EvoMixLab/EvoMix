@@ -121,6 +121,16 @@ export async function openScreens(options: ScreenOptions = {}) {
   return { app, tell, report };
 }
 
+type Parts = Required<Pick<ScreenOptions, "earlier">>;
+
+/** Opens the session "Fix the login", whose identifier is "s1". It has one part or several. */
+export async function openSession(content: Part | Parts, options: ScreenOptions = {}) {
+  const { earlier } = "earlier" in content ? content : { earlier: () => content };
+  const screens = await openScreens({ sessions: [session()], earlier, ...options });
+  await screens.app.press("role:treeitem[/^Fix the login/]");
+  return screens;
+}
+
 /** The page for a new session, with this text, after a session with Codex in "web-shop". */
 export function openWith(text: string, options: ScreenOptions = {}) {
   const setup = { session: "n1", folder: "/code/web-shop", agent: "codex", model: null };

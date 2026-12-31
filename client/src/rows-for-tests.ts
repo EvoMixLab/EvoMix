@@ -35,6 +35,10 @@ export const tool = (number: number, change: Partial<Row> = {}) =>
     ...change,
   });
 
+/** Many tool calls, which fill several screens. */
+export const calls = (count: number, from = 1) =>
+  Array.from({ length: count }, (_, index) => tool(from + 2 * index));
+
 export const failure = (number: number, text: string) => row(number, { kind: "problem", text });
 
 /** Says how the agent has gone. */

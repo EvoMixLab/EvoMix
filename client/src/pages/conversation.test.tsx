@@ -1,28 +1,13 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-import type { Part, Row } from "evomix-native";
-import { at, openScreens, session } from "../open-screens";
-import type { ScreenOptions } from "../open-screens";
-import { answer, DISK_FULL, end, failure, message, part, tool } from "../rows-for-tests";
+import type { Part } from "evomix-native";
+import { at, openSession, session } from "../open-screens";
+import { answer, calls, DISK_FULL, end, message, part, tool } from "../rows-for-tests";
 
 const LIST = "id:conversation";
 const TO_END = "role:button[Go to the End]";
 const TRY_AGAIN = "role:button[Try Again]";
 const WAITS = "Waiting for Codex";
-
-type Parts = Required<Pick<ScreenOptions, "earlier">>;
-
-/** Opens the session "Fix the login", whose identifier is "s1". It has one part or several. */
-async function openSession(content: Part | Parts, options: ScreenOptions = {}) {
-  const { earlier } = "earlier" in content ? content : { earlier: () => content };
-  const screens = await openScreens({ sessions: [session()], earlier, ...options });
-  await screens.app.press("role:treeitem[/^Fix the login/]");
-  return screens;
-}
-
-/** Many tool calls, which fill several screens. */
-const calls = (count: number, from = 1) =>
-  Array.from({ length: count }, (_, index) => tool(from + 2 * index));
 
 /** Gives these parts at once. A test holds back the next one, because the app is not as fast. */
 function slowly(...parts: Part[]) {
@@ -175,6 +160,12 @@ describe("a message that a hook has blocked", () => {
     await report("s1", news);
 
     expect(below(app)).toEqual(EXPECTED);
+    // Nobody has to wonder about a message that has just been sent.
+    await report("s1", { rows: [message(5, "Five", "waiting")] });
+    expect(app.texts().at(-1)).toBe("Five");
+    await report("s1", { blocked: [{ first: 5, through: 5 }] });
+
+    expect(app.texts().at(-1)).toBe(BLOCKED);
   });
 
   test("says so when it is read later", async () => {
@@ -234,6 +225,18 @@ describe("the end of a conversation", () => {
     expect(distance()).toBe(before);
   });
 
+  test("comes back into view when somebody sends a message", async () => {
+    const { app } = await openSession(part(calls(60)));
+    const isThere = () => app.shows("role:button[shell, step 119, Done]");
+
+    await app.scroll(LIST, -1_500);
+    expect(isThere()).toBe(false);
+    await app.type("label:Message Codex", "Go on");
+    await app.press("role:button[Send]");
+
+    await app.waitUntil(isThere);
+  });
+
   test("can move out of view while nobody scrolls", async () => {
     const { app, report } = await openSession(part(calls(60)));
 
@@ -251,8 +254,11 @@ describe("a part of a conversation", () => {
     const { app } = await openSession(slow);
 
     expect(slow.asked()).toBe(1);
-    await app.scroll(LIST, -10_000);
+    // It is asked for before the first row comes into view.
+    await app.scroll(LIST, -1_800);
+    expect(app.shows("role:button[shell, step 201, Done]")).toBe(false);
     expect(slow.asked()).toBe(2);
+    await app.scroll(LIST, -10_000);
     slow.answer(part([message(1, "Go"), ...calls(40, 2)]));
     await app.waitUntil(() => app.count("role:button[shell, step 80, Done]") === 1);
     // What somebody reads stays where it is.
@@ -325,92 +331,5 @@ describe("a part of a conversation", () => {
 
     expect(shows(app, "From the second")).toBe(true);
     expect(shows(app, "From the first")).toBe(false);
-  });
-});
-
-describe("what goes wrong in a session", () => {
-  const NOT_SAVED = "EvoMix could not save what the agent did, so it stopped the agent.";
-
-  test("is read aloud when it happens, and not when it is old", async () => {
-    const said: string[] = [];
-    const announce = (text: string) => said.push(text);
-    const { report } = await openSession(part([message(1, "Go"), failure(2, "Old")]), {
-      modules: { nsh: { announce } },
-    });
-
-    await report("s1", { rows: [failure(3, "No network\nTry it later"), end(4, "ended")] });
-
-    expect(said).toEqual(["No network", "Codex ended unexpectedly."]);
-  });
-
-  test("has a title and says more below it", async () => {
-    const rows = [
-      failure(1, "Codex could not sign in.\nRun \"codex login\".\n401"),
-      end(2, "ended"),
-      end(3, "interrupted"),
-    ];
-    const { app } = await openSession(part(rows));
-
-    const texts = app.texts();
-    const first = texts.indexOf("Codex could not sign in.");
-    expect(texts.slice(first, first + 6)).toEqual([
-      "Codex could not sign in.",
-      "Run \"codex login\".\n401",
-      "Codex ended unexpectedly.",
-      "exit status: 3\nout of memory",
-      "EvoMix was closed while Codex was working.",
-      "Codex may have done a part of the work.",
-    ]);
-  });
-
-  test("shows at the end when it could not be stored, until the next message", async () => {
-    const { app, report } = await openSession(part([message(1, "Go")]));
-
-    await report("s1", { problem: DISK_FULL });
-    expect(shows(app, NOT_SAVED)).toBe(true);
-    expect(shows(app, "disk is full")).toBe(true);
-    await app.type("label:Message Codex", "Again");
-    await app.press("role:button[Send]");
-    expect(shows(app, NOT_SAVED)).toBe(false);
-    await report("s1", { rows: [message(5, "Again")] });
-
-    expect(shows(app, "Again")).toBe(true);
-  });
-
-  const cases: [string, Row[], boolean][] = [
-    ["nothing", [message(1, "Go"), failure(2, "x")], true],
-    ["an end", [message(1, "Go"), end(2, "ended")], true],
-    ["two problems", [message(1, "Go"), failure(2, "x"), end(3, "interrupted")], true],
-    ["an answer", [message(1, "Go"), answer(2, "Yes"), failure(3, "x")], false],
-    ["a tool call", [message(1, "Go"), tool(2), failure(4, "x")], false],
-    ["Stop", [message(1, "Go"), end(2, "stopped")], false],
-  ];
-  for (const [what, rows, isThere] of cases) {
-    test(`${isThere ? "offers" : "does not offer"} to send again after ${what}`, async () => {
-      const { app } = await openSession(part(rows));
-
-      expect(app.count("role:button[Send Again]")).toBe(isThere ? 1 : 0);
-    });
-  }
-
-  test("can be answered by sending the last message once more", async () => {
-    const sent: string[][] = [];
-    const send = async (...message: string[]) => {
-      sent.push(message);
-      return null;
-    };
-    const { app, tell } = await openSession(
-      part([message(1, "First"), message(2, "Second"), failure(3, "x")]),
-      { answers: { "Host.send": send } },
-    );
-
-    await app.type("label:Message Codex", "Unsent");
-    await app.press("role:button[Send Again]");
-    expect(sent.map(([id, , text]) => [id, text])).toEqual([["s1", "Second"]]);
-    expect(sent[0]![1]).not.toBe("m2");
-    expect(app.value("label:Message Codex")).toBe("Unsent");
-    await tell([session({ state: "working" })]);
-
-    expect(app.count("role:button[Send Again]")).toBe(0);
   });
 });

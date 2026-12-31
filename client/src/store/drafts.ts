@@ -129,10 +129,7 @@ function openBox(key: string, isNew: boolean): DraftBox {
     settle(hasArrived) {
       const now = untracked(entry);
       if (!now?.isInDoubt || !now.sent) return;
-      const { typed, sent } = now;
-      // Under its old name, the host knows a text that it has after all.
-      const back = typed.text || typed.setup ? together(sent, typed) : sent;
-      entry.set({ typed: hasArrived ? typed : back });
+      entry.set({ typed: hasArrived ? now.typed : together(now.sent, now.typed) });
       void slot.store();
     },
     change(change) {

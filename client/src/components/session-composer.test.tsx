@@ -1,7 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-import type { Part, Problem } from "evomix-native";
-import { openScreens, problem, session } from "../open-screens";
+import type { Problem } from "evomix-native";
+import { openScreens, openSession, problem, session } from "../open-screens";
 import type { ScreenOptions } from "../open-screens";
 import { DISK_FULL, message, part } from "../rows-for-tests";
 
@@ -14,15 +14,9 @@ const STOP_AGENT = "role:menuitem[Stop Agent]";
 const working = session({ state: "working", running: true });
 const stopped = session({ state: "stopped" });
 
-async function openSession(options: ScreenOptions = {}) {
-  const screens = await openScreens({
-    sessions: [session()],
-    earlier: () => part([message(1, "Go")]),
-    ...options,
-  });
-  await screens.app.press("role:treeitem[/^Fix the login/]");
-  return screens;
-}
+/** Opens a session with one message. */
+const openComposer = (options: ScreenOptions = {}) =>
+  openSession(part([message(1, "Go")]), options);
 
 /** A function of the host that answers when the test says so. */
 function slowly<Answer>() {
@@ -40,7 +34,7 @@ const isOff = (app: App, button: string) => app.accessibility(button)?.disabled;
 describe("the composer of a session", () => {
   test("sends a message at a time", async () => {
     const host = slowly<Problem | null>();
-    const { app } = await openSession({ answers: { "Host.send": host.ask } });
+    const { app } = await openComposer({ answers: { "Host.send": host.ask } });
 
     expect(isOff(app, SEND)).toBe(true);
     await app.type(COMPOSER, "Also this");
@@ -60,7 +54,7 @@ describe("the composer of a session", () => {
   });
 
   test("gets a refused message back", async () => {
-    const { app } = await openSession({ answers: { "Host.send": DISK_FULL } });
+    const { app } = await openComposer({ answers: { "Host.send": DISK_FULL } });
 
     await app.type(COMPOSER, "Also this");
     await app.press(SEND);
@@ -78,7 +72,7 @@ describe("the composer of a session", () => {
     ];
     const sent: string[][] = [];
     const trusted: string[] = [];
-    const { app } = await openSession({
+    const { app } = await openComposer({
       answers: {
         "Host.send": async (...given: string[]) => {
           sent.push(given);
@@ -103,7 +97,7 @@ describe("the composer of a session", () => {
 
   test("keeps unsent text for each session", async () => {
     const other = session({ id: "s2", title: "Write a page" });
-    const { app } = await openSession({ sessions: [session(), other] });
+    const { app } = await openComposer({ sessions: [session(), other] });
 
     await app.type(COMPOSER, "For the first");
     await app.press("role:treeitem[/^Write a page/]");
@@ -120,40 +114,31 @@ describe("the composer of a session", () => {
     });
 
     test("forgets it if the host has it", async () => {
-      const { app } = await openSession({ storage: stored("m1") });
+      const { app } = await openComposer({ storage: stored("m1") });
 
       expect(app.value(COMPOSER)).toBe("");
       expect(app.storage()["draft.s1"]).toBeUndefined();
     });
 
-    test("gets it back under its name if the host does not have it", async () => {
-      const { app } = await openSession({ storage: stored("m7") });
-
-      expect(app.value(COMPOSER)).toBe("Go");
-      expect(JSON.parse(app.storage()["draft.s1"]!)).toEqual({ text: "Go", message: "m7" });
-    });
-
-    test("gives it another name if more was typed since", async () => {
-      const { app } = await openSession({ storage: stored("m7", "Faster") });
+    test("gets it back if the host does not have it", async () => {
+      const { app } = await openComposer({ storage: stored("m7", "Faster") });
 
       expect(app.value(COMPOSER)).toBe("Go\nFaster");
       expect(["m7", "m9"]).not.toContain(JSON.parse(app.storage()["draft.s1"]!).message);
     });
 
-    test("waits for the end of the session, and gets it back if that cannot be read", async () => {
-      let answer: ((part: Part) => void) | undefined;
-      const { app } = await openSession({
+    test("waits until the end of the session has been read", async () => {
+      const parts = [part([], { more: true, problem: DISK_FULL }), part([message(1, "Go")])];
+      const { app } = await openComposer({
         storage: stored("m1"),
-        earlier: () => new Promise<Part>((resolve) => (answer = resolve)),
+        earlier: () => parts.shift()!,
       });
 
+      expect(app.texts()).toContain("disk is full");
       expect(app.count(COMPOSER)).toBe(0);
-      answer!(part([], { more: true, problem: DISK_FULL }));
-      await app.waitUntil(() => app.count(COMPOSER) === 1);
+      await app.press("role:button[Try Again]");
 
-      // The host knows the message by its name, so sending it again does no harm.
-      expect(app.value(COMPOSER)).toBe("Go");
-      expect(JSON.parse(app.storage()["draft.s1"]!).message).toBe("m1");
+      expect(app.value(COMPOSER)).toBe("");
     });
   });
 
@@ -178,7 +163,7 @@ describe("the composer of a session", () => {
 
 describe("an agent at work", () => {
   test("has a sign and a button to stop it", async () => {
-    const { app, tell } = await openSession({ sessions: [working] });
+    const { app, tell } = await openComposer({ sessions: [working] });
 
     expect(app.texts()).toContain("Working…");
     expect(app.count(STOP)).toBe(1);
@@ -192,7 +177,7 @@ describe("an agent at work", () => {
 
   test("gets nothing while it stops", async () => {
     const host = slowly<undefined>();
-    const { app, tell } = await openSession({
+    const { app, tell } = await openComposer({
       sessions: [working],
       answers: { "Host.stop": host.ask },
     });
@@ -214,7 +199,7 @@ describe("an agent at work", () => {
 
   test("can be stopped from the menu, too, also between two turns", async () => {
     const host = slowly<undefined>();
-    const { app, tell } = await openSession({ answers: { "Host.stop": host.ask } });
+    const { app, tell } = await openComposer({ answers: { "Host.stop": host.ask } });
     const canStop = async () => {
       await app.press(MORE);
       const answer = !isOff(app, STOP_AGENT);

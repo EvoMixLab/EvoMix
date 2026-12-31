@@ -1,24 +1,24 @@
 import { describe, expect, test } from "nsh/test";
 import type { ToolText } from "evomix-native";
-import { openScreens, session } from "../open-screens";
+import { openSession } from "../open-screens";
 import { DISK_FULL, part, tool, toolText } from "../rows-for-tests";
 
 const CALL = "role:button[/^shell, step 1/]";
 const COPY_ALL = "role:button[Copy All]";
 
-/** Opens a session with one tool call. Its input is in event 1, and its output in event 2. */
+/**
+ * Opens a session with one tool call. Its input is in event 1, and its output in event 2. Without a
+ * text, the call of the host fails.
+ */
 async function openCall(texts: Record<number, ToolText>, isRunning = false) {
   const asked: { event: number; whole: boolean }[] = [];
   const row = isRunning ? tool(1, { status: "running", output: null }) : tool(1);
-  const screens = await openScreens({
-    sessions: [session()],
-    earlier: () => part([row]),
+  const screens = await openSession(part([row]), {
     toolText: (question) => {
       asked.push(question);
-      return texts[question.event]!;
+      return texts[question.event] ?? Promise.reject(new Error("a mistake"));
     },
   });
-  await screens.app.press("role:treeitem[/^Fix the login/]");
   const { app } = screens;
   /** Everything below the line of the call. */
   const opened = () => {
@@ -83,24 +83,32 @@ describe("a tool call", () => {
     expect(app.count(COPY_ALL)).toBe(1);
   });
 
-  test("whose output cannot be read can be tried again", async () => {
-    const texts = { 1: toolText("npm test"), 2: toolText("", { problem: DISK_FULL }) };
-    const { app, opened } = await openCall(texts);
+  const failures: [string, ToolText | undefined, string][] = [
+    ["cannot be read", toolText("", { problem: DISK_FULL }), "disk is full"],
+    ["does not come", undefined, "Error: a mistake"],
+  ];
+  for (const [what, output, reason] of failures) {
+    test(`whose output ${what} can be tried again`, async () => {
+      const texts: Record<number, ToolText> = { 1: toolText("npm test") };
+      if (output) texts[2] = output;
+      const { app, opened } = await openCall(texts);
 
-    await app.press(CALL);
-    expect(opened()).toEqual([
-      "Input",
-      "npm test",
-      "Output",
-      "EvoMix cannot read this part of the session.",
-      "disk is full",
-      "Try Again",
-    ]);
-    texts[2] = toolText("ok");
-    await app.press("role:button[Try Again]");
+      await app.press(CALL);
+      await app.waitUntil(() => opened().includes("Try Again"));
+      expect(opened()).toEqual([
+        "Input",
+        "npm test",
+        "Output",
+        "EvoMix cannot read this part of the session.",
+        reason,
+        "Try Again",
+      ]);
+      texts[2] = toolText("ok");
+      await app.press("role:button[Try Again]");
 
-    expect(opened()).toEqual(["Input", "npm test", "Output", "ok"]);
-  });
+      expect(opened()).toEqual(["Input", "npm test", "Output", "ok"]);
+    });
+  }
 
   test("says why its output cannot be copied", async () => {
     const texts = { 1: toolText("cat log"), 2: toolText("one", { end: "nine", missing: 5_000 }) };
