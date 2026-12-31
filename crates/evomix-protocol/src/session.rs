@@ -81,6 +81,10 @@ pub struct SessionSummary {
     pub folder: String,
     /// When the latest message of the person was stored, in milliseconds since 1970.
     pub last_message: u64,
+    /// The numbers of the events with the open requests, the oldest first.
+    pub requests: Vec<u64>,
+    /// When the oldest open request was asked, in milliseconds since 1970.
+    pub waits_since: Option<u64>,
     /// Grows with every change of any session, as long as the host runs.
     pub revision: u64,
 }

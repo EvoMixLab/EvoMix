@@ -1,0 +1,2 @@
+-- Changes no table. From here on, events can have requests of agents, which an older EvoMix cannot read.
+-- With this file it says that the database is from a newer version.

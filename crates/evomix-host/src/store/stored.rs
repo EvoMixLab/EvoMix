@@ -16,6 +16,8 @@ pub(crate) struct Stored {
     pub folder: PathBuf,
     pub model: Option<String>,
     pub standing: Standing,
+    /// The one of its last event.
+    pub number: u64,
 }
 
 type Row = (
@@ -27,12 +29,14 @@ type Row = (
     Option<String>,
     u64,
     u64,
+    u64,
 );
 
 impl Store {
     pub(crate) async fn session(&self, id: &SessionId) -> Result<Stored, StoreError> {
         let pool = self.pool.clone();
-        let query = "SELECT agent, folder, model, title, state, resume, taken, last_message \
+        let query = "SELECT agent, folder, model, title, state, resume, taken, last_message, \
+                     (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = id) \
                      FROM session WHERE id = ?";
         let query = query_as(query).bind(id.0.clone());
         let row = self.read(async move { query.fetch_optional(&pool).await });
@@ -77,7 +81,7 @@ impl Store {
 }
 
 fn stored(id: &SessionId, row: Row) -> sqlx::Result<Stored> {
-    let (agent, folder, model, title, state, resume, taken, last_message) = row;
+    let (agent, folder, model, title, state, resume, taken, last_message, number) = row;
     let mut standing = Standing::new(stored_state(&id.0, &state)?);
     standing.title = title;
     standing.resume = resume;
@@ -89,5 +93,6 @@ fn stored(id: &SessionId, row: Row) -> sqlx::Result<Stored> {
         folder: OsString::from_vec(folder).into(),
         model,
         standing,
+        number,
     })
 }
