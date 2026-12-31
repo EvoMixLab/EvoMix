@@ -1,7 +1,9 @@
+import { X } from "lucide";
 import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
+import { Icon } from "../ui/icon";
 import { Message } from "../ui/message";
 import { ToolCall, ToolText } from "../ui/tool-call";
 import type { ToolStatus } from "../ui/tool-call";
@@ -38,7 +40,10 @@ export function Messages() {
           summary={t("gallery.messages.npm")}
           status="refused"
           notes={
-            <Text class="px-3 text-sm text-muted-foreground">{t("gallery.messages.refusal")}</Text>
+            <View class="flex-row items-center gap-1.5 px-3">
+              <Icon icon={X} class="size-3.5 tint-muted-foreground" />
+              <Text class="text-sm text-muted-foreground">{t("gallery.messages.refusal")}</Text>
+            </View>
           }
         >
           <ToolText text={t("gallery.messages.nothingYet")} />
