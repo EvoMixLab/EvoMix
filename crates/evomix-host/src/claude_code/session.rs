@@ -141,7 +141,7 @@ impl Starting {
             writer,
             transcript_path.clone(),
         ));
-        let (tailer, tailer_task) = Tailer::start(transcript_path, 0, shared.clone());
+        let (tailer, tailer_task) = Tailer::start(transcript_path, 0, None, shared.clone());
         shared.attach_tailer(tailer);
         let hook_task = tokio::spawn(hooks::consume(self.hook_events, shared.clone()));
         let answer_task = tokio::spawn(state::answer_timer(shared.clone()));

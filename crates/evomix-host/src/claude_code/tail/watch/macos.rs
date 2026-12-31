@@ -30,13 +30,13 @@ pub(crate) struct Watcher {
 
 impl Watcher {
     /// Watches `folder` for changes to its entries.
-    pub(crate) fn new(folder: &Path) -> io::Result<Self> {
-        Self::build(folder, None)
+    pub(crate) async fn new(folder: &Path) -> io::Result<Self> {
+        Self::build(folder, None).await
     }
 
-    /// Also watches `file` for writes and replacement, or stops watching a file for `None`.
-    pub(crate) fn set_file(&mut self, file: Option<&Path>) -> io::Result<()> {
-        *self = Self::build(&self.folder, file)?;
+    /// Also watches `file` for writes and replacement.
+    pub(crate) async fn set_file(&mut self, file: &Path) -> io::Result<()> {
+        *self = Self::build(&self.folder, Some(file)).await?;
         Ok(())
     }
 
@@ -53,10 +53,10 @@ impl Watcher {
         }
     }
 
-    fn build(folder: &Path, file: Option<&Path>) -> io::Result<Self> {
-        let folder_file = File::open(folder)?;
+    async fn build(folder: &Path, file: Option<&Path>) -> io::Result<Self> {
+        let folder_file = open_file(folder).await?;
         let watched_file = match file {
-            Some(path) => Some(File::open(path)?),
+            Some(path) => Some(open_file(path).await?),
             None => None,
         };
         let queue = kqueue::kqueue()?;
@@ -80,6 +80,11 @@ impl Watcher {
             _watched_file: watched_file,
         })
     }
+}
+
+/// Opens `path` without holding a worker thread while the file system answers.
+async fn open_file(path: &Path) -> io::Result<File> {
+    Ok(tokio::fs::File::open(path).await?.into_std().await)
 }
 
 /// Registers the queue for reading only: macOS refuses a write filter on a kqueue descriptor.
