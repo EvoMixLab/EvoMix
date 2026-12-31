@@ -18,6 +18,7 @@ mod client_sdk_cancel;
 mod config_defaults;
 mod decode_params;
 mod denied_tool;
+mod end_while_stopping;
 mod hook_bodies;
 mod hook_delivery;
 mod hook_fault_notice;

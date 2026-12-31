@@ -8,6 +8,9 @@ pub const MODEL_FAILURE_CODE: i32 = -31000;
 pub const RATE_LIMIT_CODE: i32 = -31001;
 pub const CONCURRENT_PROMPT_CODE: i32 = -31002;
 
+/// The `kind` of an error or a notice that says that Claude Code has ended.
+pub(crate) const AGENT_ENDED: &str = "agent_ended";
+
 pub fn invalid_request(message: &str) -> AcpError {
     AcpError::new(ErrorCode::INVALID_REQUEST, message)
 }
@@ -94,7 +97,7 @@ pub(crate) fn agent_ended(session_id: &str, detail: &str) -> AcpError {
     )
     .data(Some(json!({
         "sessionId": session_id,
-        "kind": "agent_ended",
+        "kind": AGENT_ENDED,
         "detail": redact_hook_urls(detail),
     })))
 }
@@ -188,6 +191,12 @@ pub(crate) fn redact_hook_urls(text: &str) -> String {
     }
     out.push_str(rest);
     out
+}
+
+/// What a driver says about the end of Claude Code, when its prompt has ended with this error.
+pub(crate) fn agent_end_detail(error: &DriverError) -> Option<String> {
+    let is_end = error.hook_kind.as_deref() == Some(AGENT_ENDED);
+    is_end.then(|| first_non_empty([&error.detail, &error.message]))
 }
 
 fn model_data(kind: &str, error: &DriverError) -> Value {

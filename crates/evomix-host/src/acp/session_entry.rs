@@ -8,6 +8,7 @@ use tokio::task::JoinHandle;
 
 use crate::acp::agent_end::{EndState, IGNORED_CANCEL_DETAIL};
 use crate::acp::driver::{DriverError, DriverSession};
+use crate::acp::error::AGENT_ENDED;
 use crate::acp::fault_notice::{FaultNotice, send_notice};
 use crate::acp::hooks::HookReceiver;
 use crate::acp::outgoing::UpdateSender;
@@ -242,21 +243,30 @@ impl SessionEntry {
         }
     }
 
-    /// Ends the session because its driver ignored a cancel; the client hears of the end before the prompt answers.
-    pub(crate) async fn end_after_ignored_cancel(&self) {
+    /// Ends the session because its driver ignored a cancel. The client hears of the end before the prompt answers,
+    /// unless the driver has reported an end already; then this returns `false`.
+    pub(crate) async fn end_after_ignored_cancel(&self) -> bool {
         let is_first_end = self.end.record(IGNORED_CANCEL_DETAIL.to_owned());
         let notice = async {
-            if is_first_end
-                && let Err(error) = self
-                    .updates
-                    .problem("agent_ended", IGNORED_CANCEL_DETAIL)
-                    .await
-            {
-                tracing::warn!(%error, "agent_ended notice not sent");
+            if is_first_end {
+                self.say_agent_end(IGNORED_CANCEL_DETAIL).await;
             }
         };
         // At the same time, because the notice waits for a client that reads nothing, and the driver must not run on.
         tokio::join!(notice, self.close_unawaited(self.end.close_deadline()));
+        is_first_end
+    }
+
+    /// Tells a client that asked that Claude Code has ended, and returns once the notice has gone out.
+    pub(crate) async fn say_agent_end(&self, detail: &str) {
+        let said = async {
+            self.updates.problem(AGENT_ENDED, detail).await?;
+            // An answer does not wait for the queue of updates, so it could overtake the notice.
+            self.updates.flush().await
+        };
+        if let Err(error) = said.await {
+            tracing::warn!(%error, "agent_ended notice not sent");
+        }
     }
 
     /// Whether this caller is the first to start the driver's close, and so must run it.
