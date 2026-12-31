@@ -1384,6 +1384,8 @@ dependencies = [
  "axum",
  "evomix-protocol",
  "getrandom 0.4.4",
+ "icu_normalizer",
+ "icu_properties",
  "libc",
  "rustix",
  "semver",
