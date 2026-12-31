@@ -59,6 +59,13 @@ export function problem(code: ProblemCode, path: string | null, reason?: string)
   return { code, path, reason: reason ?? null, repository: null };
 }
 
+/** Fails rather than waits forever, so a host that never answers shows as a failed test. */
+export async function waitUntil(holds: () => boolean) {
+  const until = Date.now() + 5000;
+  while (!holds() && Date.now() < until) await new Promise((done) => setTimeout(done, 0));
+  if (!holds()) throw new Error("the condition did not hold within five seconds");
+}
+
 /** A moment on this day of December 2026. */
 export function at(day: number, hour: number, minute: number, second = 0): number {
   return new Date(2026, 11, day, hour, minute, second).getTime();

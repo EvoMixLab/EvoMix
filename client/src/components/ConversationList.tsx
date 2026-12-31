@@ -1,15 +1,12 @@
 import { ArrowDown } from "lucide";
-import { announce, computed, effect, List, signal, untracked, View } from "nsh";
+import { computed, effect, List, signal, untracked, View } from "nsh";
 import type { ListRef, ScrollEvent, Size } from "nsh";
 import { t } from "nsh/i18n";
-import type { Problem } from "evomix-native";
 import type { OpenConversation } from "../store/conversation";
 import type { Rows } from "../store/rows";
 import { Button } from "../ui/button";
-import { Notice } from "../ui/notice";
-import { Column } from "./Column";
 import { ConversationRow } from "./ConversationRow";
-import { Unreadable } from "./Unreadable";
+import { Gap, Loss } from "./ConversationEnds";
 
 export interface ConversationListProps {
   conversation: OpenConversation;
@@ -17,6 +14,8 @@ export interface ConversationListProps {
   agent: string;
   /** Whether the agent is at work, or on its way out. */
   isBusy: boolean;
+  /** Not while a text is on its way to the host. */
+  canSend: boolean;
   onSendAgain: (text: string) => void;
   listRef: (list: ListRef) => void;
 }
@@ -44,7 +43,7 @@ export function ConversationList(props: ConversationListProps) {
     return last?.kind === "answer" ? last.number : undefined;
   });
   const sendAgain = (number: number) => {
-    const last = props.isBusy ? undefined : unanswered();
+    const last = props.canSend && !props.isBusy ? unanswered() : undefined;
     return last?.row === number ? () => props.onSendAgain(last.text) : undefined;
   };
   return (
@@ -67,17 +66,7 @@ export function ConversationList(props: ConversationListProps) {
         onContentSizeChange={resized}
         loadMoreAtStartThreshold={2}
         onLoadMoreAtStart={readOn}
-        header={
-          <If when={gap()}>
-            {(problem) => (
-              <View class="pt-3">
-                <Column>
-                  <Unreadable problem={problem()} onTryAgain={earlier} />
-                </Column>
-              </View>
-            )}
-          </If>
-        }
+        header={<Gap gap={gap} onTryAgain={earlier} />}
         footer={
           <If when={loss()}>
             {(problem) => (
@@ -134,31 +123,4 @@ function watchEnd(rows: Rows) {
     isFar.set(known.below > known.height);
   };
   return { isFar, scrolled, resized };
-}
-
-/** Why the conversation does not go on. */
-function Loss(props: { problem: Problem; onTryAgain: () => void }) {
-  return (
-    <View class="pb-3">
-      <Column>
-        <If
-          when={props.problem.code === "unsaved"}
-          else={<Unreadable problem={props.problem} onTryAgain={props.onTryAgain} />}
-        >
-          <Unsaved reason={props.problem.reason} />
-        </If>
-      </Column>
-    </View>
-  );
-}
-
-function Unsaved(props: { reason: string | null }) {
-  effect(() => announce(t("session.notSaved")));
-  return (
-    <Notice
-      tone="destructive"
-      title={t("session.notSaved")}
-      text={props.reason ?? undefined}
-    />
-  );
 }
