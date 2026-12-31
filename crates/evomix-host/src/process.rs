@@ -47,7 +47,7 @@ pub struct Streams {
 }
 
 /// The host's ends of an agent that runs on a terminal.
-pub struct Terminal {
+pub struct TerminalStreams {
     /// The master of the agent's terminal. The host reads and writes here, and goes on reading
     /// while the agent stops. Keep it open until the process has stopped: closing it hangs the
     /// agent up, which counts as the agent ending by itself.
@@ -78,13 +78,13 @@ impl Process {
         command: &Command,
         rows: u16,
         cols: u16,
-    ) -> io::Result<(Self, Terminal)> {
+    ) -> io::Result<(Self, TerminalStreams)> {
         let (master, slave) = Pty::open(rows, cols)?;
         let errors = tempfile::tempfile()?;
         let order = Order::terminal(command.as_std());
         let (mut process, stop) = Self::spawn(&order, slave, errors.try_clone()?).await?;
         process.stop = Some(stop);
-        let terminal = Terminal { master, errors };
+        let terminal = TerminalStreams { master, errors };
         Ok((process, terminal))
     }
 
