@@ -117,7 +117,7 @@ describe("text fields", () => {
     const app = await openGallery();
     const warning = "This has spaces. Pasted line breaks become spaces.";
 
-    // app.paste does not work in a secret field, so this paste goes to a plain one.
+    // When we tried it, app.paste did not work in a secret field, so this paste goes to a plain one.
     await app.paste("label:Name", { text: "one\ntwo" });
     expect(app.value("label:Name")).toBe("one two");
     await app.type("label:Access token", "one");
