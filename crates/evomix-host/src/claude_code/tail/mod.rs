@@ -35,11 +35,17 @@ struct Open {
 
 impl Follower {
     /// Follows `path` from `offset` bytes on. `inode` is the file that held those bytes when the
-    /// offset was taken, or `None` when there was no file yet. A file that is missing, that is
-    /// another file than `inode`, or that holds fewer bytes than `offset` is an error, and so is a
-    /// file that is later replaced or cut below the rows already read: the rows after the offset
-    /// are not the ones the follower was reading.
+    /// offset was taken, or `None` when there was no file yet; an offset without its inode is an
+    /// error. A file that is missing, that is another file than `inode`, or that holds fewer bytes
+    /// than `offset` is an error, and so is a file that is later replaced or cut below the rows
+    /// already read: the rows after the offset are not the ones the follower was reading.
     pub(crate) async fn new(path: &Path, offset: u64, inode: Option<u64>) -> io::Result<Self> {
+        if offset > 0 && inode.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a transcript offset needs the inode of the file it was read from",
+            ));
+        }
         let folder = path.parent().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
