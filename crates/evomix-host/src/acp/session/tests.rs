@@ -9,11 +9,15 @@ use agent_client_protocol::v1::schema::{
     ContentBlock, RequestPermissionRequest, RequestPermissionResponse, SessionId,
 };
 use serde_json::Value;
+use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
 
+use crate::acp::agent_end::EndState;
 use crate::acp::driver::{
-    BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec, TurnOutcome,
+    BoxFuture, CreatedSession, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
+    TurnOutcome,
 };
+use crate::acp::fault_notice::FaultNotice;
 use crate::acp::hook_event_channel;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
 use crate::acp::outgoing::UpdateSender;
@@ -67,8 +71,8 @@ impl Driver for UnusedDriver {
     fn create_session(
         &self,
         _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
-        Box::pin(async { Err::<Box<dyn DriverSession>, _>(DriverError::general("unused")) })
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
+        Box::pin(async { Err::<CreatedSession, _>(DriverError::general("unused")) })
     }
 
     fn load_session(
@@ -81,8 +85,8 @@ impl Driver for UnusedDriver {
     fn resume_session(
         &self,
         _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
-        Box::pin(async { Err::<Box<dyn DriverSession>, _>(DriverError::general("unused")) })
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
+        Box::pin(async { Err::<CreatedSession, _>(DriverError::general("unused")) })
     }
 }
 
@@ -124,6 +128,9 @@ async fn build_entry_with(
         close_failure: Mutex::new(None),
         close_finished: watch::channel(false).0,
         hook_faults: hook_stream.fault_watch(),
+        end: Arc::new(EndState::new(Handle::current(), Duration::ZERO)),
+        notice: Arc::new(FaultNotice::new(hook_stream.fault_watch())),
+        closing: watch::channel(false).0,
     }))
 }
 

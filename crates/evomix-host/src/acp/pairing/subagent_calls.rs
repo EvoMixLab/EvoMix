@@ -9,7 +9,7 @@ use serde_json::Value;
 use super::changed_input::closest;
 use super::{PairingPool, canonical_json, lock_unpoison};
 
-/// Bounds the calls kept per session; a call past the bound pairs with nothing, so its request gets a `call_` id.
+/// Bounds the calls kept per session; the oldest call goes first, and a later request for it gets a `call_` id.
 const SUBAGENT_CALL_CAPACITY: usize = 1024;
 
 #[derive(Debug, Default)]

@@ -13,7 +13,7 @@ use agent_client_protocol::v1::schema::InitializeRequest;
 use agent_client_protocol::{Agent, Client};
 use evomix_host::acp::transport::byte_streams;
 use evomix_host::acp::{
-    AcpServer, BoxFuture, Driver, DriverError, DriverSession, LoadedSession, SessionSpec,
+    AcpServer, BoxFuture, CreatedSession, Driver, DriverError, LoadedSession, SessionSpec,
 };
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -42,7 +42,7 @@ impl Driver for NoSessionDriver {
     fn create_session(
         &self,
         _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         refuse()
     }
 
@@ -56,7 +56,7 @@ impl Driver for NoSessionDriver {
     fn resume_session(
         &self,
         _spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         refuse()
     }
 }

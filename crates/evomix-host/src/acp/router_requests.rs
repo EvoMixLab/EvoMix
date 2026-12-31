@@ -10,17 +10,18 @@ use agent_client_protocol::{Client, Error as AcpError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use crate::acp::capabilities::initialize_response;
+use crate::acp::capabilities::{ClientNotices, initialize_response};
 use crate::acp::error::{
-    close_failed, concurrent_prompt, describe_decode_error, invalid_params, invalid_request,
-    method_not_found, session_not_found,
+    agent_ended, close_failed, concurrent_prompt, describe_decode_error, invalid_params,
+    invalid_request, method_not_found, session_not_found,
 };
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
 use crate::acp::prompt_rules;
 use crate::acp::session::ConnectionState;
+use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::SessionParts;
-use crate::acp::session_setup::start_session;
+use crate::acp::session_setup::{StartAnswer, start_session};
 use crate::acp::turn::{format_prompt_text, has_control_character};
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
@@ -49,6 +50,24 @@ where
     });
 }
 
+/// Answers a start, then opens the queue of its session, so the notices of a new session follow its answer.
+fn spawn_session_task<F>(outbound: OutboundBudget, responder: Responder<Value>, task: F)
+where
+    F: Future<Output = Result<StartAnswer, AcpError>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        match task.await {
+            Ok(answer) => {
+                respond(&outbound, responder, Ok(answer.response));
+                if let Some(release) = answer.release {
+                    release.open();
+                }
+            }
+            Err(error) => respond_error(&outbound, responder, error),
+        }
+    });
+}
+
 pub(crate) fn handle_initialize(
     state: &ConnectionState,
     params: &Value,
@@ -62,6 +81,7 @@ pub(crate) fn handle_initialize(
         );
         return;
     }
+    state.set_notices(ClientNotices::from_initialize(params));
     let response =
         serde_json::to_value(initialize_response()).map_err(AcpError::into_internal_error);
     respond(&state.outbound, responder, response);
@@ -119,7 +139,7 @@ fn spawn_session_start(
             let state = state.clone();
             let cx = cx.clone();
             let cancellation = responder.cancellation();
-            spawn_json_task(state.outbound.clone(), responder, async move {
+            spawn_session_task(state.outbound.clone(), responder, async move {
                 start_session(&state, &cx, parts, cancellation).await
             });
         }
@@ -178,6 +198,17 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
     Some(format!("prompt refused: {reason}"))
 }
 
+/// Why a prompt does not start: an ended session says so, a closed one is gone, and otherwise a prompt is running.
+fn turn_refusal(entry: &SessionEntry, session_key: &str) -> AcpError {
+    if let Some(detail) = entry.ended_detail() {
+        agent_ended(session_key, &detail)
+    } else if entry.is_closed() {
+        session_not_found(session_key)
+    } else {
+        concurrent_prompt(session_key)
+    }
+}
+
 fn handle_prompt_request(
     state: &Arc<ConnectionState>,
     params: &Value,
@@ -191,10 +222,7 @@ fn handle_prompt_request(
         return respond_error(&state.outbound, responder, invalid_params(&reason));
     }
     let session_key = request.session_id.0.to_string();
-    let Some(entry) = state
-        .get_session(&session_key)
-        .filter(|entry| !entry.is_closed())
-    else {
+    let Some(entry) = state.get_session(&session_key) else {
         return respond_error(&state.outbound, responder, session_not_found(&session_key));
     };
     match entry.start_turn() {
@@ -209,10 +237,11 @@ fn handle_prompt_request(
             };
             spawn_prompt(job, responder, state.config.clone(), state.outbound.clone());
         }
-        None if entry.is_closed() => {
-            respond_error(&state.outbound, responder, session_not_found(&session_key));
-        }
-        None => respond_error(&state.outbound, responder, concurrent_prompt(&session_key)),
+        None => respond_error(
+            &state.outbound,
+            responder,
+            turn_refusal(&entry, &session_key),
+        ),
     }
 }
 

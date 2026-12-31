@@ -57,6 +57,8 @@ impl TerminalQuestions {
     }
 
     /// Sends everything that was passed on before, and then the request; fails, and sends nothing, on a closed session.
+    ///
+    /// Like a `flush`, it must not be awaited inside `create_session`; see [`crate::acp::SessionSpec::updates`].
     pub async fn ask(&self) -> Result<TerminalQuestion, DriverError> {
         // Subscribed before the flush, so a cancel that lands during it still withdraws the question.
         let withdrawal = self.flow.cancel_epoch.subscribe();
