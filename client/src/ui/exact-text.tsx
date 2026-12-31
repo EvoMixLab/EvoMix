@@ -1,10 +1,11 @@
-import { Copy } from "lucide";
+import { Copy, TriangleAlert } from "lucide";
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
 import { copy } from "./copy";
 import { runs, spokenText } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
+import { Icon } from "./icon";
 
 const LOOKS = { mark: "rounded-[3px] bg-warning/25", hidden: "invisible" };
 
@@ -28,6 +29,8 @@ export interface ExactTextProps {
 
 /** What an agent wants to run or send, so that nothing in it stays unseen. */
 export function ExactText(props: ExactTextProps) {
+  const hasHidden = () =>
+    [...props.pieces, ...(props.gap?.end ?? [])].some(({ kind }) => kind === "character");
   return (
     <View
       role="group"
@@ -51,6 +54,12 @@ export function ExactText(props: ExactTextProps) {
               <MarkedText pieces={gap().end} />
             </>
           )}
+        </If>
+        <If when={hasHidden()}>
+          <View class="flex-row items-center gap-1.5">
+            <Icon icon={TriangleAlert} class="size-3.5 tint-warning" />
+            <Text class="flex-1 text-xs text-foreground">{t("ui.hasHidden")}</Text>
+          </View>
         </If>
       </View>
       <If when={props.original}>

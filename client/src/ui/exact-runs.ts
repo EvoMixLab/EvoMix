@@ -6,10 +6,10 @@ import { t } from "nsh/i18n";
  * are drawn as they are, so whoever makes them has to find what is hidden.
  */
 export interface ExactPiece {
-  kind: "text" | "character" | "emptyLines" | "spaces";
+  kind: "text" | "character" | "emptyLines" | "spaces" | "tabs" | "blanks";
   /** The text, or the name of the hidden character, such as "U+202E". */
   text: string;
-  /** How many characters, lines or spaces a mark stands for. */
+  /** How many characters or lines a mark stands for. Blanks are spaces and tabs. */
   count: number;
 }
 
@@ -50,8 +50,7 @@ function textRuns(text: string): Run[] {
 
 function words({ kind, text, count }: ExactPiece): string {
   const many = numbers().format(count);
-  if (kind === "emptyLines") return t("ui.emptyLines", { count: many });
-  if (kind === "spaces") return t("ui.spaces", { count: many });
+  if (kind !== "text" && kind !== "character") return t(`ui.${kind}`, { count: many });
   return count > 1 ? `${text} × ${many}` : text;
 }
 

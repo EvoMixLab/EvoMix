@@ -28,6 +28,7 @@ export async function picture(app: App) {
   const drawn = await app.screenshot().catch((error: unknown) => {
     expect(String(error)).toContain("needs a real platform");
   });
+  expect(drawn?.length).not.toBe(0);
   return drawn && String(drawn);
 }
 

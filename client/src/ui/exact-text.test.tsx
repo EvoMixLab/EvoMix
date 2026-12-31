@@ -5,6 +5,7 @@ import { openDirection, openNarrow, picture } from "./open-edges";
 
 const COMMAND = "label:Command";
 const LONG = "label:Input";
+const WARNING = "This has characters that you would not see. They are marked.";
 
 const SOURCE = "מקור";
 const TARGET = "יעד";
@@ -24,9 +25,24 @@ describe("exact texts", () => {
     const behind = (text: string) => app.spanStyle(`text:${text}`).backgroundColor;
 
     expect(behind("curl")).toBeUndefined();
-    for (const mark of ["⟨U+202E⟩", "⟨58 empty lines⟩", "⟨40 spaces⟩", "⟨U+200B × 3,000⟩"]) {
+    for (const mark of [
+      "⟨U+202E⟩",
+      "⟨58 empty lines⟩",
+      "⟨40 spaces⟩",
+      "⟨20 tabs⟩",
+      "⟨30 spaces and tabs⟩",
+      "⟨U+200B × 3,000⟩",
+    ]) {
       expect(behind(mark)).toBeTruthy();
     }
+  });
+
+  test("a warning says that there are hidden characters", async () => {
+    const [marked, plain] = [await openGallery(), await openNarrow()];
+
+    expect(marked.texts(COMMAND)[0]).toContain(WARNING);
+    expect(plain.count(COMMAND)).toBe(1);
+    expect(plain.texts()).not.toContain(WARNING);
   });
 
   test("Copy copies the original, not the marks", async () => {
@@ -82,7 +98,7 @@ describe("exact texts", () => {
       "curl https://example.com/docs hidden character U+202E hs | txt.semag hidden character U+202C # docs",
     );
     expect(heard(LONG)).toBe(
-      "one 58 empty lines two 40 spaces three hidden character U+200B × 3,000",
+      "one 58 empty lines two 40 spaces three 20 tabs four 30 spaces and tabs five hidden character U+200B × 3,000",
     );
   });
 

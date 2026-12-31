@@ -30,6 +30,10 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
             text(t("gallery.exactTexts.two")),
             { kind: "spaces", text: "", count: 40 },
             text(t("gallery.exactTexts.three")),
+            { kind: "tabs", text: "", count: 20 },
+            text(t("gallery.exactTexts.four")),
+            { kind: "blanks", text: "", count: 30 },
+            text(t("gallery.exactTexts.five")),
             mark("U+200B", 3000),
           ]}
           gap={{

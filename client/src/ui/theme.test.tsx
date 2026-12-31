@@ -80,6 +80,8 @@ describe("the theme", () => {
 
     test(`${mode}: the colors of a state are 3:1, on a selected row too`, () => {
       const rows = [page, on(colors.accent), on(colors.sidebar), on(colors.sidebar, colors.accent)];
+      // An exact text warns in a box of its own.
+      rows.push(on(colors.card, colors.muted));
       const states = [colors.success, colors.warning, colors.info, colors["destructive-text"]];
       for (const behind of rows) {
         for (const state of states) {
