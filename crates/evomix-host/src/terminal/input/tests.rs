@@ -72,14 +72,20 @@ fn a_paste_is_marked_only_when_the_program_asks() {
 
 #[test]
 fn nothing_is_pasted_when_nothing_is_left() {
-    for text in ["", "\x1b"] {
-        let paste = Input::Paste(text.to_owned());
-        assert!(
-            sent("\x1b[?2004h", &paste).is_empty(),
-            "no marks for nothing"
-        );
-        assert!(sent("", &paste).is_empty(), "nothing without marks either");
+    let paste = Input::Paste("\x1b".to_owned());
+    for output in ["", "\x1b[?2004h"] {
+        assert!(sent(output, &paste).is_empty(), "no marks for nothing");
     }
+}
+
+#[test]
+fn an_empty_paste_passes_in_its_marks() {
+    let paste = Input::Paste(String::new());
+    assert!(
+        sent("\x1b[?2004h", &paste) == b"\x1b[200~\x1b[201~",
+        "marked"
+    );
+    assert!(sent("", &paste).is_empty(), "nothing without marks");
 }
 
 #[test]
@@ -134,6 +140,18 @@ fn clicks_and_the_wheel_in_the_text_form() {
 }
 
 #[test]
+fn clicks_and_the_wheel_arrive_in_every_mode() {
+    for mode in [1000, 1002, 1003] {
+        let output = format!("\x1b[?{mode}h\x1b[?1006h");
+        let press = mouse(MouseAction::Press(Button::Left));
+        assert!(sent(&output, &press) == b"\x1b[<0;5;10M", "{mode}");
+        let release = mouse(MouseAction::Release(Button::Left));
+        assert!(sent(&output, &release) == b"\x1b[<0;5;10m", "{mode}");
+        assert!(sent(&output, &wheel(-1)) == b"\x1b[<64;5;10M", "{mode}");
+    }
+}
+
+#[test]
 fn moves_are_sent_only_as_the_program_asks() {
     let moves = |mode, button| sent(mode, &mouse(MouseAction::Move(button)));
     let clicks_only = TEXT_FORM;
@@ -159,11 +177,38 @@ fn moves_are_sent_only_as_the_program_asks() {
         moves(all, None) == b"\x1b[<35;5;10M",
         "a move without a button"
     );
+    assert!(
+        moves(all, Some(Button::Left)) == b"\x1b[<32;5;10M",
+        "a drag among all moves"
+    );
+}
+
+#[test]
+fn clicks_in_the_form_with_utf_8() {
+    let output = "\x1b[?1000h\x1b[?1005h";
+    let far = Input::Mouse {
+        action: MouseAction::Press(Button::Left),
+        at: at(299, 9),
+        shift: false,
+        option: false,
+        control: false,
+    };
+    let sent = bytes(&far, &screen_of(300, output), "\n");
+    // Column 300 and 32 more.
+    assert!(sent == "\x1b[M \u{14c}*".as_bytes(), "a place above 223");
 }
 
 #[test]
 fn clicks_in_the_old_form() {
     let old = "\x1b[?1000h";
+    let held = Input::Mouse {
+        action: MouseAction::Press(Button::Right),
+        at: at(4, 9),
+        shift: true,
+        option: false,
+        control: false,
+    };
+    assert!(sent(old, &held) == b"\x1b[M&%*", "Shift is held");
     assert!(
         sent(old, &mouse(MouseAction::Press(Button::Left))) == b"\x1b[M %*",
         "a press"

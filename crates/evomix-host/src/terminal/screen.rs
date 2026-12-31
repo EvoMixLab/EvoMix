@@ -238,8 +238,8 @@ impl Screen {
         &self.title
     }
 
-    /// The first line that this program has written, or the oldest one that is kept if the first
-    /// read had more. What it shows on the second screen does not count.
+    /// The first line that this program has written, or the oldest one that is kept if a single
+    /// read has pushed it out. What it shows on the second screen does not count.
     pub fn first_line(&self) -> &str {
         self.first_line.as_deref().unwrap_or_default()
     }

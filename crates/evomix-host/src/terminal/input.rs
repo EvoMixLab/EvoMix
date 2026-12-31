@@ -29,12 +29,11 @@ pub(super) fn bytes(input: &Input, screen: &Screen, line_break: &str) -> Vec<u8>
     }
 }
 
-/// Clean text as a paste. Without marks, a line break is Return.
+/// Clean text as a paste. Without marks, a line break is Return. An empty paste keeps its marks,
+/// because a terminal sends it for a picture, and the program looks at the clipboard then.
 pub(crate) fn paste(text: &str, marked: bool) -> Vec<u8> {
     let cleaned = clean(text);
-    if cleaned.is_empty() {
-        Vec::new()
-    } else if marked {
+    if marked && (text.is_empty() || !cleaned.is_empty()) {
         format!("\x1b[200~{cleaned}\x1b[201~").into_bytes()
     } else {
         cleaned.replace('\n', "\r").into_bytes()
@@ -51,7 +50,7 @@ pub(crate) fn clean(text: &str) -> String {
                 letters.next_if_eq(&'\n');
                 cleaned.push('\n');
             }
-            '\n' | '\u{85}' => cleaned.push('\n'),
+            '\n' | '\x0b' | '\x0c' | '\u{85}' => cleaned.push('\n'),
             '\t' => cleaned.push('\t'),
             _ if letter.is_control() || is_direction_mark(letter) => {}
             _ => cleaned.push(letter),
@@ -127,25 +126,33 @@ fn arrow(up: bool, application: bool) -> &'static [u8] {
     }
 }
 
-/// One report of a mouse event, in the text form if the program asks for it. The old form has
-/// the code, the column and the row in one byte each, 32 more than their value, and a release
-/// has code 3. A place above 223 has no byte, so nothing is sent.
+/// One report of a mouse event, in the text form if the program asks for it. The old forms have
+/// the code, the column and the row as one character each, 32 more than their value, and a
+/// release has code 3. In the oldest one a character is a byte. A place above 223 has none, so
+/// nothing is sent.
 fn report(base: u8, modifiers: u8, release: bool, at: Cell, screen: &Screen) -> Vec<u8> {
+    let modes = screen.mouse();
     let column = at.column.min(screen.columns().saturating_sub(1)) + 1;
     let row = at.row.min(screen.rows().saturating_sub(1)) + 1;
-    if screen.mouse().as_text {
+    if modes.as_text {
         let end = if release { 'm' } else { 'M' };
         let code = base + modifiers;
         return format!("\x1b[<{code};{column};{row}{end}").into_bytes();
     }
-    let (Ok(column), Ok(row)) = (
-        u8::try_from(u32::from(column) + 32),
-        u8::try_from(u32::from(row) + 32),
-    ) else {
-        return Vec::new();
-    };
     let code = (if release { NO_BUTTON } else { base }) + modifiers;
-    vec![0x1b, b'[', b'M', 32 + code, column, row]
+    let character = |number: u16| {
+        let number = u32::from(number) + 32;
+        if modes.as_utf8 {
+            char::from_u32(number).map(|letter| letter.to_string().into_bytes())
+        } else {
+            u8::try_from(number).ok().map(|byte| vec![byte])
+        }
+    };
+    let numbers = [u16::from(code), column, row].map(character);
+    match numbers.into_iter().collect::<Option<Vec<_>>>() {
+        Some(numbers) => [b"\x1b[M".to_vec(), numbers.concat()].concat(),
+        None => Vec::new(),
+    }
 }
 
 /// What `clean` has to do: each text, and what is left of it. The driver of Claude Code has such a
@@ -156,11 +163,14 @@ pub(crate) const CLEANED: &[(&str, &str)] = &[
         "a\r\nb\rc\u{85}d\te\x00f\x07g\x1b[201~h\x7fi\u{9b}j",
         "a\nb\nc\nd\tefg[201~hij",
     ),
+    ("a\x0bb\x0cc", "a\nb\nc"),
+    ("a\u{80}b\u{90}c\u{9d}d\u{9f}e", "abcde"),
     ("x\x1b[201~y\x1b[200~z", "x[201~y[200~z"),
     (
-        "\u{61c}a\u{200e}b\u{200f}c\u{202a}d\u{202e}e\u{2066}f\u{2069}g",
+        "\u{61c}a\u{200e}b\u{200f}c\u{2066}d\u{2067}e\u{2068}f\u{2069}g",
         "abcdefg",
     ),
+    ("\u{202a}a\u{202b}b\u{202c}c\u{202d}d\u{202e}e", "abcde"),
     (
         "\u{200b}a\u{feff}b\u{e0041}c\u{200d}\u{200c}d",
         "\u{200b}a\u{feff}b\u{e0041}c\u{200d}\u{200c}d",

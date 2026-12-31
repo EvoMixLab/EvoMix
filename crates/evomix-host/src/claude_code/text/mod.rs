@@ -189,7 +189,7 @@ fn clean(raw: &str) -> String {
                 }
                 text.push('\n');
             }
-            '\u{85}' => text.push('\n'),
+            '\x0b' | '\x0c' | '\u{85}' => text.push('\n'),
             '\n' | '\t' => text.push(character),
             other if other.is_control() || is_direction_mark(other) => {}
             other => text.push(other),

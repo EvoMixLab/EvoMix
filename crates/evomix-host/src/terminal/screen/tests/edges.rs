@@ -179,13 +179,16 @@ fn what_is_drawn_after_a_narrower_second_screen_is_whole() {
     ];
     for (before, columns, after) in cases {
         let mut screen = Screen::new(columns + 1, 4, 0);
-        let output = format!("\x1b[?1049h{before}\r\nabcdefgh");
+        let output = format!("\x1b[?1049h{before}\r\nabcdefgh\x1b[4;1H{before}");
         read(&mut screen, output.as_bytes());
         assert!(screen.resize(columns, 4).is_ok());
         let narrow = &"abcdefgh"[..usize::from(columns)];
         assert!(text(&screen.line(1)) == narrow, "{columns} columns");
-        read(&mut screen, format!("\x1b[H{after}").as_bytes());
-        assert!(text(&screen.line(0)) == after, "{columns} columns");
+        for row in [0, 3] {
+            let output = format!("\x1b[{};1H{after}", row + 1);
+            read(&mut screen, output.as_bytes());
+            assert!(text(&screen.line(row)) == after, "{columns} columns");
+        }
     }
 }
 

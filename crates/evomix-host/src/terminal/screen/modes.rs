@@ -5,14 +5,15 @@ use evomix_protocol::terminal::Wants;
 
 use super::Screen;
 
-/// What the program wants to hear about the mouse, and in which form (modes 1000, 1002, 1003 and
-/// 1006).
+/// What the program wants to hear about the mouse, and in which form (modes 1000, 1002, 1003, 1005
+/// and 1006).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(in crate::terminal) struct MouseModes {
     pub clicks: bool,
     pub drags: bool,
     pub moves: bool,
     pub as_text: bool,
+    pub as_utf8: bool,
     /// The wheel sends arrow keys: the second screen is on, the program does not ask for the mouse,
     /// and mode 1007 is on.
     pub wheel_is_arrows: bool,
@@ -39,6 +40,7 @@ impl Screen {
             drags: mode.contains(TermMode::MOUSE_DRAG),
             moves: mode.contains(TermMode::MOUSE_MOTION),
             as_text: mode.contains(TermMode::SGR_MOUSE),
+            as_utf8: mode.contains(TermMode::UTF8_MOUSE),
             wheel_is_arrows: self.is_full_screen()
                 && mode.contains(TermMode::ALTERNATE_SCROLL)
                 && !asked,
