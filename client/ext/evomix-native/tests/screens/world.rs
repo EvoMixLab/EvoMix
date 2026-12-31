@@ -119,6 +119,7 @@ impl World {
                 model: None,
                 message: MessageId(text.to_owned()),
                 text: text.to_owned(),
+                attachments: Vec::new(),
             };
             host.start(new).await?;
             let mut revision = 0;
