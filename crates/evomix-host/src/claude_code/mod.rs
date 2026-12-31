@@ -24,14 +24,13 @@ mod turn;
 mod turn_end;
 mod writer;
 
-use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::acp::driver::{
     BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
 };
 use crate::claude_code::cancel::FALLBACK;
-use crate::{Environment, Program, Version};
+use crate::{Environment, Program};
 
 /// How long Claude Code has to report that it started and to leave line mode.
 pub const READY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -59,11 +58,12 @@ impl ClaudeCode {
         Self::with_ready_timeout(environment, READY_TIMEOUT)
     }
 
-    /// A driver that starts the program the caller has already found at `path`, of `version`,
-    /// instead of looking for `claude` and running `claude --version` again.
-    pub fn with_program(path: PathBuf, version: Version, environment: Environment) -> Self {
+    /// A driver that starts `program`, which the caller has already found, instead of looking
+    /// for `claude` and running `claude --version` again.
+    pub fn with_program(program: Program) -> Self {
+        let environment = program.environment().clone();
         Self {
-            program: Some(Program::found(path, version, environment.clone())),
+            program: Some(program),
             ..Self::with_ready_timeout(environment, READY_TIMEOUT)
         }
     }

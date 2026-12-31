@@ -51,13 +51,9 @@ impl Program {
         self.environment.command(&self.path)
     }
 
-    /// A program the caller has already found, with the environment it was found in.
-    pub(crate) fn found(path: PathBuf, version: Version, environment: Environment) -> Self {
-        Self {
-            path,
-            version,
-            environment,
-        }
+    /// The environment the program was found in, which the driver starts it with.
+    pub(crate) fn environment(&self) -> &Environment {
+        &self.environment
     }
 }
 
