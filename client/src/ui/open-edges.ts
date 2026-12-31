@@ -28,13 +28,11 @@ export function openDirection() {
   return open("./direction.fixture.tsx", { platform: "macos", width: 400, height: 200 });
 }
 
-/** What the window looks like, or undefined in a headless run, which draws nothing. */
-export async function picture(app: App) {
-  const drawn = await app.screenshot().catch((error: unknown) => {
-    expect(String(error)).toContain("needs a real platform");
-  });
-  expect(drawn?.length).not.toBe(0);
-  return drawn && String(drawn);
+/** The window as a picture: only a real window (`--target macos`) draws one, so only it can make two pictures differ. */
+export async function picture(app: App): Promise<string> {
+  const drawn = await app.screenshot();
+  expect(drawn.length).toBeGreaterThan(0);
+  return String(drawn);
 }
 
 /** Wait for Stop to leave, optionally waiting for the composer to take focus. */
