@@ -158,18 +158,29 @@ fn settings_list_only_the_hook_address_for_the_sandbox_and_do_not_switch_it_on()
 }
 
 #[test]
-fn permission_timeout_tracks_configured_expiry_and_zero_means_default_expiry() {
+fn permission_timeout_tracks_configured_expiry_and_zero_means_no_expiry() -> TestResult {
     assert_eq!(
         hook_timeout_secs("PermissionRequest", Duration::from_secs(5)),
         65
     );
-    assert_eq!(hook_timeout_secs("PermissionRequest", Duration::ZERO), 1860);
+    assert_eq!(
+        hook_timeout_secs("PermissionRequest", Duration::ZERO),
+        2_000_000
+    );
     assert_eq!(hook_timeout_secs("Interrupt", Duration::from_secs(5)), 30);
     assert_eq!(hook_timeout_secs("PreToolUse", Duration::from_secs(5)), 10);
     assert_eq!(
         hook_timeout_secs("SessionStart", Duration::from_secs(5)),
         10
     );
+    let base = "http://127.0.0.1:51234/hook/0123456789abcdef0123456789abcdef";
+    let options = Path::new("/tmp/session-start.curl");
+    let settings = build_settings_json(base, Duration::ZERO, options)?;
+    assert_eq!(
+        handler_for(&settings, "PermissionRequest")?["timeout"],
+        json!(2_000_000)
+    );
+    Ok(())
 }
 
 #[test]

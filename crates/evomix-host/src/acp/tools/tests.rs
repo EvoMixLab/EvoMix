@@ -1,16 +1,18 @@
 //! Bookkeeping over a long session: finished calls leave the tables when their turn ends.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{SessionId, SessionUpdate};
+use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCallStatus};
 use serde_json::{Value, json};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc, watch};
 
 use super::{ToolHandle, lock_states};
+use crate::acp::driver::{BoxFuture, DriverError};
+use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
-use crate::acp::outgoing::UpdateSender;
+use crate::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use crate::acp::pairing::PoolCounts;
 use crate::acp::retired::RETIRED_IDS_CAP;
 
@@ -48,6 +50,15 @@ fn spawn_announce_counter() -> (UpdateSender, Arc<AtomicUsize>, tokio::task::Joi
         }
     });
     (UpdateSender::from_channel(sender), announced, drain)
+}
+
+fn bash_request(input: &Value) -> PermissionRequestHook {
+    PermissionRequestHook {
+        session_id: "hook-session".to_owned(),
+        tool_name: "Bash".to_owned(),
+        tool_input: input.clone(),
+        ..Default::default()
+    }
 }
 
 fn assert_bounded_after_turn(handle: &ToolHandle, turn: usize) {
@@ -112,11 +123,11 @@ async fn a_tool_use_that_arrives_after_its_turn_binds_the_permission_call()
     let (updates, announced, drain) = spawn_announce_counter();
     let handle = ToolHandle::new(SessionId::new("session-late"), updates, Duration::ZERO);
     let input = json!({"command": "ls"});
-    let (permission_id, _update) = handle
-        .prepare_permission("hook-session", "Bash", &input)
-        .await?;
+    let (permission_id, _update) = handle.prepare_permission(&bash_request(&input)).await?;
     handle.sweep_open("Turn ended").await;
-    let bound = handle.bind_tool_use("toolu_late", "Bash", &input).await;
+    let bound = handle
+        .bind_tool_use("toolu_late", "Bash", &input, None)
+        .await;
     assert_eq!(
         &*bound.0, permission_id,
         "the late tool use names the permission's call"
@@ -142,9 +153,7 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
         for call in 0..CALLS_PER_TURN {
             let padding = "x".repeat(PADDING_BYTES);
             let input = json!({"command": format!("ls {turn} {call} {padding}")});
-            let (permission_id, _update) = handle
-                .prepare_permission("hook-session", "Bash", &input)
-                .await?;
+            let (permission_id, _update) = handle.prepare_permission(&bash_request(&input)).await?;
             if first.is_none() {
                 first = Some(input.clone());
             }
@@ -171,7 +180,7 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
 
     let (newest_id, newest_input) = last.ok_or("no call ran")?;
     let newest = handle
-        .bind_tool_use("toolu_newest", "Bash", &newest_input)
+        .bind_tool_use("toolu_newest", "Bash", &newest_input, None)
         .await;
     assert_eq!(
         &*newest.0, newest_id,
@@ -180,7 +189,7 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
 
     let oldest_input = first.ok_or("no call ran")?;
     let oldest = handle
-        .bind_tool_use("toolu_oldest", "Bash", &oldest_input)
+        .bind_tool_use("toolu_oldest", "Bash", &oldest_input, None)
         .await;
     assert_eq!(
         &*oldest.0, "toolu_oldest",
@@ -222,4 +231,183 @@ async fn a_subagent_call_survives_the_turn_end_and_is_never_announced()
         "a subagent call is never announced"
     );
     Ok(())
+}
+
+/// The prompt id that a tracked call carries.
+fn prompt_of(handle: &ToolHandle, tool_use_id: &str) -> Option<String> {
+    lock_states(&handle.inner)
+        .tools
+        .get(tool_use_id)
+        .and_then(|tool| tool.prompt_id.clone())
+}
+
+#[tokio::test]
+async fn a_transcript_call_belongs_to_the_prompt_it_names() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-owner"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .bind_tool_use("toolu_owned", "Bash", &input, Some("prompt-a"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, "toolu_owned").as_deref(),
+        Some("prompt-a")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_known_call_without_a_prompt_id_takes_the_one_it_is_bound_with()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-adopt"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .record_pre_tool("hook-session", "toolu_known", "Bash", &input)
+        .await;
+    assert_eq!(prompt_of(&handle, "toolu_known"), None);
+    handle
+        .bind_tool_use("toolu_known", "Bash", &input, Some("prompt-b"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, "toolu_known").as_deref(),
+        Some("prompt-b")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_id_that_a_call_already_has_stays() -> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-stays"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .bind_tool_use("toolu_kept", "Bash", &input, Some("prompt-a"))
+        .await;
+    handle
+        .bind_tool_use("toolu_kept", "Bash", &input, Some("prompt-b"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, "toolu_kept").as_deref(),
+        Some("prompt-a")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_tool_use_gives_its_permission_call_the_prompt_id()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(
+        SessionId::new("session-late-owner"),
+        updates,
+        Duration::ZERO,
+    );
+    let input = json!({"command": "ls"});
+    let (permission_id, _update) = handle.prepare_permission(&bash_request(&input)).await?;
+    assert_eq!(prompt_of(&handle, &permission_id), None);
+    handle
+        .bind_tool_use("toolu_late_owned", "Bash", &input, Some("prompt-c"))
+        .await;
+    assert_eq!(
+        prompt_of(&handle, &permission_id).as_deref(),
+        Some("prompt-c")
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+/// Holds the failed status of a call until the test opens the gate; a flush answers at once, as the real barrier does.
+struct HeldFailure {
+    gate: watch::Receiver<bool>,
+    held: Arc<Notify>,
+    written: Arc<std::sync::Mutex<Vec<SessionUpdate>>>,
+}
+
+impl UpdateSink for HeldFailure {
+    fn send_update(&self, update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async move {
+            if is_failed(&update) {
+                self.held.notify_one();
+                let mut gate = self.gate.clone();
+                let _ = gate.wait_for(|open| *open).await;
+            }
+            self.written
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push(update);
+            Ok(())
+        })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Err(DriverError::general("the tools send no notices")) })
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn is_failed(update: &SessionUpdate) -> bool {
+    matches!(
+        update,
+        SessionUpdate::ToolCallUpdate(update) if update.fields.status == Some(ToolCallStatus::Failed)
+    )
+}
+
+#[tokio::test]
+async fn a_turn_end_waits_for_a_failed_status_that_is_still_being_queued() {
+    let (open, gate) = watch::channel(false);
+    let held = Arc::new(Notify::new());
+    let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = HeldFailure {
+        gate,
+        held: held.clone(),
+        written: written.clone(),
+    };
+    let tools = ToolHandle::new(
+        SessionId::new("s-held"),
+        UpdateSender::new(sink),
+        Duration::ZERO,
+    );
+    tools
+        .record_pre_tool("s-held", "toolu_held", "Bash", &json!({"command": "ls"}))
+        .await;
+
+    let failing = tokio::spawn({
+        let tools = tools.clone();
+        async move { tools.complete_tool("toolu_held", true, "boom", None).await }
+    });
+    // The failed status is set and waits in the sink, not yet queued.
+    held.notified().await;
+    let turn_end = tokio::spawn({
+        let tools = tools.clone();
+        let written = written.clone();
+        async move {
+            tools.sweep_open("Not completed").await;
+            let _ = tools.flush().await;
+            let written = written.lock().unwrap_or_else(PoisonError::into_inner);
+            written.iter().any(is_failed)
+        }
+    });
+    // A turn end that does not wait finishes in these turns, while the failed status is still held.
+    for _ in 0..10 {
+        tokio::task::yield_now().await;
+    }
+    open.send_replace(true);
+    let saw_failure = turn_end.await.unwrap_or(false);
+    let _ = failing.await;
+    assert!(
+        saw_failure,
+        "the turn end passed the failed status before it was queued"
+    );
 }

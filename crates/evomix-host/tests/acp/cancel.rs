@@ -272,9 +272,18 @@ fn driver_failing_on_cancel() -> Arc<MockDriver> {
     })
 }
 
-/// Cancels as ACP asks of a client, which also has to answer its open permission requests.
+/// Cancels as ACP asks of a client, which also has to answer its open permission requests. The answer comes
+/// after the agent's `$/cancel_request`, so that notification is the one that settles the question.
 async fn cancel_with_open_permission(session: &WireSession, permission: &Value) -> TestResult {
     session.cancel().await?;
+    eventually(|| {
+        session
+            .client
+            .cancel_request_notifications()
+            .iter()
+            .any(|note| note.pointer("/params/requestId") == Some(&permission["id"]))
+    })
+    .await?;
     let cancelled = json!({"outcome": {"outcome": "cancelled"}});
     session
         .client
@@ -312,11 +321,13 @@ async fn cancel_with_pending_permission_settles_http_deny_and_client_cancelled_i
         "cancel-caused driver error suppressed: {prompt_reply}"
     );
     let withdrawn_requests = session.client.cancel_request_notifications();
-    assert!(
-        withdrawn_requests
-            .iter()
-            .any(|note| note.pointer("/params/requestId") == Some(&permission["id"])),
-        "session/cancel also sends $/cancel_request for outstanding permission request"
+    let withdrawals = withdrawn_requests
+        .iter()
+        .filter(|note| note.pointer("/params/requestId") == Some(&permission["id"]))
+        .count();
+    assert_eq!(
+        withdrawals, 1,
+        "session/cancel sends $/cancel_request once for the outstanding permission request"
     );
     assert_eq!(session.record.cancel_count(), 1);
     session.client.shutdown_and_join().await??;

@@ -216,6 +216,42 @@ async fn a_connection_refuses_sessions_beyond_its_limit_until_one_closes() -> Te
 }
 
 #[tokio::test]
+async fn a_session_that_closed_itself_after_an_end_leaves_room_for_a_new_one() -> TestResult {
+    let driver = MockDriver::new();
+    let session = WireSession::start(driver.clone()).await?;
+    for index in 1..SESSION_LIMIT {
+        let loaded = session
+            .client
+            .call("session/load", load_params(&format!("room-sess-{index}")))
+            .await?;
+        assert!(loaded.get("error").is_none(), "{loaded}");
+    }
+    let refused = session
+        .client
+        .call("session/load", load_params("room-sess-over"))
+        .await?;
+    assert_eq!(error_code(&refused), Some(-32600), "{refused}");
+
+    // The driver reports the end, and the server closes that session by itself.
+    let ended = driver
+        .find_record("room-sess-1")
+        .ok_or("the loaded session has no record")?;
+    ended.agent_end.ended("Claude Code exited on its own");
+    eventually(|| ended.close_count() == 1).await?;
+
+    let fresh = session
+        .client
+        .call("session/new", json!({"cwd": "/tmp", "mcpServers": []}))
+        .await?;
+    assert!(
+        fresh.get("error").is_none(),
+        "a session fits again once the ended one has closed: {fresh}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn cancelling_a_start_that_has_not_finished_ends_it_at_once() -> TestResult {
     let driver = MockDriver::new();
     let session = WireSession::start(driver.clone()).await?;

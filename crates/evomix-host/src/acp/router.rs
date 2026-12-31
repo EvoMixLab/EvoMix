@@ -12,6 +12,7 @@ use crate::acp::router_requests::{
     handle_initialize, handle_unknown_or_uninit, handle_unrecognized_method, route_session_method,
 };
 use crate::acp::session::ConnectionState;
+use crate::acp::settings::DEFAULT_APPROVAL_EXPIRY_SECS;
 use crate::acp::transport::budgeted_byte_streams;
 
 #[derive(Debug, Clone)]
@@ -32,7 +33,7 @@ pub struct AcpServerConfig {
 impl Default for AcpServerConfig {
     fn default() -> Self {
         Self {
-            approval_expiry: Duration::from_secs(1800),
+            approval_expiry: Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS),
             pairing_wait: Duration::from_millis(50),
             cancel_fallback: Duration::from_secs(5),
             close_deadline: Duration::from_secs(15),

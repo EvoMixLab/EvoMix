@@ -3,6 +3,7 @@
 
 pub mod acp;
 mod agent;
+mod attachments;
 mod claude_code;
 #[doc(hidden)]
 pub mod claude_pty;
@@ -25,12 +26,14 @@ pub mod terminal;
 mod watcher;
 
 pub use agent::{Agent, Setup, Step};
+pub use attachments::{AttachError, Source};
 pub use claude_code::ClaudeCode;
 pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
-    AgentKind, Event, MessageId, SessionEvent, SessionId, SessionState, SessionSummary,
+    AgentKind, Attachment, AttachmentCopy, AttachmentKind, Event, MessageId, SessionEvent,
+    SessionId, SessionState, SessionSummary,
 };
 pub use host::{
     AgentReport, AgentStatus, Host, Model, ModelsError, NotTrusted, SendError, StartError,

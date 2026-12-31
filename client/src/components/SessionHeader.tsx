@@ -5,7 +5,7 @@ import { t } from "nsh/i18n";
 import type { SessionSummary } from "evomix-native";
 import { shortPath } from "../format";
 import { showInFinder } from "../reveal";
-import { isAtWork, isStopping, stopAgent } from "../store/sessions";
+import { canStop, stopAgent } from "../store/sessions";
 import { Button } from "../ui/button";
 import { Menu, MenuItem } from "../ui/menu";
 
@@ -14,11 +14,6 @@ export function SessionHeader(props: { session: SessionSummary }) {
   const detail = () => {
     const { agent, model, folder } = props.session;
     return [t(`agents.${agent}`), model, shortPath(folder)].filter(Boolean).join(t("separator"));
-  };
-  // An agent can be stopped from the first moment, also before its program runs.
-  const canStop = () => {
-    const { id, running, state } = props.session;
-    return (running || isAtWork(state)) && !isStopping(id);
   };
   return (
     <TitleBar class="h-14 border-b border-border">
@@ -46,7 +41,7 @@ export function SessionHeader(props: { session: SessionSummary }) {
           />
           <MenuItem
             label={t("session.stopAgent")}
-            disabled={!canStop()}
+            disabled={!canStop(props.session)}
             onSelect={() => void stopAgent(props.session.id)}
           />
         </Menu>

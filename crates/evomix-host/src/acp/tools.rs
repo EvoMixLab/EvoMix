@@ -7,6 +7,7 @@ use agent_client_protocol::v1::schema::{
     SessionId, SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use serde_json::Value;
+use tokio::sync::oneshot;
 
 use crate::acp::driver::DriverError;
 use crate::acp::outgoing::UpdateSender;
@@ -21,11 +22,14 @@ mod refusal;
 mod retirement;
 #[cfg(test)]
 mod tests;
+mod waits;
 
 struct TrackedTool {
     status: ToolCallStatus,
-    /// The prompt id of the `PreToolUse` that announced the call; `None` when the hook carried none.
+    /// The prompt id of the hook or transcript row that announced the call; `None` until one names it.
     prompt_id: Option<String>,
+    /// Ends the question that waits on this call: sending on it, or dropping it, ends the wait.
+    ended: Option<oneshot::Sender<()>>,
 }
 
 #[derive(Default)]
@@ -37,6 +41,8 @@ struct ToolStates {
     turn_ends: u64,
     /// Set when the client cancels, so the calls a turn end closes say `Cancelled`.
     cancel_requested: bool,
+    /// Questions that wait on a subagent's call: the agent id, the tool use id, and the sender that ends the wait.
+    subagent_waits: Vec<(String, String, oneshot::Sender<()>)>,
 }
 
 struct TrackerInner {
@@ -45,6 +51,8 @@ struct TrackerInner {
     pool: PairingPool,
     pairing_wait: Duration,
     states: Mutex<ToolStates>,
+    /// Held from a status change until its update is queued, and by a flush, so a flush never passes a status that is not queued yet.
+    order: tokio::sync::Mutex<()>,
     refused: AtomicU64,
 }
 
@@ -79,6 +87,7 @@ impl ToolHandle {
                 pool: PairingPool::new(),
                 pairing_wait,
                 states: Mutex::new(ToolStates::default()),
+                order: tokio::sync::Mutex::new(()),
                 refused: AtomicU64::new(0),
             }),
         }
@@ -121,14 +130,6 @@ impl ToolHandle {
             .pool
             .pair_subagent_call(agent_id, tool_name, input, self.inner.pairing_wait)
             .await
-    }
-
-    pub(crate) fn end_subagent_call(&self, tool_use_id: &str) {
-        self.inner.pool.end_subagent_call(tool_use_id);
-    }
-
-    pub(crate) fn forget_subagent(&self, agent_id: &str) {
-        self.inner.pool.forget_subagent(agent_id);
     }
 
     /// Records a `PreToolUse` hook and announces `tool_call` (`pending`) once per `tool_use_id`.
@@ -181,6 +182,7 @@ impl ToolHandle {
             TrackedTool {
                 status: ToolCallStatus::Pending,
                 prompt_id: prompt_id.map(str::to_owned),
+                ended: None,
             },
         );
         states.order.push(canonical.to_owned());
@@ -206,6 +208,7 @@ impl ToolHandle {
         input: &Value,
         prompt_id: Option<&str>,
     ) -> Result<bool, DriverError> {
+        let _order = self.inner.order.lock().await;
         match self.reserve_tool(
             canonical,
             tool_name,
@@ -225,6 +228,7 @@ impl ToolHandle {
     }
 
     pub async fn mark_in_progress(&self, raw_id: &str) -> bool {
+        let _order = self.inner.order.lock().await;
         let canonical = {
             let mut states = lock_states(&self.inner);
             let Some(id) = states.aliases.get(raw_id).cloned() else {
@@ -252,6 +256,19 @@ impl ToolHandle {
         content_text: &str,
         raw_output: Option<Value>,
     ) -> bool {
+        let _order = self.inner.order.lock().await;
+        self.complete_tool_locked(raw_id, failed, content_text, raw_output)
+            .await
+    }
+
+    /// `complete_tool` for a caller that already holds the order lock.
+    async fn complete_tool_locked(
+        &self,
+        raw_id: &str,
+        failed: bool,
+        content_text: &str,
+        raw_output: Option<Value>,
+    ) -> bool {
         let new_status = if failed {
             ToolCallStatus::Failed
         } else {
@@ -272,6 +289,8 @@ impl ToolHandle {
                 return false;
             }
             tool.status = new_status;
+            // Dropping the sender ends the question that waits on this call.
+            drop(tool.ended.take());
             self.inner.pool.mark_ended(raw_id);
             id
         };
@@ -303,6 +322,8 @@ impl ToolHandle {
 
     /// Waits until queued tool updates reach the outgoing session queue.
     pub async fn flush(&self) -> Result<(), DriverError> {
+        // Taking the lock waits for every status change in progress, so each one is queued before the barrier.
+        drop(self.inner.order.lock().await);
         self.inner.updates.flush().await
     }
 }

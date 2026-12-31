@@ -3,8 +3,11 @@ import { host, mount } from "nsh";
 import { Window } from "nsh/desktop";
 import type { News, Part, SessionSummary, ToolText } from "evomix-native";
 import { Shell } from "./components/Shell";
+import { showMenus } from "./menu-bar";
 import type { Source } from "./store/conversation";
+import { listenForQuitting } from "./store/quitting";
 import { openSessions, take } from "./store/sessions";
+import { isWindowOpen, windowClosed } from "./store/window";
 
 host.on<SessionSummary[]>("sessions", take);
 
@@ -23,8 +26,16 @@ const source = (session: string): Source => ({
 
 mount(() => {
   void openSessions();
+  listenForQuitting();
+  showMenus();
   return (
-    <Window id="main">
+    <Window
+      id="main"
+      open={isWindowOpen()}
+      onOpenChange={({ open }) => {
+        if (!open) windowClosed();
+      }}
+    >
       <Shell source={source} />
     </Window>
   );

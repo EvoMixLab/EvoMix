@@ -28,7 +28,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::acp::driver::{
-    BoxFuture, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession, SessionSpec,
+    BoxFuture, CreatedSession, Driver, DriverError, DriverErrorKind, LoadedSession, SessionSpec,
 };
 use crate::claude_code::cancel::FALLBACK;
 use crate::claude_code::turn::Fault;
@@ -105,32 +105,40 @@ impl ClaudeCode {
 
 /// A failure with a label the ACP error carries as `data.kind`.
 pub(crate) fn failure(label: &str, message: String) -> DriverError {
-    DriverError {
-        kind: DriverErrorKind::General,
+    DriverError::new(
+        DriverErrorKind::General,
         message,
-        detail: String::new(),
-        hook_kind: Some(label.to_owned()),
-    }
+        String::new(),
+        Some(label.to_owned()),
+    )
 }
 
 /// A failure whose `detail` says only what happened, while `message` also tells the person what
 /// to do: the app writes its own advice from the kind, so `detail` must not repeat it.
 pub(crate) fn failure_advice(label: &str, detail: String, advice: &str) -> DriverError {
-    DriverError {
-        kind: DriverErrorKind::General,
-        message: format!("{detail} {advice}"),
+    let message = format!("{detail} {advice}");
+    DriverError::new(
+        DriverErrorKind::General,
+        message,
         detail,
-        hook_kind: Some(label.to_owned()),
-    }
+        Some(label.to_owned()),
+    )
 }
 
 /// The error a prompt gets for a fault of the session, such as a lost hook event.
 pub(crate) fn fault_failure(fault: &Fault) -> DriverError {
-    DriverError {
-        kind: DriverErrorKind::General,
-        message: fault.message.clone(),
-        detail: fault.detail.clone(),
-        hook_kind: Some(fault.kind.clone()),
+    DriverError::new(
+        DriverErrorKind::General,
+        fault.message.clone(),
+        fault.detail.clone(),
+        Some(fault.kind.clone()),
+    )
+}
+
+fn created(session: session::ClaudeSession) -> CreatedSession {
+    CreatedSession {
+        session: Box::new(session),
+        meta: None,
     }
 }
 
@@ -138,10 +146,10 @@ impl Driver for ClaudeCode {
     fn create_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         Box::pin(async move {
             let session = session::start(self, spec).await?;
-            Ok(Box::new(session) as Box<dyn DriverSession>)
+            Ok(created(session))
         })
     }
 
@@ -149,8 +157,9 @@ impl Driver for ClaudeCode {
         Box::pin(async move {
             let (session, history) = session::load(self, spec).await?;
             Ok(LoadedSession {
-                session: Box::new(session) as Box<dyn DriverSession>,
+                session: Box::new(session),
                 history,
+                meta: None,
             })
         })
     }
@@ -158,10 +167,10 @@ impl Driver for ClaudeCode {
     fn resume_session(
         &self,
         spec: SessionSpec,
-    ) -> BoxFuture<'_, Result<Box<dyn DriverSession>, DriverError>> {
+    ) -> BoxFuture<'_, Result<CreatedSession, DriverError>> {
         Box::pin(async move {
             let session = session::resume(self, spec).await?;
-            Ok(Box::new(session) as Box<dyn DriverSession>)
+            Ok(created(session))
         })
     }
 }

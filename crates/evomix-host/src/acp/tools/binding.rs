@@ -7,18 +7,23 @@ use serde_json::Value;
 
 use super::{ToolHandle, lock_states};
 use crate::acp::driver::DriverError;
+use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::pairing::PairMatch;
 use crate::acp::tool_format::{text_content_blocks, tool_kind_and_title, tool_locations};
 
 impl ToolHandle {
     /// Binds JSONL `tool_use` to an existing synthetic id (no duplicate `tool_call`) or announces it.
+    ///
+    /// The call belongs to `prompt_id`, unless it already has one.
     pub async fn bind_tool_use(
         &self,
         tool_use_id: &str,
         tool_name: &str,
         input: &Value,
+        prompt_id: Option<&str>,
     ) -> ToolCallId {
         if let Some(existing) = self.lookup_tool_id(tool_use_id) {
+            self.adopt_prompt_id(&existing.0, prompt_id);
             return existing;
         }
         if let Some(synthetic) = self.inner.pool.bind_orphan(tool_name, input, tool_use_id) {
@@ -26,15 +31,28 @@ impl ToolHandle {
                 .aliases
                 .entry(tool_use_id.to_owned())
                 .or_insert(synthetic.clone());
+            self.adopt_prompt_id(&synthetic, prompt_id);
             return ToolCallId::new(synthetic);
         }
         if let Err(error) = self
-            .announce_if_new(tool_use_id, tool_name, input, None)
+            .announce_if_new(tool_use_id, tool_name, input, prompt_id)
             .await
         {
             tracing::warn!(%error, "tool call for a bound tool use was not announced");
         }
         ToolCallId::new(tool_use_id.to_owned())
+    }
+
+    /// Gives a tracked call the prompt id it does not have yet; a prompt id it already has stays.
+    fn adopt_prompt_id(&self, canonical: &str, prompt_id: Option<&str>) {
+        let Some(prompt_id) = prompt_id else {
+            return;
+        };
+        if let Some(tool) = lock_states(&self.inner).tools.get_mut(canonical)
+            && tool.prompt_id.is_none()
+        {
+            tool.prompt_id = Some(prompt_id.to_owned());
+        }
     }
 
     /// Returns the canonical ACP `toolCallId` for a tracked raw id, or for a finished call that was retired.
@@ -82,9 +100,10 @@ impl ToolHandle {
         input: &Value,
         failure: (&str, Option<Value>),
     ) -> ToolCallId {
+        let _order = self.inner.order.lock().await;
         let (error_text, raw_output) = failure;
         if let Some(existing) = self.lookup_tool_id(tool_use_id) {
-            self.complete_tool(&existing.0, true, error_text, raw_output)
+            self.complete_tool_locked(&existing.0, true, error_text, raw_output)
                 .await;
             return existing;
         }
@@ -107,7 +126,7 @@ impl ToolHandle {
                 tracing::warn!(%error, "failed tool call update was not delivered");
             }
         }
-        self.complete_tool(tool_use_id, true, error_text, raw_output)
+        self.complete_tool_locked(tool_use_id, true, error_text, raw_output)
             .await;
         ToolCallId::new(tool_use_id.to_owned())
     }
@@ -115,19 +134,19 @@ impl ToolHandle {
     /// Pairs a `PermissionRequest` with its tool call and flushes the `tool_call` before the ACP request goes out.
     pub(crate) async fn prepare_permission(
         &self,
-        hook_session_id: &str,
-        tool_name: &str,
-        input: &Value,
+        hook: &PermissionRequestHook,
     ) -> Result<(String, ToolCallUpdate), DriverError> {
+        let (tool_name, input) = (hook.tool_name.as_str(), &hook.tool_input);
         let matched: PairMatch = self
             .inner
             .pool
-            .pair_or_fallback(hook_session_id, tool_name, input, self.inner.pairing_wait)
+            .pair_or_fallback(&hook.session_id, tool_name, input, self.inner.pairing_wait)
             .await
             .map_err(|error| {
                 DriverError::general(format!("Could not create a tool call id: {error}"))
             })?;
-        self.announce_if_new(&matched.tool_call_id, tool_name, input, None)
+        let prompt_id = hook.prompt_id.as_deref();
+        self.announce_if_new(&matched.tool_call_id, tool_name, input, prompt_id)
             .await?;
         // Flush barrier: the `tool_call` update must already be in the ACP FIFO before request_permission.
         self.inner.updates.flush().await?;

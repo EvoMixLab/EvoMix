@@ -27,6 +27,18 @@ export function ConversationList(props: ConversationListProps) {
   let list: ListRef | undefined;
   const { isFar, scrolled, resized } = watchEnd(rows);
   const earlier = () => void props.conversation.earlier();
+  const readOn = () => {
+    // What could not be read is read again only when the person says so.
+    if (untracked(gap) === null) earlier();
+  };
+  // Rows that do not fill the screen cannot be scrolled, so nothing else asks for more.
+  const fill = async () => {
+    const start = await list?.measureScrollPosition();
+    if (start?.index === 0 && start.offset <= 0) readOn();
+  };
+  effect(() => {
+    if (rows.all().length > 0) void fill();
+  });
   const growing = computed(() => {
     const last = props.isBusy ? rows.all().findLast(({ kind }) => kind !== "message") : undefined;
     return last?.kind === "answer" ? last.number : undefined;
@@ -50,13 +62,11 @@ export function ConversationList(props: ConversationListProps) {
         keyExtractor={({ number }) => String(number)}
         alignment="bottom"
         estimatedItemSize={64}
+        onLayout={() => void fill()}
         onScroll={scrolled}
         onContentSizeChange={resized}
         loadMoreAtStartThreshold={2}
-        onLoadMoreAtStart={() => {
-          // What could not be read is read again only when the person says so.
-          if (untracked(gap) === null) earlier();
-        }}
+        onLoadMoreAtStart={readOn}
         header={
           <If when={gap()}>
             {(problem) => (

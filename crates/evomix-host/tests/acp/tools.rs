@@ -204,7 +204,9 @@ async fn orphan_failed_tool_emits_tool_call_then_update_in_order() -> TestResult
         matches!(&updates[1], SessionUpdate::ToolCallUpdate(tool_update) if tool_update.tool_call_id == id && tool_update.fields.status == Some(ToolCallStatus::Failed))
     );
 
-    let _ = tools.bind_tool_use("toolu_bound", "Bash", &json!({})).await;
+    let _ = tools
+        .bind_tool_use("toolu_bound", "Bash", &json!({}), None)
+        .await;
     let _ = tools.lookup_tool_id("toolu_bound");
     assert_eq!(
         tools

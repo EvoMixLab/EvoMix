@@ -228,6 +228,16 @@ impl PairingPool {
             .unwrap_or_else(|| raw_id.to_owned())
     }
 
+    /// Whether a call has ended, as far as its end has been recorded.
+    pub(crate) fn is_ended(&self, tool_use_id: &str) -> bool {
+        lock_unpoison(&self.state).ended.contains(tool_use_id)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn ended_count(&self) -> usize {
+        lock_unpoison(&self.state).ended.len()
+    }
+
     /// Marks a finished call, so it answers a permission only when no unfinished call is queued.
     pub fn mark_ended(&self, tool_use_id: &str) {
         lock_unpoison(&self.state)
