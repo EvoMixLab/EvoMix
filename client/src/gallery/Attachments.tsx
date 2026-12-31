@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { computed, signal, View } from "nsh";
 import type { PasteEvent, ViewRef } from "nsh";
 import { t } from "nsh/i18n";
 import { AttachmentTile } from "../ui/attachment-tile";
@@ -41,19 +41,26 @@ export function Attachments(props: { onChoose: (name: string) => void }) {
 
 function Adding(props: { onChoose: (name: string) => void }) {
   const draft = signal("");
-  const added = signal(examples());
-  const tiles = new Map<string, ViewRef>();
+  // Two of them can have the same name.
+  let last = 0;
+  const numbered = (example: Example) => ({ ...example, id: (last += 1) });
+  const added = signal(examples().map(numbered));
+  const hasSome = computed(() => added().length > 0);
+  const tiles = new Map<number, ViewRef>();
   const remove = (gone: number) => {
     const left = added().filter((_example, index) => index !== gone);
     added.set(left);
     const next = left[Math.min(gone, left.length - 1)];
-    if (next) tiles.get(next.name)?.focus();
+    if (next) tiles.get(next.id)?.focus();
   };
   const paste = (pasted: PasteEvent) => {
-    const names = [...pasted.uris.map((uri) => uri.slice(uri.lastIndexOf("/") + 1))];
+    const names = pasted.uris.map((uri) => uri.slice(uri.lastIndexOf("/") + 1));
+    // The text of files is only their names. Word and spreadsheets copy a picture of their text.
+    if (names.length === 0 && pasted.text) return pasted.text;
     names.push(...pasted.files.map((file) => file.name));
-    added.set([...added(), ...names.map((name) => ({ name, about: t("gallery.attachments.pdf") }))]);
-    return names.length > 0 ? "" : pasted.text;
+    const about = t("gallery.attachments.pdf");
+    added.set([...added(), ...names.map((name) => numbered({ name, about }))]);
+    return "";
   };
   return (
     <View testID="attachments-adding">
@@ -63,19 +70,22 @@ function Adding(props: { onChoose: (name: string) => void }) {
         value={draft()}
         onChange={(value) => draft.set(value)}
         onSend={() => props.onChoose(t("ui.send"))}
-        hasMore={added().length > 0}
+        hasMore={hasSome()}
+        canSend={!added().some((example) => example.preparing)}
         onPaste={paste}
         above={
-          <Each of={added()} key={(example) => example.name}>
-            {(example, index) => (
-              <AttachmentTile
-                {...example()}
-                ref={(tile) => tiles.set(example().name, tile)}
-                onOpen={() => props.onChoose(example().name)}
-                onRemove={() => remove(index())}
-              />
-            )}
-          </Each>
+          hasSome() ? (
+            <Each of={added()} key={(example) => example.id}>
+              {(example, index) => (
+                <AttachmentTile
+                  {...example()}
+                  ref={(tile) => tiles.set(example().id, tile)}
+                  onOpen={() => props.onChoose(example().name)}
+                  onRemove={() => remove(index())}
+                />
+              )}
+            </Each>
+          ) : undefined
         }
       />
     </View>

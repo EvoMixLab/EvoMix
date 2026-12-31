@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
+import { openAttachments } from "./open-edges";
 
 const ADDING = "id:attachments-adding";
 const SEND = `${ADDING} >> role:button[Send]`;
@@ -9,11 +10,12 @@ const THEME = new URL("./theme.json", import.meta.url).href;
 describe("a composer with attachments", () => {
   test("something besides the text can be sent", async () => {
     const app = await openGallery();
+    await app.press(`${ADDING} >> role:button[Remove photo.heic]`);
 
     await app.press(SEND);
     expect(app.texts()).toContain("Chosen: Send");
 
-    for (const name of ["login.png", "old.png", "requirements.pdf", "photo.heic", "design"]) {
+    for (const name of ["login.png", "old.png", "requirements.pdf", "design"]) {
       await app.press(`${ADDING} >> role:button[Remove ${name}]`);
     }
     expect(app.enabled(SEND)).toBe(true);
@@ -21,8 +23,20 @@ describe("a composer with attachments", () => {
     expect(app.enabled(SEND)).toBe(false);
   });
 
+  test("nothing is sent while something is being prepared", async () => {
+    const app = await openGallery();
+    expect(app.enabled(SEND)).toBe(false);
+
+    await app.submit(TEXT);
+    expect(app.texts()).not.toContain("Chosen: Send");
+
+    await app.press(`${ADDING} >> role:button[Remove photo.heic]`);
+    expect(app.enabled(SEND)).toBe(true);
+  });
+
   test("Return sends it, also without a text", async () => {
     const app = await openGallery();
+    await app.press(`${ADDING} >> role:button[Remove photo.heic]`);
 
     await app.submit(TEXT);
 
@@ -44,6 +58,74 @@ describe("a composer with attachments", () => {
     expect(app.value(TEXT)).toBe("");
     expect(app.count(`${ADDING} >> role:button[notes.md, PDF, 2.4 MB]`)).toBe(1);
     expect(app.count(`${ADDING} >> role:button[theme.json, PDF, 2.4 MB]`)).toBe(1);
+  });
+
+  test("a picture that comes with a text does not count", async () => {
+    const app = await openGallery();
+
+    // Word and spreadsheets copy both.
+    await app.paste(TEXT, { text: "a table", files: [THEME] });
+
+    expect(app.value(TEXT)).toBe("a table");
+    expect(app.count(`${ADDING} >> role:button[theme.json, PDF, 2.4 MB]`)).toBe(0);
+  });
+
+  test("two attachments can have the same name", async () => {
+    const app = await openGallery();
+    const notes = `${ADDING} >> role:button[notes.md, PDF, 2.4 MB]`;
+    await app.paste(TEXT, { uris: ["file:///work/notes.md", "file:///home/notes.md"] });
+    await app.keyboard.press("shift+tab");
+
+    await app.keyboard.press("backspace");
+    expect(app.count(notes)).toBe(1);
+    await app.keyboard.press("backspace");
+
+    expect(app.count(notes)).toBe(0);
+  });
+
+  test("the text gets the focus when the last attachment goes", async () => {
+    const app = await openGallery();
+    await app.type(TEXT, "x");
+    await app.keyboard.press("shift+tab");
+
+    for (let left = 6; left > 0; left--) await app.keyboard.press("backspace");
+    await app.keyboard.press("y");
+
+    expect(app.value(TEXT)).toBe("xy");
+  });
+
+  test("the focus stays where it is when they did not have it", async () => {
+    const app = await openAttachments();
+    await app.type("label:Counting", "x");
+    await app.keyboard.press("shift+tab");
+    await app.type("label:Before", "x");
+
+    await app.press("role:button[Take it away]");
+    await app.keyboard.press("y");
+
+    expect(app.count("role:button[counted.txt, TXT, 1 KB]")).toBe(0);
+    expect(app.value("label:Counting")).toBe("x");
+  });
+
+  test("without attachments, the composer looks like any other", async () => {
+    const app = await openGallery();
+    const names = ["login.png", "old.png", "requirements.pdf", "photo.heic", "design"];
+    for (const name of [...names, "Requirements for the new web shop.pdf"]) {
+      await app.press(`${ADDING} >> role:button[Remove ${name}]`);
+    }
+
+    const box = app.layout(`${ADDING} >> id:composer-box`)!;
+    const plain = app.layout("id:attachments-dropping >> id:composer-box")!;
+
+    expect(box.height).toBe(plain.height);
+  });
+
+  test("the attachments are built once", async () => {
+    const app = await openAttachments();
+
+    await app.press("role:button[Count]");
+
+    expect(app.texts()).toContain("Built 1 times");
   });
 
   test("pasted text goes into the text", async () => {
@@ -76,6 +158,7 @@ describe("a composer with attachments", () => {
 
   test("Tab stops at each attachment and not at the area that scrolls", async () => {
     const app = await openGallery();
+    await app.press(`${ADDING} >> role:button[Remove photo.heic]`);
     await app.type("label:Message with many attachments", "x");
 
     // Back over all 20 to Send of the composer above.

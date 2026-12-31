@@ -27,6 +27,15 @@ describe("the tile of an attachment", () => {
     expect(app.texts()).toContain("Chosen: login.png");
   });
 
+  test("a picture opens with Return", async () => {
+    const app = await openAtTheLastTile();
+    for (let tile = 5; tile > 0; tile--) await app.keyboard.press("shift+tab");
+
+    await app.keyboard.press("enter");
+
+    expect(app.texts()).toContain("Chosen: login.png");
+  });
+
   test("a card says what it is, and opens with Return", async () => {
     const app = await openAtTheLastTile();
 
@@ -59,8 +68,9 @@ describe("the tile of an attachment", () => {
   });
 
   test("the Delete keys do nothing once the focus has left", async () => {
-    const app = await openAtTheLastTile();
-    await app.keyboard.press("shift+tab");
+    const app = await openGallery();
+    // Send is off while something is being prepared. The next tile gets the focus.
+    await app.press("role:button[Remove photo.heic]");
     await app.keyboard.press("delete");
     expect(app.count(`${ADDING} >> role:button[${SHOP}]`)).toBe(0);
 
@@ -145,7 +155,7 @@ describe("the tile of an attachment", () => {
     expect(sent).toMatchObject({ width: 152, height: 96 });
   });
 
-  test("a long name stays in its card and keeps its ending", async () => {
+  test("a long name stays in its card", async () => {
     const app = await openAttachments();
 
     for (const name of ["word", "words", "wide", "persian", "family", "short"]) {
@@ -170,11 +180,20 @@ describe("the tile of an attachment", () => {
     ]) {
       const start = app.layout(`id:${name} >> text:${beginning}`);
       const end = app.layout(`id:${name} >> text:${ending}`);
+      const card = app.layout(`id:${name}`)!;
       // Two letters and the dots behind them.
       expect(start?.width).toBeGreaterThan(24);
       expect(end?.x).toBeGreaterThanOrEqual(start!.x + start!.width);
+      // The cross has 28 points.
+      expect(end!.x + end!.width).toBeLessThanOrEqual(card.x + card.width - 28);
     }
-    // Its two parts would stand in the wrong order.
+    // Its two parts would stand in the wrong order, so it is cut at its end.
     expect(app.count(`id:persian >> text:${PERSIAN}`)).toBe(1);
+  });
+
+  test("a name cannot hide its ending with a mark for the writing direction", async () => {
+    const app = await openAttachments();
+
+    expect(app.texts("id:tricky").join("")).toContain("invoicegpj.exe");
   });
 });

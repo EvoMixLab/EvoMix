@@ -15,7 +15,7 @@ export function openNarrow() {
 
 /** Attachments with unusual names, and one that changes. */
 export function openAttachments() {
-  return open("./attachments.fixture.tsx", WINDOW);
+  return open("./attachments.fixture.tsx", { ...WINDOW, height: 1400 });
 }
 
 /** Controls that change under the focus. */

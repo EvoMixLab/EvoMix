@@ -48,10 +48,16 @@ describe("the large picture", () => {
   test("the arrow keys do the same, and stop at both ends", async () => {
     const app = await openLarge();
 
+    // The screen has to know which one shows, too.
+    const show = "role:button[Show in Finder]";
     await app.keyboard.press("left");
     expect(app.texts()).toContain("1 of 3");
+    await app.press(show);
+    expect(app.texts()).toContain("Chosen: login.png");
     for (let press = 0; press < 4; press++) await app.keyboard.press("right");
     expect(app.texts()).toContain("3 of 3");
+    await app.press(show);
+    expect(app.texts()).toContain("Chosen: old.png");
     await app.keyboard.press("left");
 
     expect(app.texts()).toContain("2 of 3");
@@ -81,6 +87,22 @@ describe("the large picture", () => {
     expect(app.count("role:dialog[one.png]")).toBe(1);
     expect(app.count("role:button[Next Picture]")).toBe(0);
     expect(app.texts()).not.toContain("1 of 1");
+  });
+
+  test("it follows a list that gets shorter", async () => {
+    const app = await openAttachments();
+    await app.press("role:button[Show the last]");
+    expect(app.texts()).toContain("3 of 3");
+
+    await app.press("role:button[Keep 2]");
+    expect(app.count("role:image[Picture two.png]")).toBe(1);
+    expect(app.texts()).toContain("2 of 2");
+    expect(app.enabled("role:button[Next Picture]")).toBe(false);
+    await app.press("role:button[Keep 1]");
+    expect(app.count("role:image[Picture one.png]")).toBe(1);
+
+    await app.press("role:button[Keep 0]");
+    expect(app.count("role:button[Keep 0]")).toBe(0);
   });
 
   test("Escape and Close close it, and the focus returns to the picture", async () => {

@@ -1,5 +1,5 @@
 import { ArrowUp, Square } from "lucide";
-import { cleanup, effect, keymap, signal, View } from "nsh";
+import { cleanup, computed, effect, keymap, signal, View } from "nsh";
 import type { InputRef, JSX, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -36,7 +36,10 @@ interface ComposerBase {
   placeholder?: string;
   /** What sits at the start of the row below the text, such as the menu of agents. */
   leading?: JSX.Element;
-  /** What goes with the text, above it, such as attachments. */
+  /**
+   * What goes with the text, above it, such as attachments. If there is nothing, the screen leaves
+   * it out. The text then gets the focus, if something in here had it.
+   */
   above?: JSX.Element;
   /** Something can be sent besides the text. */
   hasMore?: boolean;
@@ -49,6 +52,8 @@ interface ComposerBase {
 export function Composer(props: ComposerProps) {
   let input: InputRef | undefined;
   const actions = useComposerActions(props, () => input);
+  // Each look at the property would build all of it again.
+  const above = computed(() => props.above);
   // `focus-within:` would also mark the box while one of its buttons has the focus and its ring.
   const box = () => {
     const edge = actions.typing()
@@ -65,8 +70,8 @@ export function Composer(props: ComposerProps) {
       accessible={false}
       onPress={actions.clearGuard}
     >
-      <If when={props.above}>
-        <Above>{props.above}</Above>
+      <If when={above()}>
+        <Above onFocusLost={() => input?.focus()}>{above()}</Above>
       </If>
       <Input
         ref={(element) => (input = element)}
@@ -210,6 +215,8 @@ function useComposerActions(props: ComposerProps, input: () => InputRef | undefi
     send();
   };
   const paste = (pasted: PasteEvent) => {
+    // nsh 0.11.1 still tells a disabled input that has the focus.
+    if (props.disabled) return;
     const text = props.onPaste?.(pasted);
     if (text) input()?.insertText(text);
   };

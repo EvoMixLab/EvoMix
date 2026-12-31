@@ -20,14 +20,15 @@ export interface PictureDialogProps {
 
 /** A picture as large as the window allows, with the ones before and after it. */
 export function PictureDialog(props: PictureDialogProps) {
+  const end = () => props.pictures.length - 1;
   // The last one stays while the dialog fades out.
-  const index = computed<number>((last) => props.shown ?? last ?? 0);
+  const index = computed<number>((last) => Math.max(0, Math.min(props.shown ?? last ?? 0, end())));
   const name = () => props.pictures[index()]?.name ?? "";
   const picture = () => props.pictures[index()]?.picture;
   const { isBroken, failed } = useBroken(picture);
   return (
     <BaseDialog
-      open={props.shown !== null}
+      open={props.shown !== null && end() >= 0}
       animation="fade"
       accessibilityLabel={name()}
       backdropClass="bg-scrim"

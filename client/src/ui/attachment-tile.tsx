@@ -73,7 +73,6 @@ export function AttachmentTile(props: AttachmentTileProps) {
   );
 }
 
-/** Binds both Delete keys while the tile has the focus. */
 function bindDelete(remove: () => void) {
   let unbind: (() => void) | undefined;
   const blurred = () => {
@@ -89,7 +88,6 @@ function bindDelete(remove: () => void) {
   return { focused, blurred };
 }
 
-/** What a tile says when it shows no picture. */
 function Words(props: { tile: AttachmentTileProps; about: string; broken: boolean }) {
   const icon = () => {
     if (props.broken) return ImageOff;
@@ -138,7 +136,6 @@ function Cross(props: { name: string; onPress: () => void }) {
   );
 }
 
-/** Whether this picture could not be shown. */
 export function useBroken(picture: () => string | undefined) {
   // The address, because a list reuses its rows for other pictures.
   const broken = signal<string>();
@@ -153,6 +150,8 @@ const WIDE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Emoji_Presentation}]/u;
 /** What belongs to the letter before it, such as an accent. */
 const ADDED = /[\p{M}\p{Emoji_Modifier}\u200d]/u;
+/** With these, `exe.jpg` could be the end of a name that people read as `gpj.exe`. */
+const TRICKS = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
 /** The parts of these names would stand in the wrong order. */
 const RIGHT_TO_LEFT = /[\p{Script=Arabic}\p{Script=Hebrew}]/u;
 
@@ -171,7 +170,7 @@ function split(name: string) {
 /** A name on one line. If it is too long, its ending stays, because that says what the file is. */
 export function FileName(props: { name: string; class: string }) {
   // nsh cuts a text only at its end.
-  const parts = () => split(props.name);
+  const parts = () => split(props.name.replace(TRICKS, ""));
   return (
     <View class="flex-row">
       <Text class={`shrink truncate ${props.class}`}>{parts().beginning}</Text>

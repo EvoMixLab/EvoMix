@@ -3,6 +3,7 @@ import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { AttachmentTile } from "./attachment-tile";
 import { Button } from "./button";
+import { Composer } from "./composer";
 import { PictureDialog } from "./picture-dialog";
 import { TextField } from "./text-field";
 
@@ -13,6 +14,8 @@ const NAMES = {
   persian: "درخواست‌های فروشگاه اینترنتی جدید.pdf",
   family: `Holiday with ${"👨‍👩‍👧‍👦".repeat(3)}`,
   short: "a.c",
+  // It would look like "invoiceexe.jpg".
+  tricky: "invoice\u202egpj.exe",
 };
 
 mount(() => (
@@ -33,6 +36,8 @@ mount(() => (
       <Changing />
       <Vanishing />
       <OnePicture />
+      <Shrinking />
+      <Counting />
     </View>
   </Window>
 ));
@@ -63,6 +68,58 @@ function Vanishing() {
       </If>
       <Text class="text-foreground">{`Removed ${removed()} times`}</Text>
     </View>
+  );
+}
+
+/** A large picture whose list gets shorter behind it. */
+function Shrinking() {
+  const names = signal(["one.png", "two.png", "three.png"]);
+  const shown = signal<number | null>(null);
+  return (
+    <>
+      <Button label="Show the last" onPress={() => shown.set(2)} />
+      <PictureDialog
+        pictures={names().map((name) => ({ name, picture: `file:///there/${name}` }))}
+        shown={shown()}
+        onShow={(next) => shown.set(next)}
+        actions={
+          <Each of={[2, 1, 0]}>
+            {(count) => (
+              <Button
+                label={`Keep ${count()}`}
+                onPress={() => names.set(names().slice(0, count()))}
+              />
+            )}
+          </Each>
+        }
+      />
+    </>
+  );
+}
+
+/** Tells how often a composer has built what stands above its text, and can take it away. */
+function Counting() {
+  let built = 0;
+  const told = signal("");
+  const text = signal("");
+  const hasTile = signal(true);
+  const Counted = () => {
+    built += 1;
+    return <AttachmentTile name="counted.txt" about="TXT, 1 KB" onOpen={() => {}} />;
+  };
+  return (
+    <>
+      <Composer
+        label="Counting"
+        value={text()}
+        onChange={(value) => text.set(value)}
+        onSend={() => {}}
+        above={hasTile() ? <Counted /> : undefined}
+      />
+      <Button label="Count" onPress={() => told.set(`Built ${built} times`)} />
+      <Button label="Take it away" onPress={() => hasTile.set(false)} />
+      <Text class="text-foreground">{told()}</Text>
+    </>
   );
 }
 
