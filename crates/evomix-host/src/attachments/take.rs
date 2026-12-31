@@ -196,7 +196,7 @@ fn write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Why something cannot be opened.
-fn closed(error: io::Error) -> AttachError {
+pub(super) fn closed(error: io::Error) -> AttachError {
     match error.kind() {
         ErrorKind::NotFound | ErrorKind::NotADirectory => AttachError::Missing,
         _ => AttachError::Access(error),
@@ -204,7 +204,7 @@ fn closed(error: io::Error) -> AttachError {
 }
 
 /// When a file was last changed, in nanoseconds since 1970.
-fn modified(about: &Metadata) -> Option<u64> {
+pub(super) fn modified(about: &Metadata) -> Option<u64> {
     let since = about.modified().ok()?.duration_since(UNIX_EPOCH).ok()?;
     u64::try_from(since.as_nanos()).ok()
 }

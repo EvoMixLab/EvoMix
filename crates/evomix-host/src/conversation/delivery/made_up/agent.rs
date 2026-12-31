@@ -6,10 +6,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use fastrand::Rng;
 
-use crate::{Agent, AgentKind, Event, Setup, Step, Version};
+use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
-/// The numbers of the messages in a text, and the text.
-pub type Given = (RangeInclusive<u64>, String);
+/// The numbers of the messages in a text, and what the agent got.
+pub type Given = (RangeInclusive<u64>, Vec<Part>);
 
 /// Hands everything on to a program that the test plays.
 pub struct Adapter<const WHILE_WORKING: bool> {
@@ -41,8 +41,8 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         Step::default()
     }
 
-    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
-        let _ = self.texts.send((messages, text.to_owned()));
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
+        let _ = self.texts.send((messages, input.to_vec()));
         Step::default()
     }
 

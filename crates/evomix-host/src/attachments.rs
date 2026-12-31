@@ -3,8 +3,10 @@
 
 mod convert;
 mod error;
+mod files;
 mod format;
 mod name;
+mod path;
 mod remove;
 mod take;
 
@@ -21,7 +23,8 @@ use tokio::time::timeout;
 
 use crate::{Store, StoreError};
 use convert::{SIPS, convert};
-pub use error::AttachError;
+pub use error::{AttachError, Unsendable};
+pub(crate) use files::Files;
 use remove::Leftovers;
 use take::{Taken, take};
 
@@ -52,6 +55,7 @@ pub enum Source {
 pub(crate) struct Attachments {
     store: Store,
     folder: Arc<Path>,
+    files: Files,
     leftovers: Arc<Leftovers>,
     readers: Arc<Semaphore>,
     threads: Arc<Semaphore>,
@@ -65,15 +69,20 @@ impl Attachments {
         let database = canonicalize(store.path())
             .await
             .map_err(|error| StoreError::failed(store.path(), error))?;
-        let folder = database.with_file_name("attachments");
+        let folder: Arc<Path> = database.with_file_name("attachments").into();
         Ok(Self {
             store: store.clone(),
             leftovers: Arc::new(Leftovers::find(store, &folder).await?),
-            folder: folder.into(),
+            files: Files::open(folder.clone()).await,
+            folder,
             readers: Arc::new(Semaphore::new(READERS)),
             threads: Arc::new(Semaphore::new(HANGING)),
             converters: Arc::new(Semaphore::new(CONVERTERS)),
         })
+    }
+
+    pub fn files(&self) -> &Files {
+        &self.files
     }
 
     /// Keeps something for a message that is not sent yet.

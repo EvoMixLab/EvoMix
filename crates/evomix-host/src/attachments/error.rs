@@ -47,3 +47,26 @@ impl fmt::Display for AttachError {
 }
 
 impl std::error::Error for AttachError {}
+
+/// Why the attachments of a message cannot be sent.
+#[derive(Debug)]
+pub enum Unsendable {
+    /// There are more than 50.
+    TooMany,
+    /// The pictures have more than 100 MB together.
+    TooLarge,
+    /// This one has gone, cannot be opened, or belongs to another session.
+    One { id: String, reason: AttachError },
+}
+
+impl fmt::Display for Unsendable {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooMany => formatter.write_str("the message has too many attachments"),
+            Self::TooLarge => formatter.write_str("the pictures are too large together"),
+            Self::One { id, reason } => write!(formatter, "attachment {id}: {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for Unsendable {}

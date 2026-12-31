@@ -24,9 +24,17 @@ impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
         step(["hello"], [])
     }
 
-    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
         self.open.push_back(messages);
-        step([text], [])
+        let line = |part: &Part| match part {
+            Part::Text(text) => text.clone(),
+            Part::Picture(path) => format!("picture {path}"),
+            Part::File(path) => format!("file {path}"),
+        };
+        Step {
+            lines: input.iter().map(line).collect(),
+            ..Step::default()
+        }
     }
 
     fn receive(&mut self, line: &str) -> Step {

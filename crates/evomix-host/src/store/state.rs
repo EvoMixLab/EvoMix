@@ -82,7 +82,9 @@ impl Standing {
             text, attachments, ..
         } = event
         {
-            let names = attachments.iter().map(|attachment| attachment.name.as_str());
+            let names = attachments
+                .iter()
+                .map(|attachment| attachment.name.as_str());
             for candidate in [text.as_str()].into_iter().chain(names) {
                 if self.title.is_empty() {
                     self.title = title(candidate);

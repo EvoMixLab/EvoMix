@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, Sender};
 use self::agent::{Adapter, Computer, Conversation, Given, Program, Text};
 use super::{Delivery, Reaction};
 use crate::store::state::{Standing, for_the_next_agent};
-use crate::{Agent, Event, MessageId, SessionEvent, SessionState, Step};
+use crate::{Agent, Event, MessageId, Part, SessionEvent, SessionState, Step};
 
 /// The hook of the person lets no text with these words through.
 const SECRET: &str = "my password";
@@ -105,12 +105,15 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         for event in &reaction.events {
             self.store(event);
         }
-        for (range, text) in run.texts.try_iter() {
+        for (range, input) in run.texts.try_iter() {
+            let [Part::Text(text)] = &input[..] else {
+                panic!("{input:?} is no text");
+            };
             let last = *range.end();
             let given = run.waiting.extract_if(.., |(number, _)| *number <= last);
             let (messages, mut parts): (Vec<_>, Vec<_>) = given.unzip();
             parts.dedup();
-            assert_eq!(text, parts.join("\n\n"));
+            assert_eq!(*text, parts.join("\n\n"));
             assert_eq!(Some(range.start()), messages.first());
             assert_eq!(Some(range.end()), messages.last());
             assert!(

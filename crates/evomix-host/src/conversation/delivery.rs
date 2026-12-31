@@ -9,7 +9,7 @@ use std::collections::VecDeque;
 use std::mem::take;
 use std::ops::RangeInclusive;
 
-use crate::{Agent, AgentKind, Event, Setup, Step};
+use crate::{Agent, AgentKind, Event, Part, Setup, Step};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
@@ -177,7 +177,7 @@ impl<A: Agent> Delivery<A> {
         {
             self.given.push(messages.clone());
             self.is_working = true;
-            let step = self.agent.send(messages, &text);
+            let step = self.agent.send(messages, &[Part::Text(text)]);
             self.take_in(step, reaction);
         }
     }

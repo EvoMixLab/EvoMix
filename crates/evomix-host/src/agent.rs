@@ -32,7 +32,7 @@ pub trait Agent: Send + 'static {
     const LOWEST_VERSION: Version;
     /// Whether it takes a text while it works on another one.
     const TAKES_MESSAGES_WHILE_WORKING: bool;
-    /// The most characters that it takes in one text.
+    /// The most characters that it takes in one text, with the paths of attachments.
     const LONGEST_TEXT: usize;
 
     fn arguments(&self, setup: &Setup) -> Vec<String>;
@@ -40,9 +40,12 @@ pub trait Agent: Send + 'static {
     /// What to say first.
     fn start(&mut self, setup: &Setup) -> Step;
 
-    /// Passes on a text from a person. It has the messages with these numbers in the session. The
-    /// last one grows from text to text, and names the text.
-    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step;
+    /// Passes on a text from a person, with what was attached. It has the messages with these numbers
+    /// in the session. The last one grows from text to text, and names the text.
+    ///
+    /// Of each message, the pictures come first, then the files, and then what was written. A text
+    /// never follows another one.
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step;
 
     /// Reads a line that the agent wrote.
     fn receive(&mut self, line: &str) -> Step;
@@ -72,6 +75,16 @@ pub(crate) fn blocked(agent: AgentKind, messages: &RangeInclusive<u64>, said: &s
         through,
         reason,
     }
+}
+
+/// A piece of what an agent gets from a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Part {
+    Text(String),
+    /// The path of a picture that every agent takes.
+    Picture(String),
+    /// The path of any other file, or of a folder with a slash at the end.
+    File(String),
 }
 
 /// Where an agent works, which earlier session it goes on with, and its model.

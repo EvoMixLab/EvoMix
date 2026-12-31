@@ -2,6 +2,7 @@
 
 mod given;
 mod hook;
+mod input;
 mod items;
 mod message;
 mod models;
@@ -16,7 +17,7 @@ use serde_json::{Value, json};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
-use crate::{Agent, AgentKind, Event, Setup, Step, Version};
+use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
 /// Codex, with the settings of one session.
 ///
@@ -182,7 +183,7 @@ impl Agent for Codex {
 
     /// The text joins the running turn, if there is one. Codex names it by its last number when it
     /// adds it to its conversation.
-    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
         let Some(thread) = &self.thread else {
             let reason = "Codex has not opened a session yet.\nSend the message again.";
             return self.turns.start_again(reason.to_owned());
@@ -190,7 +191,7 @@ impl Agent for Codex {
         self.last_id += 1;
         let name = messages.end().to_string();
         self.turns.sent(messages, self.last_id);
-        let input = json!([{ "type": "text", "text": text }]);
+        let input = input::items(input);
         let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
         if let Some(effort) = &self.settings.effort {
             params["effort"] = json!(effort);

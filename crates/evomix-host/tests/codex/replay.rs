@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use evomix_host::{Agent, Codex, Event, Setup, Step};
+use evomix_host::{Agent, Codex, Event, Part, Setup, Step};
 use serde_json::Value;
 
 use crate::TestResult;
@@ -45,8 +45,15 @@ impl Talk {
     pub fn send_together(&mut self, messages: &[&str]) {
         let first = self.sent + 1;
         self.sent += messages.len() as u64;
-        let text = messages.join("\n\n");
-        let step = self.codex.send(first..=self.sent, &text);
+        let text = Part::Text(messages.join("\n\n"));
+        let step = self.codex.send(first..=self.sent, &[text]);
+        self.apply(step);
+    }
+
+    /// A message with attachments.
+    pub fn send_parts(&mut self, input: &[Part]) {
+        self.sent += 1;
+        let step = self.codex.send(self.sent..=self.sent, input);
         self.apply(step);
     }
 
