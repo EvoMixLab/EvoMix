@@ -59,6 +59,8 @@
       "namePlaceholder": "Ada Lovelace",
       "branch": "Branch name",
       "createBranch": "Create branch",
+      "token": "Access token",
+      "tokenHint": "Codex gets this. EvoMix does not save it.",
       "folder": "Project folder",
       "folderValue": "~/no-such-folder",
       "folderError": "That folder does not exist.",
@@ -128,6 +130,10 @@
       "build": "Build",
       "buildError": "error: cannot find file `app.css`",
       "nothingYet": "Nothing yet.",
+      "install": "Install packages",
+      "npm": "npm install --save-dev vitest",
+      "refusal": "You refused this: We use pnpm here",
+      "pnpm": "pnpm add --save-dev vitest",
       "deploy": "Deploy",
       "deployOutput": "Uploaded 3 of 7 files.",
       "partial": "Only the **build",
@@ -182,8 +188,10 @@
     "spaces": "%{count} spaces",
     "linkNotOpened": "This link was not opened",
     "running": "Running",
+    "waiting": "Needs an answer",
     "done": "Done",
     "failed": "Failed",
+    "refused": "Refused",
     "stopped": "Stopped"
   }
 }

@@ -44,6 +44,7 @@ function OwnTest() {
     >
       <TextField
         label={t("gallery.choices.ownTest")}
+        isLabelHidden
         value={words()}
         onChange={(value) => {
           words.set(value);
@@ -74,6 +75,7 @@ function Lifetime() {
       content: (
         <TextField
           label={t("gallery.choices.ownTime")}
+          isLabelHidden
           value={words()}
           onChange={(value) => {
             words.set(value);

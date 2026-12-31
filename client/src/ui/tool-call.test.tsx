@@ -5,6 +5,8 @@ import { openEdges } from "./open-edges";
 const TESTS = "role:button[Run tests, cargo test, Done]";
 const READ = "role:button[Read files, src/main.rs, Running]";
 const DEPLOY = "role:button[Deploy, Stopped]";
+const WAITING = "role:button[Install packages, pnpm add --save-dev vitest, Needs an answer]";
+const REFUSED = "role:button[Install packages, npm install --save-dev vitest, Refused]";
 
 describe("tool calls", () => {
   test("a tool call is open when the screen says so", async () => {
@@ -43,5 +45,25 @@ describe("tool calls", () => {
 
     expect(app.count(DEPLOY)).toBe(1);
     expect(app.texts()).toContain("Stopped");
+  });
+
+  test("a tool call that waits says so, and one that was refused too", async () => {
+    const app = await openGallery();
+
+    expect(app.texts(WAITING)[0]).toContain("Needs an answer");
+    expect(app.texts(REFUSED)[0]).toContain("Refused");
+  });
+
+  test("notes show while the call is closed, and stay when it opens", async () => {
+    const app = await openGallery();
+    const note = "text:You refused this: We use pnpm here";
+    const below = () => app.layout(note)!.y - app.layout(REFUSED)!.y;
+
+    const closed = below();
+    expect(closed).toBeGreaterThanOrEqual(app.layout(REFUSED)!.height);
+    await app.press(REFUSED);
+
+    await app.waitUntil(() => below() > closed);
+    expect(app.count(`${REFUSED} >> ${note}`)).toBe(0);
   });
 });

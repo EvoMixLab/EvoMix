@@ -8,6 +8,7 @@ export function TextFields(props: { onChoose: (name: string) => void }) {
   const name = signal("");
   const notes = signal("");
   const branch = signal("");
+  const token = signal("");
   const create = () => props.onChoose(branch());
   const unchanged = () => {};
   return (
@@ -28,6 +29,13 @@ export function TextFields(props: { onChoose: (name: string) => void }) {
           trailing={
             <Button label={t("gallery.fields.createBranch")} variant="outline" onPress={create} />
           }
+        />
+        <TextField
+          label={t("gallery.fields.token")}
+          value={token()}
+          description={t("gallery.fields.tokenHint")}
+          secret
+          onChange={(value) => token.set(value)}
         />
         <TextField
           label={t("gallery.fields.folder")}

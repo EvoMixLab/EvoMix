@@ -8,6 +8,8 @@ const CONTROL = `rounded-md border bg-background px-3 text-sm text-foreground pl
 
 export interface TextFieldProps {
   label: string;
+  /** Only screen readers hear the label, because something else beside the field says it. */
+  isLabelHidden?: boolean;
   value: string;
   onChange: (value: string) => void;
   /** Return in a field of one line. */
@@ -16,6 +18,8 @@ export interface TextFieldProps {
   description?: string;
   error?: string | null;
   multiline?: boolean;
+  /** Shows dots, and nothing completes or corrects the text. */
+  secret?: boolean;
   disabled?: boolean;
   keyboardType?: KeyboardType;
   autoCapitalize?: AutoCapitalize;
@@ -36,7 +40,9 @@ export function TextField(props: TextFieldProps) {
   const spoken = () => [props.error, props.description].filter(Boolean).join(" ") || undefined;
   return (
     <View class={`gap-1.5 ${props.class ?? ""}`}>
-      <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+      <If when={!props.isLabelHidden}>
+        <Text class="text-sm font-medium text-foreground">{props.label}</Text>
+      </If>
       <View class="flex-row gap-2">
         <Input
           class={control()}
@@ -54,8 +60,10 @@ export function TextField(props: TextFieldProps) {
           // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
           readonly={props.disabled}
           keyboardType={props.keyboardType}
-          autoCapitalize={props.autoCapitalize}
-          autoCorrect={props.autoCorrect}
+          masked={props.secret}
+          autoComplete={props.secret ? "off" : undefined}
+          autoCapitalize={props.secret ? "none" : props.autoCapitalize}
+          autoCorrect={props.secret ? false : props.autoCorrect}
           onChange={({ value }) => props.onChange(value)}
           onSubmit={() => props.onSubmit?.()}
         />

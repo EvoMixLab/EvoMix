@@ -81,6 +81,28 @@ describe("text fields", () => {
     expect(app.texts()).toContain("Chosen: fix-login");
   });
 
+  test("a field without a visible label still has its name", async () => {
+    const app = await openGallery();
+
+    expect(app.count("label:Another time")).toBe(1);
+    expect(app.count("text:Another time")).toBe(0);
+  });
+
+  // Only a real window (`--target macos`) fails this: a headless run draws nothing.
+  test("a secret looks the same whatever it is", async () => {
+    const app = await openGallery();
+    const picture = async (secret: string) => {
+      await app.clear("label:Access token");
+      await app.type("label:Access token", secret);
+      // The caret would blink in the picture.
+      await app.keyboard.press("tab");
+      return app.screenshot().then(String, () => "");
+    };
+
+    const first = await picture("abc");
+    expect(first === (await picture("xyz"))).toBe(true);
+  });
+
   test("a field of several lines keeps them", async () => {
     const app = await openGallery();
 

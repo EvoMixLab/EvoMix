@@ -1,4 +1,4 @@
-import { signal, View } from "nsh";
+import { signal, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
@@ -32,6 +32,23 @@ export function Messages() {
         </ToolExample>
         <ToolExample name={t("gallery.messages.build")} status="failed">
           <ToolText text={t("gallery.messages.buildError")} />
+        </ToolExample>
+        <ToolExample
+          name={t("gallery.messages.install")}
+          summary={t("gallery.messages.npm")}
+          status="refused"
+          notes={
+            <Text class="px-3 text-sm text-muted-foreground">{t("gallery.messages.refusal")}</Text>
+          }
+        >
+          <ToolText text={t("gallery.messages.nothingYet")} />
+        </ToolExample>
+        <ToolExample
+          name={t("gallery.messages.install")}
+          summary={t("gallery.messages.pnpm")}
+          status="waiting"
+        >
+          <ToolText text={t("gallery.messages.nothingYet")} />
         </ToolExample>
         <ToolExample name={t("gallery.messages.deploy")} status="stopped">
           <ToolText text={t("gallery.messages.deployOutput")} />
@@ -73,6 +90,7 @@ function ToolExample(props: {
   name: string;
   summary?: string;
   status: ToolStatus;
+  notes?: JSX.Element;
   children: JSX.Element;
 }) {
   const open = signal(false);
@@ -81,6 +99,7 @@ function ToolExample(props: {
       name={props.name}
       summary={props.summary}
       status={props.status}
+      notes={props.notes}
       open={open()}
       onOpenChange={(next) => open.set(next)}
     >
