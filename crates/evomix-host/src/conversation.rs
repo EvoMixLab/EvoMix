@@ -4,12 +4,14 @@ use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::io;
 use std::mem::take;
+use std::path::Path;
 use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
 use tokio::net::unix::{OwnedWriteHalf, pipe};
+use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout_at};
@@ -19,7 +21,7 @@ use crate::output::last_errors;
 use crate::process::{End, Process, Streams};
 use crate::session::number_of;
 use crate::store::Journal;
-use crate::{Agent, Event, MessageId, SendError, Setup};
+use crate::{Agent, AgentKind, Event, MessageId, SendError, Setup};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.
@@ -70,13 +72,61 @@ impl<A: Agent> Conversation<A> {
         conversation
     }
 
-    /// Goes on until the agent is gone.
-    pub async fn run(mut self, mut process: Process, streams: Streams, requests: Requests) {
+    /// Starts the agent, and goes on until it is gone. `command` finds its program, or says for people
+    /// to read why there is none.
+    pub async fn run(
+        mut self,
+        command: impl Future<Output = Result<Command, String>>,
+        mut requests: Requests,
+    ) {
+        let last = match self.start(command, &mut requests).await {
+            Ok((process, streams)) => vec![self.follow(process, streams, requests).await],
+            Err(last) => last,
+        };
+        self.journal.end(last).await;
+    }
+
+    /// Fails with the last events of this run. Until the program is found, the run takes messages and
+    /// can be stopped.
+    async fn start(
+        &mut self,
+        command: impl Future<Output = Result<Command, String>>,
+        requests: &mut Requests,
+    ) -> Result<(Process, Streams), Vec<Event>> {
+        let failed = |reason| vec![Event::Failed(reason), Event::Waiting];
+        let mut command = pin!(command);
+        while self.journal.record().await {
+            tokio::select! {
+                command = &mut command => {
+                    let command = command.map_err(failed)?;
+                    // This takes a moment. Given up half way, it could leave the program running.
+                    let process = Process::start(&command).await;
+                    let program = Path::new(command.as_std().get_program());
+                    let reason = |error| failed(does_not_start(A::KIND, program, &error));
+                    return process.map_err(reason);
+                }
+                request = requests.recv() => match request {
+                    Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
+                    Some(Request::Stop) | None => return Err(vec![Event::Stopped]),
+                },
+            }
+        }
+        // Nothing can be stored any more.
+        Err(Vec::new())
+    }
+
+    /// Goes on until the agent is gone, and returns the last event.
+    async fn follow(
+        &mut self,
+        mut process: Process,
+        streams: Streams,
+        requests: Requests,
+    ) -> Event {
         let mut output = BufReader::new(streams.output).split(b'\n');
         let stopped = self
             .pass_on(&mut process, streams.input, &mut output, requests)
             .await;
-        let last = match self.finish(process, &mut output).await {
+        match self.finish(process, &mut output).await {
             // An agent that had failed before it was stopped is reported as such.
             Ok(end) if stopped && !end.by_itself => Event::Stopped,
             end => Event::Ended {
@@ -85,8 +135,7 @@ impl<A: Agent> Conversation<A> {
                     .await
                     .unwrap_or_else(|error| error.to_string()),
             },
-        };
-        self.journal.end(vec![last]).await;
+        }
     }
 
     /// Returns true when the agent has to go, and false when it ends by itself or when its events
@@ -197,6 +246,12 @@ impl<A: Agent> Conversation<A> {
         self.receive(rest_of(output).await);
         status
     }
+}
+
+/// What a person reads when a program was found and cannot be used.
+pub fn does_not_start(agent: AgentKind, program: &Path, reason: &io::Error) -> String {
+    let (name, program) = (agent.name(), program.display());
+    format!("{name} does not start.\n{program}: {reason}")
 }
 
 /// Reads what an agent that is gone has left.

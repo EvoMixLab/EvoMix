@@ -3,7 +3,7 @@
 use tokio::process::Command;
 
 use crate::TestResult;
-use crate::app::app;
+use crate::app::{app, failure};
 use crate::cleanup::{ask_for_process, is_running, kill};
 use crate::support::{all_events, in_time, something_left, start};
 
@@ -23,9 +23,9 @@ async fn run_with(rules: &str, test: &str) -> TestResult<(bool, String)> {
 #[tokio::test]
 #[ignore = "expects that it sees no other programs"]
 async fn an_app_that_sees_no_other_programs() -> TestResult {
-    let error = start(None).await.err().ok_or("the agent has started")?;
+    let failure = failure().await?;
     let expected = "cannot see which programs are running";
-    assert!(error.to_string().ends_with(expected), "{error}");
+    assert!(failure.ends_with(expected), "{failure}");
     Ok(())
 }
 

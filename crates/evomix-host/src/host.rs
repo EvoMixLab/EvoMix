@@ -1,9 +1,13 @@
 //! What the app talks to.
 
 mod agents;
+mod error;
+mod launch;
 mod models;
+mod runs;
 #[cfg(test)]
 mod tests;
+mod trust;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -17,7 +21,9 @@ use crate::{
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
+pub use error::{NotTrusted, SendError, StartError, TrustError};
 pub use models::{Model, ModelsError};
+use runs::Runs;
 
 /// The sessions on this computer, and the agents that a person can use for them. Clones share it.
 #[derive(Clone)]
@@ -26,8 +32,9 @@ pub struct Host {
     attachments: Attachments,
     /// Gives agents their variables.
     shell: Arc<Path>,
-    /// Empty before the shell is read, and after that has failed.
+    /// Empty before the shell is read, after that has failed, and after an agent was not found.
     found: Arc<Mutex<Option<Arc<Found>>>>,
+    runs: Runs,
 }
 
 impl Host {
@@ -40,6 +47,7 @@ impl Host {
             store,
             shell: shell.into(),
             found: Arc::default(),
+            runs: Runs::default(),
         })
     }
 
@@ -108,10 +116,5 @@ impl Host {
     /// Removes the attachments of deleted sessions.
     pub async fn clean_attachments(&self) -> Result<(), StoreError> {
         self.attachments.clean().await
-    }
-
-    /// Closes the database, also for all clones. Another host can open it then.
-    pub async fn close(&self) {
-        self.store.close().await;
     }
 }

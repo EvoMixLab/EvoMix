@@ -17,7 +17,7 @@ use serde_json::{Value, json};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
-use crate::{Agent, Event, Setup, Step, Version};
+use crate::{Agent, AgentKind, Event, Setup, Step, Version};
 
 /// Codex, with the settings of one session.
 ///
@@ -159,6 +159,7 @@ impl ApprovalMode {
 }
 
 impl Agent for Codex {
+    const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "codex";
     const LOWEST_VERSION: Version = Version::new(0, 160, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = true;

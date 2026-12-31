@@ -10,6 +10,7 @@ struct Small<const WHILE_WORKING: bool> {
 }
 
 impl<const WHILE_WORKING: bool> Agent for Small<WHILE_WORKING> {
+    const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "small";
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
@@ -70,6 +71,14 @@ fn reaction<const LINES: usize, const EVENTS: usize>(
         events,
         stop: false,
     }
+}
+
+fn missed() -> Event {
+    Event::Failed(
+        "Codex has not got every message.\n\
+         Send a message to start Codex again. It then gets everything that it has missed."
+            .to_owned(),
+    )
 }
 
 fn ready() -> Event {
@@ -275,6 +284,38 @@ fn an_agent_has_to_go_after_some_turns() {
     }
 }
 
+/// The list says "Finished" about a session whose turn has ended without an error at last.
+#[test]
+fn a_turn_does_not_end_well_if_the_agent_misses_a_message() {
+    for (before, message, after, is_said) in [
+        // The agent goes on with its work after it has refused the second message.
+        (&["taken"][..], "b", &["failed, again", "x"][..], true),
+        // The second message comes after the error, and is the last word in the conversation.
+        (&["taken", "x", "failed, again"], "b", &[], true),
+        (&["taken", "x", "failed, again"], "", &["y"], false),
+        // Everybody can read what has happened.
+        (&["taken"], "b", &["x", "failed, again"], false),
+        (&["failed"], "", &[], false),
+    ] {
+        let mut delivery = asked::<true>("a");
+        for line in before {
+            delivery.receive(line);
+        }
+        if !message.is_empty() {
+            delivery.message(2, message.to_owned());
+        }
+        for line in after {
+            delivery.receive(line);
+        }
+
+        let end = delivery.receive("waiting");
+
+        let said = is_said.then(missed);
+        let expected: Vec<_> = said.into_iter().chain([Event::Waiting]).collect();
+        assert_eq!((end.events, end.stop), (expected, true), "{before:?}");
+    }
+}
+
 #[test]
 fn an_agent_gets_the_message_after_a_blocked_one_at_once() {
     let mut delivery = asked::<false>("a");
@@ -296,6 +337,44 @@ fn an_adapter_knows_every_message_of_a_text() {
     let next = delivery.receive("blocked, blocked");
 
     assert_eq!(next, reaction([], [blocked(1..=3), blocked(4..=4)]));
+}
+
+/// The database keeps such an event, so a wrong one would hide messages from the agent for good.
+#[test]
+fn an_adapter_is_believed_only_about_open_texts() {
+    for (reports, wrong, is_missing) in [
+        // The agent never got this one.
+        (vec![], taken(4), true),
+        // A text is named by its last message.
+        (vec![], taken(1), true),
+        (vec![], blocked(1..=1), true),
+        // Nobody has told what became of the text before it.
+        (vec![], blocked(3..=3), true),
+        // This was told already.
+        (vec![taken(2)], taken(2), true),
+        (vec![taken(3)], taken(2), false),
+        (vec![blocked(1..=2)], blocked(1..=2), true),
+    ] {
+        let mut delivery = begun::<true>(&["a", "b"]);
+        delivery.receive("ready");
+        delivery.message(3, "c".to_owned());
+        for report in reports {
+            let expected = reaction([], [report.clone()]);
+            assert_eq!(delivery.react(step([], [report])), expected);
+        }
+
+        let told = delivery.react(step([], [wrong.clone()]));
+
+        let [Event::Failed(reason)] = &told.events[..] else {
+            panic!("{wrong:?} became {told:?}");
+        };
+        assert!(reason.starts_with("EvoMix has lost track of what Codex knows.\n"));
+        // The next start brings it everything that nobody has told of.
+        let end = delivery.receive("x, waiting");
+        let mut expected = vec![text("x"), missed(), Event::Waiting];
+        expected.retain(|event| is_missing || *event != missed());
+        assert_eq!((end.events, end.stop), (expected, true));
+    }
 }
 
 /// The agent would have to go because of such a message, which would then wait for the next one.
@@ -325,6 +404,34 @@ fn an_agent_without_a_session_has_to_go() {
     assert!(lost.stop);
 }
 
+/// Without a turn, too, nobody would know why nothing happens.
+#[test]
+fn an_agent_does_not_go_silently_while_a_message_waits() {
+    let mut delivery = begun::<true>(&["a"]);
+
+    let end = delivery.receive("again");
+
+    assert_eq!(
+        (end.events, end.stop),
+        (vec![missed(), Event::Waiting], true)
+    );
+}
+
+/// It would never wait again, so the next message would wait for good.
+#[test]
+fn an_agent_that_waits_and_has_to_be_started_again_goes_at_once() {
+    let again = Step {
+        start_again: true,
+        ..Step::default()
+    };
+    for last in [again, step([], [taken(1)])] {
+        let mut delivery = asked::<true>("a");
+        assert!(!delivery.receive("taken, x, waiting").stop);
+
+        assert!(delivery.react(last).stop);
+    }
+}
+
 #[test]
 fn an_agent_that_has_to_be_started_again_gets_nothing_more() {
     let mut delivery = asked::<true>("a");
@@ -333,7 +440,10 @@ fn an_agent_that_has_to_be_started_again_gets_nothing_more() {
 
     let end = delivery.receive("waiting");
 
-    assert_eq!((end.lines, end.events), (vec![], vec![Event::Waiting]));
+    assert_eq!(
+        (end.lines, end.events),
+        (vec![], vec![missed(), Event::Waiting])
+    );
     assert!(end.stop);
     assert_eq!(delivery.message(3, "c".to_owned()), Reaction::default());
 }
