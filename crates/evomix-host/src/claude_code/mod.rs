@@ -58,8 +58,10 @@ impl ClaudeCode {
         Self::with_ready_timeout(environment, READY_TIMEOUT)
     }
 
-    /// A driver that starts the program the caller has already found at `path`, of `version`,
-    /// instead of looking for `claude` and running `claude --version` again.
+    /// A driver that starts the program the caller found at `path`, of `version`, instead of
+    /// looking for `claude` and running `claude --version` again. The caller must have found the
+    /// program right before the start: Claude Code updates itself, so the version asked for
+    /// earlier can be stale by the time the program runs.
     pub fn with_program(path: PathBuf, version: Version, environment: Environment) -> Self {
         Self {
             program: Some(Program::found(path, version, environment.clone())),
