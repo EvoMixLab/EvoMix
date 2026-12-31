@@ -1,0 +1,115 @@
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::SessionId;
+
+use super::*;
+use crate::acp::driver::{BoxFuture, DriverError};
+use crate::acp::outgoing::{Notice, UpdateSender, UpdateSink};
+use crate::acp::tools::ToolHandle;
+use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::writer::Writer;
+use crate::claude_pty::display::Batch;
+use crate::pty::Pty;
+
+/// A sink that refuses every update with the same error.
+struct RefusingSink(DriverError);
+
+impl UpdateSink for RefusingSink {
+    fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error) })
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+struct Fixture {
+    shared: Shared,
+    _slave: std::os::fd::OwnedFd,
+    _writer_task: tokio::task::JoinHandle<()>,
+}
+
+fn refusing(error: DriverError) -> std::io::Result<Fixture> {
+    let updates = UpdateSender::new(RefusingSink(error));
+    let (pty, slave) = Pty::open(50, 200)?;
+    let (writer, writer_task) = Writer::start(Arc::new(pty));
+    let tools = ToolHandle::new(
+        SessionId::new("test"),
+        updates.clone(),
+        Duration::from_secs(1),
+    );
+    Ok(Fixture {
+        shared: Shared::new(
+            updates,
+            tools,
+            writer,
+            std::path::PathBuf::from("/tmp/t.jsonl"),
+        ),
+        _slave: slave,
+        _writer_task: writer_task,
+    })
+}
+
+#[tokio::test]
+async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let Ok(turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+
+    fixture
+        .shared
+        .on_display(Batch {
+            message_id: "d1".to_owned(),
+            prompt_id: "p1".to_owned(),
+            index: 0,
+            last: true,
+            delta: "text".to_owned(),
+        })
+        .await;
+
+    let reason = fixture.shared.fault();
+    assert!(reason.is_some(), "the lost update is a fault");
+    let TurnEnd::Fault(ended) = turn.wait().await else {
+        panic!("the turn must end with the fault");
+    };
+    assert_eq!(reason.as_ref(), Some(&ended));
+    assert_eq!(ended.kind, "session_fault");
+    assert!(
+        ended.message.contains("update kind not allowed"),
+        "{}",
+        ended.message
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_update_after_the_connection_closed_is_not_a_fault() -> std::io::Result<()> {
+    let fixture = refusing(DriverError::cancelled("session update queue closed"))?;
+    let Ok(turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+
+    fixture
+        .shared
+        .on_display(Batch {
+            message_id: "d1".to_owned(),
+            prompt_id: "p1".to_owned(),
+            index: 0,
+            last: true,
+            delta: "text".to_owned(),
+        })
+        .await;
+
+    assert!(fixture.shared.fault().is_none(), "nobody is left to tell");
+    let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;
+    assert!(waited.is_err(), "the turn goes on");
+    Ok(())
+}

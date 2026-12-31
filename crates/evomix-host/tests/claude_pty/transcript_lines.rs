@@ -2,7 +2,7 @@
 
 use serde_json::{Value, json};
 
-use crate::claude_pty::transcript::{Block, Record, Transcript, Usage};
+use crate::claude_pty::transcript::{Block, Record, RowEnd, Transcript, Usage};
 use crate::common::{assistant, take, user};
 
 #[test]
@@ -46,7 +46,7 @@ fn a_line_of_a_side_agent_is_not_part_of_the_conversation() {
 #[test]
 fn an_interrupt_marker_is_not_something_the_person_wrote() {
     let mut transcript = Transcript::default();
-    // The line Claude Code 2.1.358 writes when a turn is interrupted.
+    // The line Claude Code 2.1.358 writes when a turn is interrupted; only some carry the id.
     let marker = json!({
         "type": "user",
         "uuid": "u-marker",
@@ -55,26 +55,68 @@ fn an_interrupt_marker_is_not_something_the_person_wrote() {
         "interruptedMessageId": "msg_test",
         "isSidechain": false,
     });
-    assert_eq!(take(&mut transcript, &marker), None);
+    assert_eq!(
+        take(&mut transcript, &marker),
+        Some(Record::TurnEnd(RowEnd::Interrupt))
+    );
 
-    let mut harness = user("u1", json!([{"type": "text", "text": "system words"}]));
+    let mut harness = user("u1", json!([{"type": "text", "text": ""}]));
     harness["rowSource"] = json!("harness");
-    assert_eq!(take(&mut transcript, &harness), None);
+    assert_eq!(
+        take(&mut transcript, &harness),
+        Some(Record::TurnEnd(RowEnd::Interrupt))
+    );
 
     let mut interrupted = user("u2", json!("[Request interrupted by user]"));
     interrupted["interruptedMessageId"] = json!("msg_1");
     assert_eq!(take(&mut transcript, &interrupted), None);
 
-    let mut meta = user("u3", json!("<command-name>/clear</command-name>"));
+    // The feedback of a Stop hook has the same source but is meta, so it ends nothing.
+    let mut feedback = user("u3", json!([{"type": "text", "text": "Keep going."}]));
+    feedback["rowSource"] = json!("harness");
+    feedback["isMeta"] = json!(true);
+    assert_eq!(take(&mut transcript, &feedback), None);
+
+    let mut meta = user("u4", json!("<command-name>/clear</command-name>"));
     meta["isMeta"] = json!(true);
     assert_eq!(take(&mut transcript, &meta), None);
 
     let mut summary = user(
-        "u4",
+        "u5",
         json!("This session is being continued from a previous conversation."),
     );
     summary["isCompactSummary"] = json!(true);
     assert_eq!(take(&mut transcript, &summary), None);
+}
+
+#[test]
+fn a_turn_duration_row_ends_a_turn_claude_finished() {
+    let mut transcript = Transcript::default();
+    let duration = json!({
+        "type": "system", "subtype": "turn_duration", "uuid": "s1",
+        "isSidechain": false, "durationMs": 237, "isMeta": false,
+    });
+    assert_eq!(
+        take(&mut transcript, &duration),
+        Some(Record::TurnEnd(RowEnd::Stop))
+    );
+    // The same row twice is one end.
+    assert_eq!(take(&mut transcript, &duration), None);
+
+    for subtype in ["stop_hook_summary", "compact_boundary", "api_error"] {
+        let other =
+            json!({"type": "system", "subtype": subtype, "uuid": "s2", "isSidechain": false});
+        assert_eq!(take(&mut transcript, &other), None, "{subtype}");
+    }
+    let mut side =
+        json!({"type": "system", "subtype": "turn_duration", "uuid": "s3", "isSidechain": true});
+    assert_eq!(take(&mut transcript, &side), None);
+    side["isSidechain"] = json!(false);
+    side["uuid"] = json!("s4");
+    assert_eq!(
+        take(&mut transcript, &side),
+        Some(Record::TurnEnd(RowEnd::Stop))
+    );
 }
 
 #[test]
@@ -109,16 +151,21 @@ fn only_a_human_origin_is_the_persons_word() {
 }
 
 #[test]
-fn an_api_error_line_is_not_something_the_assistant_wrote() {
+fn an_api_error_line_ends_the_turn_and_is_not_something_the_assistant_wrote() {
     let mut transcript = Transcript::default();
     let mut line = assistant(
         "a1",
         json!([{"type": "text", "text": "API Error: Rate limit reached"}]),
         json!({}),
     );
+    // Claude Code writes the error under the synthetic model name.
+    line["message"]["model"] = json!("<synthetic>");
     line["isApiErrorMessage"] = json!(true);
 
-    assert_eq!(take(&mut transcript, &line), None);
+    assert_eq!(
+        take(&mut transcript, &line),
+        Some(Record::TurnEnd(RowEnd::Error))
+    );
 }
 
 #[test]
@@ -222,7 +269,8 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
         Some(Record::ToolResults { .. })
     ));
 
-    // 3. The marks of an interrupted turn, in both wordings Claude Code 2.1.358 writes.
+    // 3. The marks of an interrupted turn, in both wordings Claude Code 2.1.358 writes, end the
+    // turn and are not user text.
     for (uuid, text) in [
         ("u3", "[Request interrupted by user]"),
         ("u4", "[Request interrupted by user for tool use]"),
@@ -231,7 +279,11 @@ fn only_a_prompt_the_person_typed_becomes_user_text() {
         marker["rowSource"] = json!("harness");
         marker["interruptedMessageId"] = json!("msg_test");
         marker["isSidechain"] = json!(false);
-        assert_eq!(take(&mut transcript, &marker), None, "{text}");
+        assert_eq!(
+            take(&mut transcript, &marker),
+            Some(Record::TurnEnd(RowEnd::Interrupt)),
+            "{text}"
+        );
     }
 }
 

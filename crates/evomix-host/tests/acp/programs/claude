@@ -1,0 +1,333 @@
+#!/usr/bin/perl
+# Stands in for Claude Code's interactive program on a terminal.
+#
+# It records how it was started, sends SessionStart through the command hook that the settings
+# file holds, switches the terminal to raw mode, and then answers each pasted prompt with the
+# hooks and transcript rows Claude Code would send for that prompt.
+# FAKE_CLAUDE_MODE changes the start:
+#   no-session-start   stays alive without sending SessionStart or reporting idle, as a screen does
+#   idle-no-session-start  reports state=idle but sends no SessionStart, as with hooks disabled
+#   stay-line-mode     sends SessionStart and stays in line mode
+#   no-question        sends SessionStart and stays raw, but never asks the terminal for its state
+#   exit-early         writes FAKE_CLAUDE_EXIT_MESSAGE to the terminal and exits 1
+#   exit-mid-turn      ends itself with exit code 3 while answering a prompt
+#   exit-after-turn    ends itself with exit code 3 after answering a prompt
+#   kill-watcher       ends the watcher that started it once it has reported idle
+use strict;
+use warnings;
+use Cwd qw(getcwd);
+use JSON::PP qw(decode_json encode_json);
+use Time::HiRes qw(time);
+use FindBin;
+use lib $FindBin::Bin;
+use FakeClaude qw(user_prompt_row turn_duration_row error_row interrupt_row assistant_row user_result_row);
+
+my $PASTE_START = "\x1b[200~";
+my $PASTE_END = "\x1b[201~";
+my $TRUE = JSON::PP::true;
+my $FALSE = JSON::PP::false;
+
+my @argv = @ARGV;
+my $version = $ENV{FAKE_CLAUDE_VERSION} // "2.1.335 (Claude Code)";
+if (grep { $_ eq "--version" } @argv) {
+    print "$version\n";
+    exit 0;
+}
+
+my %option;
+my @unknown;
+my @valued = qw(session-id resume settings model permission-mode mcp-config);
+for (my $i = 0; $i < @argv; $i++) {
+    my $arg = $argv[$i];
+    if ($arg =~ /^--([a-z-]+)$/ && grep { $_ eq $1 } @valued) {
+        $option{$1} = $argv[++$i];
+    } else {
+        push @unknown, $arg;
+    }
+}
+
+my $mode = $ENV{FAKE_CLAUDE_MODE} // "";
+my $session = $option{"session-id"} // $option{resume} // "";
+my $source = exists $option{resume} ? "resume" : "startup";
+my $cwd = getcwd();
+
+sub record {
+    my ($entry) = @_;
+    my $file = $ENV{FAKE_CLAUDE_RECORD} or return;
+    open(my $fh, ">>", $file) or die "record: $!\n";
+    print {$fh} encode_json($entry), "\n";
+    close $fh;
+}
+
+my $transcript_dir = $ENV{FAKE_CLAUDE_TRANSCRIPT_DIR};
+my $transcript = defined $transcript_dir ? "$transcript_dir/$session.jsonl" : "";
+my @watched = qw(
+    DISABLE_AUTOUPDATER
+    CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+    CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL
+    TERM COLORTERM
+    TERM_PROGRAM TERM_PROGRAM_VERSION TERM_SESSION_ID TERMINFO TERMCAP COLORFGBG LINES COLUMNS
+    WINDOWID GPG_TTY VTE_VERSION TMUX TMUX_PANE STY WINDOW LC_TERMINAL LC_TERMINAL_VERSION
+    TILIX_ID WT_SESSION WT_PROFILE_ID
+    ITERM_SESSION_ID KITTY_WINDOW_ID WEZTERM_PANE GHOSTTY_RESOURCES_DIR ALACRITTY_WINDOW_ID
+    KONSOLE_VERSION GNOME_TERMINAL_SCREEN ZELLIJ ZELLIJ_SESSION_NAME
+    NO_COLOR FORCE_COLOR SSH_AUTH_SOCK
+    CLAUDE_CODE_ENTRYPOINT CLAUDECODE CLAUDE_CODE_CHILD_SESSION
+    CLAUDE_CODE_SKIP_PROMPT_HISTORY
+);
+my %environment = map { $_ => (exists $ENV{$_} ? $TRUE : $FALSE) } @watched;
+my %environment_values = map { $_ => $ENV{$_} } grep { exists $ENV{$_} } qw(TERM COLORTERM);
+
+record({
+    event => "start", pid => $$, parent => getppid(), argv => \@argv, unknown => \@unknown, options => \%option,
+    cwd => $cwd, transcript => $transcript, env => \%environment, env_values => \%environment_values,
+});
+
+if ($mode eq "exit-early") {
+    print STDERR ($ENV{FAKE_CLAUDE_EXIT_MESSAGE} // "claude cannot start") . "\n";
+    exit 1;
+}
+
+my $settings;
+if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
+    open(my $settings_file, "<", $option{settings}) or die "settings: $!\n";
+    local $/;
+    $settings = decode_json(<$settings_file>);
+    close $settings_file;
+    my $command = $settings->{hooks}{SessionStart}[0]{hooks}[0]{command};
+    my %payload = (
+        session_id => $ENV{FAKE_CLAUDE_HOOK_SESSION_ID} // $session,
+        transcript_path => $transcript, cwd => $cwd,
+        hook_event_name => "SessionStart", source => $source,
+    );
+    $payload{model} = $option{model} if defined $option{model} && $source eq "startup";
+    my $hook = open(my $pipe, "|-", "sh", "-c", $command);
+    die "SessionStart hook: $!\n" unless defined $hook;
+    print {$pipe} encode_json(\%payload);
+    close $pipe;
+    record({ event => "session-start", status => $? });
+}
+
+unless ($mode eq "stay-line-mode") {
+    system("stty raw -echo");
+    record({ event => "raw", status => $? });
+}
+
+# Program Status Protocol: ask the terminal, wait for its answer and a short while, then report
+# idle. Until then Claude Code keeps pasted text in the input box and drops the send key.
+$| = 1;
+my $early = "";
+if ($mode ne "no-question") {
+    print "\x1b]7501;?\x07";
+    my $answer = "";
+    my $answered_at;
+    while (1) {
+        my $timeout = defined $answered_at ? $answered_at + 0.05 - time() : undef;
+        last if defined $timeout && $timeout <= 0;
+        my $rin = "";
+        vec($rin, fileno(STDIN), 1) = 1;
+        my $rout = $rin;
+        my $ready = select($rout, undef, undef, $timeout);
+        last if $ready < 0;
+        next if $ready == 0;
+        last unless sysread(STDIN, my $chunk, 4096);
+        if (defined $answered_at) {
+            $early .= $chunk;
+            next;
+        }
+        $answer .= $chunk;
+        if ($answer =~ /(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))/) {
+            $answered_at = time();
+            record({ event => "answered", text => $1 });
+        }
+    }
+    if (defined $answered_at && $mode ne "no-session-start") {
+        print "\x1b]7501;state=idle:app=claude-code\x07";
+        record({ event => "ready" });
+    }
+}
+
+if ($mode eq "kill-watcher") {
+    select(undef, undef, undef, 0.2);
+    kill "KILL", getppid();
+    record({ event => "killed-watcher" });
+}
+
+# What was pasted before idle stays in the input box: its send key was dropped.
+my $held = "";
+while ($early =~ s/^[^\x1b]*\x1b\[200~([^\x1b]*)\x1b\[201~[^\x1b]*//) {
+    my $text = $1;
+    utf8::decode($text);
+    $held .= $text;
+    record({ event => "held", text => $text });
+}
+
+my $prompts = 0;
+my $late_row;
+my $pending_done = 0;
+my $buffer = "";
+while (1) {
+    my $read = sysread(STDIN, my $chunk, 4096);
+    last unless $read;
+    $buffer .= $chunk;
+    if ($buffer =~ s/(\x1b\]7501;\?:[^\x07\x1b]*(?:\x07|\x1b\\))//) {
+        record({ event => "answered-again", text => $1 });
+    }
+    while (defined(my $prompt = take_prompt(\$buffer))) {
+        answer($prompt);
+    }
+}
+exit 0;
+
+# Takes one bracketed paste and its Enter out of the input, or returns undef until both are there.
+sub take_prompt {
+    my ($input) = @_;
+    my $start = index($$input, $PASTE_START);
+    return undef if $start < 0;
+    my $end = index($$input, $PASTE_END, $start + length($PASTE_START));
+    return undef if $end < 0;
+    my $after = $end + length($PASTE_END);
+    return undef if $after + 2 > length($$input);
+    my $send = substr($$input, $after, 2);
+    my $text = substr($$input, $start + length($PASTE_START), $end - $start - length($PASTE_START));
+    utf8::decode($text);
+    $text = $held . $text;
+    $held = "";
+    record({ event => "prompt", text => $text, send => ($send eq "\x18\r" ? "ctrl-x-cr" : unpack("H*", $send)) });
+    substr($$input, 0, $after + 2, "");
+    return $text;
+}
+
+# Posts one HTTP hook the way Claude Code does, through the URL in the session's settings file.
+sub hook {
+    my ($event, $payload) = @_;
+    my $url = $settings->{hooks}{$event}[0]{hooks}[0]{url} or die "no hook $event in settings\n";
+    my $curl = open(my $pipe, "|-", "curl", "-sS", "-m", "10", "-o", "/dev/null", "-X", "POST",
+        "-H", "Content-Type: application/json", "--data-binary", '@-', $url);
+    die "curl: $!\n" unless defined $curl;
+    print {$pipe} encode_json($payload);
+    close $pipe;
+    record({ event => "hook", name => $event, status => $? });
+}
+
+sub message_display {
+    my ($prompt_id, $turn_id, $message_id, $index, $delta, $final) = @_;
+    hook("MessageDisplay", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, turn_id => $turn_id, message_id => $message_id,
+        index => $index, delta => $delta, "final" => ($final ? $TRUE : $FALSE),
+        hook_event_name => "MessageDisplay",
+    });
+}
+
+sub stop {
+    my ($prompt_id, $last) = @_;
+    hook("Stop", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, hook_event_name => "Stop", stop_hook_active => $FALSE,
+        permission_mode => "default", last_assistant_message => $last,
+    });
+}
+
+sub stop_failure {
+    my ($prompt_id, $error, $details, $last) = @_;
+    hook("StopFailure", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, hook_event_name => "StopFailure",
+        error => $error, error_details => $details, last_assistant_message => $last,
+    });
+}
+
+sub interrupt {
+    my ($prompt_id) = @_;
+    hook("Interrupt", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, hook_event_name => "Interrupt",
+        source => "user", reason => "stop", via => "terminal",
+    });
+}
+
+# Appends one row to the session's transcript file.
+sub transcript {
+    my ($row) = @_;
+    $row->{sessionId} = $session;
+    open(my $fh, ">>", $transcript) or die "transcript: $!\n";
+    print {$fh} encode_json($row), "\n";
+    close $fh;
+}
+
+# Appends a line that is not JSON, as a newer Claude Code could write.
+sub transcript_raw {
+    my ($line) = @_;
+    open(my $fh, ">>", $transcript) or die "transcript: $!\n";
+    print {$fh} $line, "\n";
+    close $fh;
+}
+
+# Claude Code writes the rows of an answer about 0.1 s after its last display batch, all at once,
+# after the end hook and before the row that ends the turn.
+sub write_rows {
+    my (@rows) = @_;
+    select(undef, undef, undef, 0.1);
+    transcript($_) for @rows;
+}
+
+# The terminal reports state=done about 0.25 s after the Stop hook: after the rows of the turn.
+sub done_report {
+    print "\x1b]7501;state=done:app=claude-code\x07";
+}
+
+# Waits until the test writes the release file, so that a step after it never races a slow machine.
+sub wait_release {
+    my $path = $ENV{FAKE_CLAUDE_RELEASE} or return;
+    my $deadline = time() + 15;
+    until (-e $path || time() > $deadline) {
+        select(undef, undef, undef, 0.02);
+    }
+    record({ event => "released" });
+}
+
+# Answers one prompt: the rows it leaves in the transcript and the hooks it sends.
+sub answer {
+    my ($text) = @_;
+    $prompts++;
+    $FakeClaude::PROMPTS = $prompts;
+    if ($pending_done) {
+        done_report();
+        $pending_done = 0;
+    }
+    print "\x1b]7501;state=working:app=claude-code\x07";
+    if ($late_row) {
+        # A row of the stopped turn stands before the next message's user row.
+        transcript($late_row);
+        $late_row = undef;
+    }
+    my $prompt_id = "prompt-$prompts";
+    my $turn_id = "turn-$prompts";
+    user_prompt_row($prompt_id, $text);
+    if ($mode eq "exit-mid-turn") {
+        message_display($prompt_id, $turn_id, "display-crash-1", 0, "Before the crash. ", 0);
+        transcript(assistant_row("row-crash-1", "msg_crash_1", [
+            { type => "thinking", thinking => "Half a thought." },
+            { type => "text", text => "Before the crash. After the crash." },
+        ]));
+        print "fake stopped\n";
+        record({ event => "exited" });
+        exit 3;
+    }
+    print "\x1b]7501;?\x07" if $text eq "ask status again";
+    FakeClaude::scenario($text, {
+        session => $session, transcript => $transcript, cwd => $cwd,
+        prompt_id => $prompt_id, turn_id => $turn_id,
+    });
+    $late_row = $FakeClaude::LATE_ROW;
+    $FakeClaude::LATE_ROW = undef;
+    if ($FakeClaude::PENDING_DONE) {
+        $pending_done = 1;
+        $FakeClaude::PENDING_DONE = 0;
+    }
+    if ($mode eq "exit-after-turn") {
+        record({ event => "exited" });
+        exit 3;
+    }
+}

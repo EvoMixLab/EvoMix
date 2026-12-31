@@ -1,0 +1,205 @@
+use std::time::Duration;
+
+use super::*;
+
+fn stop() -> TurnEndSignal {
+    TurnEndSignal::Stop {
+        last_assistant_message: None,
+    }
+}
+
+fn interrupt() -> TurnEndSignal {
+    TurnEndSignal::Interrupt {
+        source: "user".to_owned(),
+        reason: "stop".to_owned(),
+        via: Some("terminal".to_owned()),
+    }
+}
+
+fn open_turn() -> TurnState {
+    let mut turn = TurnState::default();
+    turn.begin();
+    assert!(turn.open_text());
+    turn
+}
+
+fn signal(end: Option<TurnEnd>) -> Option<EndKind> {
+    match end {
+        Some(TurnEnd::Signal { signal, .. }) => Some(EndKind::of_signal(&signal)),
+        Some(TurnEnd::NotSaved { .. }) => Some(EndKind::Stop),
+        _ => None,
+    }
+}
+
+#[test]
+fn a_stop_turn_ends_at_its_last_row_after_the_hook() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    assert!(turn.hook_end(Some("p".to_owned()), stop(), now).is_none());
+    assert!(
+        turn.last_row(EndKind::Stop)
+            .is_some_and(|end| matches!(end, TurnEnd::Signal { .. }))
+    );
+    assert!(turn.last_row(EndKind::Stop).is_none(), "a turn ends once");
+}
+
+#[test]
+fn a_row_before_the_user_row_of_the_turn_ends_nothing() {
+    let mut turn = TurnState::default();
+    turn.begin();
+    assert!(turn.last_row(EndKind::Stop).is_none());
+    assert!(turn.open_text());
+    assert!(turn.last_row(EndKind::Stop).is_none());
+    turn.abandon();
+    assert!(turn.last_row(EndKind::Stop).is_none(), "no turn runs");
+}
+
+#[test]
+fn a_stop_without_its_row_is_not_saved_five_seconds_after_state_done() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.state_working();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert_eq!(turn.deadline(), None, "state=done has not come");
+    turn.state_done(now + Duration::from_millis(250));
+    let deadline = turn.deadline();
+    assert_eq!(
+        deadline,
+        Some(now + Duration::from_millis(250) + NOT_SAVED_WAIT)
+    );
+    assert!(turn.expire(now + Duration::from_secs(5)).is_none());
+    let end = turn.expire(deadline.unwrap_or(now));
+    assert!(matches!(end, Some(TurnEnd::NotSaved { .. })));
+    assert!(turn.expire(now + Duration::from_secs(60)).is_none(), "once");
+}
+
+#[test]
+fn a_row_before_state_done_keeps_the_turn_from_not_saved() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.state_working();
+    turn.hook_end(None, stop(), now);
+    assert!(turn.last_row(EndKind::Stop).is_some());
+    turn.state_done(now);
+    assert_eq!(turn.deadline(), None);
+}
+
+#[test]
+fn an_interrupt_ends_without_its_row_after_half_a_second() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    assert!(turn.hook_end(None, interrupt(), now).is_none());
+    assert_eq!(turn.deadline(), Some(now + LAST_ROW_WAIT));
+    assert!(signal(turn.expire(now + Duration::from_millis(499))).is_none());
+    let end = turn.expire(now + LAST_ROW_WAIT);
+    assert_eq!(signal(end), Some(EndKind::Interrupt));
+}
+
+#[test]
+fn an_interrupt_ends_at_its_harness_row() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(None, interrupt(), now);
+    assert!(turn.last_row(EndKind::Interrupt).is_some());
+    assert_eq!(turn.deadline(), None);
+    assert!(turn.expire(now + Duration::from_secs(60)).is_none());
+}
+
+#[test]
+fn a_row_of_another_kind_waits_for_its_own_hook() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.hook_end(None, stop(), now);
+    // A harness row of the turn before stands before the turn's user row in the real file;
+    // one after it is not the end of a Stop turn.
+    assert!(turn.last_row(EndKind::Interrupt).is_none());
+    assert!(
+        turn.last_row(EndKind::Stop).is_none(),
+        "only the first row counts"
+    );
+}
+
+#[test]
+fn a_state_done_report_before_its_stop_hook_still_counts() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.state_working();
+    turn.state_done(now);
+    assert_eq!(turn.deadline(), None, "no hook says how the turn ends yet");
+    turn.hook_end(None, stop(), now + Duration::from_millis(20));
+    assert_eq!(turn.deadline(), Some(now + NOT_SAVED_WAIT));
+}
+
+#[test]
+fn a_state_done_report_counts_nothing_for_an_interrupt_or_a_new_turn() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.state_working();
+    turn.state_done(now);
+    turn.hook_end(None, interrupt(), now);
+    assert_eq!(turn.deadline(), Some(now + LAST_ROW_WAIT));
+
+    let mut next = open_turn();
+    next.state_done(now);
+    assert_eq!(next.deadline(), None, "a report of the turn before is gone");
+    next.begin();
+    next.open_text();
+    next.hook_end(None, stop(), now);
+    assert_eq!(next.deadline(), None);
+}
+
+#[test]
+fn a_state_done_without_state_working_before_it_counts_for_nothing() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    // The done report of the turn before can arrive after this turn began.
+    turn.state_done(now);
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert_eq!(turn.deadline(), None, "the stale report set no limit");
+    assert!(turn.expire(now + Duration::from_secs(60)).is_none());
+
+    turn.state_working();
+    turn.state_done(now + Duration::from_millis(250));
+    assert_eq!(
+        turn.deadline(),
+        Some(now + Duration::from_millis(250) + NOT_SAVED_WAIT)
+    );
+}
+
+#[test]
+fn a_new_turn_forgets_the_state_working_of_the_one_before() {
+    let mut turn = open_turn();
+    let now = Instant::now();
+    turn.state_working();
+    turn.abandon();
+    turn.begin();
+    assert!(turn.open_text());
+    turn.state_done(now);
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert_eq!(turn.deadline(), None);
+}
+
+#[test]
+fn an_unreadable_line_opens_the_turn_when_its_user_row_could_not_be_read() {
+    let mut turn = TurnState::default();
+    turn.begin();
+    assert!(
+        turn.unreadable_line(),
+        "the unreadable line may be the turn's user row"
+    );
+    assert!(turn.text_open(), "rows after it belong to the turn");
+    let now = Instant::now();
+    turn.hook_end(Some("p".to_owned()), stop(), now);
+    assert!(
+        turn.last_row(EndKind::Stop).is_some(),
+        "the turn ends at its last row"
+    );
+    assert_eq!(turn.finish(), 1, "the line is counted");
+}
+
+#[test]
+fn an_unreadable_line_after_the_user_row_only_counts() {
+    let mut turn = open_turn();
+    assert!(!turn.unreadable_line());
+    assert_eq!(turn.finish(), 1);
+}
