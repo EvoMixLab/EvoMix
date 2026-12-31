@@ -8,6 +8,7 @@ mod problem;
 mod rows;
 mod server;
 mod types;
+mod visible;
 
 use evomix_protocol::ProtocolVersion;
 use nsh_core::prelude::*;
@@ -16,6 +17,7 @@ use conversation::Conversation;
 use host::Host;
 pub use host::LoginShell;
 use server::Server;
+pub use visible::{Layout, Piece, Purpose, pieces};
 
 #[native_module("evomix-native")]
 fn native(registry: &mut Registry) {
