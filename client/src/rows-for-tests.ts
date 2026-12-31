@@ -14,6 +14,7 @@ function row(number: number, change: Partial<Row>): Row {
     status: null,
     output: null,
     exit: null,
+    requests: [],
     ...change,
   };
 }

@@ -5,6 +5,7 @@ mod conversation;
 mod host;
 mod plain;
 mod problem;
+mod request_line;
 mod rows;
 mod server;
 mod types;

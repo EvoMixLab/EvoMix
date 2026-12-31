@@ -4,6 +4,7 @@ use evomix_protocol::{self as protocol, Content};
 use nsh_core::prelude::*;
 
 use crate::problem::Problem;
+use crate::request_line::RequestLine;
 
 /// One row of a conversation.
 #[derive(Debug, Clone, PartialEq, JsObject)]
@@ -33,6 +34,8 @@ pub struct Row {
     /// How an agent has ended, such as "exit status: 3".
     #[prop(nullable)]
     pub exit: Option<String>,
+    /// The requests of a tool, or the one that this row is.
+    pub requests: Vec<RequestLine>,
 }
 
 /// What a row shows.
@@ -104,8 +107,10 @@ pub struct News {
     pub taken: Option<f64>,
     /// What hooks have blocked.
     pub blocked: Vec<Blocked>,
-    /// Tool calls that have ended.
+    /// Tool calls that have changed.
     pub tools: Vec<ToolNews>,
+    /// Requests that have changed, or have come to a tool.
+    pub requests: Vec<RequestNews>,
     /// New rows at the end.
     pub rows: Vec<Row>,
     /// Events cannot be read, or could not be stored. Nothing comes after it.
@@ -122,16 +127,25 @@ pub struct Blocked {
     pub through: f64,
 }
 
-/// A tool call that has ended.
+/// A tool call that has changed.
 #[derive(Debug, Clone, PartialEq, JsObject)]
 pub struct ToolNews {
     /// The number of its row.
     pub row: f64,
-    /// How it has ended.
+    /// How far it is now.
     pub status: ToolStatus,
     /// The event with its output.
     #[prop(nullable)]
     pub output: Option<f64>,
+}
+
+/// A line for a row, in place of an earlier one about the same request.
+#[derive(Debug, Clone, PartialEq, JsObject)]
+pub struct RequestNews {
+    /// The number of the row.
+    pub row: f64,
+    /// What it says now.
+    pub line: RequestLine,
 }
 
 /// The input or output of a tool. A long one can have a gap.
@@ -160,6 +174,7 @@ impl From<protocol::Row> for Row {
             status: None,
             output: None,
             exit: None,
+            requests: Vec::new(),
         };
         match content {
             Content::Message { id, text, mark } => Self {
@@ -173,14 +188,18 @@ impl From<protocol::Row> for Row {
                 summary,
                 status,
                 output,
-                ..
+                requests,
             } => Self {
                 tool: Some(tool),
                 status: Some(status.into()),
                 output: output.map(|event| event as f64),
+                requests: requests.into_iter().map(RequestLine::from).collect(),
                 ..row(RowKind::Tool, summary)
             },
-            Content::Request(_) => row(RowKind::Request, String::new()),
+            Content::Request(line) => Self {
+                requests: vec![line.into()],
+                ..row(RowKind::Request, String::new())
+            },
             Content::Problem(text) => row(RowKind::Problem, text),
             Content::Stopped => row(RowKind::Stopped, String::new()),
             Content::Ended { status, errors } => Self {
@@ -222,6 +241,11 @@ impl From<protocol::News> for News {
             status: status.into(),
             output: output.map(|event| event as f64),
         });
+        let requests = news.requests.into_iter();
+        let requests = requests.map(|(row, line)| RequestNews {
+            row: row as f64,
+            line: line.into(),
+        });
         let blocked = news.blocked.into_iter();
         let blocked = blocked.map(|(first, through)| Blocked {
             first: first as f64,
@@ -232,6 +256,7 @@ impl From<protocol::News> for News {
             taken: news.taken.map(|number| number as f64),
             blocked: blocked.collect(),
             tools: tools.collect(),
+            requests: requests.collect(),
             rows: news.rows.into_iter().map(Row::from).collect(),
             problem: None,
         }
