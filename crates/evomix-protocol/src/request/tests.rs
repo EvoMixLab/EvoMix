@@ -86,7 +86,7 @@ fn every_question_keeps_its_stored_form() -> Result<(), Error> {
 }
 
 #[test]
-fn every_answer_keeps_its_stored_form() -> Result<(), Error> {
+fn every_answer_and_withdrawal_keeps_its_stored_form() -> Result<(), Error> {
     keeps::<Event>(&[
         r#"{"type":"answered","data":{"id":"7","answer":{"type":"allow","data":{}}}}"#,
         r#"{"type":"answered","data":{"id":"7","answer":{"type":"allow","data":{"grants":[0,2]}}}}"#,

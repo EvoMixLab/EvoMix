@@ -36,7 +36,7 @@ pub enum Value {
         own: Option<String>,
     },
     Text(String),
-    /// As it was written, also if it is larger than 2^53.
+    /// A whole number of up to 64 bits is exact, also above 2^53.
     Number(Number),
     YesNo(bool),
     /// Only the agent gets a secret, and EvoMix does not keep it.

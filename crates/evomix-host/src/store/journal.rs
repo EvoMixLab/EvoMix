@@ -287,7 +287,7 @@ async fn insert_events(
 pub(super) async fn interrupt_running(pool: &SqlitePool) -> sqlx::Result<()> {
     let mut transaction = pool.begin().await?;
     let query = "SELECT id, state, \
-                 (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = id) \
+                 (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = session.id) \
                  FROM session WHERE running";
     let running: Vec<(String, String, u64)> =
         sqlx::query_as(query).fetch_all(&mut *transaction).await?;

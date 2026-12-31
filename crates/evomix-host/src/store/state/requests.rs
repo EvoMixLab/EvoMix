@@ -12,7 +12,9 @@ struct OpenRequest {
 }
 
 impl OpenRequests {
+    /// An agent that uses the identifier of an open request again does not wait for that one any more.
     pub fn ask(&mut self, id: &str, number: u64, now: u64) {
+        self.close(id);
         self.0.push(OpenRequest {
             id: id.to_owned(),
             number,
@@ -20,9 +22,9 @@ impl OpenRequests {
         });
     }
 
-    /// Closes the latest one with this identifier. Returns false if there is none.
+    /// Returns false if there is none with this identifier.
     pub fn close(&mut self, id: &str) -> bool {
-        let place = self.0.iter().rposition(|request| request.id == id);
+        let place = self.0.iter().position(|request| request.id == id);
         place.map(|place| self.0.remove(place)).is_some()
     }
 
@@ -109,17 +111,18 @@ pub(super) mod tests {
                 vec![],
             ),
             (
+                vec![Event::Waiting, asked("a"), allowed("a")],
+                Finished,
+                vec![],
+            ),
+            (
                 vec![Event::Waiting, asked("a"), failed(), allowed("a")],
                 Failed,
                 vec![],
             ),
             (vec![allowed("x"), withdrawn("y")], Working, vec![]),
-            // Agents count from the beginning again, so an identifier can come twice.
-            (
-                vec![asked("a"), asked("a"), allowed("a")],
-                NeedsAnswer,
-                vec![1],
-            ),
+            (vec![asked("a"), asked("a")], NeedsAnswer, vec![2]),
+            (vec![asked("a"), asked("a"), allowed("a")], Working, vec![]),
         ] {
             let standing = after(&events);
             assert_eq!(standing.state(), state, "{events:?}");
@@ -151,6 +154,14 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_next_agent_can_use_the_same_identifiers() {
+        let next = [Event::Stopped, message("go on"), asked("a")];
+        let standing = after(&[vec![asked("a")], next.to_vec()].concat());
+
+        assert_eq!(standing.requests(), [4]);
+    }
+
+    #[test]
     fn a_refusal_that_ends_the_turn_stops_the_session() {
         let ends_turn = || vec![asked("a"), refused("a", false)];
         for (events, expected) in [
@@ -170,6 +181,19 @@ pub(super) mod tests {
             (
                 [ends_turn(), vec![taken(1), text(), Event::Waiting]].concat(),
                 Finished,
+            ),
+            (
+                [vec![asked("b")], ends_turn(), vec![Event::Waiting]].concat(),
+                NeedsAnswer,
+            ),
+            (
+                [
+                    vec![asked("b")],
+                    ends_turn(),
+                    vec![withdrawn("b"), Event::Waiting],
+                ]
+                .concat(),
+                Stopped,
             ),
             (
                 vec![asked("a"), refused("a", true), Event::Waiting],

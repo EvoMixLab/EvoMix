@@ -36,7 +36,7 @@ impl Store {
     pub(crate) async fn session(&self, id: &SessionId) -> Result<Stored, StoreError> {
         let pool = self.pool.clone();
         let query = "SELECT agent, folder, model, title, state, resume, taken, last_message, \
-                     (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = id) \
+                     (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = session.id) \
                      FROM session WHERE id = ?";
         let query = query_as(query).bind(id.0.clone());
         let row = self.read(async move { query.fetch_optional(&pool).await });
