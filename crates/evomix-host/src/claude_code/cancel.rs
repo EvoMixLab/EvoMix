@@ -72,38 +72,65 @@ impl Canceller {
         }
     }
 
-    /// Presses keys until the turn stops, then queues the draft clear behind the stop.
+    /// Presses keys until the turn stops, then queues the draft clear behind the stop. The
+    /// fallback time counts from the cancel, also while Claude Code has not accepted the message.
     pub(crate) async fn cancel(&self) -> Result<(), DriverError> {
+        let deadline = Instant::now() + self.fallback;
         let mut changed = self.shared.answers_watch();
-        match settled_phase(&self.shared, &self.runtime, &mut changed).await {
+        match settled_phase(&self.shared, &self.runtime, &mut changed, deadline).await {
             CancelPhase::Live => {}
             // A stop that came before the cancel may still have put the message back into the box.
             CancelPhase::Over => return self.stopped().await,
-            CancelPhase::Idle | CancelPhase::Pending => return Ok(()),
+            CancelPhase::Idle => return Ok(()),
+            // Claude Code did not accept the message in time: step 4 of the cancel steps ends it.
+            CancelPhase::Pending => {
+                self.fall_back("did not accept the message").await;
+                return Ok(());
+            }
         }
-        let started = Instant::now();
-        if self.ctrl_c_may_start(started) {
+        if self
+            .stop_keys(&mut changed, Instant::now(), deadline)
+            .await?
+        {
+            self.stopped().await
+        } else {
+            self.fall_back("did not stop").await;
+            Ok(())
+        }
+    }
+
+    /// Presses the stop keys of a live turn: Ctrl+C, Esc half a second later, and Ctrl+C again two
+    /// seconds after the first. No key goes out at or after `deadline`, the time step 4 gives the
+    /// turn to stop. Returns whether the turn stopped.
+    async fn stop_keys(
+        &self,
+        changed: &mut watch::Receiver<u64>,
+        live_at: Instant,
+        deadline: Instant,
+    ) -> Result<bool, DriverError> {
+        let esc_at = live_at + ESC_AFTER;
+        if self.ctrl_c_may_start(live_at) {
             self.press(Key::CtrlC).await?;
-            if !self.live_until(&mut changed, started + ESC_AFTER).await {
-                return self.stopped().await;
+            if !self.live_until(changed, esc_at.min(deadline)).await {
+                return Ok(true);
+            }
+            if esc_at >= deadline {
+                return Ok(false);
             }
             self.press(Key::Esc).await?;
         } else {
             self.press(Key::Esc).await?;
         }
         // Two seconds after the first key, so this Ctrl+C is never within 1.5 s of an earlier one.
-        if !self
-            .live_until(&mut changed, started + SECOND_CTRL_C_AFTER)
-            .await
-        {
-            return self.stopped().await;
+        let again_at = live_at + SECOND_CTRL_C_AFTER;
+        if !self.live_until(changed, again_at.min(deadline)).await {
+            return Ok(true);
+        }
+        if again_at >= deadline {
+            return Ok(false);
         }
         self.press(Key::CtrlC).await?;
-        if !self.live_until(&mut changed, started + self.fallback).await {
-            return self.stopped().await;
-        }
-        self.fall_back().await;
-        Ok(())
+        Ok(!self.live_until(changed, deadline).await)
     }
 
     /// Writes one key, as a write of its own.
@@ -158,12 +185,13 @@ impl Canceller {
 
     /// The turn did not stop in time: the end is told here, because a stop asked for aborts the
     /// hook consumer before it can pass the end on, and the supervisor then ends Claude Code.
-    /// The prompt still answers `cancelled`.
-    async fn fall_back(&self) {
+    /// The prompt still answers `cancelled`. `what` says what Claude Code did not do in time.
+    async fn fall_back(&self, what: &str) {
         let detail = format!(
-            "Claude Code did not stop within {:.1} seconds of a cancel, so EvoMix ended it",
+            "Claude Code {what} within {:.1} seconds of a cancel, so EvoMix ended it",
             self.fallback.as_secs_f64()
         );
+        tracing::warn!(%detail, "a cancel ended Claude Code");
         if !self.shared.is_ended() {
             self.shared.agent_ended(detail).await;
         }
@@ -172,16 +200,21 @@ impl Canceller {
 }
 
 /// Waits while the turn's message is not in the terminal yet, then says where the turn stands.
+/// Returns `Pending` when `deadline` comes first.
 async fn settled_phase(
     shared: &Shared,
     runtime: &Runtime,
     changed: &mut watch::Receiver<u64>,
+    deadline: Instant,
 ) -> CancelPhase {
     let mut done = runtime.done();
     loop {
         let phase = shared.cancel_phase().await;
         if phase != CancelPhase::Pending {
             return phase;
+        }
+        if Instant::now() >= deadline {
+            return CancelPhase::Pending;
         }
         tokio::select! {
             result = changed.changed() => {
@@ -190,6 +223,9 @@ async fn settled_phase(
                 }
             }
             _ = done.wait_for(|finished| *finished) => return CancelPhase::Idle,
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+                return CancelPhase::Pending;
+            }
         }
     }
 }

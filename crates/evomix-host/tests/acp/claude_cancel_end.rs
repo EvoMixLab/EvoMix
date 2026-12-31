@@ -182,6 +182,29 @@ async fn a_cancel_that_comes_after_the_stop_still_clears_the_draft() -> TestResu
 }
 
 #[tokio::test]
+async fn a_cancel_after_a_stop_hook_still_stops_a_turn_that_goes_on() -> TestResult {
+    let session = open().await?;
+    let pending = session
+        .client
+        .start_call("session/prompt", session.prompt_params("stop then goes on"))
+        .await?;
+    wait_for_hook(&session, "Stop").await?;
+    session
+        .client
+        .send_notification("session/cancel", json!({"sessionId": session.id}))
+        .await?;
+    let reply = pending.wait_within(ANSWER).await?;
+
+    assert_eq!(reply["result"]["stopReason"], "cancelled", "{reply}");
+    let keys = key_names(&session);
+    assert_eq!(keys.first().map(String::as_str), Some("ctrl-c"), "{keys:?}");
+    wait_for_keys(&session, "ctrl-k", 1).await?;
+    assert_eq!(times_of(&session, "ctrl-u").len(), 12, "{keys:?}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_cancel_while_nothing_runs_presses_no_key() -> TestResult {
     let session = open().await?;
     let first = session.prompt("hello").await?;
