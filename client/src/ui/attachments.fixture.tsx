@@ -12,6 +12,7 @@ const NAMES = {
   words: "Requirements for the new web shop.pdf",
   wide: "\u{8981}\u{6c42}".repeat(15),
   persian: "درخواست‌های فروشگاه اینترنتی جدید.pdf",
+  mixed: "Requirements for the new \u05e9\u05dc\u05d5\u05dd.pdf",
   family: `Holiday with ${"👨‍👩‍👧‍👦".repeat(3)}`,
   short: "a.c",
   // It would look like "invoiceexe.jpg".
@@ -71,26 +72,21 @@ function Vanishing() {
   );
 }
 
-/** A large picture whose list gets shorter behind it. */
+/** A large picture whose list changes behind it. */
 function Shrinking() {
   const names = signal(["one.png", "two.png", "three.png"]);
-  const shown = signal<number | null>(null);
+  const shown = signal<string | null>(null);
+  const take = (name: string) => names.set(names().filter((other) => other !== name));
   return (
     <>
-      <Button label="Show the last" onPress={() => shown.set(2)} />
-      <Text class="text-foreground">{`Shown: ${shown() ?? "none"}`}</Text>
+      <Button label="Show the last" onPress={() => shown.set("three.png")} />
       <PictureDialog
-        pictures={names().map((name) => ({ name, picture: `file:///there/${name}` }))}
+        pictures={names().map((name) => ({ id: name, name, picture: `file:///there/${name}` }))}
         shown={shown()}
         onShow={(next) => shown.set(next)}
         actions={
-          <Each of={[2, 1, 0]}>
-            {(count) => (
-              <Button
-                label={`Keep ${count()}`}
-                onPress={() => names.set(names().slice(0, count()))}
-              />
-            )}
+          <Each of={["one.png", "three.png"]}>
+            {(name) => <Button label={`Take out ${name()}`} onPress={() => take(name())} />}
           </Each>
         }
       />
@@ -125,20 +121,15 @@ function Counting() {
 }
 
 function OnePicture() {
-  const shown = signal<number | null>(null);
-  const answer = signal("");
+  const shown = signal<string | null>(null);
   return (
     <>
       <TextField label="Before" value="" onChange={() => {}} />
-      <Button label="Show one" onPress={() => shown.set(0)} />
-      <Text class="text-foreground">{answer()}</Text>
+      <Button label="Show one" onPress={() => shown.set("1")} />
       <PictureDialog
-        pictures={[{ name: "one.png", picture: "file:///there/one.png" }]}
+        pictures={[{ id: "1", name: "one.png", picture: "file:///there/one.png" }]}
         shown={shown()}
-        onShow={(next) => {
-          answer.set(next === null ? "closed" : `showing ${next}`);
-          shown.set(next);
-        }}
+        onShow={(next) => shown.set(next)}
         actions={<Button label="Close" onPress={() => shown.set(null)} />}
       />
     </>

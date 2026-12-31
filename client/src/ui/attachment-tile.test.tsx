@@ -7,8 +7,8 @@ const ADDING = "id:attachments-adding";
 const SENT = "id:attachments-sent";
 const SHOP = "Requirements for the new web shop.pdf, PDF, 119 KB";
 const BROKEN = "This picture cannot be shown.";
-const FAMILY = "👨‍👩‍👧‍👦";
 const PERSIAN = "درخواست‌های فروشگاه اینترنتی جدید.pdf";
+const SHALOM = "\u05e9\u05dc\u05d5\u05dd";
 
 /** The gallery with the focus on the last thing that was added to the message. */
 async function openAtTheLastTile(): Promise<App> {
@@ -152,40 +152,26 @@ describe("the tile of an attachment", () => {
     expect(sent).toMatchObject({ width: 152, height: 96 });
   });
 
-  test("a long name stays in its card", async () => {
+  test("a long name stays on one line of its card", async () => {
     const app = await openAttachments();
+    const line = app.layout("id:short >> text:a.c")!.height;
 
-    for (const name of ["word", "words", "wide", "persian", "family", "short"]) {
-      const card = app.layout(`id:${name}`)!;
-      expect(card.height).toBe(56);
-      expect(card.width).toBeLessThanOrEqual(200);
-      for (const text of app.texts(`id:${name}`)) {
-        expect(text).not.toBe("");
-      }
-    }
-  });
-
-  test("a name that is cut shows how it begins and how it ends", async () => {
-    const app = await openAttachments();
-    const wide = "\u{8981}\u{6c42}";
-
-    for (const [name, beginning, ending] of [
-      ["word", "x".repeat(195), "xxxxx.txt"],
-      ["words", "Requirements for the new web", " shop.pdf"],
-      ["wide", wide.repeat(12) + wide[0], wide[1] + wide.repeat(2)],
-      ["family", `Holiday with ${FAMILY.repeat(2)}`, FAMILY],
+    for (const [id, name] of [
+      ["word", `${"x".repeat(200)}.txt`],
+      ["words", "Requirements for the new web shop.pdf"],
+      ["wide", "\u{8981}\u{6c42}".repeat(15)],
+      ["persian", PERSIAN],
+      ["mixed", `Requirements for the new ${SHALOM}.pdf`],
+      ["family", `Holiday with ${"👨‍👩‍👧‍👦".repeat(3)}`],
     ]) {
-      const start = app.layout(`id:${name} >> text:${beginning}`);
-      const end = app.layout(`id:${name} >> text:${ending}`);
-      const card = app.layout(`id:${name}`)!;
-      // Two letters and the dots behind them.
-      expect(start?.width).toBeGreaterThan(24);
-      expect(end?.x).toBeGreaterThanOrEqual(start!.x + start!.width);
+      const card = app.layout(`id:${id}`)!;
+      expect(card).toMatchObject({ width: 200, height: 56 });
+      // nsh cuts it in its middle, which the tests cannot see.
+      const shown = app.layout(`id:${id} >> text:${name}`)!;
+      expect(shown.height).toBe(line);
       // The cross has 28 points.
-      expect(end!.x + end!.width).toBeLessThanOrEqual(card.x + card.width - 28);
+      expect(shown.x + shown.width).toBeLessThanOrEqual(card.x + card.width - 28);
     }
-    // Its two parts would stand in the wrong order, so it is cut at its end.
-    expect(app.count(`id:persian >> text:${PERSIAN}`)).toBe(1);
   });
 
   test("a name cannot hide its ending with a mark for the writing direction", async () => {

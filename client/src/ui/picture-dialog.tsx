@@ -1,5 +1,5 @@
 import { ChevronLeft, ChevronRight } from "lucide";
-import { computed, effect, Image, keymap, Text, View } from "nsh";
+import { computed, Image, keymap, Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Dialog as BaseDialog } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -9,30 +9,35 @@ import { Button } from "./button";
 const BOX =
   "m-auto h-[90%] w-[90%] gap-3 rounded-xl border border-border bg-popover p-4 shadow-2xl";
 
+interface Picture {
+  id: string;
+  name: string;
+  picture: string;
+}
+
 export interface PictureDialogProps {
-  pictures: readonly { name: string; picture: string }[];
-  /** Which one shows. Without a number, the dialog is closed. */
-  shown: number | null;
-  /** A person goes to another one or closes the dialog, or the list has got too short. */
-  onShow: (shown: number | null) => void;
+  pictures: readonly Picture[];
+  /** The identifier of the one that shows. If there is none or it has gone, the dialog is closed. */
+  shown: string | null;
+  /** A person goes to another one, or closes the dialog. */
+  onShow: (shown: string | null) => void;
   /** The buttons, the one that closes last. */
   actions: JSX.Element;
 }
 
 /** A picture as large as the window allows, with the ones before and after it. */
 export function PictureDialog(props: PictureDialogProps) {
-  const end = () => props.pictures.length - 1;
+  const index = () => props.pictures.findIndex((it) => it.id === props.shown);
   // The last one stays while the dialog fades out.
-  const index = computed<number>((last) => Math.max(0, Math.min(props.shown ?? last ?? 0, end())));
-  const name = () => props.pictures[index()]?.name ?? "";
-  const picture = () => props.pictures[index()]?.picture;
-  const { isBroken, failed } = useBroken(picture);
-  effect(() => {
-    if (props.shown !== null && props.shown > end()) props.onShow(end() < 0 ? null : end());
+  const shown = computed<(Picture & { index: number }) | undefined>((last) => {
+    const found = props.pictures[index()];
+    return found ? { ...found, index: index() } : last;
   });
+  const name = () => shown()?.name ?? "";
+  const { isBroken, failed } = useBroken(() => shown()?.picture);
   return (
     <BaseDialog
-      open={props.shown !== null && end() >= 0}
+      open={index() >= 0}
       animation="fade"
       accessibilityLabel={name()}
       backdropClass="bg-scrim"
@@ -50,7 +55,7 @@ export function PictureDialog(props: PictureDialogProps) {
               class="size-full object-contain"
               role="image"
               accessibilityLabel={t("attachment.picture", { name: name() })}
-              src={picture()}
+              src={shown()?.picture}
               onError={failed}
             />
           }
@@ -60,7 +65,7 @@ export function PictureDialog(props: PictureDialogProps) {
       </View>
       <View class="flex-row flex-wrap items-center gap-2">
         <If when={props.pictures.length > 1}>
-          <Steps index={index()} count={props.pictures.length} onStep={props.onShow} />
+          <Steps pictures={props.pictures} index={shown()?.index ?? 0} onShow={props.onShow} />
         </If>
         <View class="flex-1" />
         {props.actions}
@@ -69,15 +74,18 @@ export function PictureDialog(props: PictureDialogProps) {
   );
 }
 
-function Steps(props: { index: number; count: number; onStep: (index: number) => void }) {
-  const isFirst = () => props.index === 0;
-  const isLast = () => props.index === props.count - 1;
-  const back = () => {
-    if (!isFirst()) props.onStep(props.index - 1);
+function Steps(props: {
+  pictures: readonly Picture[];
+  index: number;
+  onShow: (shown: string) => void;
+}) {
+  const before = () => props.pictures[props.index - 1];
+  const after = () => props.pictures[props.index + 1];
+  const go = (next: Picture | undefined) => {
+    if (next) props.onShow(next.id);
   };
-  const forth = () => {
-    if (!isLast()) props.onStep(props.index + 1);
-  };
+  const back = () => go(before());
+  const forth = () => go(after());
   keymap.bind({ left: back, right: forth });
   return (
     <>
@@ -87,11 +95,11 @@ function Steps(props: { index: number; count: number; onStep: (index: number) =>
         iconOnly
         variant="ghost"
         size="small"
-        disabled={isFirst()}
+        disabled={!before()}
         onPress={back}
       />
       <Text class="text-xs text-muted-foreground">
-        {t("attachment.position", { number: props.index + 1, count: props.count })}
+        {t("attachment.position", { number: props.index + 1, count: props.pictures.length })}
       </Text>
       <Button
         label={t("attachment.next")}
@@ -99,7 +107,7 @@ function Steps(props: { index: number; count: number; onStep: (index: number) =>
         iconOnly
         variant="ghost"
         size="small"
-        disabled={isLast()}
+        disabled={!after()}
         onPress={forth}
       />
     </>

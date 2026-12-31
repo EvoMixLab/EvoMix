@@ -1,6 +1,8 @@
 import { computed, signal, View } from "nsh";
 import type { PasteEvent, ViewRef } from "nsh";
 import { t } from "nsh/i18n";
+import { basename } from "path";
+import { fileURLToPath } from "url";
 import { AttachmentTile } from "../ui/attachment-tile";
 import { Button } from "../ui/button";
 import { Composer } from "../ui/composer";
@@ -54,7 +56,7 @@ function Adding(props: { onChoose: (name: string) => void }) {
     if (next && hadFocus) tiles.get(next.id)?.focus();
   };
   const paste = (pasted: PasteEvent) => {
-    const names = pasted.uris.map((uri) => uri.slice(uri.lastIndexOf("/") + 1));
+    const names = pasted.uris.map((uri) => basename(fileURLToPath(uri)));
     // The text of files is only their names. Word and spreadsheets copy a picture of their text, and
     // some browsers the address of a picture.
     const hasAddress = pasted.files.length > 0 && /^https?:\/\/\S+$/.test(pasted.text.trim());
@@ -142,22 +144,23 @@ function Dropping() {
 }
 
 function Sent(props: { onChoose: (name: string) => void }) {
-  const shown = signal<number | null>(null);
+  const shown = signal<string | null>(null);
   const pictures = [
-    { name: t("gallery.attachments.login"), picture: LOGIN },
-    { name: t("gallery.attachments.whiteboard"), picture: WHITEBOARD },
-    { name: t("gallery.attachments.old"), picture: GONE },
+    { id: "1", name: t("gallery.attachments.login"), picture: LOGIN },
+    { id: "2", name: t("gallery.attachments.whiteboard"), picture: WHITEBOARD },
+    { id: "3", name: t("gallery.attachments.old"), picture: GONE },
   ];
-  const show = () => props.onChoose(pictures[shown() ?? 0]?.name ?? "");
+  const show = () => props.onChoose(pictures.find((it) => it.id === shown())?.name ?? "");
   return (
     <View class="flex-row flex-wrap items-end justify-end gap-2" testID="attachments-sent">
       <Each of={pictures}>
-        {(picture, index) => (
+        {(picture) => (
           <AttachmentTile
-            {...picture()}
+            name={picture().name}
+            picture={picture().picture}
             about={t("gallery.attachments.png")}
             framed
-            onOpen={() => shown.set(index())}
+            onOpen={() => shown.set(picture().id)}
           />
         )}
       </Each>

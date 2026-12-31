@@ -89,23 +89,18 @@ describe("the large picture", () => {
     expect(app.texts()).not.toContain("1 of 1");
   });
 
-  test("it follows a list that gets shorter", async () => {
+  test("it stays with its picture when others go, and closes when that goes", async () => {
     const app = await openAttachments();
     await app.press("role:button[Show the last]");
     expect(app.texts()).toContain("3 of 3");
 
-    await app.press("role:button[Keep 2]");
-    expect(app.count("role:image[Picture two.png]")).toBe(1);
+    await app.press("role:button[Take out one.png]");
+    expect(app.count("role:image[Picture three.png]")).toBe(1);
     expect(app.texts()).toContain("2 of 2");
-    // The screen has to know, too.
-    expect(app.texts()).toContain("Shown: 1");
-    expect(app.enabled("role:button[Next Picture]")).toBe(false);
-    await app.press("role:button[Keep 1]");
-    expect(app.count("role:image[Picture one.png]")).toBe(1);
+    await app.press("role:button[Take out three.png]");
 
-    await app.press("role:button[Keep 0]");
-    expect(app.count("role:button[Keep 0]")).toBe(0);
-    expect(app.texts()).toContain("Shown: none");
+    expect(app.count("role:dialog[three.png]")).toBe(0);
+    expect(app.count("role:image[Picture two.png]")).toBe(0);
   });
 
   test("Escape and Close close it, and the focus returns to the picture", async () => {

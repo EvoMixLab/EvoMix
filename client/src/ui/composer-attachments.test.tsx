@@ -53,12 +53,16 @@ describe("a composer with attachments", () => {
   test("pasted files go to the screen and not into the text", async () => {
     const app = await openGallery();
 
-    await app.paste(TEXT, { text: "notes.md", uris: ["file:///work/notes.md"] });
+    await app.paste(TEXT, {
+      text: "my notes.md\rdesigns",
+      uris: ["file:///work/my%20notes.md", "file:///work/designs/"],
+    });
     await app.paste(TEXT, { files: [THEME] });
 
     expect(app.value(TEXT)).toBe("");
-    expect(app.count(`${ADDING} >> role:button[notes.md, PDF, 2.4 MB]`)).toBe(1);
-    expect(app.count(`${ADDING} >> role:button[theme.json, PDF, 2.4 MB]`)).toBe(1);
+    for (const name of ["my notes.md", "designs", "theme.json"]) {
+      expect(app.count(`${ADDING} >> role:button[${name}, PDF, 2.4 MB]`)).toBe(1);
+    }
   });
 
   test("a picture that comes with a text does not count", async () => {
