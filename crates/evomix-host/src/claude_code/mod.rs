@@ -51,12 +51,12 @@ impl ClaudeCode {
 
 /// A failure with a label the ACP error carries as `data.kind`.
 pub(crate) fn failure(label: &str, message: String) -> DriverError {
-    DriverError {
-        kind: DriverErrorKind::General,
+    DriverError::new(
+        DriverErrorKind::General,
         message,
-        detail: String::new(),
-        hook_kind: Some(label.to_owned()),
-    }
+        String::new(),
+        Some(label.to_owned()),
+    )
 }
 
 impl Driver for ClaudeCode {

@@ -266,6 +266,36 @@ async fn a_question_asked_during_a_prompt_gets_the_clients_answer() -> TestResul
 }
 
 #[tokio::test]
+async fn a_question_asked_while_a_cancel_is_on_its_way_never_reaches_the_client() -> TestResult {
+    let answers = Arc::new(std::sync::Mutex::new(None));
+    let kept = answers.clone();
+    let driver = MockDriver::with_prompt(move |ctx, _index, _blocks| {
+        let kept = kept.clone();
+        Box::pin(async move {
+            let mut cancel_rx = ctx.cancel_rx.clone();
+            let _ = cancel_rx.changed().await;
+            let mut question = ctx.record.terminal_questions.ask().await?;
+            *lock(&kept) = Some(question.answer().await);
+            Ok(TurnOutcome::cancelled())
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let pending = session.start_prompt("ask", 1).await?;
+    session.cancel().await?;
+    pending.wait().await?;
+    assert_eq!(*lock(&answers), Some(TerminalAnswer::Cancelled));
+    let frames = written_frames(&session.client)?;
+    assert!(
+        !frames
+            .iter()
+            .any(|frame| frame["method"] == json!("session/request_permission")),
+        "{frames:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn closing_the_session_cancels_an_open_question() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
     let mut question = session.record.terminal_questions.ask().await?;

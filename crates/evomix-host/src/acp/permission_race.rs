@@ -77,4 +77,23 @@ mod tests {
         let outcome = tokio::time::timeout(Duration::from_secs(3600), race).await;
         assert!(matches!(outcome, Ok(RaceResult::Expired)));
     }
+
+    #[tokio::test]
+    async fn an_answer_counts_when_everything_else_is_ready_too() {
+        for _ in 0..100 {
+            let mut response: BoxFuture<'static, Result<(), agent_client_protocol::Error>> =
+                Box::pin(std::future::ready(Ok(())));
+            let (cancel_sender, mut cancel_rx) = watch::channel(0_u64);
+            cancel_sender.send_replace(1);
+            let (ended_sender, mut ended) = oneshot::channel::<()>();
+            drop(ended_sender);
+            let race = race_request(
+                Duration::from_nanos(1),
+                &mut response,
+                &mut cancel_rx,
+                &mut ended,
+            );
+            assert!(matches!(race.await, RaceResult::Response(Ok(()))));
+        }
+    }
 }

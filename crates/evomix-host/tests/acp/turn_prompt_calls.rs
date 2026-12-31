@@ -2,10 +2,12 @@
 
 use evomix_host::acp::{DriverError, TurnOutcome};
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::TestResult;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
+use crate::permission_hook::PostedHook;
 use crate::wire_frames::{error_code, written_frames};
 use crate::wire_session::WireSession;
 
@@ -93,10 +95,12 @@ async fn a_named_answer_to_a_cancelled_turn_closes_its_calls_as_cancelled() -> T
     let driver = MockDriver::with_prompt(|ctx, _index, _blocks| {
         Box::pin(async move {
             let input = json!({"command": "sleep 9"});
-            ctx.record
-                .tools
-                .bind_tool_use("toolu_c", "Bash", &input, Some("prompt-c"))
-                .await;
+            for (tool_id, prompt_id) in [("toolu_c", "prompt-c"), ("toolu_other", "prompt-other")] {
+                let tools = &ctx.record.tools;
+                tools
+                    .bind_tool_use(tool_id, "Bash", &input, Some(prompt_id))
+                    .await;
+            }
             let mut cancel_rx = ctx.cancel_rx.clone();
             let _ = cancel_rx.changed().await;
             Ok(TurnOutcome::end_turn().with_prompt_id("prompt-c"))
@@ -117,6 +121,59 @@ async fn a_named_answer_to_a_cancelled_turn_closes_its_calls_as_cancelled() -> T
         .filter_map(|frame| frame["params"]["update"]["content"][0]["content"]["text"].as_str())
         .next_back();
     assert_eq!(text, Some("Cancelled"), "{frames:?}");
+    let other = statuses(&frames, "toolu_other");
+    assert!(
+        other.iter().all(|(_, status)| status != "failed"),
+        "a call of another prompt stays open: {other:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_call_that_names_no_turn_is_closed_by_the_next_answer() -> TestResult {
+    let driver = MockDriver::with_prompt(|ctx, _index, _blocks| {
+        Box::pin(async move {
+            let input = json!({"command": "ls g"});
+            let tools = &ctx.record.tools;
+            tools.record_pre_tool("s", "toolu_g", "Bash", &input).await;
+            Ok(TurnOutcome::end_turn().with_prompt_id("prompt-g"))
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let reply = session.prompt("run").await?;
+    let frames = written_frames(&session.client)?;
+    let response = reply_index(&frames, &reply["id"])?;
+    assert!(failed_before(&frames, "toolu_g", response), "{frames:?}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// No `PreToolUse` was seen for the call, so only the question itself says which turn it belongs to.
+#[tokio::test]
+async fn a_question_without_its_call_stays_open_when_another_turn_is_answered() -> TestResult {
+    let (release, gate) = watch::channel(false);
+    let driver = MockDriver::with_prompt(move |_ctx, _index, _blocks| {
+        let mut gate = gate.clone();
+        Box::pin(async move {
+            let _ = gate.wait_for(|open| *open).await;
+            Ok(TurnOutcome::end_turn().with_prompt_id("prompt-a"))
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let pending = session.start_prompt("run", 1).await?;
+    let body = json!({
+        "session_id": "s", "prompt_id": "prompt-b", "tool_name": "Bash",
+        "tool_input": {"command": "ls"}, "permission_suggestions": []
+    });
+    let hook = PostedHook::post(session.record.hook_url("PermissionRequest")?, body);
+    let question = session.client.next_permission_request().await?;
+    release.send_replace(true);
+    pending.wait().await?;
+
+    session.select_option(&question, "allow-once").await?;
+    let decision = hook.decision().await?;
+    assert_eq!(decision["behavior"], json!("allow"), "{decision}");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

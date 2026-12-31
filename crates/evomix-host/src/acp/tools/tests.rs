@@ -10,6 +10,7 @@ use tokio::sync::{Notify, mpsc, watch};
 
 use super::{ToolHandle, lock_states};
 use crate::acp::driver::{BoxFuture, DriverError};
+use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
 use crate::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use crate::acp::pairing::PoolCounts;
@@ -49,6 +50,15 @@ fn spawn_announce_counter() -> (UpdateSender, Arc<AtomicUsize>, tokio::task::Joi
         }
     });
     (UpdateSender::from_channel(sender), announced, drain)
+}
+
+fn bash_request(input: &Value) -> PermissionRequestHook {
+    PermissionRequestHook {
+        session_id: "hook-session".to_owned(),
+        tool_name: "Bash".to_owned(),
+        tool_input: input.clone(),
+        ..Default::default()
+    }
 }
 
 fn assert_bounded_after_turn(handle: &ToolHandle, turn: usize) {
@@ -113,9 +123,7 @@ async fn a_tool_use_that_arrives_after_its_turn_binds_the_permission_call()
     let (updates, announced, drain) = spawn_announce_counter();
     let handle = ToolHandle::new(SessionId::new("session-late"), updates, Duration::ZERO);
     let input = json!({"command": "ls"});
-    let (permission_id, _update) = handle
-        .prepare_permission("hook-session", "Bash", &input)
-        .await?;
+    let (permission_id, _update) = handle.prepare_permission(&bash_request(&input)).await?;
     handle.sweep_open("Turn ended").await;
     let bound = handle
         .bind_tool_use("toolu_late", "Bash", &input, None)
@@ -145,9 +153,7 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
         for call in 0..CALLS_PER_TURN {
             let padding = "x".repeat(PADDING_BYTES);
             let input = json!({"command": format!("ls {turn} {call} {padding}")});
-            let (permission_id, _update) = handle
-                .prepare_permission("hook-session", "Bash", &input)
-                .await?;
+            let (permission_id, _update) = handle.prepare_permission(&bash_request(&input)).await?;
             if first.is_none() {
                 first = Some(input.clone());
             }
@@ -305,9 +311,7 @@ async fn a_late_tool_use_gives_its_permission_call_the_prompt_id()
         Duration::ZERO,
     );
     let input = json!({"command": "ls"});
-    let (permission_id, _update) = handle
-        .prepare_permission("hook-session", "Bash", &input)
-        .await?;
+    let (permission_id, _update) = handle.prepare_permission(&bash_request(&input)).await?;
     assert_eq!(prompt_of(&handle, &permission_id), None);
     handle
         .bind_tool_use("toolu_late_owned", "Bash", &input, Some("prompt-c"))

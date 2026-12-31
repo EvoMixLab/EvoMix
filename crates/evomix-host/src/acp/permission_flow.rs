@@ -28,7 +28,6 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// Shared per-hook state used by the future-drop guard when the HTTP client disconnects.
 pub(crate) struct SharedTicket {
     acp_request_id: Mutex<Option<Value>>,
-    tool_id: Mutex<Option<String>>,
     cancel_sent: AtomicBool,
 }
 
@@ -36,7 +35,6 @@ impl SharedTicket {
     fn new() -> Self {
         Self {
             acp_request_id: Mutex::new(None),
-            tool_id: Mutex::new(None),
             cancel_sent: AtomicBool::new(false),
         }
     }
@@ -127,20 +125,8 @@ impl Drop for TicketGuard {
         if self.finished {
             return;
         }
+        // Its call can still run, for example after a yes in the terminal, so only its own end gives it a status.
         self.shared.cancel_outstanding(&*self.flow.channel);
-        if let Some(tool_id) = lock(&self.shared.tool_id).clone()
-            && let Ok(runtime) = tokio::runtime::Handle::try_current()
-        {
-            let tools = self.flow.tools.clone();
-            runtime.spawn(async move {
-                tools
-                    .complete_tool(&tool_id, true, CANCELLED_MESSAGE, None)
-                    .await;
-                if let Err(error) = tools.flush().await {
-                    tracing::warn!(%error, "flush after cancelling a tool failed");
-                }
-            });
-        }
     }
 }
 
@@ -166,7 +152,7 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     let mut cancel_rx = flow.cancel_epoch.subscribe();
     let prepared = flow
         .tools
-        .prepare_permission(&hook.session_id, &hook.tool_name, &hook.tool_input)
+        .prepare_permission(&hook)
         .await
         .inspect_err(|error| {
             tracing::warn!(%error, "permission request could not be shown as a tool call");
@@ -175,7 +161,6 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
         guard.finished = true;
         return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
     };
-    *lock(&guard.shared.tool_id) = Some(tool_id.clone());
 
     let request = permission_request(&flow, &context, tool_update);
     let ended = flow.tools.watch_call_end(&tool_id);
@@ -226,11 +211,7 @@ fn fallback_cancel_outcome() -> TicketOutcome {
 }
 
 async fn deny_unsupported_question(flow: &FlowInner, hook: &PermissionRequestHook) {
-    match flow
-        .tools
-        .prepare_permission(&hook.session_id, &hook.tool_name, &hook.tool_input)
-        .await
-    {
+    match flow.tools.prepare_permission(hook).await {
         Ok((tool_id, _)) => {
             flow.tools
                 .complete_tool(&tool_id, true, MULTI_QUESTION_GUIDANCE, None)

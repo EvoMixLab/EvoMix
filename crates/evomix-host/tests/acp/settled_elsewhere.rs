@@ -4,6 +4,7 @@ use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::http_client::post_url;
+use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::permission_hook::{PostedHook, decision_of};
 use crate::wire_frames::written_frames;
@@ -123,6 +124,25 @@ async fn a_turn_that_ends_without_a_hook_withdraws_its_question() -> TestResult 
     Ok(())
 }
 
+#[tokio::test]
+async fn a_call_whose_hook_hangs_up_ends_as_it_really_ended() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let call = json!("toolu_1");
+    let mut body = tool_hook_body(&call);
+    assert_eq!(post_hook(&session, "PreToolUse", body.clone()).await?, 200);
+    let (hook, permission) = open_question(&session).await?;
+    assert_eq!(call_of(&permission), call);
+
+    hook.hang_up();
+    eventually(|| session.client.cancels_of(&permission["id"]) == 1).await?;
+    body["tool_response"] = json!("ok");
+    assert_eq!(post_hook(&session, "PostToolUse", body).await?, 200);
+    session.prompt("after").await?;
+    assert_eq!(statuses_of(&session, &call)?, ["pending", "completed"]);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
 /// A subagent's question, whose call has no `tool_call` of its own.
 async fn open_subagent_question(session: &WireSession) -> TestResult<(PostedHook, Value)> {
     let body = json!({
@@ -144,6 +164,24 @@ async fn a_subagent_question_is_withdrawn_when_its_call_ends() -> TestResult {
     assert_eq!(post_hook(&session, "PostToolUse", body).await?, 200);
     assert_withdrawn(&session, hook, &permission).await?;
     session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_subagent_question_is_withdrawn_when_its_call_is_refused_or_fails() -> TestResult {
+    for (event, field) in [
+        ("PermissionDenied", "reason"),
+        ("PostToolUseFailure", "error"),
+    ] {
+        let session = WireSession::start(MockDriver::new()).await?;
+        let (hook, permission) = open_subagent_question(&session).await?;
+        let mut body = tool_hook_body(&call_of(&permission));
+        body["agent_id"] = json!("agent-1");
+        body[field] = json!("no");
+        assert_eq!(post_hook(&session, event, body).await?, 200, "{event}");
+        assert_withdrawn(&session, hook, &permission).await?;
+        session.client.shutdown_and_join().await??;
+    }
     Ok(())
 }
 
