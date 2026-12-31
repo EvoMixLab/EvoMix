@@ -273,5 +273,5 @@ fn a_marked_screen_that_ends_is_seen_once() {
     let mut filter = Filter::default();
     assert!(!filter.read(b"\x1b[?2026habc").finished_one);
     assert!(filter.read(b"\x1b[?2026l").finished_one);
-    assert!(!filter.read(b"x").finished_one);
+    assert!(!filter.read(b"\x1b[?2026:1l\x1b[?2026;7lx").finished_one);
 }

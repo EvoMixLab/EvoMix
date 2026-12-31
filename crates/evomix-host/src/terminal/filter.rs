@@ -109,7 +109,10 @@ impl Perform for Writer {
                 self.marks = MARKS_PER_LETTER;
                 return;
             }
-            (b"?", 'l') if numbers().eq([2026]) => self.passed.finished_one = true,
+            // The emulator takes only exactly this for the end.
+            (b"?", 'l') if params.iter().eq([[2026].as_slice()]) => {
+                self.passed.finished_one = true;
+            }
             (b"?", 'h' | 'l') if numbers().any(|number| number == 7) => {
                 self.cuts_lines = action == 'l';
             }
