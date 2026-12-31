@@ -2,6 +2,7 @@
 //! folder next to the database.
 
 mod convert;
+mod disks;
 mod error;
 mod files;
 mod format;
@@ -19,10 +20,11 @@ use tokio::fs::canonicalize;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
 use tokio::task::spawn_blocking;
-use tokio::time::timeout;
+use tokio::time::Instant;
 
 use crate::{Store, StoreError};
 use convert::{SIPS, convert};
+use disks::Disks;
 pub use error::{AttachError, Unsendable};
 pub(crate) use files::Files;
 use remove::Leftovers;
@@ -30,10 +32,6 @@ use take::{Taken, take};
 
 /// How many files are read at a time.
 const READERS: usize = 4;
-
-/// How many threads can wait for disks that do not answer. Everything that reads files needs one of
-/// the 512 threads of tokio.
-const HANGING: usize = 64;
 
 /// How many pictures are converted at a time.
 const CONVERTERS: usize = 2;
@@ -57,8 +55,8 @@ pub(crate) struct Attachments {
     folder: Arc<Path>,
     files: Files,
     leftovers: Arc<Leftovers>,
+    disks: Disks,
     readers: Arc<Semaphore>,
-    threads: Arc<Semaphore>,
     converters: Arc<Semaphore>,
 }
 
@@ -70,13 +68,14 @@ impl Attachments {
             .await
             .map_err(|error| StoreError::failed(store.path(), error))?;
         let folder: Arc<Path> = database.with_file_name("attachments").into();
+        let disks = Disks::new();
         Ok(Self {
             store: store.clone(),
             leftovers: Arc::new(Leftovers::find(store, &folder).await?),
-            files: Files::open(folder.clone()).await,
+            files: Files::open(folder.clone(), disks.clone()).await,
             folder,
+            disks,
             readers: Arc::new(Semaphore::new(READERS)),
-            threads: Arc::new(Semaphore::new(HANGING)),
             converters: Arc::new(Semaphore::new(CONVERTERS)),
         })
     }
@@ -127,27 +126,14 @@ impl Attachments {
         work: impl FnOnce() -> Result<T, AttachError> + Send + 'static,
     ) -> Result<T, AttachError> {
         let _place = self.readers.acquire().await;
-        let threads = self.threads.clone();
-        let reading = async {
-            let thread = threads.acquire_owned().await;
-            spawn_blocking(move || {
-                let result = work();
-                drop(thread);
-                result
-            })
-            .await
-        };
-        match timeout(PATIENCE, reading).await {
-            Ok(finished) => self.store.joined(finished).map_err(AttachError::Store)?,
-            Err(_) => Err(AttachError::Slow),
-        }
+        let read = self.disks.ask(Instant::now() + PATIENCE, work).await;
+        read.unwrap_or(Err(AttachError::Slow))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc;
 
     use evomix_protocol::AttachmentKind;
@@ -208,53 +194,6 @@ mod tests {
         while fs::read_dir(&attachments.folder)?.count() > 0 {
             yield_now().await;
         }
-        Ok(())
-    }
-
-    /// Everything that reads files needs a thread, and there are 512 of them.
-    #[tokio::test]
-    async fn disks_that_never_answer_leave_threads_for_others()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let store = Store::open(&folder.path().join("sessions.db")).await?;
-        let attachments = Attachments::open(&store).await?;
-        let begun = Arc::new(AtomicUsize::new(0));
-        let read = |answer: mpsc::Receiver<()>| {
-            let (attachments, begun) = (attachments.clone(), begun.clone());
-            let work = move || {
-                begun.fetch_add(1, Ordering::Relaxed);
-                let _ = answer.recv();
-                Ok(())
-            };
-            tokio::spawn(async move { attachments.read(work).await })
-        };
-        pause();
-        let mut disks = Vec::new();
-        for count in 1..=64 {
-            let (disk, answer) = mpsc::channel();
-            disks.push(disk);
-            let reading = read(answer);
-            while begun.load(Ordering::Relaxed) < count {
-                yield_now().await;
-            }
-            advance(PATIENCE + Duration::from_secs(1)).await;
-            assert!(matches!(reading.await?, Err(AttachError::Slow)));
-        }
-
-        let (_, answers_at_once) = mpsc::channel();
-        let next = read(answers_at_once);
-        for _ in 0..100 {
-            std::thread::sleep(Duration::from_millis(1));
-            yield_now().await;
-        }
-        assert!(!next.is_finished());
-        advance(PATIENCE + Duration::from_secs(1)).await;
-        assert!(matches!(next.await?, Err(AttachError::Slow)));
-        assert_eq!(begun.load(Ordering::Relaxed), 64);
-
-        drop(disks);
-        let (_, answers_at_once) = mpsc::channel();
-        read(answers_at_once).await??;
         Ok(())
     }
 

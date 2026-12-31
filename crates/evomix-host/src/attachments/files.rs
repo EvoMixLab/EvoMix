@@ -6,16 +6,15 @@ mod tests;
 use std::env::temp_dir;
 use std::fs::{self, Metadata};
 use std::io;
-use std::panic::resume_unwind;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_protocol::{Attachment, AttachmentKind};
 use tokio::fs::canonicalize;
-use tokio::task::spawn_blocking;
-use tokio::time::{Instant, timeout_at};
+use tokio::time::Instant;
 
+use super::disks::Disks;
 use super::path::arrives;
 use super::take::{closed, modified};
 use super::{AttachError, Unsendable};
@@ -33,12 +32,13 @@ pub(crate) struct Files {
     copies: Arc<Path>,
     /// Folders in which the system removes files at any time.
     temporary: Arc<[PathBuf]>,
+    disks: Disks,
     look: Look,
 }
 
 impl Files {
     /// With the folders for temporary files of this computer.
-    pub async fn open(copies: Arc<Path>) -> Self {
+    pub(super) async fn open(copies: Arc<Path>, disks: Disks) -> Self {
         let mut temporary = Vec::new();
         for folder in [
             temp_dir(),
@@ -49,13 +49,17 @@ impl Files {
             // The path of an attachment has no symbolic links, and not every system has all of these.
             temporary.extend(canonicalize(folder).await);
         }
-        Self::new(copies, temporary.into())
+        Self {
+            disks,
+            ..Self::new(copies, temporary.into())
+        }
     }
 
     pub fn new(copies: Arc<Path>, temporary: Arc<[PathBuf]>) -> Self {
         Self {
             copies,
             temporary,
+            disks: Disks::new(),
             look: |path| fs::metadata(path),
         }
     }
@@ -79,8 +83,8 @@ impl Files {
         for attachment in attachments {
             let path = self.copy(attachment).or_else(|| attachment.path.clone());
             let (path, look) = (path.unwrap_or_default(), self.look);
-            let about = in_time(deadline, move || look(Path::new(&path))).await;
-            let reason = match about {
+            let about = self.disks.ask(deadline, move || look(Path::new(&path)));
+            let reason = match about.await {
                 Some(Ok(about)) if is_the_same_kind(&about, attachment) => continue,
                 Some(Ok(_)) => AttachError::Missing,
                 Some(Err(error)) => closed(error),
@@ -97,7 +101,7 @@ impl Files {
         let messages = Arc::new(messages);
         let (files, asked) = (self.clone(), messages.clone());
         let looked = move || files.parts_of(&asked, Some(files.look));
-        let parts = in_time(Instant::now() + PATIENCE, looked).await;
+        let parts = self.disks.ask(Instant::now() + PATIENCE, looked).await;
         parts.unwrap_or_else(|| self.parts_of(&messages, None))
     }
 
@@ -169,20 +173,5 @@ fn is_the_same_kind(about: &Metadata, attachment: &Attachment) -> bool {
     match attachment.kind {
         AttachmentKind::Folder => about.is_dir(),
         AttachmentKind::File | AttachmentKind::Picture => about.is_file(),
-    }
-}
-
-/// Does work that looks at files. None if their disk does not answer in time. The work then keeps its
-/// thread.
-async fn in_time<T: Send + 'static>(
-    deadline: Instant,
-    work: impl FnOnce() -> T + Send + 'static,
-) -> Option<T> {
-    let finished = timeout_at(deadline, spawn_blocking(work)).await.ok()?;
-    match finished.map_err(tokio::task::JoinError::try_into_panic) {
-        Ok(result) => Some(result),
-        Err(Ok(panic)) => resume_unwind(panic),
-        // Only the end of the program gives such work up.
-        Err(Err(_)) => None,
     }
 }
