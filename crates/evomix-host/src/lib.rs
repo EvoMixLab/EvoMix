@@ -16,7 +16,7 @@ mod store;
 mod watcher;
 
 pub use agent::{Agent, Setup, Step};
-pub use claude_trust::{ClaudeTrustError, trust_in_claude_code};
+pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{

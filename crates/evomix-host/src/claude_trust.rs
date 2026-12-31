@@ -4,6 +4,7 @@
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, ErrorKind, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 use std::{error, fmt};
@@ -24,6 +25,20 @@ const ATTEMPTS: usize = 20;
 
 /// Two sessions that start at the same time must not write over each other's entry.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+
+/// What a person's yes to a folder does for Claude Code.
+#[must_use]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ClaudeTrust {
+    /// It counts for Claude Code too.
+    Given,
+    /// Claude Code asks at every start, because the folder is the home folder or lies around it. Trust covers
+    /// all folders inside, so EvoMix does not give it.
+    HomeFolder,
+    /// Claude Code asks by itself. It has never run here, or its variables do not say where its file and the
+    /// home folder are.
+    NotSetUp,
+}
 
 /// Why a folder could not be added to the ones that Claude Code trusts.
 #[derive(Debug)]
@@ -49,39 +64,48 @@ impl error::Error for ClaudeTrustError {
 /// `folder` is the root of its Git repository, or the folder itself outside of one, without symbolic
 /// links. Claude Code gets the variables in `environment`, which decide where its file is.
 ///
-/// Nothing is written where Claude Code has to ask by itself: when it has never run here, for the home
-/// folder and the ones around it, because trust covers all folders inside, and when the variables do
-/// not say where these are.
+/// Nothing is written for the home folder and the ones around it, and nothing when Claude Code has never
+/// run here. The result says so, because Claude Code then asks by itself.
 pub async fn trust_in_claude_code(
     environment: &Environment,
     folder: &Path,
-) -> Result<(), ClaudeTrustError> {
+) -> Result<ClaudeTrust, ClaudeTrustError> {
     let home = environment.get("HOME");
     let settings = environment.get("CLAUDE_CONFIG_DIR");
     let settings = settings.filter(|path| !path.is_empty());
     let (Some(home), Some(place)) = (home, settings.or(home)) else {
-        return Ok(());
+        return Ok(ClaudeTrust::NotSetUp);
     };
     let (home, place) = (PathBuf::from(home), Path::new(place));
     // A relative path means something else in every folder.
     if home.is_relative() || place.is_relative() {
-        return Ok(());
+        return Ok(ClaudeTrust::NotSetUp);
     }
     let file = place.join(FILE);
     let (path, folder) = (file.clone(), folder.to_owned());
-    let written = tokio::task::spawn_blocking(move || {
-        let home = fs::canonicalize(home).ok();
-        let home = home.as_deref().and_then(composed);
-        let (Some(home), Some(folder)) = (home, composed(&folder)) else {
-            return Ok(());
+    let given = tokio::task::spawn_blocking(move || {
+        let (Ok(home), Some(name)) = (fs::canonicalize(home), composed(&folder)) else {
+            return Ok(ClaudeTrust::NotSetUp);
         };
-        if Path::new(&home).starts_with(&folder) {
-            return Ok(());
+        if holds(&folder, &home) {
+            return Ok(ClaudeTrust::HomeFolder);
         }
-        add(&path, &folder, || ())
+        add(&path, &name, || ())
     });
-    let written = written.await.unwrap_or_else(|error| Err(error.into()));
-    written.map_err(|reason| ClaudeTrustError { file, reason })
+    let given = given.await.unwrap_or_else(|error| Err(error.into()));
+    given.map_err(|reason| ClaudeTrustError { file, reason })
+}
+
+/// Whether `inner` is this folder or lies in it. One folder can have several names that are no links, so
+/// the folders themselves are compared as well.
+fn holds(folder: &Path, inner: &Path) -> bool {
+    let names = composed(inner).zip(composed(folder));
+    if names.is_some_and(|(inner, folder)| Path::new(&inner).starts_with(folder)) {
+        return true;
+    }
+    let identity = |path: &Path| fs::metadata(path).map(|data| (data.dev(), data.ino())).ok();
+    let folder = identity(folder);
+    folder.is_some() && inner.ancestors().any(|around| identity(around) == folder)
 }
 
 /// Claude Code looks for this form of a name, whatever the disk says. A name that is no text cannot
@@ -91,19 +115,22 @@ fn composed(path: &Path) -> Option<String> {
 }
 
 /// `before_replacing` is for a test that changes the file in this moment.
-fn add(path: &Path, folder: &str, mut before_replacing: impl FnMut()) -> io::Result<()> {
+fn add(path: &Path, folder: &str, mut before_replacing: impl FnMut()) -> io::Result<ClaudeTrust> {
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(PoisonError::into_inner);
     let real = match fs::canonicalize(path) {
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(ClaudeTrust::NotSetUp),
         real => real?,
     };
+    if !fs::metadata(&real)?.is_file() {
+        return Err(io::Error::other("it is not a file"));
+    }
     for _ in 0..ATTEMPTS {
         let old = fs::read_to_string(&real)?;
         let Some(new) = with_trust(&old, folder)? else {
-            return Ok(());
+            return Ok(ClaudeTrust::Given);
         };
         if replace(&real, &old, &new, &mut before_replacing)? {
-            return Ok(());
+            return Ok(ClaudeTrust::Given);
         }
     }
     Err(io::Error::other("another program changes it all the time"))
@@ -134,20 +161,28 @@ fn replace(
 
 /// The text with trust in this folder, or nothing if it says so already. Everything else stays as it
 /// is, byte for byte: a program that reads the file and writes it again would round large numbers.
-fn with_trust(text: &str, folder: &str) -> serde_json::Result<Option<String>> {
+fn with_trust(text: &str, folder: &str) -> io::Result<Option<String>> {
     let trust = format!("\"{TRUSTED}\":true");
     let folder_name = serde_json::to_string(folder)?;
     let entry = format!("{folder_name}:{{{trust}}}");
 
     let config = serde_json::from_str::<&RawValue>(text)?.get();
-    let Some(folders) = member(config, FOLDERS)? else {
-        return with_member(text, config, &format!("\"{FOLDERS}\":{{{entry}}}"));
+    let known = members(config, "the file")?;
+    let Some(folders) = value_of(&known, FOLDERS) else {
+        return Ok(Some(with_member(
+            text,
+            config,
+            &known,
+            &format!("\"{FOLDERS}\":{{{entry}}}"),
+        )));
     };
-    let Some(known) = member(folders, folder)? else {
-        return with_member(text, folders, &entry);
+    let known = members(folders, &format!("\"{FOLDERS}\""))?;
+    let Some(about) = value_of(&known, folder) else {
+        return Ok(Some(with_member(text, folders, &known, &entry)));
     };
-    let Some(trusted) = member(known, TRUSTED)? else {
-        return with_member(text, known, &trust);
+    let known = members(about, "the entry of this folder")?;
+    let Some(trusted) = value_of(&known, TRUSTED) else {
+        return Ok(Some(with_member(text, about, &known, &trust)));
     };
     if trusted == "true" {
         return Ok(None);
@@ -157,11 +192,11 @@ fn with_trust(text: &str, folder: &str) -> serde_json::Result<Option<String>> {
     Ok(Some(format!("{before}true{after}")))
 }
 
-/// Puts a new member at the beginning of an object, which is a part of the text.
-fn with_member(text: &str, object: &str, member: &str) -> serde_json::Result<Option<String>> {
-    let comma = if members(object)?.is_empty() { "" } else { "," };
+/// Puts a new member at the beginning of an object, which is a part of the text and has the `known` ones.
+fn with_member(text: &str, object: &str, known: &[(String, &RawValue)], member: &str) -> String {
+    let comma = if known.is_empty() { "" } else { "," };
     let (before, after) = text.split_at(position(text, object) + 1);
-    Ok(Some(format!("{before}{member}{comma}{after}")))
+    format!("{before}{member}{comma}{after}")
 }
 
 fn position(text: &str, part: &str) -> usize {
@@ -169,14 +204,17 @@ fn position(text: &str, part: &str) -> usize {
 }
 
 /// The value of a member as it stands in the text. The last one counts, as in JavaScript.
-fn member<'text>(object: &'text str, name: &str) -> serde_json::Result<Option<&'text str>> {
-    let mut members = members(object)?.into_iter().rev();
-    let found = members.find(|(known, _)| known == name);
-    Ok(found.map(|(_, value)| value.get()))
+fn value_of<'text>(members: &[(String, &'text RawValue)], name: &str) -> Option<&'text str> {
+    let found = members.iter().rev().find(|(known, _)| known == name);
+    found.map(|(_, value)| value.get())
 }
 
-fn members(object: &str) -> serde_json::Result<Vec<(String, &RawValue)>> {
-    serde_json::from_str(object).map(|Members(members)| members)
+/// The members of an object, which is a part of the text with this `name`. The text is JSON, so the only
+/// thing that can be wrong is that the part is something else.
+fn members<'text>(object: &'text str, name: &str) -> io::Result<Vec<(String, &'text RawValue)>> {
+    serde_json::from_str(object)
+        .map(|Members(members)| members)
+        .map_err(|_| io::Error::new(ErrorKind::InvalidData, format!("{name} is not an object")))
 }
 
 /// The members of an object in their order, with values that point into the text.
@@ -218,13 +256,14 @@ mod tests {
         let mut changes = ["{\"first\":1}", "{\"first\":1,\"second\":2}"].into_iter();
         let mut failed = None;
 
-        add(&file, "/code", || {
+        let given = add(&file, "/code", || {
             if let Some(change) = changes.next() {
                 failed = fs::write(&file, change).err();
             }
         })?;
 
         assert!(failed.is_none(), "{failed:?}");
+        assert_eq!(given, ClaudeTrust::Given);
         let trust = r#""projects":{"/code":{"hasTrustDialogAccepted":true}}"#;
         let expected = format!("{{{trust},\"first\":1,\"second\":2}}");
         assert_eq!(fs::read_to_string(&file)?, expected);

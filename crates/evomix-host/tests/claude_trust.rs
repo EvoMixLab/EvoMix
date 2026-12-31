@@ -4,8 +4,9 @@ use std::fs;
 use std::io::Read as _;
 use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
-use evomix_host::{Environment, trust_in_claude_code};
+use evomix_host::{ClaudeTrust, Environment, trust_in_claude_code};
 use serde_json::{Value, json};
 use tempfile::TempDir;
 
@@ -47,7 +48,8 @@ impl Home {
     }
 
     async fn trust(&self, folder: &str) -> TestResult<String> {
-        trust_in_claude_code(&self.environment(), Path::new(folder)).await?;
+        let trust = trust_in_claude_code(&self.environment(), Path::new(folder)).await?;
+        assert_eq!(trust, ClaudeTrust::Given, "{folder}");
         Ok(fs::read_to_string(self.config())?)
     }
 
@@ -58,6 +60,15 @@ impl Home {
         };
         entries.map(name).collect()
     }
+}
+
+/// The way to this folder from the one that the tests run in.
+fn relative(folder: &Path) -> TestResult<String> {
+    let here = fs::canonicalize(".")?;
+    let up = "../".repeat(here.components().count() - 1);
+    let way = format!("{up}{}", folder.strip_prefix("/")?.display());
+    assert!(fs::exists(&way)?, "{way}");
+    Ok(way)
 }
 
 fn is_trusted(config: &str, folder: &str) -> TestResult<bool> {
@@ -183,9 +194,44 @@ async fn without_a_file_nothing_is_created() -> TestResult {
     let home = tempfile::tempdir()?;
     let environment: Environment = [("HOME", home.path())].into_iter().collect();
 
-    trust_in_claude_code(&environment, Path::new("/code/new")).await?;
+    let trust = trust_in_claude_code(&environment, Path::new("/code/new")).await?;
 
+    assert_eq!(trust, ClaudeTrust::NotSetUp);
     assert_eq!(fs::read_dir(home.path())?.count(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_error_names_the_part_of_the_file_that_is_wrong() -> TestResult {
+    for (config, part) in [
+        ("[]", "the file is not an object"),
+        ("{\n\"projects\": 3}", "\"projects\" is not an object"),
+        (
+            "{\"projects\": {\"/code/new\": 3}}",
+            "the entry of this folder is not an object",
+        ),
+        ("{\n\"projects\": {", "line 2"),
+    ] {
+        let home = Home::with(config)?;
+        let failed = trust_in_claude_code(&home.environment(), Path::new("/code/new")).await;
+        let error = failed.err().ok_or("it was taken")?.to_string();
+        assert!(error.contains(part), "{error}");
+    }
+    Ok(())
+}
+
+/// Reading a pipe waits for somebody who writes, and every later start would wait with it.
+#[tokio::test]
+async fn a_pipe_in_place_of_the_file_is_an_error() -> TestResult {
+    let home = Home::with("{}")?;
+    fs::remove_file(home.config())?;
+    let made = Command::new("mkfifo").arg(home.config()).status()?;
+    assert!(made.success());
+
+    let failed = trust_in_claude_code(&home.environment(), Path::new("/code/new")).await;
+
+    let error = failed.err().ok_or("it was taken")?.to_string();
+    assert!(error.contains("not a file"), "{error}");
     Ok(())
 }
 
@@ -224,19 +270,26 @@ async fn the_folder_for_the_settings_of_claude_code_decides_which_file_it_is() -
         let variables = [("HOME", home), ("CLAUDE_CONFIG_DIR", folder.to_owned())];
         variables.into_iter().collect()
     };
-    let chosen = other.folder.path().display().to_string();
+    let chosen = fs::canonicalize(other.folder.path())?;
+    let folder = Path::new("/code/new");
 
-    trust_in_claude_code(&with(&chosen), Path::new("/code/new")).await?;
-    trust_in_claude_code(&with("relative"), Path::new("/code/new")).await?;
+    let trust = trust_in_claude_code(&with(&relative(&chosen)?), folder).await?;
 
+    assert_eq!(trust, ClaudeTrust::NotSetUp);
+    assert_eq!(fs::read_to_string(other.config())?, "{}");
+
+    let trust = trust_in_claude_code(&with(&chosen.display().to_string()), folder).await?;
+
+    assert_eq!(trust, ClaudeTrust::Given);
     assert!(is_trusted(
         &fs::read_to_string(other.config())?,
         "/code/new"
     )?);
     assert_eq!(fs::read_to_string(home.config())?, "{}");
 
-    trust_in_claude_code(&with(""), Path::new("/code/new")).await?;
+    let trust = trust_in_claude_code(&with(""), folder).await?;
 
+    assert_eq!(trust, ClaudeTrust::Given);
     assert!(is_trusted(
         &fs::read_to_string(home.config())?,
         "/code/new"
@@ -251,14 +304,59 @@ async fn the_home_folder_and_the_ones_around_it_never_get_an_entry() -> TestResu
     let real = fs::canonicalize(home.folder.path())?;
 
     for folder in real.ancestors() {
-        trust_in_claude_code(&home.environment(), folder).await?;
+        let trust = trust_in_claude_code(&home.environment(), folder).await?;
 
+        assert_eq!(trust, ClaudeTrust::HomeFolder, "{folder:?}");
         assert_eq!(fs::read_to_string(home.config())?, "{}", "{folder:?}");
     }
     let inside = real.join("code");
-    trust_in_claude_code(&home.environment(), &inside).await?;
-    let config = fs::read_to_string(home.config())?;
+    let config = home.trust(&inside.to_string_lossy()).await?;
     assert!(is_trusted(&config, &inside.to_string_lossy())?);
+    Ok(())
+}
+
+/// macOS shows every folder of the person under two names, and neither is a link.
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_home_folder_is_known_under_its_other_name() -> TestResult {
+    let home = Home::with("{}")?;
+    let real = fs::canonicalize(home.folder.path())?;
+    let other = Path::new("/System/Volumes/Data").join(real.strip_prefix("/")?);
+    assert_eq!(fs::canonicalize(&other)?, other, "it is no link");
+
+    for (home_folder, folders) in [(&real, &other), (&other, &real)] {
+        let environment: Environment = [("HOME", home_folder)].into_iter().collect();
+        // The first ones are inside the folder for temporary files, which both names have.
+        for folder in folders.ancestors().take(3) {
+            let trust = trust_in_claude_code(&environment, folder).await?;
+
+            assert_eq!(fs::read_to_string(home.config())?, "{}", "{folder:?}");
+            assert_eq!(trust, ClaudeTrust::HomeFolder, "{home_folder:?} {folder:?}");
+        }
+    }
+    Ok(())
+}
+
+/// Only Linux lets a name be something else than text.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_home_folder_whose_name_is_no_text_is_still_known() -> TestResult {
+    use std::ffi::OsStr;
+    use std::os::unix::ffi::OsStrExt;
+
+    let around = tempfile::tempdir()?;
+    let home = around.path().join(OsStr::from_bytes(b"home-\xff"));
+    fs::create_dir(&home)?;
+    let config = home.join(".claude.json");
+    fs::write(&config, "{}")?;
+    let environment: Environment = [("HOME", &home)].into_iter().collect();
+
+    let trust = trust_in_claude_code(&environment, &fs::canonicalize(around.path())?).await?;
+    assert_eq!(trust, ClaudeTrust::HomeFolder);
+    let trust = trust_in_claude_code(&environment, Path::new("/code/new")).await?;
+    assert_eq!(trust, ClaudeTrust::Given);
+
+    assert!(is_trusted(&fs::read_to_string(&config)?, "/code/new")?);
     Ok(())
 }
 
@@ -274,8 +372,9 @@ async fn the_home_folder_is_known_in_both_spellings() -> TestResult {
 
     let environment: Environment = [("HOME", &spellings[0])].into_iter().collect();
     for folder in &spellings {
-        trust_in_claude_code(&environment, folder).await?;
+        let trust = trust_in_claude_code(&environment, folder).await?;
 
+        assert_eq!(trust, ClaudeTrust::HomeFolder, "{folder:?}");
         assert_eq!(fs::read_to_string(&config)?, "{}", "{folder:?}");
     }
     Ok(())
@@ -289,8 +388,10 @@ async fn a_link_to_the_home_folder_hides_it_from_nobody() -> TestResult {
     symlink(home.folder.path(), &link)?;
     let environment: Environment = [("HOME", &link)].into_iter().collect();
 
-    trust_in_claude_code(&environment, &fs::canonicalize(home.folder.path())?).await?;
+    let folder = fs::canonicalize(home.folder.path())?;
+    let trust = trust_in_claude_code(&environment, &folder).await?;
 
+    assert_eq!(trust, ClaudeTrust::HomeFolder);
     assert_eq!(fs::read_to_string(home.config())?, "{}");
     Ok(())
 }
@@ -300,14 +401,16 @@ async fn a_link_to_the_home_folder_hides_it_from_nobody() -> TestResult {
 async fn without_a_known_home_folder_nothing_is_written() -> TestResult {
     let settings = Home::with("{}")?;
     let place = ("CLAUDE_CONFIG_DIR", settings.folder.path());
-    let homes = [None, Some("/no/such/home"), Some("no/such/home")];
+    let homes = [None, Some("/no/such/home"), Some("no/such/home"), Some(".")];
     for home in homes {
         let home = home.map(|home| ("HOME", Path::new(home)));
         let environment: Environment = home.into_iter().chain([place]).collect();
+        for folder in ["/", "/code/new"] {
+            let trust = trust_in_claude_code(&environment, Path::new(folder)).await?;
 
-        trust_in_claude_code(&environment, Path::new("/")).await?;
-
-        assert_eq!(fs::read_to_string(settings.config())?, "{}", "{home:?}");
+            assert_eq!(trust, ClaudeTrust::NotSetUp, "{home:?} {folder}");
+            assert_eq!(fs::read_to_string(settings.config())?, "{}", "{home:?}");
+        }
     }
     Ok(())
 }
@@ -339,7 +442,7 @@ async fn sessions_that_start_at_the_same_time_all_get_their_entry() -> TestResul
         .map(|folder| tokio::spawn(trust(folder, home.environment())))
         .collect();
     for one in started {
-        one.await??;
+        assert_eq!(one.await??, ClaudeTrust::Given);
     }
 
     let config = fs::read_to_string(home.config())?;
