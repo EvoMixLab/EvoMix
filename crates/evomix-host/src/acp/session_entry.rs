@@ -241,15 +241,19 @@ impl SessionEntry {
 
     /// Ends the session because its driver ignored a cancel; the client hears of the end before the prompt answers.
     pub(crate) async fn end_after_ignored_cancel(&self) {
-        if self.end.record(IGNORED_CANCEL_DETAIL.to_owned())
-            && let Err(error) = self
-                .updates
-                .problem("agent_ended", IGNORED_CANCEL_DETAIL)
-                .await
-        {
-            tracing::warn!(%error, "agent_ended notice not sent");
-        }
-        self.close_unawaited(self.end.close_deadline()).await;
+        let is_first_end = self.end.record(IGNORED_CANCEL_DETAIL.to_owned());
+        let notice = async {
+            if is_first_end
+                && let Err(error) = self
+                    .updates
+                    .problem("agent_ended", IGNORED_CANCEL_DETAIL)
+                    .await
+            {
+                tracing::warn!(%error, "agent_ended notice not sent");
+            }
+        };
+        // At the same time, because the notice waits for a client that reads nothing, and the driver must not run on.
+        tokio::join!(notice, self.close_unawaited(self.end.close_deadline()));
     }
 
     /// Whether this caller is the first to start the driver's close, and so must run it.
