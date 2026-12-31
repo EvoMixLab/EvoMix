@@ -7,7 +7,7 @@ use tokio::sync::oneshot;
 
 use crate::background::{attempt, in_background};
 use crate::problem::{Problem, ProblemCode};
-use crate::types::SessionSummary;
+use crate::types::{AgentKind, AgentsAnswer, ModelsAnswer, NewSession, SessionSummary};
 
 /// The login shell that gives agents their variables. Without it in the context of the engine, it
 /// is the one in `SHELL`.
@@ -63,12 +63,54 @@ impl Host {
         Stop::new(move || drop(stop))
     }
 
+    /// Looks for every agent, with the variables that the person's shell has now.
+    pub async fn agents() -> AgentsAnswer {
+        ask(|host| async move { host.agents().await }).await.into()
+    }
+
+    /// The models that an agent offers.
+    pub async fn models(agent: AgentKind) -> ModelsAnswer {
+        ask(move |host| async move { host.models(agent.into()).await })
+            .await
+            .into()
+    }
+
+    /// Keeps the yes of the person to a folder. It counts for all agents.
+    pub async fn trust(folder: String) -> Option<Problem> {
+        ask(|host| async move { host.trust(folder.as_ref()).await })
+            .await
+            .err()
+    }
+
+    /// Stores a session with its first message, and starts the agent. Called again with the same
+    /// session, it does nothing.
+    pub async fn start(session: NewSession) -> Option<Problem> {
+        ask(|host| async move { host.start(session.into()).await })
+            .await
+            .err()
+    }
+
     /// Stops all agents and closes the sessions.
     pub async fn close() {
         if let Some(host) = opened() {
             in_background(async move { host.close().await }).await;
         }
     }
+}
+
+/// Lets the host do this on the background threads.
+async fn ask<T, E, F>(work: impl FnOnce(evomix_host::Host) -> F) -> Result<T, Problem>
+where
+    F: Future<Output = Result<T, E>> + Send + 'static,
+    T: Send + 'static,
+    E: Into<Problem> + Send + 'static,
+{
+    let Some(host) = opened() else {
+        // The screens wait until the sessions are open.
+        let reason = "the sessions are not open yet".to_owned();
+        return Err(Problem::new(ProblemCode::Database, None, Some(reason)));
+    };
+    attempt(work(host)).await
 }
 
 fn login_shell() -> PathBuf {

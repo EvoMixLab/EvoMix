@@ -10,11 +10,15 @@ import { isOpening, openSessions } from "../store/sessions";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 
+/** What else can go wrong while the sessions open. */
+const KNOWN = ["inUse", "newer", "damaged"] as const;
+
 /** Stands in the place of everything, because nothing works without the sessions. */
 export function OpeningProblem(props: { problem: Problem }) {
+  const code = () => KNOWN.find((known) => known === props.problem.code) ?? "database";
   const text = () => {
-    const { code } = props.problem;
-    return code === "database" ? null : t(`opening.${code}.text`);
+    const known = code();
+    return known === "database" ? null : t(`opening.${known}.text`);
   };
   // Where the system has said nothing, the file is not what is wrong.
   const file = () => props.problem.reason && props.problem.path;
@@ -23,7 +27,7 @@ export function OpeningProblem(props: { problem: Problem }) {
     return [path && shortPath(path), props.problem.reason].filter(Boolean).join("\n");
   };
   // Also when the same problem is still there after "Try Again".
-  effect(() => announce(t(`opening.${props.problem.code}.title`)));
+  effect(() => announce(t(`opening.${code()}.title`)));
   return (
     <View class="flex-1 bg-background">
       <TitleBar class="h-12" />
@@ -32,7 +36,7 @@ export function OpeningProblem(props: { problem: Problem }) {
           <Icon icon={Database} class="size-8 tint-muted-foreground" />
           <View class="gap-1">
             <Text class="text-center text-lg font-semibold text-foreground">
-              {t(`opening.${props.problem.code}.title`)}
+              {t(`opening.${code()}.title`)}
             </Text>
             <If when={text()}>
               <Text class="text-center text-sm text-muted-foreground">{text()}</Text>
@@ -63,7 +67,7 @@ export function OpeningProblem(props: { problem: Problem }) {
               )}
             </If>
             {/* Only an update helps against a newer database. */}
-            <If when={props.problem.code !== "newer"}>
+            <If when={code() !== "newer"}>
               <Button
                 label={t("opening.tryAgain")}
                 loading={isOpening()}

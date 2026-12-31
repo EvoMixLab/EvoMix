@@ -1,9 +1,33 @@
 import { open } from "nsh/test";
 import type { App, OpenOptions } from "nsh/test";
-import type { SessionSummary } from "evomix-native";
+import type { AgentReport, Problem, ProblemCode, SessionSummary } from "evomix-native";
+
+export const CODEX: AgentReport = {
+  agent: "codex",
+  status: "ready",
+  found: "0.180.0",
+  needed: "0.160.0",
+  path: "/bin/codex",
+  reason: null,
+};
+
+export const CLAUDE: AgentReport = {
+  ...CODEX,
+  agent: "claudeCode",
+  found: "2.1.400",
+  needed: "2.1.335",
+  path: "/bin/claude",
+};
 
 /** An answer for each function of the host, so that no test reaches a real shell or agent. */
-export const NO_HOST = { "Host.open": null, "Host.onSessions": null };
+export const NO_HOST = {
+  "Host.open": null,
+  "Host.onSessions": null,
+  "Host.agents": { agents: [CODEX], problem: null },
+  "Host.models": { models: [], problem: null },
+  "Host.trust": null,
+  "Host.start": null,
+};
 
 /** Opens the app itself, at the page of the server. Paths are from the test file. */
 export async function openServerPage(options: OpenOptions = {}) {
@@ -14,6 +38,11 @@ export async function openServerPage(options: OpenOptions = {}) {
   });
   await app.press("role:button[Server]");
   return app;
+}
+
+/** What the host answers when something does not work. */
+export function problem(code: ProblemCode, path: string | null, reason?: string): Problem {
+  return { code, path, reason: reason ?? null, repository: null };
 }
 
 /** A moment on this day of December 2026. */
@@ -35,7 +64,7 @@ export function session(change: Partial<SessionSummary> = {}): SessionSummary {
   };
 }
 
-export interface ScreenOptions extends Pick<OpenOptions, "storage"> {
+export interface ScreenOptions extends Pick<OpenOptions, "storage" | "width"> {
   /** What the host tells first. Without them it has not told anything yet. */
   sessions?: SessionSummary[];
   /** Replaces some of the answers in `NO_HOST`. */
@@ -48,7 +77,7 @@ export interface ScreenOptions extends Pick<OpenOptions, "storage"> {
 export async function openScreens(options: ScreenOptions = {}) {
   const app: App = await open("../screens.fixture.tsx", {
     platform: "macos",
-    width: 1080,
+    width: options.width ?? 1080,
     height: 720,
     clock: { time: at(30, 23, 59, 30) },
     localeSettings: { hourCycle: "h23" },
@@ -58,4 +87,11 @@ export async function openScreens(options: ScreenOptions = {}) {
   const tell = (changed: SessionSummary[]) => app.host.send("sessions", changed);
   if (options.sessions) await tell(options.sessions);
   return { app, tell };
+}
+
+/** The page for a new session, with this text, after a session with Codex in "web-shop". */
+export function openWith(text: string, options: ScreenOptions = {}) {
+  const setup = { session: "n1", folder: "/code/web-shop", agent: "codex", model: null };
+  const draft = JSON.stringify({ text, message: "m1", setup });
+  return openScreens({ sessions: [], storage: { "draft.new": draft }, ...options });
 }

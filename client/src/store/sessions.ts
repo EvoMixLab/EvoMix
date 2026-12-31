@@ -2,6 +2,7 @@ import { batch, computed, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { Host } from "evomix-native";
 import type { Problem, SessionSummary } from "evomix-native";
+import { lookForAgents } from "./agents";
 import { mistake } from "./mistake";
 
 /** What stands beside the list. */
@@ -53,7 +54,11 @@ export async function openSessions() {
   isBusy.set(true);
   try {
     const found = await Host.open();
-    if (found === null) stopListening ??= Host.onSessions(take);
+    if (found === null) {
+      stopListening ??= Host.onSessions(take);
+      // Reading the person's shell can take a second, so this does not wait for the first session.
+      void lookForAgents();
+    }
     trouble.set(found);
   } catch (error) {
     trouble.set(mistake(error));
