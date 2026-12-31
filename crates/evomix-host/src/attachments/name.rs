@@ -100,7 +100,8 @@ fn is_of_a_picture(ending: &str) -> bool {
 /// Whether the ending of a name says that this is something else than a picture.
 pub(super) fn says_no_picture(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
-    !ending.is_empty() && is_ending(ending) && !is_of_a_picture(ending)
+    // Without a letter, it is the rest of a number, as in `Scan v1.2`.
+    ending.contains(char::is_alphabetic) && is_ending(ending) && !is_of_a_picture(ending)
 }
 
 fn trimmed(name: &str) -> &str {
@@ -201,7 +202,7 @@ mod tests {
 
     #[test]
     fn an_ending_can_say_that_it_is_no_picture() {
-        for name in ["IMG_0815.DNG", "photo.nef", "scan.tiff.zip"] {
+        for name in ["IMG_0815.DNG", "photo.nef", "photo.cr2", "scan.tiff.zip"] {
             assert!(says_no_picture(name), "{name}");
         }
         for name in [
@@ -210,6 +211,7 @@ mod tests {
             "photo.jpg",
             "Pasted picture",
             "v1.2 draft",
+            "Scan v1.2",
             "scan.",
         ] {
             assert!(!says_no_picture(name), "{name}");

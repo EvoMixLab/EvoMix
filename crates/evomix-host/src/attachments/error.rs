@@ -2,8 +2,8 @@ use std::{fmt, io};
 
 use crate::StoreError;
 
-/// Why something cannot be added to a message. It never says a name or a path, so it can go into a
-/// log.
+/// Why something cannot be added to a message. It never says its name or where it is, so it can go
+/// into a log.
 #[derive(Debug)]
 pub enum AttachError {
     /// There is nothing at this path.

@@ -26,7 +26,8 @@ impl Format {
         Some(match image_type(beginning).ok()? {
             ImageType::Png => Self::Png,
             ImageType::Jpeg => Self::Jpeg,
-            ImageType::Gif => Self::Gif,
+            // The library looks at the first four letters only, and a text can begin with them.
+            ImageType::Gif if is_gif(beginning) => Self::Gif,
             ImageType::Webp => Self::Webp,
             ImageType::Tiff => Self::Tiff,
             // The library calls videos a HEIF, too, but does not know their compression.
@@ -56,6 +57,10 @@ impl Format {
     }
 }
 
+fn is_gif(beginning: &[u8]) -> bool {
+    beginning.starts_with(b"GIF87a") || beginning.starts_with(b"GIF89a")
+}
+
 /// The longer side of a picture that is neither damaged nor too large.
 pub(super) fn longer_side(picture: &[u8]) -> Result<usize, AttachError> {
     let size = blob_size(picture).map_err(|_| AttachError::Damaged)?;
@@ -83,6 +88,7 @@ mod tests {
         for (beginning, format) in [
             (png(1, 1).as_slice(), Format::Png),
             (b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01", Format::Jpeg),
+            (b"GIF87a\x01\0\x01\0\0\0", Format::Gif),
             (b"GIF89a\x01\0\x01\0\0\0", Format::Gif),
             (b"RIFF\x1a\0\0\0WEBPVP8L", Format::Webp),
             (b"\0\0\0\x24ftypheic\0\0\0\0mif1MiPr", Format::Heif),
@@ -101,6 +107,8 @@ mod tests {
             b"".as_slice(),
             b"\x89",
             b"A text about pictures, such as PNG and GIF89a",
+            b"GIF8 is how the notes about this format begin",
+            b"GIF8\x01\0\x01\0\0\0\0\0\0",
             b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj",
             b"BM\x36\0\0\0\0\0\0\0\x36\0\0\0\x28\0\0\0",
             b"<svg xmlns=\"http://www.w3.org/2000/svg\">",
