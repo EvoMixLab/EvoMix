@@ -69,12 +69,15 @@ impl Pty {
         let chunk = &bytes[..bytes.len().min(CHUNK)];
         loop {
             let mut guard = self.master.writable().await?;
+            let is_closed = guard.ready().is_write_closed();
             let attempt =
                 guard.try_io(|inner| write(inner.get_ref(), chunk).map_err(io::Error::from));
             match attempt {
                 Ok(Ok(count)) => return Ok(count),
                 Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(Err(error)) => return Err(error),
+                // tokio calls a terminal whose other end has closed ready forever, so this would spin.
+                Err(_would_block) if is_closed => return Err(io::ErrorKind::BrokenPipe.into()),
                 Err(_would_block) => continue,
             }
         }
@@ -99,6 +102,7 @@ impl Pty {
         }
         loop {
             let mut guard = self.master.readable().await?;
+            let is_closed = guard.ready().is_read_closed();
             let attempt =
                 guard.try_io(|inner| read(inner.get_ref(), &mut *buf).map_err(io::Error::from));
             match attempt {
@@ -109,6 +113,8 @@ impl Pty {
                 }
                 Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
                 Ok(Err(error)) => return Err(error),
+                // As in `write`. It happens when a program opens the terminal again after its end.
+                Err(_would_block) if is_closed => return Ok(0),
                 Err(_would_block) => continue,
             }
         }

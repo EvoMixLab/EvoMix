@@ -1,9 +1,13 @@
+use std::ffi::OsStr;
 use std::io;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::sync::mpsc::channel;
+use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::termios::{tcgetpgrp, tcgetwinsize};
+use rustix::termios::{tcgetpgrp, tcgetwinsize, ttyname};
 use tokio::process::{Child, Command};
 use tokio::time::sleep;
 
@@ -187,4 +191,55 @@ async fn the_read_gives_what_the_program_wrote_and_then_ends() -> TestResult {
     let mut buf = [0u8; 64];
     assert_eq!(pty.read(&mut buf).await?, 0);
     Ok(())
+}
+
+/// Runs this on a thread and a runtime of its own. A task that spins cannot be timed out on its own
+/// thread.
+fn on_its_own_thread<Work>(work: impl FnOnce() -> Work + Send + 'static) -> TestResult
+where
+    Work: Future<Output = TestResult>,
+{
+    let (sender, result) = channel();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        let done = runtime
+            .map_err(Into::into)
+            .and_then(|runtime| runtime.block_on(work()));
+        let _ = sender.send(done.map_err(|error| error.to_string()));
+    });
+    Ok(result.recv_timeout(Duration::from_secs(10))??)
+}
+
+#[test]
+fn a_write_that_waits_fails_once_the_program_is_gone() -> TestResult {
+    on_its_own_thread(|| async {
+        let (pty, slave) = Pty::open(50, 200)?;
+        let mut child = spawn_on(slave, "printf ready; exec sleep 0.3").await?;
+        assert_eq!(read_until(&pty, b"ready").await?, b"ready");
+
+        // More than the terminal holds, and nobody reads it.
+        let written = pty.write_all(&[b'x'; 70_000]).await;
+
+        assert!(written.is_err());
+        assert!(child.wait().await?.success());
+        Ok(())
+    })
+}
+
+#[test]
+fn the_end_of_the_terminal_stays_when_somebody_opens_it_again() -> TestResult {
+    on_its_own_thread(|| async {
+        let (pty, slave) = Pty::open(50, 200)?;
+        let name = ttyname(&slave, Vec::new())?;
+        drop(slave);
+        let mut buf = [0u8; 64];
+        assert_eq!(pty.read(&mut buf).await?, 0);
+
+        let _slave = std::fs::File::open(OsStr::from_bytes(name.as_bytes()))?;
+
+        assert_eq!(pty.read(&mut buf).await?, 0);
+        Ok(())
+    })
 }
