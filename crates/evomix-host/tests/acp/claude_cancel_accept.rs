@@ -127,8 +127,8 @@ async fn a_cancel_before_acceptance_ends_claude_code_when_the_message_is_not_acc
         (2.5..4.5).contains(&elapsed),
         "Claude Code was ended 3 s after the cancel, not after {elapsed:.2} s"
     );
-    let keys: Vec<&str> = fake
-        .events("key")
+    let key_events = fake.events("key");
+    let keys: Vec<&str> = key_events
         .iter()
         .filter_map(|entry| entry["name"].as_str())
         .collect();

@@ -138,7 +138,8 @@ impl ClaudeSession {
         &self,
         text: &CleanedText,
         mut turn: TurnGuard,
-    ) -> Result<TurnOutcome, DriverError> {        self.shared.begin_turn().await;
+    ) -> Result<TurnOutcome, DriverError> {
+        self.shared.begin_turn().await;
         self.shared.expect_prompt(text);
         let deadline = tokio::time::Instant::now() + self.accept_timeout;
         let mut sending = std::pin::pin!(self.send_prompt(text, deadline));
@@ -241,7 +242,8 @@ impl DriverSession for ClaudeSession {
         let started = self.start_prompt(&blocks);
         Box::pin(async move {
             let (text, turn) = started?;
-            self.run_prompt(&text, turn).await        })
+            self.run_prompt(&text, turn).await
+        })
     }
 
     fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>> {

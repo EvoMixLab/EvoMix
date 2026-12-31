@@ -105,7 +105,8 @@ impl Turns {
     pub(crate) fn clear_end(&self) {
         if let Some(slot) = lock(&self.slot).as_ref() {
             slot.end.send_modify(|end| *end = None);
-        }    }
+        }
+    }
 
     /// Ends the running turn with `end`; a turn that already ended stays as it ended.
     pub(crate) fn end(&self, end: TurnEnd) {
