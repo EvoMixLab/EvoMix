@@ -19,6 +19,6 @@ export function ChoiceText(props: ChoiceTextProps) {
 }
 
 /** What screen readers say after the label. */
-export function spoken(details?: readonly string[]): string | undefined {
+export function spokenDetails(details?: readonly string[]): string | undefined {
   return details?.join(" ") || undefined;
 }

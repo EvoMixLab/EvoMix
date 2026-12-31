@@ -1,7 +1,7 @@
 import { View } from "nsh";
 import type { JSX } from "nsh";
 import { Radio, RadioGroup as BaseRadioGroup } from "nsh/base";
-import { ChoiceText, spoken } from "./choice";
+import { ChoiceText, spokenDetails } from "./choice";
 import type { ChoiceTextProps } from "./choice";
 import { quick } from "./motion";
 
@@ -10,6 +10,7 @@ const ROW =
 const CIRCLE = `mt-0.5 size-4 items-center justify-center rounded-full border border-input bg-background ${quick} group-checked:border-primary`;
 
 export interface RadioOption extends ChoiceTextProps {
+  /** Different for each option. An agent can offer the same label twice. */
   value: string;
   /** Below the option, such as a preview or a field. A press there does not reach the option. */
   content?: JSX.Element;
@@ -34,7 +35,7 @@ export function RadioGroup(props: RadioGroupProps) {
             <Radio
               class={ROW}
               accessibilityLabel={option().label}
-              accessibilityDescription={spoken(option().details)}
+              accessibilityDescription={spokenDetails(option().details)}
               checked={option().value === props.value}
               disabled={props.disabled}
               onChange={() => props.onChange(option().value)}

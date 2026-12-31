@@ -2,7 +2,7 @@ import { Check } from "lucide";
 import { View } from "nsh";
 import type { JSX } from "nsh";
 import { Checkbox as BaseCheckbox } from "nsh/base";
-import { ChoiceText, spoken } from "./choice";
+import { ChoiceText, spokenDetails } from "./choice";
 import type { ChoiceTextProps } from "./choice";
 import { Icon } from "./icon";
 import { quick } from "./motion";
@@ -27,7 +27,7 @@ export function Checkbox(props: CheckboxProps) {
         class={ROW}
         indicatorClass={BOX}
         accessibilityLabel={props.label}
-        accessibilityDescription={spoken(props.details)}
+        accessibilityDescription={spokenDetails(props.details)}
         checked={props.checked}
         disabled={props.disabled}
         onChange={({ checked }) => props.onChange(checked)}
