@@ -68,10 +68,14 @@ pub enum Mark {
 pub enum ToolStatus {
     /// It is not done yet.
     Running,
+    /// Somebody has to answer one of its requests.
+    Waiting,
     /// It has done its work.
     Done,
     /// It has failed.
     Failed,
+    /// Somebody has refused one of its requests.
+    Refused,
     /// Its agent has gone before it was done.
     Stopped,
 }
@@ -167,6 +171,7 @@ impl From<protocol::Row> for Row {
                 summary,
                 status,
                 output,
+                ..
             } => Self {
                 tool: Some(tool),
                 status: Some(status.into()),
@@ -197,8 +202,10 @@ impl From<protocol::ToolStatus> for ToolStatus {
     fn from(status: protocol::ToolStatus) -> Self {
         match status {
             protocol::ToolStatus::Running => Self::Running,
+            protocol::ToolStatus::Waiting => Self::Waiting,
             protocol::ToolStatus::Done => Self::Done,
             protocol::ToolStatus::Failed => Self::Failed,
+            protocol::ToolStatus::Refused => Self::Refused,
             protocol::ToolStatus::Stopped => Self::Stopped,
         }
     }
