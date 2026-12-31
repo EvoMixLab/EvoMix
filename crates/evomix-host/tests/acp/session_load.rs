@@ -1,0 +1,197 @@
+//! `session/load` and `session/resume`.
+
+use std::sync::atomic::Ordering;
+
+use agent_client_protocol::v1::schema::SessionUpdate;
+use serde_json::{Value, json};
+
+use crate::TestResult;
+use crate::mock_driver::MockDriver;
+use crate::mock_session::lock;
+use crate::startup_settings::{assert_removed, last_attempted};
+use crate::wire_frames::{
+    error_code, error_session_id, has_method, response_index, session_update_indices,
+    written_frames,
+};
+use crate::wire_harness::WireClient;
+use crate::wire_session::text_prompt;
+
+const LOADED: &str = "load-sess-1";
+const RESUMED: &str = "res-sess-9";
+
+fn earlier_history() -> TestResult<Vec<SessionUpdate>> {
+    let updates = json!([
+        {"sessionUpdate": "user_message_chunk", "content": {"type": "text", "text": "earlier user"}},
+        {"sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": "earlier assistant"}},
+        {"sessionUpdate": "tool_call", "toolCallId": "toolu_hist", "title": "Bash", "kind": "execute", "status": "pending", "rawInput": {"command": "ls"}},
+        {"sessionUpdate": "tool_call_update", "toolCallId": "toolu_hist", "status": "completed"},
+    ]);
+    Ok(serde_json::from_value(updates)?)
+}
+
+fn existing_session(session_id: &str) -> Value {
+    json!({"sessionId": session_id, "cwd": "/tmp", "mcpServers": []})
+}
+
+/// Opens an existing session with `method`, and returns the id of that request.
+async fn open_existing(client: &WireClient, method: &str, session_id: &str) -> TestResult<Value> {
+    let call = client
+        .start_call(method, existing_session(session_id))
+        .await?;
+    let request_id = call.id();
+    let reply = call.wait().await?;
+    assert_eq!(reply.get("id"), Some(&request_id));
+    assert_eq!(reply["result"], json!({}));
+    Ok(request_id)
+}
+
+async fn assert_prompt_ends_turn(client: &WireClient, session_id: &str, text: &str) -> TestResult {
+    let reply = client
+        .call("session/prompt", text_prompt(session_id, text))
+        .await?;
+    assert_eq!(reply["result"]["stopReason"], json!("end_turn"));
+    Ok(())
+}
+
+fn assert_history_precedes_response(frames: &[Value], load_id: &Value) -> TestResult {
+    let response = response_index(frames, load_id)
+        .ok_or("session/load response line not found in raw bytes")?;
+    let replayed = session_update_indices(frames);
+    assert_eq!(
+        replayed.len(),
+        4,
+        "expected exactly 4 replayed session/update frames: {frames:?}"
+    );
+    assert!(
+        replayed.iter().all(|index| *index < response),
+        "all history updates precede response on wire"
+    );
+    let kinds: Vec<&str> = replayed
+        .iter()
+        .filter_map(|index| frames[*index].pointer("/params/update/sessionUpdate"))
+        .filter_map(Value::as_str)
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![
+            "user_message_chunk",
+            "agent_message_chunk",
+            "tool_call",
+            "tool_call_update"
+        ]
+    );
+    Ok(())
+}
+
+fn assert_nothing_replayed(frames: &[Value], load_id: &Value, resume_id: &Value) -> TestResult {
+    let loaded = response_index(frames, load_id).ok_or("session/load response line missing")?;
+    let resumed =
+        response_index(frames, resume_id).ok_or("session/resume response line missing")?;
+    let replayed = frames[(loaded + 1)..resumed].iter().any(|frame| {
+        has_method(frame, "session/update")
+            && frame.pointer("/params/sessionId").and_then(Value::as_str) == Some(RESUMED)
+    });
+    assert!(!replayed, "session/resume MUST NOT replay history");
+    Ok(())
+}
+
+async fn assert_missing_session_is_cleaned_up(
+    client: &WireClient,
+    driver: &MockDriver,
+) -> TestResult {
+    driver.load_not_found.store(true, Ordering::SeqCst);
+    let not_found = client
+        .call("session/load", existing_session("missing-sess"))
+        .await?;
+    assert_eq!(error_code(&not_found), Some(-32002));
+    assert_eq!(error_session_id(&not_found), Some("missing-sess"));
+    assert_removed(&last_attempted(driver)?, "session/load");
+    Ok(())
+}
+
+#[tokio::test]
+async fn session_load_replays_history_before_response_and_resume_replays_nothing() -> TestResult {
+    let driver = MockDriver::new();
+    *lock(&driver.load_history) = earlier_history()?;
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+
+    let load_id = open_existing(&client, "session/load", LOADED).await?;
+    assert!(lock(&driver.load_ids).contains(&LOADED.to_owned()));
+    assert_history_precedes_response(&written_frames(&client)?, &load_id)?;
+    assert_prompt_ends_turn(&client, LOADED, "go").await?;
+
+    let resume_id = open_existing(&client, "session/resume", RESUMED).await?;
+    assert!(lock(&driver.resume_ids).contains(&RESUMED.to_owned()));
+    assert_nothing_replayed(&written_frames(&client)?, &load_id, &resume_id)?;
+    assert_prompt_ends_turn(&client, RESUMED, "continue").await?;
+
+    assert_missing_session_is_cleaned_up(&client, &driver).await?;
+
+    let without_session_id = client
+        .call("session/load", json!({"cwd": "/tmp", "mcpServers": []}))
+        .await?;
+    assert_eq!(error_code(&without_session_id), Some(-32602));
+
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn load_and_resume_refuse_session_ids_that_could_name_a_path_or_an_option() -> TestResult {
+    let driver = MockDriver::new();
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+
+    for (method, session_id) in [
+        ("session/load", "../escape"),
+        ("session/resume", "--settings"),
+        ("session/load", "a/b"),
+        ("session/resume", ""),
+    ] {
+        let reply = client.call(method, existing_session(session_id)).await?;
+        assert_eq!(
+            error_code(&reply),
+            Some(-32602),
+            "{method} {session_id:?}: {reply}"
+        );
+    }
+    assert!(
+        lock(&driver.load_ids).is_empty() && lock(&driver.resume_ids).is_empty(),
+        "refused ids never reach the driver"
+    );
+
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn load_and_resume_missing_session_error_carry_message_and_data_session_id() -> TestResult {
+    let driver = MockDriver::new();
+    driver.load_not_found.store(true, Ordering::SeqCst);
+    driver.resume_not_found.store(true, Ordering::SeqCst);
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+
+    for (method, session_id) in [
+        ("session/load", "missing-load-1"),
+        ("session/resume", "missing-resume-2"),
+    ] {
+        let reply = client.call(method, existing_session(session_id)).await?;
+        assert_eq!(error_code(&reply), Some(-32002));
+        assert_eq!(error_session_id(&reply), Some(session_id));
+        assert!(
+            reply
+                .pointer("/error/message")
+                .and_then(Value::as_str)
+                .is_some_and(|message| message.contains("No conversation found with session ID")),
+            "{method} error.message keeps driver reason: {reply}"
+        );
+    }
+
+    for path in lock(&driver.attempted_settings).iter() {
+        assert_removed(path, "load/resume");
+    }
+    client.shutdown_and_join().await??;
+    Ok(())
+}
