@@ -62,6 +62,7 @@ fn message(text: &str) -> Event {
     Event::Message {
         id: MessageId(text.to_owned()),
         text: text.to_owned(),
+        attachments: Vec::new(),
     }
 }
 

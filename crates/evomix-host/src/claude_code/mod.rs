@@ -27,6 +27,7 @@ mod writer;
 use std::path::PathBuf;
 use std::time::Duration;
 
+pub(crate) use self::text::is_ignorable;
 use crate::acp::driver::{
     BoxFuture, CreatedSession, Driver, DriverError, DriverErrorKind, LoadedSession, SessionSpec,
 };

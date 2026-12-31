@@ -210,7 +210,7 @@ fn is_direction_mark(character: char) -> bool {
 /// Characters that cannot be seen: those of the category `Cf` and those with the property
 /// `Default_Ignorable_Code_Point`. Claude Code removes them itself, so they do not count in front
 /// of a command nor in the comparison of a sent message.
-fn is_ignorable(character: char) -> bool {
+pub(crate) fn is_ignorable(character: char) -> bool {
     CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::Format
         || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
 }

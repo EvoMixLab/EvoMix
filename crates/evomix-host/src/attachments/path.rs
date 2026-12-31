@@ -1,3 +1,5 @@
+use crate::claude_code::is_ignorable;
+
 /// Whether every agent gets this path of a picture as it is, and nothing else because of it. It is
 /// absolute and has no control characters.
 pub(super) fn arrives(path: &str) -> bool {
@@ -26,30 +28,10 @@ fn is_kept(before: char, sign: char, after: char) -> bool {
         '\u{fe0f}' => is_symbol(before),
         '\u{200d}' if is_symbol(before) && is_symbol(after) => true,
         '\u{200b}'..='\u{200d}' => is_joined(before) && is_joined(after),
-        _ => !is_invisible(sign),
+        // These two end a line.
+        '\u{2028}' | '\u{2029}' => false,
+        _ => !is_ignorable(sign),
     }
-}
-
-/// The characters that nobody sees, and those that change the line or the writing direction.
-fn is_invisible(sign: char) -> bool {
-    matches!(
-        sign,
-        '\u{ad}'
-            | '\u{34f}'
-            | '\u{61c}'
-            | '\u{115f}'..='\u{1160}'
-            | '\u{17b4}'..='\u{17b5}'
-            | '\u{180b}'..='\u{180f}'
-            | '\u{200b}'..='\u{200f}'
-            | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}'
-            | '\u{3164}'
-            | '\u{fe00}'..='\u{fe0f}'
-            | '\u{feff}'
-            | '\u{ffa0}'
-            | '\u{fff0}'..='\u{fffb}'
-            | '\u{e0000}'..='\u{e0fff}'
-    )
 }
 
 #[cfg(test)]
