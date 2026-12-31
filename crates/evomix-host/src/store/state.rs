@@ -1,4 +1,8 @@
-use evomix_protocol::{Event, SessionEvent, SessionState};
+mod requests;
+
+use evomix_protocol::{Answer, Event, SessionEvent, SessionState};
+
+use self::requests::OpenRequests;
 
 const TITLE_LENGTH: usize = 80;
 
@@ -7,7 +11,9 @@ const TITLE_LENGTH: usize = 80;
 pub(crate) struct Standing {
     /// The first line of the first message that has text.
     pub title: String,
-    pub state: SessionState,
+    /// The state apart from open requests. The database keeps only this one, so that it is right also
+    /// after a crash.
+    pub below: SessionState,
     /// The last message in the conversation that the agent goes on with. The agent does not get the
     /// messages up to it again.
     pub taken: u64,
@@ -28,13 +34,16 @@ struct Run {
     taken: Option<u64>,
     /// Whether there was an error that the agent has not got over yet.
     has_failed: bool,
+    /// Whether a person has refused something, and the turn ends for that.
+    is_refused: bool,
+    requests: OpenRequests,
 }
 
 impl Standing {
     pub fn new(state: SessionState) -> Self {
         Self {
             title: String::new(),
-            state,
+            below: state,
             taken: 0,
             resume: None,
             last_message: 0,
@@ -42,7 +51,32 @@ impl Standing {
         }
     }
 
-    pub fn add(&mut self, event: &Event, now: u64) {
+    /// What people see.
+    pub fn state(&self) -> SessionState {
+        if self.run.requests.is_empty() {
+            self.below
+        } else {
+            SessionState::NeedsAnswer
+        }
+    }
+
+    /// The numbers of the open requests, the oldest first.
+    pub fn requests(&self) -> Vec<u64> {
+        self.run.requests.numbers()
+    }
+
+    /// When the oldest open request was asked, in milliseconds since 1970.
+    pub fn waits_since(&self) -> Option<u64> {
+        self.run.requests.waits_since()
+    }
+
+    /// The event that has to come before this one, if there is one.
+    pub fn replaced_by(&self, event: &Event) -> Option<Event> {
+        self.run.requests.replaced_by(event)
+    }
+
+    /// `number` is the one that the event gets in its session.
+    pub fn add(&mut self, number: u64, event: &Event, now: u64) {
         if let Event::Message { text, .. } = event {
             if self.title.is_empty() {
                 self.title = title(text);
@@ -51,6 +85,7 @@ impl Standing {
         }
         self.keep_conversation(event);
         self.change_state(event);
+        self.change_requests(number, event, now);
     }
 
     /// Remembers the conversation of the agent that the session goes on with, and what it contains.
@@ -80,28 +115,53 @@ impl Standing {
     }
 
     fn change_state(&mut self, event: &Event) {
-        let at_work = matches!(
-            self.state,
-            SessionState::Working | SessionState::NeedsAnswer
-        );
+        let at_work = self.below == SessionState::Working;
         match event {
             Event::Message { .. } | Event::Text(_) | Event::ToolStarted { .. } => {
-                self.state = SessionState::Working;
+                self.below = SessionState::Working;
                 self.run.has_failed = false;
             }
             Event::Failed(_) | Event::Blocked { .. } if at_work => self.run.has_failed = true,
-            Event::Failed(_) | Event::Blocked { .. } => self.state = SessionState::Failed,
-            Event::Waiting if at_work && !self.run.has_failed => {
-                self.state = SessionState::Finished;
+            Event::Failed(_) | Event::Blocked { .. } => self.below = SessionState::Failed,
+            Event::Waiting if at_work => {
+                self.below = if self.run.is_refused {
+                    SessionState::Stopped
+                } else if self.run.has_failed {
+                    SessionState::Failed
+                } else {
+                    SessionState::Finished
+                };
             }
-            Event::Stopped if at_work => self.state = SessionState::Stopped,
-            Event::Waiting | Event::Ended { .. } | Event::Interrupted if at_work => {
-                self.state = SessionState::Failed;
+            Event::Stopped if at_work => self.below = SessionState::Stopped,
+            Event::Ended { .. } | Event::Interrupted if at_work => {
+                self.below = SessionState::Failed;
             }
             // Named one by one, so that a new kind of event needs a decision here.
             Event::Waiting | Event::Stopped | Event::Ended { .. } | Event::Interrupted => {}
             Event::Ready { .. } | Event::Taken { .. } | Event::ToolFinished { .. } => {}
             Event::FileChanged { .. } | Event::Usage { .. } => {}
+            Event::Asked { .. } | Event::Answered { .. } | Event::Withdrawn { .. } => {}
+        }
+    }
+
+    fn change_requests(&mut self, number: u64, event: &Event, now: u64) {
+        let Run {
+            requests,
+            is_refused,
+            ..
+        } = &mut self.run;
+        match event {
+            Event::Asked { id, .. } => requests.ask(id, number, now),
+            Event::Answered { id, answer } => {
+                let ends_turn = matches!(answer, Answer::Refuse { goes_on: false, .. });
+                *is_refused |= requests.close(id) && ends_turn;
+            }
+            Event::Withdrawn { id, .. } => {
+                requests.close(id);
+            }
+            Event::Message { .. } | Event::Taken { .. } => *is_refused = false,
+            Event::Stopped | Event::Ended { .. } | Event::Interrupted => requests.clear(),
+            _ => {}
         }
     }
 }
@@ -131,13 +191,17 @@ fn title(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use evomix_protocol::MessageId;
-    use evomix_protocol::SessionState::{Failed, Finished, NeedsAnswer, Stopped, Working};
+    use evomix_protocol::SessionState::{Failed, Finished, Stopped, Working};
+
+    use super::requests::tests::{allowed, withdrawn};
 
     use super::*;
 
-    fn message(text: &str) -> Event {
+    pub use super::requests::tests::asked;
+
+    pub fn message(text: &str) -> Event {
         Event::Message {
             id: MessageId("m".to_owned()),
             text: text.to_owned(),
@@ -150,7 +214,7 @@ mod tests {
         }
     }
 
-    fn text() -> Event {
+    pub fn text() -> Event {
         Event::Text("piece".to_owned())
     }
 
@@ -162,11 +226,11 @@ mod tests {
         }
     }
 
-    fn failed() -> Event {
+    pub fn failed() -> Event {
         Event::Failed("out of credit".to_owned())
     }
 
-    fn taken(through: u64) -> Event {
+    pub fn taken(through: u64) -> Event {
         Event::Taken { through }
     }
 
@@ -178,10 +242,10 @@ mod tests {
         }
     }
 
-    fn after(events: &[Event]) -> Standing {
+    pub fn after(events: &[Event]) -> Standing {
         let mut standing = Standing::new(Working);
-        for event in events {
-            standing.add(event, 7);
+        for (number, event) in (1..).zip(events) {
+            standing.add(number, event, 7);
         }
         standing
     }
@@ -209,24 +273,18 @@ mod tests {
             input_tokens: 1,
             output_tokens: 1,
         };
-        let states = [Working, NeedsAnswer, Finished, Stopped, Failed];
-        let goes_on = [Working; 5];
-        let has_error = [Working, NeedsAnswer, Failed, Failed, Failed];
-        let fails = [Failed, Failed, Finished, Stopped, Failed];
+        let states = [Working, Finished, Stopped, Failed];
+        let goes_on = [Working; 4];
+        let has_error = [Working, Failed, Failed, Failed];
+        let fails = [Failed, Finished, Stopped, Failed];
         for (event, expected) in [
             (message("a"), goes_on),
             (text(), goes_on),
             (started(), goes_on),
             (failed(), has_error),
             (blocked(1, 1), has_error),
-            (
-                Event::Waiting,
-                [Finished, Finished, Finished, Stopped, Failed],
-            ),
-            (
-                Event::Stopped,
-                [Stopped, Stopped, Finished, Stopped, Failed],
-            ),
+            (Event::Waiting, [Finished, Finished, Stopped, Failed]),
+            (Event::Stopped, [Stopped, Finished, Stopped, Failed]),
             (ended, fails),
             (Event::Interrupted, fails),
             (ready("a"), states),
@@ -234,11 +292,14 @@ mod tests {
             (finished, states),
             (changed, states),
             (usage, states),
+            (asked("a"), states),
+            (allowed("a"), states),
+            (withdrawn("a"), states),
         ] {
             for (before, after) in states.into_iter().zip(expected) {
                 let mut standing = Standing::new(before);
-                standing.add(&event, 0);
-                assert_eq!(standing.state, after, "{event:?} while {before:?}");
+                standing.add(1, &event, 0);
+                assert_eq!(standing.below, after, "{event:?} while {before:?}");
             }
         }
     }
@@ -253,7 +314,7 @@ mod tests {
             (vec![text(), failed(), Event::Waiting], Failed),
             (vec![text(), blocked(3, 3), Event::Waiting], Failed),
         ] {
-            assert_eq!(after(&events).state, expected, "{events:?}");
+            assert_eq!(after(&events).state(), expected, "{events:?}");
         }
     }
 

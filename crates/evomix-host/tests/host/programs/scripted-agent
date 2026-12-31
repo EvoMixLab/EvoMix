@@ -33,6 +33,9 @@ while read -r message; do
         done
         ;;
     ask) echo question && read -r answer && echo "text $answer" ;;
+    # Both leave without a word, because a text would begin a turn.
+    "ask in the turn") echo "asked a" && read -r answer || exit ;;
+    "ask after the turn") silent=1 && echo waiting && echo "asked a" && continue ;;
     where) echo "text $PWD $VERSION ${HOME-without a home}" ;;
     "give your number") echo "text $$" ;;
     "how many variables are from EvoMix") echo "text $(env | grep -c EVOMIX)" ;;

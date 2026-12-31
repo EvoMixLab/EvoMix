@@ -2,6 +2,7 @@ import { ArrowLeft } from "lucide";
 import { Scroll, signal, Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
+import { Attachments } from "./Attachments";
 import { Buttons } from "./Buttons";
 import { Composers } from "./Composers";
 import { Dialogs } from "./Dialogs";
@@ -40,6 +41,7 @@ export function Gallery(props: { onBack: () => void }) {
       <Lists />
       <Notices onChoose={(name) => chosen.set(name)} />
       <Composers onChoose={(name) => chosen.set(name)} />
+      <Attachments onChoose={(name) => chosen.set(name)} />
       <Messages />
     </Scroll>
   );

@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use evomix_protocol::{Content, Event, Row, SessionEvent, Transcript};
 use fastrand::Rng;
 
-use crate::support::{ended, failed, finished, message, numbered, show, started, text};
+use crate::support::{blocked, ended, failed, finished, message, numbered, show, started, text};
 
 /// A session in which an agent does what agents can do.
 struct MadeUp {
@@ -15,8 +15,8 @@ struct MadeUp {
     events: Vec<Event>,
     /// The identifiers of the tool calls without a result.
     running: Vec<String>,
-    /// The number of the last message that the agent has not taken.
-    open: Option<u64>,
+    /// The first and the last message that the agent has not taken.
+    open: Option<(u64, u64)>,
     has_agent: bool,
 }
 
@@ -45,8 +45,10 @@ impl MadeUp {
     }
 
     fn say(&mut self) {
-        self.open = Some(self.number());
-        self.events.push(message(&format!("m{}", self.number())));
+        let number = self.number();
+        let first = self.open.map_or(number, |(first, _)| first);
+        self.open = Some((first, number));
+        self.events.push(message(&format!("m{number}")));
     }
 
     fn wait_for_an_agent(&mut self) {
@@ -78,14 +80,12 @@ impl MadeUp {
                 path: PathBuf::from("/work/notes"),
             },
             76..84 => return self.say(),
-            84..89 => match self.open.take() {
-                Some(through) if self.random.u8(..10) == 0 => Event::Blocked {
-                    first: through,
-                    through,
-                    reason: "x".to_owned(),
-                },
-                Some(through) => Event::Taken { through },
-                None => return,
+            84..89 => match (self.open.take(), self.random.u8(..12)) {
+                (Some((first, through)), 0) => blocked(first, through, "x"),
+                // An agent that starts fresh gets the older messages with it.
+                (Some((_, through)), 1) => blocked(1, through, "x"),
+                (Some((_, through)), _) => Event::Taken { through },
+                (None, _) => return,
             },
             89..94 => Event::Waiting,
             94..97 => failed(if self.random.bool() { "x" } else { "y" }),

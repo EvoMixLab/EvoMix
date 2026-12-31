@@ -37,6 +37,9 @@ pub fn ends_answer(event: &Event) -> bool {
             | Event::ToolFinished { .. }
             | Event::FileChanged { .. }
             | Event::Usage { .. }
+            | Event::Asked { .. }
+            | Event::Answered { .. }
+            | Event::Withdrawn { .. }
     )
 }
 
@@ -48,8 +51,8 @@ impl Fold {
         match event {
             Event::Message { id, text } => {
                 self.is_at_work = true;
-                let taken = false;
-                self.push(number, Content::Message { id, text, taken });
+                let mark = None;
+                self.push(number, Content::Message { id, text, mark });
             }
             Event::Text(piece) => self.text(number, piece),
             Event::ToolStarted { id, tool, input } => {
@@ -68,9 +71,12 @@ impl Fold {
             Event::Waiting => self.is_at_work = false,
             Event::Taken { through } => self.news.taken = self.news.taken.max(Some(through)),
             Event::Blocked {
-                through, reason, ..
+                first,
+                through,
+                reason,
             } => {
                 self.news.taken = self.news.taken.max(Some(through));
+                self.news.blocked.push((first, through));
                 self.problem(number, reason);
             }
             Event::Stopped => self.gone(number, self.is_at_work.then_some(Content::Stopped)),
@@ -81,6 +87,7 @@ impl Fold {
                 self.gone(number, Some(Content::Ended { status, errors }));
             }
             Event::Ready { .. } | Event::FileChanged { .. } | Event::Usage { .. } => {}
+            Event::Asked { .. } | Event::Answered { .. } | Event::Withdrawn { .. } => {}
         }
     }
 

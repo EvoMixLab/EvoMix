@@ -19,11 +19,11 @@ pub struct Row {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
-    /// From a person. `taken` is false while it waits for the agent. A blocked message does not wait.
+    /// From a person. It has no mark once the agent has taken it.
     Message {
         id: MessageId,
         text: String,
-        taken: bool,
+        mark: Option<Mark>,
     },
     Answer(String),
     /// `summary` is one line about the input, and `output` the number of the event with the output.
@@ -43,6 +43,14 @@ pub enum Content {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mark {
+    /// The agent has not taken the message yet.
+    Waiting,
+    /// A hook has blocked the message, so no agent ever gets it.
+    Blocked,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
     Running,
     Done,
@@ -56,8 +64,10 @@ pub enum ToolStatus {
 pub struct News {
     /// Goes on with the last answer, also if messages came after it.
     pub text: String,
-    /// The messages up to this number are taken or blocked.
+    /// The messages up to this number do not wait any more.
     pub taken: Option<u64>,
+    /// The first and the last of the messages that a hook has blocked together.
+    pub blocked: Vec<(u64, u64)>,
     /// Tool calls that have ended: their row, how they ended, and the event with the output.
     pub tools: Vec<(u64, ToolStatus, Option<u64>)>,
     /// New rows at the end.
@@ -73,6 +83,8 @@ pub struct Transcript {
     /// What the events of all rows have left behind. None until the beginning of a row was found.
     known: Option<Fold>,
     taken: Option<u64>,
+    /// The first and the last of the messages that a hook has blocked together.
+    blocked: Vec<(u64, u64)>,
 }
 
 impl Transcript {
@@ -121,17 +133,25 @@ impl Transcript {
         news
     }
 
-    /// The news of these events. Their messages are marked if any event so far says that they are
-    /// taken.
+    /// The news of these events. The marks of their messages depend on every event so far.
     fn news(&mut self, fold: &mut Fold) -> News {
         let mut news = fold.take_news();
         self.taken = self.taken.max(news.taken);
+        self.blocked.extend(&news.blocked);
         for row in &mut news.rows {
-            if let Content::Message { taken, .. } = &mut row.content {
-                *taken = Some(row.number) <= self.taken;
+            if let Content::Message { mark, .. } = &mut row.content {
+                *mark = self.mark(row.number);
             }
         }
         news
+    }
+
+    fn mark(&self, message: u64) -> Option<Mark> {
+        let mut blocked = self.blocked.iter();
+        if blocked.any(|(first, through)| (*first..=*through).contains(&message)) {
+            return Some(Mark::Blocked);
+        }
+        (Some(message) > self.taken).then_some(Mark::Waiting)
     }
 }
 

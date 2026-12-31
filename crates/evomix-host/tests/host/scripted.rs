@@ -2,6 +2,7 @@ use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
 use evomix_host::{Agent, AgentKind, Event, Setup, Step, Version};
+use evomix_protocol::{About, Refusals, Request};
 
 /// The agent in `programs/scripted-agent`, which gets messages also while it works.
 pub type Scripted = Adapter<true>;
@@ -85,6 +86,7 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
             }
             Some(("text", text)) => self.about_text(Some(Event::Text(text.to_owned()))),
             Some(("failed", reason)) => self.about_text(Some(Event::Failed(reason.to_owned()))),
+            Some(("asked", id)) => self.about_text(Some(asked(id))),
             None if output == "waiting" => self.end_message(),
             None if output == "question" => line("the answer"),
             None if output == "again" => Step {
@@ -93,6 +95,21 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
             },
             _ => self.about_text(Some(Event::Text(format!("not expected: {output}")))),
         }
+    }
+}
+
+/// A request that only its identifier tells apart from others.
+fn asked(id: &str) -> Event {
+    let request = Request {
+        subagent: None,
+        call: None,
+        reason: None,
+        refusals: Refusals::default(),
+        about: About::Terminal,
+    };
+    Event::Asked {
+        id: id.to_owned(),
+        request: Box::new(request),
     }
 }
 

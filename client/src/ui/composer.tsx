@@ -1,11 +1,15 @@
 import { ArrowUp, Square } from "lucide";
-import { cleanup, effect, keymap, signal, View } from "nsh";
-import type { InputRef, JSX } from "nsh";
+import { cleanup, computed, effect, keymap, signal, View } from "nsh";
+import type { InputRef, JSX, PasteEvent } from "nsh";
 import { Input } from "nsh/base";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
+import { Above, DropHint } from "./composer-parts";
 import { bindFocusKeys } from "./focus";
 import { quick } from "./motion";
+
+/** The host takes no larger file without a path of its own, so nsh does not read more bytes. */
+const LARGEST_PASTE = 50_000_000;
 
 /** While the agent is at work, Stop shows beside Send. */
 type Stoppable =
@@ -20,7 +24,7 @@ interface ComposerBase {
   /** The screen keeps the text, so that unsent text survives leaving it. */
   value: string;
   onChange: (value: string) => void;
-  /** Return or the Send button, with text in the field. */
+  /** Return or the Send button, with text in the field or with `hasMore`. */
   onSend: () => void;
   disabled?: boolean;
   /** Off while nothing can be sent, such as before a folder is chosen. The text stays editable. */
@@ -30,13 +34,28 @@ interface ComposerBase {
   /** The tooltip of Stop. Without it, Stop shows its label. */
   stopHint?: string;
   placeholder?: string;
+  /** The text field takes the keyboard focus as soon as it shows. */
+  autoFocus?: boolean;
   /** What sits at the start of the row below the text, such as the menu of agents. */
   leading?: JSX.Element;
+  /**
+   * What goes with the text, above it, such as attachments. If there is nothing, the screen leaves
+   * it out. The text then gets the focus, if something in here had it.
+   */
+  above?: JSX.Element;
+  /** Something can be sent besides the text. */
+  hasMore?: boolean;
+  /** Gets what is pasted, and returns the text to insert. Without it, a paste inserts its text. */
+  onPaste?: (pasted: PasteEvent) => string;
+  /** Covers the box while something is dragged over the screen. */
+  dropHint?: string;
 }
 
 export function Composer(props: ComposerProps) {
   let input: InputRef | undefined;
   const actions = useComposerActions(props, () => input);
+  // Each look at the property would build all of it again.
+  const above = computed(() => props.above);
   // `focus-within:` would also mark the box while one of its buttons has the focus and its ring.
   const box = () => {
     const edge = actions.typing()
@@ -53,6 +72,9 @@ export function Composer(props: ComposerProps) {
       accessible={false}
       onPress={actions.clearGuard}
     >
+      <If when={above()}>
+        <Above onFocusLost={() => input?.focus()}>{above()}</Above>
+      </If>
       <Input
         ref={(element) => (input = element)}
         onFocus={actions.focused}
@@ -61,6 +83,7 @@ export function Composer(props: ComposerProps) {
         class="max-h-40 min-h-12 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground"
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
+        autoFocus={props.autoFocus}
         multiline
         submitBehavior="submit"
         value={props.value}
@@ -76,6 +99,9 @@ export function Composer(props: ComposerProps) {
         }}
         onPressUp={actions.clearGuard}
         onSubmit={actions.submit}
+        pasteBehavior={props.onPaste ? "report" : "insert"}
+        pasteMaxSize={LARGEST_PASTE}
+        onPaste={actions.paste}
       />
       <View class="flex-row items-center gap-2 px-2 pb-2">
         {props.leading}
@@ -98,6 +124,7 @@ export function Composer(props: ComposerProps) {
           onPress={actions.send}
         />
       </View>
+      <If when={props.dropHint}>{(hint) => <DropHint text={hint()} />}</If>
     </View>
   );
 }
@@ -175,7 +202,10 @@ function useReturnKeys(state: ReturnState, submit: () => void, clearGuard: () =>
 
 function useComposerActions(props: ComposerProps, input: () => InputRef | undefined) {
   const sendable = () =>
-    !props.disabled && props.canSend !== false && !props.stopping && props.value.trim() !== "";
+    !props.disabled &&
+    props.canSend !== false &&
+    !props.stopping &&
+    (Boolean(props.hasMore) || props.value.trim() !== "");
   const send = () => {
     if (!sendable()) return;
     props.onSend();
@@ -187,7 +217,13 @@ function useComposerActions(props: ComposerProps, input: () => InputRef | undefi
     controls.clearGuard();
     send();
   };
-  return { ...controls, sendable, send: sendAndClear, stop, onStopFocusChange };
+  const paste = (pasted: PasteEvent) => {
+    // nsh 0.11.1 still tells a disabled input that has the focus.
+    if (props.disabled) return;
+    const text = props.onPaste?.(pasted);
+    if (text) input()?.insertText(text);
+  };
+  return { ...controls, sendable, send: sendAndClear, paste, stop, onStopFocusChange };
 }
 
 function useStopReturn(
