@@ -279,6 +279,14 @@ my %SCENARIOS = (
         main::transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own start." }]));
         main::record({ event => "own-work-open" });
     },
+    "row before stop" => sub {
+        my ($c) = @_;
+        # The rows of the turn reach EvoMix before its Stop hook does.
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-rowstop-1", 0, "Row first.", 1);
+        main::write_rows(assistant_row("row-rowstop-1", "msg_rowstop_1", [{ type => "text", text => "Row first." }]), turn_duration_row());
+        main::stop($c->{prompt_id}, "Row first.");
+        main::done_report();
+    },
     "own work soon" => sub {
         my ($c) = @_;
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-own-1", 0, "Hello from the fake.", 1);

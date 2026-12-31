@@ -8,7 +8,7 @@ use crate::acp::outgoing::{UpdateSender, UpdateSink};
 use crate::acp::tools::ToolHandle;
 use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::turn::TurnEnd;
-use crate::claude_code::turn_end::CancelPhase;
+use crate::claude_code::turn_end::{CancelPhase, EndKind};
 use crate::claude_code::writer::Writer;
 use crate::claude_pty::display::Batch;
 use crate::pty::Pty;
@@ -33,8 +33,29 @@ struct Fixture {
     _writer_task: tokio::task::JoinHandle<()>,
 }
 
+/// A sink that takes every update.
+struct AcceptingSink;
+
+impl UpdateSink for AcceptingSink {
+    fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 fn refusing(error: DriverError) -> std::io::Result<Fixture> {
-    let updates = UpdateSender::new(RefusingSink(error));
+    with_sink(RefusingSink(error))
+}
+
+fn accepting() -> std::io::Result<Fixture> {
+    with_sink(AcceptingSink)
+}
+
+fn with_sink(sink: impl UpdateSink + 'static) -> std::io::Result<Fixture> {
+    let updates = UpdateSender::new(sink);
     let (pty, slave) = Pty::open(50, 200)?;
     let (writer, writer_task) = Writer::start(Arc::new(pty));
     let tools = ToolHandle::new(
@@ -236,4 +257,69 @@ fn a_failed_mcp_server_is_reported_with_its_name_and_error() {
         lines[0].contains("an MCP server of the session did not connect"),
         "{lines:?}"
     );
+}
+
+#[tokio::test]
+async fn an_end_of_other_work_ready_with_the_acceptance_is_settled_before_the_prompt_waits()
+-> std::io::Result<()> {
+    let fixture = accepting()?;
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    fixture.shared.begin_turn().await;
+    fixture.shared.on_user_row(false).await;
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Stop {
+                last_assistant_message: None,
+            },
+        )
+        .await;
+    fixture.shared.on_turn_row(EndKind::Stop).await;
+    assert!(
+        fixture.shared.message_accepted().await,
+        "the turn ended before the message was accepted"
+    );
+    let end = turn.wait().await;
+    let normal = end.other_work().unwrap_or(false);
+    assert!(normal, "the end of other work was a normal stop");
+    fixture.shared.finish_other_work(normal).await;
+    let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;
+    assert!(
+        waited.is_err(),
+        "the prompt waits for the end of its own turn"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fault_before_acceptance_is_not_the_end_of_other_work() -> std::io::Result<()> {
+    let fixture = accepting()?;
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    fixture.shared.begin_turn().await;
+    fixture.shared.on_user_row(false).await;
+    fixture
+        .shared
+        .fail("hook_fault", "detail".to_owned(), "message".to_owned());
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Stop {
+                last_assistant_message: None,
+            },
+        )
+        .await;
+    fixture.shared.on_turn_row(EndKind::Stop).await;
+    assert!(fixture.shared.message_accepted().await);
+    let end = turn.wait().await;
+    assert!(
+        matches!(end, TurnEnd::Fault(_)) && end.other_work().is_none(),
+        "a fault ends the prompt although a turn end was recorded"
+    );
+    Ok(())
 }

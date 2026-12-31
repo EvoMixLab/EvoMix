@@ -10,8 +10,11 @@ use crate::claude_code::turn_end::{CancelPhase, EndKind};
 
 impl Shared {
     /// The `user` row of the turn's message was read: rows after it belong to this turn.
-    pub(crate) async fn on_user_row(&self) {
+    pub(crate) async fn on_user_row(&self, ours: bool) {
         let mut turn = self.turn.lock().await;
+        if ours {
+            turn.claim_text();
+        }
         if turn.open_text() {
             self.changed.send_modify(|count| *count += 1);
         }
@@ -61,11 +64,13 @@ impl Shared {
         turn.cancel_phase()
     }
 
-    /// Claude Code accepted the turn's message, so a cancel may press keys from now on.
-    pub(crate) async fn message_accepted(&self) {
+    /// Claude Code accepted the turn's message, so a cancel may press keys from now on. Returns
+    /// whether an end of other work had ended the turn before the acceptance.
+    pub(crate) async fn message_accepted(&self) -> bool {
         let mut turn = self.turn.lock().await;
-        turn.mark_accepted();
+        let ended = turn.mark_accepted();
         self.changed.send_modify(|count| *count += 1);
+        ended
     }
 
     /// The terminal reported `state=done`.

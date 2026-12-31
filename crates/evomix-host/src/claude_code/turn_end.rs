@@ -75,6 +75,8 @@ pub(crate) struct TurnState {
     /// A `user` row opened the text: rows after it belong to that turn until it ends or its last
     /// row is read.
     boundary: bool,
+    /// The open text is work Claude Code started itself, from before this turn began.
+    other_text: bool,
     hook: Option<HookEnd>,
     hook_at: Option<Instant>,
     /// The last row read after the boundary.
@@ -91,6 +93,16 @@ impl TurnState {
     /// until this turn's `user` row stands before them. Text of work Claude Code started itself
     /// that is still open stays: its rows go on being shown while the message is sent.
     pub(crate) fn begin(&mut self) {
+        self.start(true);
+    }
+
+    /// A turn begins after other work ended while the message was sent: text open now is the
+    /// message's own turn.
+    pub(crate) fn begin_after_other_work(&mut self) {
+        self.start(false);
+    }
+
+    fn start(&mut self, open_is_other: bool) {
         let open = self.boundary.then(|| {
             (
                 std::mem::take(&mut self.messages),
@@ -99,6 +111,7 @@ impl TurnState {
         });
         *self = Self {
             active: true,
+            other_text: open_is_other && open.is_some(),
             ..Self::default()
         };
         if let Some((messages, unreadable)) = open {
@@ -111,13 +124,16 @@ impl TurnState {
     pub(crate) fn abandon(&mut self) {
         self.active = false;
         self.boundary = false;
+        self.other_text = false;
     }
 
-    /// Claude Code accepted the turn's message, so a cancel may press keys from now on.
-    pub(crate) fn mark_accepted(&mut self) {
+    /// Claude Code accepted the turn's message, so a cancel may press keys from now on. Returns
+    /// whether an end of a turn had come before the acceptance, which is the end of other work.
+    pub(crate) fn mark_accepted(&mut self) -> bool {
         if self.active {
             self.accepted = true;
         }
+        self.active && self.ended
     }
 
     pub(crate) fn cancel_phase(&self) -> CancelPhase {
@@ -150,6 +166,7 @@ impl TurnState {
         self.active = false;
         if !self.ended {
             self.boundary = false;
+            self.other_text = false;
         }
         self.unreadable
     }
@@ -167,6 +184,11 @@ impl TurnState {
     /// Whether rows now belong to an open text: the `user` row of the turn stands before them.
     pub(crate) fn text_open(&self) -> bool {
         self.boundary
+    }
+
+    /// The `user` row of this turn's message was read: the open text is the turn's own now.
+    pub(crate) fn claim_text(&mut self) {
+        self.other_text = false;
     }
 
     /// How many lines of the turn's transcript could not be read.
@@ -202,6 +224,7 @@ impl TurnState {
         if self.row == Some(kind) {
             self.ended = true;
             self.boundary = false;
+            self.other_text = false;
             return Some(TurnEnd::Signal { prompt_id, signal });
         }
         self.hook = Some(HookEnd {
@@ -218,9 +241,19 @@ impl TurnState {
     pub(crate) fn last_row(&mut self, kind: EndKind) -> Option<TurnEnd> {
         if !self.active {
             self.boundary = false;
+            self.other_text = false;
             return None;
         }
         if !self.boundary || self.ended || self.row.is_some() {
+            return None;
+        }
+        if self.other_text && self.hook.as_ref().is_none_or(|hook| hook.kind != kind) {
+            // The end hook of the other work came before this turn began: its last row closes its
+            // text and ends no turn.
+            self.boundary = false;
+            self.other_text = false;
+            self.hook = None;
+            self.hook_at = None;
             return None;
         }
         self.row = Some(kind);
@@ -234,6 +267,7 @@ impl TurnState {
         };
         self.ended = true;
         self.boundary = false;
+        self.other_text = false;
         Some(end)
     }
 
@@ -284,6 +318,7 @@ impl TurnState {
         let hook = self.hook.as_ref()?;
         self.ended = true;
         self.boundary = false;
+        self.other_text = false;
         Some(match hook.kind {
             EndKind::Stop => TurnEnd::NotSaved {
                 prompt_id: hook.prompt_id.clone(),

@@ -1,5 +1,6 @@
-import { describe, expect, open, test } from "nsh/test";
+import { describe, expect, test } from "nsh/test";
 import type { App, StubResponse } from "nsh/test";
+import { openServerPage } from "../open-screens";
 
 const ADDRESS = "http://server.test:8080";
 const PROTOCOL = { major: 1, minor: 0 };
@@ -8,10 +9,8 @@ const WORKING = { protocol: PROTOCOL, unreachable: [] };
 type Answer = StubResponse | (() => StubResponse);
 
 function start(health: Answer, address: string | null = ADDRESS, said?: string[]) {
-  return open("../../App.tsx", {
-    platform: "macos",
+  return openServerPage({
     clock: {},
-    // Only a headless run can stand in for a module, so only the test that listens asks for it.
     modules: said && { nsh: { announce: (message: string) => said.push(message) } },
     storage: address === null ? {} : { "server.address": address },
     network: {
@@ -231,7 +230,7 @@ describe("the address of the server", () => {
   });
 
   test("is not used when the storage of the app is full", async () => {
-    const app = await open("../../App.tsx", { storage: { other: "x".repeat(5 * 1024 * 1024) } });
+    const app = await openServerPage({ storage: { other: "x".repeat(5 * 1024 * 1024) } });
 
     await enter(app, ADDRESS);
     expect(app.texts("role:alert")).toEqual([

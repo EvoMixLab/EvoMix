@@ -2,12 +2,16 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
+use serde_json::Value;
+
+use super::changed_input::closest;
 use super::subagent_calls::SubagentCalls;
 use crate::acp::late_orphans::LateOrphans;
 use crate::acp::retired::RetiredIds;
 
 #[derive(Debug, Default)]
 pub(super) struct PoolState {
+    /// The calls whose `PreToolUse` has come and that no permission request has taken yet.
     pub(super) pre_tools: HashMap<String, VecDeque<String>>,
     pub(super) known_ids: HashSet<String>,
     pub(super) orphans: HashMap<String, VecDeque<String>>,
@@ -19,18 +23,47 @@ pub(super) struct PoolState {
 }
 
 impl PoolState {
-    /// Prefers an unfinished call, so a finished one answers only when nothing else is queued (and a late permission for it is denied).
-    pub(super) fn take_fifo(&mut self, key: &str) -> Option<String> {
-        let queue = self.pre_tools.get_mut(key)?;
-        let position = queue
+    /// Takes the oldest unfinished call with exactly this input.
+    pub(super) fn take_unfinished(&mut self, key: &str) -> Option<String> {
+        let queue = self.pre_tools.get(key)?;
+        let position = queue.iter().position(|id| !self.ended.contains(id))?;
+        self.take_at(key, position)
+    }
+
+    /// Takes the call of a request that found no unfinished call with its input.
+    ///
+    /// The closest unfinished call of the same tool comes first, because a hook can have changed the input. A finished
+    /// call with this input only counts when no other is open. The client is asked about it like about any other, but
+    /// an allow comes too late, so the hook gets a denial.
+    pub(super) fn take_without_exact(
+        &mut self,
+        scope: &str,
+        key: &str,
+        input: &Value,
+    ) -> Option<String> {
+        let mut open = self
+            .pre_tools
             .iter()
-            .position(|id| !self.ended.contains(id))
-            .unwrap_or(0);
-        let id = queue.remove(position)?;
+            .filter_map(|(queued_key, queue)| {
+                let queued_input = queued_key.strip_prefix(scope)?;
+                let is_open = queue.iter().any(|id| !self.ended.contains(id));
+                is_open.then_some((queued_key, queued_input))
+            })
+            .peekable();
+        if open.peek().is_none() {
+            return self.take_at(key, 0);
+        }
+        let closest = closest(input, open)?.clone();
+        self.take_unfinished(&closest)
+    }
+
+    fn take_at(&mut self, key: &str, position: usize) -> Option<String> {
+        let queue = self.pre_tools.get_mut(key)?;
+        let id = queue.remove(position);
         if queue.is_empty() {
             self.pre_tools.remove(key);
         }
-        Some(id)
+        id
     }
 
     /// Retires a finished turn: its ids move to the retired map, and its unbound orphans to the late window.

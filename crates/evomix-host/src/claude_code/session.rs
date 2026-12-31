@@ -135,8 +135,9 @@ impl ClaudeSession {
 
     /// Sends the message and waits for the end of the turn it starts. Until Claude Code has
     /// accepted the message, an end of a turn is the end of other work and does not end the
-    /// prompt; only the end of Claude Code itself or a fault does. A turn that ends in the same
-    /// tick as the send's failure does not hide the failure.
+    /// prompt; only the end of Claude Code itself or a fault does. The message stays pending
+    /// until the prompt is over, so its `user` row can claim the open text after the hook accepted
+    /// it. A turn that ends in the same tick as the send's failure does not hide the failure.
     async fn run_prompt(
         &self,
         text: &CleanedText,
@@ -154,17 +155,25 @@ impl ClaudeSession {
                 result = sending.as_mut() => break result,
                 end = turn.wait() => {
                     let Some(normal) = end.other_work() else {
-                        self.shared.clear_prompt();
                         return self.finish(end).await;
                     };
                     self.shared.finish_other_work(normal).await;
                 }
             }
         };
-        self.shared.clear_prompt();
         match sent {
             Ok(()) => {
-                self.shared.message_accepted().await;
+                if self.shared.message_accepted().await {
+                    // An end of other work that was ready in the same poll as the acceptance is
+                    // settled first; the prompt waits for the end of its own turn. A fault or the
+                    // end of Claude Code ends the prompt as it is.
+                    let end = turn.wait().await;
+                    let Some(normal) = end.other_work() else {
+                        return self.finish(end).await;
+                    };
+                    self.shared.finish_other_work(normal).await;
+                    self.shared.message_accepted().await;
+                }
                 self.finish(turn.wait().await).await
             }
             Err(SendFailure::Write(error)) => self.after_write_failed(error, &mut turn).await,
@@ -178,6 +187,7 @@ impl ClaudeSession {
                 self.shared.agent_ended(detail.clone()).await;
                 let _ = self.runtime.begin_teardown();
                 self.shared.abandon_turn().await;
+                self.shared.clear_prompt();
                 Err(failure_advice(kind, detail, &advice))
             }
         }
@@ -197,11 +207,13 @@ impl ClaudeSession {
             }
         }
         self.shared.abandon_turn().await;
+        self.shared.clear_prompt();
         Err(error)
     }
 
     /// Turns the end of the running turn into the prompt's answer.
     async fn finish(&self, end: TurnEnd) -> Result<TurnOutcome, DriverError> {
+        self.shared.clear_prompt();
         match end {
             TurnEnd::Fault(fault) => {
                 self.shared.finish_turn(false).await;

@@ -26,7 +26,7 @@ impl Shared {
         let mut turn = self.turn.lock().await;
         let unreadable = turn.unreadable_lines();
         let outgoing = turn.messages.turn_end(normal, unreadable > 0);
-        turn.begin();
+        turn.begin_after_other_work();
         self.turns().clear_end();
         self.changed.send_modify(|count| *count += 1);
         self.emit(outgoing).await;
@@ -115,10 +115,10 @@ impl Shared {
                 }
             }
             Record::User { text, .. } => {
-                self.mark_taken(&text);
-                self.on_user_row().await;
+                let ours = self.mark_taken(&text);
+                self.on_user_row(ours).await;
             }
-            Record::Prompt { .. } => self.on_user_row().await,
+            Record::Prompt { .. } => self.on_user_row(false).await,
             Record::TurnEnd(row) => self.on_turn_row(EndKind::of_row(row)).await,
             Record::FailedMcpServers(servers) => {
                 for server in &servers {

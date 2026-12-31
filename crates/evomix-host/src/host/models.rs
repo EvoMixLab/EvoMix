@@ -38,7 +38,8 @@ impl Host {
         // In the folder of the database, nothing of a project can run.
         let database = tokio::fs::canonicalize(self.store.path()).await;
         let database = database.map_err(ModelsError::new)?;
-        let folder = database.parent().unwrap_or(&database);
+        let folder = database.parent();
+        let folder = folder.ok_or_else(|| ModelsError::new("its database is in no folder"))?;
         let models = codex::models(&program, folder).await;
         models.map_err(ModelsError::new)
     }

@@ -1,5 +1,9 @@
 #!/usr/bin/perl
-# Stands in for Codex. It speaks the lines of `codex app-server`, and contacts nobody.
+# Stands in for Codex. It speaks the lines of `codex app-server`, does what a message says, and
+# contacts nobody. In `CODEX_HOME` it leaves:
+#   starts          its process and its folder, a line for each start
+#   opened          the parameters with which each conversation was opened, a line of JSON for each
+#   threads/<name>  the texts that this conversation has, a line of JSON for each
 use strict;
 use warnings;
 use Cwd;
@@ -13,7 +17,14 @@ if (@ARGV && $ARGV[0] eq '--version') {
 # Codex would take `~/.codex`, which belongs to a person.
 my $home = $ENV{CODEX_HOME} or die "CODEX_HOME is not set\n";
 
-my $is_initialized;
+my ($is_initialized, $thread, $turn, $is_signed_out, $lingers, $goes_on);
+my ($turns, $items) = (0, 0);
+my %methods = (
+    'model/list' => \&models,
+    'thread/start' => \&open_thread,
+    'thread/resume' => \&open_thread,
+    'turn/start' => \&take_text,
+);
 while (my $line = <STDIN>) {
     my $message = decode_json $line;
     my ($id, $method) = ($message->{id}, $message->{method} // '');
@@ -24,21 +35,27 @@ while (my $line = <STDIN>) {
         $is_initialized = 1;
     } elsif (!$is_initialized) {
         refuse($id, 'Not initialized');
-    } elsif ($method eq 'model/list') {
-        models($id, $message->{params}{cursor});
+    } elsif (my $does = $methods{$method}) {
+        $does->($id, $message->{params}, $method);
     }
+}
+sleep 1 if $lingers || $goes_on;
+if ($goes_on) {
+    begin_turn();
+    say_text('one more thing');
+    end_turn(status => 'completed');
 }
 
 # Two pages. `STAND_IN_MODELS` can be `refuse`, `babble` or `say nothing`.
 sub models {
-    my ($id, $cursor) = @_;
-    my $mode = $ENV{STAND_IN_MODELS} // '';
+    my ($id, $params) = @_;
+    my ($cursor, $mode) = ($params->{cursor}, $ENV{STAND_IN_MODELS} // '');
     return if $mode eq 'say nothing';
     return print "no JSON\n" if $mode eq 'babble';
     return refuse($id, 'the list is not there') if $mode eq 'refuse';
     # Codex counts its own requests, so one of them can have the same number.
-    print encode_json({method => 'account/updated', params => {}}), "\n";
-    print encode_json({id => $id, method => 'attestation/generate', params => {}}), "\n";
+    send_line({method => 'account/updated', params => {}});
+    send_line({id => $id, method => 'attestation/generate', params => {}});
     return answer($id, {data => [model('large', 'Large'), model('small', 'Small')], nextCursor => '2'})
         if !defined $cursor;
     return refuse($id, "invalid cursor: $cursor") if $cursor ne '2';
@@ -50,20 +67,102 @@ sub model {
     return {id => "id-$name", model => "gpt-$name", displayName => $title, hidden => JSON::PP::false};
 }
 
+sub open_thread {
+    my ($id, $params, $method) = @_;
+    note('opened', JSON::PP->new->canonical->encode({%$params, method => $method}));
+    mkdir "$home/threads";
+    $thread = $params->{threadId} // "thread-$$";
+    return refuse($id, "no rollout found for $thread") if $params->{threadId} && !-e "$home/threads/$thread";
+    note("threads/$thread");
+    answer($id, {thread => {id => $thread}});
+}
+
+# A text joins the turn that runs, as in Codex.
+sub take_text {
+    my ($id, $params) = @_;
+    my ($text, $name) = ($params->{input}[0]{text}, $params->{clientUserMessageId});
+    return refuse($id, 'it cannot be taken') if $text eq 'refuse';
+    my $is_new = !$turn;
+    $turn ||= 'turn-' . ($turns + 1);
+    answer($id, {turn => {id => $turn}});
+    begin_turn() if $is_new;
+    # Codex does not say that it has it.
+    return if $text eq 'overlook';
+    exit 3 if $text eq 'crash early';
+    sleep 1 if $text eq 'think';
+    # A hook of the person keeps it from Codex.
+    if ($text eq 'a secret') {
+        my %run = (eventName => 'userPromptSubmit', entries => [{kind => 'feedback', text => 'it is a secret'}]);
+        notify('hook/started', turnId => $turn, run => {%run, status => 'running', entries => []});
+        notify('hook/completed', turnId => $turn, run => {%run, status => 'blocked'});
+        return end_turn(status => 'completed');
+    }
+
+    note("threads/$thread", encode_json([$text]));
+    my $item = {type => 'userMessage', id => 'item-' . ++$items, clientId => $name, content => []};
+    notify("item/$_", turnId => $turn, item => $item) for qw(started completed);
+    # Until somebody has signed in, which the next start takes to be true.
+    if ($text eq 'sign out' && !-e "$home/signed-in") {
+        $is_signed_out = 1;
+        note('signed-in');
+    }
+    return fail('the token has expired', 'unauthorized') if $is_signed_out;
+    $goes_on = 1 if $text eq 'fail and go on';
+    return fail($1) if $text =~ /^fail (.*)\z/;
+    return end_turn(status => 'completed') if $text eq 'be silent';
+    $lingers = 1 if $text eq 'linger';
+    say_text($text =~ /^say (.*)/s ? $1 : $text eq 'crash' ? 'half of' : 'ok');
+    if ($text eq 'crash') {
+        print STDERR "out of memory\n";
+        exit 3;
+    }
+    end_turn(status => 'completed') if $text ne 'wait';
+}
+
+sub say_text {
+    my $item = {type => 'agentMessage', id => 'item-' . ++$items, text => $_[0]};
+    notify('item/completed', turnId => $turn, item => $item);
+}
+
+sub fail {
+    my ($reason, $kind) = @_;
+    end_turn(status => 'failed', error => {message => $reason, codexErrorInfo => $kind});
+}
+
+sub begin_turn {
+    $turn = 'turn-' . ++$turns;
+    notify('turn/started', turn => {id => $turn});
+}
+
+sub end_turn {
+    my %how = @_;
+    notify('turn/completed', turn => {id => $turn, %how});
+    undef $turn;
+}
+
+sub notify {
+    my ($method, %params) = @_;
+    send_line({method => $method, params => {threadId => $thread, %params}});
+}
+
 sub answer {
     my ($id, $result) = @_;
-    print encode_json({id => $id, result => $result}), "\n";
+    send_line({id => $id, result => $result});
 }
 
 sub refuse {
     my ($id, $reason) = @_;
-    print encode_json({id => $id, error => {code => -32600, message => $reason}}), "\n";
+    send_line({id => $id, error => {code => -32600, message => $reason}});
 }
 
-# Adds a line to a file, so that a test can read what has happened.
+sub send_line {
+    print encode_json($_[0]), "\n";
+}
+
+# Adds a line to a file, or creates it empty, so that a test can read what has happened.
 sub note {
     my ($name, $text) = @_;
     open my $file, '>>', "$home/$name" or die "$name: $!\n";
-    print $file "$text\n";
+    print $file "$text\n" if defined $text;
     close $file or die "$name: $!\n";
 }

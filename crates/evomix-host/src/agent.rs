@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-use crate::{Event, Version};
+use crate::{AgentKind, Event, Version};
 
 /// One kind of agent: its program, and the lines that it reads and writes.
 ///
@@ -12,7 +12,7 @@ use crate::{Event, Version};
 /// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
 ///   agent cannot open its session. Every run uses the model of its [`Setup`], also when it resumes.
 /// - `Waiting` comes once, when no turn runs any more and the agent has dealt with every text that it
-///   got.
+///   got. Only the host itself reports [`Event::Message`] and how a run has ended.
 /// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
 ///   said.
 /// - The conversation shows the messages of the agent as one answer until a tool call, `Failed`,
@@ -26,6 +26,7 @@ use crate::{Event, Version};
 /// - If the agent drops a text for any other reason, it sets [`Step::start_again`]. From then on, it
 ///   tells nothing about the texts after that one.
 pub trait Agent: Send + 'static {
+    const KIND: AgentKind;
     /// What people type in a terminal to start it.
     const PROGRAM: &'static str;
     const LOWEST_VERSION: Version;

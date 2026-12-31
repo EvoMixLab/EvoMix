@@ -88,18 +88,21 @@ impl List {
 /// A line of the list from its row in the database.
 fn summary(row: Row) -> sqlx::Result<SessionSummary> {
     let (id, agent, folder, title, state, model, last_message) = row;
-    let kind = AgentKind::from_stored(&agent);
     Ok(SessionSummary {
         title,
         state: stored_state(&id, &state)?,
         running: false,
-        agent: kind.ok_or_else(|| unknown(&id, "agent", &agent))?,
+        agent: stored_agent(&id, &agent)?,
         model,
         folder: String::from_utf8_lossy(&folder).into_owned(),
         last_message,
         revision: 1,
         id: SessionId(id),
     })
+}
+
+pub(super) fn stored_agent(session: &str, agent: &str) -> sqlx::Result<AgentKind> {
+    AgentKind::from_stored(agent).ok_or_else(|| unknown(session, "agent", agent))
 }
 
 pub(super) fn stored_state(session: &str, state: &str) -> sqlx::Result<SessionState> {

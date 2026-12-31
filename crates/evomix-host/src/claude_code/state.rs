@@ -106,7 +106,7 @@ impl Shared {
         });
     }
 
-    /// The prompt is over, so no hook can accept it any more.
+    /// The prompt is over, so no hook or row can take the message any more.
     pub(crate) fn clear_prompt(&self) {
         *lock(&self.pending) = None;
     }
@@ -126,15 +126,18 @@ impl Shared {
 
     /// A transcript row with the text of the person was read: Claude Code took the pending
     /// message when the text is that message. A person can write in the terminal while a message
-    /// waits, and that row is not the message.
-    pub(crate) fn mark_taken(&self, text: &str) {
+    /// waits, and that row is not the message. Returns whether the row is the pending message.
+    pub(crate) fn mark_taken(&self, text: &str) -> bool {
         let mut pending = lock(&self.pending);
         let Some(pending) = pending.as_mut() else {
-            return;
+            return false;
         };
         if !pending.taken && same_message(&pending.text, text) {
             pending.taken = true;
             self.taken.send_modify(|count| *count += 1);
+            true
+        } else {
+            false
         }
     }
 

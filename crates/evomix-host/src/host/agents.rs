@@ -47,7 +47,7 @@ impl Host {
     /// the agents that start after that.
     pub async fn agents(&self) -> Result<Vec<AgentReport>, EnvironmentError> {
         let found = self.read_shell(&mut *self.found.lock().await).await?;
-        let codex = report::<Codex>(AgentKind::Codex, &found.environment).await;
+        let codex = report::<Codex>(&found.environment).await;
         Ok(vec![codex])
     }
 
@@ -58,6 +58,11 @@ impl Host {
             return Ok(found.clone());
         }
         self.read_shell(&mut found).await
+    }
+
+    /// Makes the next one who asks read the shell again.
+    pub(super) async fn forget(&self) {
+        *self.found.lock().await = None;
     }
 
     async fn read_shell(
@@ -75,7 +80,7 @@ impl Host {
     }
 }
 
-async fn report<A: Agent>(agent: AgentKind, environment: &Environment) -> AgentReport {
+async fn report<A: Agent>(environment: &Environment) -> AgentReport {
     let status = match Program::find::<A>(environment.clone()).await {
         Ok(Program { version, path, .. }) => AgentStatus::Ready { version, path },
         Err(ProgramError::Missing { .. }) => AgentStatus::Missing,
@@ -89,7 +94,7 @@ async fn report<A: Agent>(agent: AgentKind, environment: &Environment) -> AgentR
         },
     };
     AgentReport {
-        agent,
+        agent: A::KIND,
         needed: A::LOWEST_VERSION,
         status,
     }

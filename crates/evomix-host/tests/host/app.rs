@@ -5,9 +5,11 @@ use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::{Child, Command};
 
+use evomix_host::Event;
+
 use crate::TestResult;
 use crate::cleanup::{ask_for_process, assert_gone, is_running};
-use crate::support::{database, in_time, start, start_in};
+use crate::support::{all_events, database, in_time, start_in};
 
 /// Where the app that stands in for the desktop app keeps its database.
 const DATA: &str = "EVOMIX_TEST_DATA";
@@ -107,15 +109,25 @@ async fn copy_of_this_program(folder: &Path, name: &str) -> TestResult<PathBuf> 
     Ok(copy)
 }
 
+/// Starts an agent that cannot run, and returns what its conversation says about that.
+pub async fn failure() -> TestResult<String> {
+    let data = tempfile::tempdir()?;
+    let session = start_in(&database(data.path()).await?, None).await?;
+    match &all_events(&session).await?[..] {
+        [_, Event::Failed(reason), Event::Waiting] => Ok(reason.clone()),
+        other => Err(format!("{other:?}").into()),
+    }
+}
+
 #[tokio::test]
 #[ignore = "removes its own program"]
 async fn an_app_that_is_removed_while_it_runs() -> TestResult {
     let own = std::env::current_exe()?;
     std::fs::remove_file(&own)?;
 
-    let error = start(None).await.err().ok_or("the agent has started")?;
+    let failure = failure().await?;
     let expected = format!("EvoMix cannot start its own program {}", own.display());
-    assert!(error.to_string().contains(&expected), "{error}");
+    assert!(failure.contains(&expected), "{failure}");
     Ok(())
 }
 
@@ -130,9 +142,9 @@ async fn an_app_that_is_replaced_while_it_runs() -> TestResult {
     std::fs::write(&own, "#!/bin/sh\necho 'something else' >&2; exit 3\n")?;
     std::fs::set_permissions(&own, permissions)?;
 
-    let error = start(None).await.err().ok_or("the agent has started")?;
+    let failure = failure().await?;
     let expected = "exit status: 3\nsomething else";
-    assert!(error.to_string().ends_with(expected), "{error}");
+    assert!(failure.ends_with(expected), "{failure}");
     Ok(())
 }
 

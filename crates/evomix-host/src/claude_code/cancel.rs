@@ -311,5 +311,16 @@ mod tests {
                 assert_eq!(*wait, CLEAR_STEP);
             }
         }
+        assert_eq!(CLEAR_DELAY, Duration::from_millis(150));
+        assert_eq!(CLEAR_STEP, Duration::from_millis(50));
+        assert_eq!(CLEAR_SETTLE, Duration::from_millis(150));
+        let waits: Duration = steps
+            .iter()
+            .filter_map(|step| match step {
+                Write::Wait(wait) => Some(*wait),
+                Write::Bytes(_) => None,
+            })
+            .sum();
+        assert_eq!(waits, Duration::from_millis(900), "150 + 12*50 + 150 ms");
     }
 }
