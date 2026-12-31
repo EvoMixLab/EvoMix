@@ -48,6 +48,7 @@ pub(crate) fn texts(records: &[Record]) -> Vec<String> {
             }
             Record::ToolResults { results, .. } => format!("results: {}", results.len()),
             Record::TurnEnd(_) => "end".to_owned(),
+            Record::FailedMcpServers(_) => "failed mcp".to_owned(),
         })
         .collect()
 }

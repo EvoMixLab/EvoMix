@@ -31,7 +31,7 @@ pub(crate) fn updates(records: &[Record]) -> Vec<SessionUpdate> {
                     replay.result(result);
                 }
             }
-            Record::Prompt { .. } | Record::TurnEnd(_) => {}
+            Record::Prompt { .. } | Record::TurnEnd(_) | Record::FailedMcpServers(_) => {}
         }
     }
     replay.close_open();

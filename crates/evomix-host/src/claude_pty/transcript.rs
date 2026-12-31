@@ -5,7 +5,9 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 
 use super::blocks::{Row, assistant_block, user_blocks};
-use super::jsonl::{RawAssistant, RawLine, RawSystem, RawUsage, RawUser, UserContent};
+use super::jsonl::{
+    RawAssistant, RawAttachment, RawLine, RawSystem, RawUsage, RawUser, UserContent,
+};
 use super::pasted::unwrap_pasted;
 pub use super::unreadable::Unreadable;
 use super::unreadable::parse;
@@ -21,6 +23,8 @@ pub struct Transcript {
     seen_results: HashSet<String>,
     /// The latest usage of each message, from its last line so far.
     usages: HashMap<String, Usage>,
+    /// The MCP servers that were reported as failed already: every row repeats all of them.
+    seen_failed_servers: HashSet<String>,
 }
 
 /// One line of the transcript that matters: one that the person or the assistant wrote.
@@ -49,6 +53,17 @@ pub enum Record {
     /// The last row of a turn, after the `user` row of its message: everything the turn wrote
     /// stands before it, and nothing after it.
     TurnEnd(RowEnd),
+    /// MCP servers that did not connect, from a `deferred_tools_delta` attachment. Each server
+    /// is reported once, though every such row repeats all failed servers.
+    FailedMcpServers(Vec<FailedMcpServer>),
+}
+
+/// An MCP server that did not connect, as the transcript names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FailedMcpServer {
+    pub name: String,
+    pub error_code: Option<String>,
+    pub error: Option<String>,
 }
 
 /// The row that ends a turn, one kind for each way a turn ends.
@@ -114,6 +129,7 @@ impl Transcript {
             }
             RawLine::Assistant(assistant) => self.assistant_record(assistant),
             RawLine::System(system) => Ok(self.system_record(system)),
+            RawLine::Attachment(attachment) => Ok(self.attachment_record(attachment)),
             RawLine::Other => Ok(None),
         }
     }
@@ -134,6 +150,31 @@ impl Transcript {
             return None;
         }
         Some(Record::TurnEnd(RowEnd::Stop))
+    }
+
+    fn attachment_record(&mut self, attachment: RawAttachment) -> Option<Record> {
+        let body = attachment.attachment?;
+        if body.get("type").and_then(Value::as_str) != Some("deferred_tools_delta") {
+            return None;
+        }
+        let failed: Vec<FailedMcpServer> = body
+            .get("failedMcpServers")
+            .and_then(Value::as_array)?
+            .iter()
+            .filter_map(|server| {
+                let name = server.get("name").and_then(Value::as_str)?;
+                if name.is_empty() || !self.seen_failed_servers.insert(name.to_owned()) {
+                    return None;
+                }
+                let text = |key: &str| server.get(key).and_then(Value::as_str).map(str::to_owned);
+                Some(FailedMcpServer {
+                    name: name.to_owned(),
+                    error_code: text("errorCode"),
+                    error: text("error"),
+                })
+            })
+            .collect();
+        (!failed.is_empty()).then_some(Record::FailedMcpServers(failed))
     }
 
     fn assistant_record(&mut self, assistant: RawAssistant) -> Result<Option<Record>, Unreadable> {

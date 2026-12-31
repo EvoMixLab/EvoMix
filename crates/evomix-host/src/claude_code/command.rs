@@ -1,6 +1,7 @@
 //! The command line that starts Claude Code for a session.
 
 use std::ffi::{OsStr, OsString};
+use std::path::Path;
 
 use semver::Version;
 use tokio::process::Command;
@@ -66,28 +67,39 @@ pub(crate) fn check_version(program: &Program) -> Result<(), DriverError> {
 }
 
 /// The command that starts a new conversation under the session's id.
-pub(crate) fn new_session(program: &Program, spec: &SessionSpec) -> Command {
+pub(crate) fn new_session(
+    program: &Program,
+    spec: &SessionSpec,
+    mcp_config: Option<&Path>,
+) -> Command {
     let mut command = program.command();
     command.current_dir(&spec.cwd);
     let session_id: &str = &spec.session_id.0;
     command.arg("--session-id").arg(session_id);
-    command.arg("--settings").arg(&spec.settings_path);
-    add_choices(&mut command, spec);
+    add_shared(&mut command, spec, mcp_config);
     terminal_environment(&mut command);
     command
 }
 
 /// The command that continues the conversation `spec.session_id` names, which Claude Code
 /// appends to its own record; a conversation it does not have ends with an error.
-pub(crate) fn resume(program: &Program, spec: &SessionSpec) -> Command {
+pub(crate) fn resume(program: &Program, spec: &SessionSpec, mcp_config: Option<&Path>) -> Command {
     let mut command = program.command();
     command.current_dir(&spec.cwd);
     let session_id: &str = &spec.session_id.0;
     command.arg("--resume").arg(session_id);
-    command.arg("--settings").arg(&spec.settings_path);
-    add_choices(&mut command, spec);
+    add_shared(&mut command, spec, mcp_config);
     terminal_environment(&mut command);
     command
+}
+
+/// What every start of a session passes: its settings file, its MCP servers, and the choices.
+fn add_shared(command: &mut Command, spec: &SessionSpec, mcp_config: Option<&Path>) {
+    command.arg("--settings").arg(&spec.settings_path);
+    if let Some(path) = mcp_config {
+        command.arg("--mcp-config").arg(path);
+    }
+    add_choices(command, spec);
 }
 
 /// The model and permission mode, each only when the person chose one.

@@ -11,6 +11,7 @@ use crate::claude_code::ClaudeCode;
 use crate::claude_code::cancel::Canceller;
 use crate::claude_code::command;
 use crate::claude_code::history;
+use crate::claude_code::mcp;
 use crate::claude_code::ready::Startup;
 use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime};
 use crate::claude_code::send::SendFailure;
@@ -78,11 +79,6 @@ async fn start_with(
     spec: SessionSpec,
     start: Start,
 ) -> Result<(ClaudeSession, Vec<Record>), DriverError> {
-    if !spec.mcp_servers.is_empty() {
-        return Err(DriverError::invalid_params(
-            "MCP servers are not supported yet; configure them in Claude Code's own settings instead",
-        ));
-    }
     command::refuse_environment(&driver.environment)?;
     let program = match driver.program.as_ref() {
         Some(program) => {
@@ -92,9 +88,10 @@ async fn start_with(
         None => command::find(&driver.environment).await?,
     };
     command::refuse_child_session(&driver.environment, &program)?;
+    let mcp_config = mcp::write_config(&spec).await?;
     let launch_command = match start {
-        Start::New => command::new_session(&program, &spec),
-        Start::Resume | Start::Load => command::resume(&program, &spec),
+        Start::New => command::new_session(&program, &spec, mcp_config.as_deref()),
+        Start::Resume | Start::Load => command::resume(&program, &spec, mcp_config.as_deref()),
     };
     let session_id = spec.session_id.0.to_string();
     let mut starting = Starting::spawn(

@@ -410,6 +410,17 @@ sub answer {
         $row_text = "\n\n<pasted_content id=\"abcd\">\n$row_text\n</pasted_content id=\"abcd\">\n";
     }
     user_prompt_row($prompt_id, $row_text);
+    if ($ENV{FAKE_CLAUDE_MCP_FAILED}) {
+        # Two MCP servers did not connect; Claude Code repeats the list in every such row.
+        my $failed = [
+            { name => "fs", errorCode => "ENOENT", error => "spawn /nope ENOENT" },
+            { name => "slow", errorCode => "CONNECT_TIMEOUT", error => "no answer in 30 s" },
+        ];
+        transcript({ type => "attachment", uuid => "row-mcp-1",
+            attachment => { type => "deferred_tools_delta", pendingMcpServers => [], failedMcpServers => $failed } });
+        transcript({ type => "attachment", uuid => "row-mcp-2",
+            attachment => { type => "deferred_tools_delta", pendingMcpServers => [], failedMcpServers => $failed } });
+    }
     if ($ENV{FAKE_CLAUDE_COMPACT_HOOK}) {
         # A full conversation is summarized at the start of the turn: SessionStart comes through the command bridge.
         session_start("compact");

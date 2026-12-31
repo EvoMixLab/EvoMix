@@ -8,6 +8,7 @@ mod command;
 mod history;
 mod hooks;
 mod launch;
+mod mcp;
 mod messages;
 mod ready;
 mod runtime;

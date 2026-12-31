@@ -17,8 +17,9 @@ pub(super) enum RawLine {
     Assistant(RawAssistant),
     #[serde(rename = "system")]
     System(RawSystem),
-    /// Everything else: `api-request-blob`, `attachment` rows such as `queued_command` prompts
-    /// typed while Claude works (not read yet), and other internal kinds.
+    #[serde(rename = "attachment")]
+    Attachment(RawAttachment),
+    /// Everything else: `api-request-blob` and other internal kinds.
     #[serde(other)]
     Other,
 }
@@ -51,8 +52,17 @@ impl RawLine {
 fn is_conversation(kind: Option<&Value>) -> bool {
     matches!(
         kind.and_then(Value::as_str),
-        Some("user" | "assistant" | "system")
+        Some("user" | "assistant" | "system" | "attachment")
     )
+}
+
+/// An `attachment` row. Only `deferred_tools_delta` matters here: it names the MCP servers that
+/// did not connect. The body stays a value, so an attachment of another shape never makes the
+/// line unreadable.
+#[derive(Deserialize)]
+pub(super) struct RawAttachment {
+    #[serde(default)]
+    pub(super) attachment: Option<Value>,
 }
 
 /// A `system` row; only `turn_duration` matters here, the row that ends a turn that Claude
