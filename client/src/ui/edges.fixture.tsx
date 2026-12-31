@@ -32,19 +32,10 @@ mount(() => (
         <Button label={LONG} />
       </View>
       <Message from="agent" name="Agent" text={MARKDOWN} />
-      <Held />
-      <TextField label="Private key" value="" secret multiline onChange={() => {}} />
-      <Checkbox label="Held checked" checked onChange={() => {}} />
-      <RadioGroup
-        label="Decided"
-        options={[
-          { value: "this", label: "This one" },
-          { value: "other", label: "Not this one" },
-        ]}
-        value="this"
-        onChange={() => {}}
-        disabled
-      />
+      <View class="flex-row items-start gap-3">
+        <Held />
+        <Fixed />
+      </View>
       <FolderComposer />
       <IconMenu />
     </View>
@@ -108,13 +99,33 @@ function Relabelled() {
 /** Tool calls the screen holds open or shut: a press alone must not change them. */
 function Held() {
   return (
-    <View class="gap-2">
+    <View class="flex-1 gap-2">
       <ToolCall name="Held open" status="done" open onOpenChange={() => {}}>
         <Text class="text-foreground">Held open text</Text>
       </ToolCall>
       <ToolCall name="Held closed" status="done" open={false} onOpenChange={() => {}}>
         <Text class="text-foreground">Held closed text</Text>
       </ToolCall>
+    </View>
+  );
+}
+
+/** Fields and choices that nobody can change, whatever is pressed. */
+function Fixed() {
+  return (
+    <View class="flex-1 gap-2">
+      <Checkbox label="Held checked" checked onChange={() => {}} />
+      <RadioGroup
+        label="Decided"
+        options={[
+          { value: "this", label: "This one" },
+          { value: "other", label: "Not this one" },
+        ]}
+        value="this"
+        onChange={() => {}}
+        disabled
+      />
+      <TextField label="Private key" value="" secret multiline onChange={() => {}} />
     </View>
   );
 }
