@@ -11,7 +11,7 @@ use super::{Host, SendError, StartError};
 use crate::message::{Draft, Load, Message};
 use crate::session::number_of;
 use crate::store::Journal;
-use crate::{AgentKind, MessageId, NewSession, Session, SessionId};
+use crate::{AgentKind, Event, MessageId, NewSession, Session, SessionId};
 
 /// The latest agent of a session. Only the holder of the lock starts another one.
 type Run = Arc<Mutex<Option<Session>>>;
@@ -41,12 +41,10 @@ impl Host {
     async fn start_now(&self, mut new: NewSession) -> Result<(), StartError> {
         let run = self.runs.of(&new.id).await;
         let mut run = run.lock().await;
-        if let Some(known) = self.store.message(&new.id, &new.message).await? {
-            let number = number_of(known, &new.text, &new.attachments)?;
-            return (number == 1).then_some(()).ok_or(StartError::Reused);
-        }
-        if self.store.event(&new.id, 1).await?.is_some() {
-            return Err(StartError::Reused);
+        if let Some(known) = self.store.event(&new.id, 1).await? {
+            let is_first = matches!(&known.event, Event::Message { id, .. } if *id == new.message);
+            let is_same = is_first && number_of(known, &new.text, &new.attachments).is_ok();
+            return is_same.then_some(()).ok_or(StartError::Reused);
         }
         let first = Draft {
             id: new.message.clone(),
