@@ -121,14 +121,6 @@ async fn a_picture_goes_with_its_own_path_or_as_its_copy() -> Tried {
         // Another picture of the same size.
         ("own/login.png", touched, false),
         ("own/login.png", |path| fs::remove_file(path), false),
-        (
-            "own/login.png",
-            |path| {
-                fs::remove_file(path)?;
-                fs::create_dir(path)
-            },
-            false,
-        ),
         // macOS can remove it before the agent has read it.
         ("temporary/items/login.png", nothing, false),
         ("own/x @b/login.png", nothing, false),
@@ -151,6 +143,25 @@ async fn a_picture_goes_with_its_own_path_or_as_its_copy() -> Tried {
     let disk = Disk::new()?;
     let pasted = disk.data(AttachmentKind::Picture, "copy.png")?;
     assert_eq!(disk.chosen(&[pasted]).await, [disk.copy()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_never_goes_as_a_picture() -> Tried {
+    let disk = Disk::new()?;
+    let picture = disk.picture("own/login.png")?;
+    let path = disk.path("own/login.png");
+    fs::remove_file(&path)?;
+    fs::create_dir(&path)?;
+    // Not even if it has the size and the time of the picture.
+    let about = fs::metadata(&path)?;
+    let picture = Attachment {
+        size: Some(about.len()),
+        modified: modified(&about),
+        ..picture
+    };
+
+    assert_eq!(disk.chosen(&[picture]).await, [disk.copy()]);
     Ok(())
 }
 
@@ -288,16 +299,16 @@ async fn a_disk_that_does_not_answer_is_given_two_seconds() -> Tried {
         let attachments = attachments.to_vec();
         tokio::spawn(async move { files.are_there(&attachments).await })
     };
-    for after in [0, 1_900] {
+    for (after, is_over) in [(0, false), (1_900, false), (200, true)] {
         advance(Duration::from_millis(after)).await;
         // Whatever can go on does so in this time, which is not that of the clock.
         for _ in 0..50 {
             thread::sleep(Duration::from_millis(1));
             yield_now().await;
         }
-        assert!(!choosing.is_finished() && !sending.is_finished());
+        let are_over = [choosing.is_finished(), sending.is_finished()];
+        assert_eq!(are_over, [is_over; 2], "after {after} ms more");
     }
-    advance(Duration::from_millis(200)).await;
 
     let expected = [
         disk.copy(),

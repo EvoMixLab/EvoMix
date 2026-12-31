@@ -1,6 +1,7 @@
 //! Messages whose files somebody has to look at first.
 
 use super::*;
+use crate::AttachmentKind;
 
 /// What the agent gets for an attachment with this name.
 fn part(name: &str) -> Part {
