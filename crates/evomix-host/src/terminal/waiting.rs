@@ -6,7 +6,7 @@ use unicode_width::UnicodeWidthChar;
 
 use super::input::clean;
 
-/// The joiner that holds the letters of an emoji together.
+/// The joiner that holds the pictures of an emoji together.
 const JOINER: char = '\u{200d}';
 
 #[derive(Default)]
@@ -38,7 +38,7 @@ impl Waiting {
         // What an Escape begins is a key for the program, and no text.
         for letter in keys.chars().take_while(|&letter| letter != '\x1b') {
             match letter {
-                '\r' => self.text.push('\n'),
+                '\r' | '\n' => self.text.push('\n'),
                 '\x7f' => self.take_letter(),
                 _ if letter.is_control() => {}
                 _ => self.text.push(letter),
@@ -46,13 +46,15 @@ impl Waiting {
         }
     }
 
-    /// Takes away the last letter, with the marks and joined letters that belong to it.
+    /// Takes away the last letter, with the marks and joined pictures that belong to it.
     fn take_letter(&mut self) {
         let Some(mut removed) = self.text.pop() else {
             return;
         };
         while let Some(before) = self.text.chars().next_back() {
-            if !(is_mark(removed) || before == JOINER) {
+            // A word can end with a joiner as well, and a mark can follow a line break.
+            let belongs = is_mark(removed) || before == JOINER && is_picture(removed);
+            if before.is_control() || !belongs {
                 break;
             }
             self.text.pop();
@@ -65,6 +67,11 @@ impl Waiting {
 /// named here.
 fn is_mark(letter: char) -> bool {
     letter == JOINER || ('\u{1f3fb}'..='\u{1f3ff}').contains(&letter) || letter.width() == Some(0)
+}
+
+/// Whether a joiner can hold this to the picture before it.
+fn is_picture(letter: char) -> bool {
+    matches!(letter, '\u{2190}'..='\u{2bff}' | '\u{1f000}'..='\u{1faff}')
 }
 
 #[cfg(test)]
@@ -91,6 +98,9 @@ mod tests {
             keys("a"),
             keys("\x1b[A"),
             keys("\r"),
+            keys("b"),
+            // Ctrl+J is the line break of Claude Code.
+            keys("\n"),
             keys("\t"),
             keys("\x03"),
             keys("b"),
@@ -104,8 +114,11 @@ mod tests {
         for input in &inputs {
             waiting.add(input);
         }
-        assert!(waiting.len() == "a\nc\nd\ne".len(), "the length in bytes");
-        assert!(waiting.take() == "a\nc\nd\ne", "only text waits");
+        assert!(
+            waiting.len() == "a\nb\nc\nd\ne".len(),
+            "the length in bytes"
+        );
+        assert!(waiting.take() == "a\nb\nc\nd\ne", "only text waits");
         assert!(waiting.len() == 0, "nothing waits after take");
     }
 
@@ -116,6 +129,8 @@ mod tests {
             "\u{4e16}",
             "\u{1f44b}\u{1f3fd}",
             "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+            "\u{1f469}\u{1f3fd}\u{200d}\u{2695}\u{fe0f}",
+            "\u{1f441}\u{fe0f}\u{200d}\u{1f5e8}\u{fe0f}",
         ];
         for (index, letter) in letters.into_iter().enumerate() {
             let mut waiting = Waiting::default();
@@ -123,6 +138,23 @@ mod tests {
             waiting.add(&keys(letter));
             waiting.add(&keys("\x7f"));
             assert!(waiting.take() == "x", "case {index}");
+        }
+    }
+
+    #[test]
+    fn backspace_takes_no_more_than_the_last_letter() {
+        let cases = [
+            // In some scripts a word can end with a joiner.
+            ("\u{d28}\u{d4d}\u{200d} ", "\u{d28}\u{d4d}\u{200d}"),
+            ("\u{647}\u{200d}\u{60c}", "\u{647}\u{200d}"),
+            // A mark without a letter in front of it.
+            ("a\r\u{301}", "a\n"),
+        ];
+        for (index, (typed, left)) in cases.into_iter().enumerate() {
+            let mut waiting = Waiting::default();
+            waiting.add(&keys(typed));
+            waiting.add(&keys("\x7f"));
+            assert!(waiting.take() == left, "case {index}");
         }
     }
 

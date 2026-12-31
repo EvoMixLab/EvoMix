@@ -149,7 +149,7 @@ fn report(base: u8, modifiers: u8, release: bool, at: Cell, screen: &Screen) -> 
 }
 
 /// What `clean` has to do: each text, and what is left of it. The driver of Claude Code has such a
-/// function of its own for now, and has to pass the same table.
+/// function of its own for now, and its tests use the same table.
 #[cfg(test)]
 pub(crate) const CLEANED: &[(&str, &str)] = &[
     (
