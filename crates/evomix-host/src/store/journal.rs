@@ -130,7 +130,7 @@ impl Journal {
     }
 
     /// Stores the added events, and then lets readers see them. Returns false once storing has
-    /// failed. Dropping it half way could store events twice.
+    /// failed. Dropping it half way could lose events.
     pub async fn record(&mut self) -> bool {
         if self.failure.is_some() {
             self.events.clear();

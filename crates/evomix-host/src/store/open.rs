@@ -124,6 +124,8 @@ async fn prepare(pool: &SqlitePool, path: &Path) -> Result<(), StoreError> {
             reason: problem,
         });
     }
+    // Once released, a file in `migrations` never changes, not even its comments. sqlx compares every
+    // byte with what the database has run, and refuses the database.
     sqlx::migrate!()
         .run(pool)
         .await
