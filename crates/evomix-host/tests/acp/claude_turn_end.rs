@@ -205,6 +205,28 @@ async fn work_claude_code_starts_itself_that_is_still_open_is_shown_while_a_mess
 }
 
 #[tokio::test]
+async fn a_row_of_the_message_before_its_stop_hook_keeps_the_text_of_other_work_open() -> TestResult
+{
+    let session = open().await?;
+
+    let first = session.prompt("own work open").await?;
+    assert_eq!(first["result"]["stopReason"], "end_turn", "{first}");
+    session.fake.wait_recorded("own-work-open").await?;
+    session
+        .wait_until(Duration::from_secs(5), |session| {
+            session.spoken().contains("Own start.")
+        })
+        .await?;
+
+    let second = session.prompt("row before stop").await?;
+
+    assert_eq!(second["result"]["stopReason"], "end_turn", "{second}");
+    assert_eq!(session.spoken(), "Opened.Own start.Row first.");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_turn_with_an_unreadable_line_keeps_its_shown_message() -> TestResult {
     let session = open().await?;
 

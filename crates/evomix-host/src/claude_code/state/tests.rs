@@ -235,3 +235,33 @@ async fn an_end_of_other_work_ready_with_the_acceptance_is_settled_before_the_pr
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn a_fault_before_acceptance_is_not_the_end_of_other_work() -> std::io::Result<()> {
+    let fixture = accepting()?;
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    fixture.shared.begin_turn().await;
+    fixture.shared.on_user_row(false).await;
+    fixture
+        .shared
+        .fail("hook_fault", "detail".to_owned(), "message".to_owned());
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Stop {
+                last_assistant_message: None,
+            },
+        )
+        .await;
+    fixture.shared.on_turn_row(EndKind::Stop).await;
+    assert!(fixture.shared.message_accepted().await);
+    let end = turn.wait().await;
+    assert!(
+        matches!(end, TurnEnd::Fault(_)) && end.other_work().is_none(),
+        "a fault ends the prompt although a turn end was recorded"
+    );
+    Ok(())
+}

@@ -106,7 +106,7 @@ impl Shared {
         });
     }
 
-    /// The prompt is over, so no hook can accept it any more.
+    /// The prompt is over, so no hook or row can take the message any more.
     pub(crate) fn clear_prompt(&self) {
         *lock(&self.pending) = None;
     }
