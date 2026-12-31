@@ -4,9 +4,11 @@ use agent_client_protocol::v1::schema::SessionId;
 
 use super::*;
 use crate::acp::driver::{BoxFuture, DriverError};
-use crate::acp::outgoing::{UpdateSender, UpdateSink};
+use crate::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use crate::acp::tools::ToolHandle;
+use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::turn_end::{CancelPhase, EndKind};
 use crate::claude_code::writer::Writer;
 use crate::claude_pty::display::Batch;
 use crate::pty::Pty;
@@ -16,6 +18,11 @@ struct RefusingSink(DriverError);
 
 impl UpdateSink for RefusingSink {
     fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        let error = self.0.clone();
+        Box::pin(async move { Err(error) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
         let error = self.0.clone();
         Box::pin(async move { Err(error) })
     }
@@ -31,8 +38,33 @@ struct Fixture {
     _writer_task: tokio::task::JoinHandle<()>,
 }
 
+/// A sink that takes every update.
+struct AcceptingSink;
+
+impl UpdateSink for AcceptingSink {
+    fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
 fn refusing(error: DriverError) -> std::io::Result<Fixture> {
-    let updates = UpdateSender::new(RefusingSink(error));
+    with_sink(RefusingSink(error))
+}
+
+fn accepting() -> std::io::Result<Fixture> {
+    with_sink(AcceptingSink)
+}
+
+fn with_sink(sink: impl UpdateSink + 'static) -> std::io::Result<Fixture> {
+    let updates = UpdateSender::new(sink);
     let (pty, slave) = Pty::open(50, 200)?;
     let (writer, writer_task) = Writer::start(Arc::new(pty));
     let tools = ToolHandle::new(
@@ -55,7 +87,7 @@ fn refusing(error: DriverError) -> std::io::Result<Fixture> {
 #[tokio::test]
 async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
     let fixture = refusing(DriverError::general("update kind not allowed"))?;
-    let Ok(turn) = fixture.shared.turns().begin() else {
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
         panic!("no turn runs yet");
     };
 
@@ -76,7 +108,7 @@ async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
         panic!("the turn must end with the fault");
     };
     assert_eq!(reason.as_ref(), Some(&ended));
-    assert_eq!(ended.kind, "session_fault");
+    assert_eq!(ended.kind, "hook_fault");
     assert!(
         ended.message.contains("update kind not allowed"),
         "{}",
@@ -88,7 +120,7 @@ async fn an_update_the_server_refuses_is_a_lost_event() -> std::io::Result<()> {
 #[tokio::test]
 async fn an_update_after_the_connection_closed_is_not_a_fault() -> std::io::Result<()> {
     let fixture = refusing(DriverError::cancelled("session update queue closed"))?;
-    let Ok(turn) = fixture.shared.turns().begin() else {
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
         panic!("no turn runs yet");
     };
 
@@ -106,5 +138,139 @@ async fn an_update_after_the_connection_closed_is_not_a_fault() -> std::io::Resu
     assert!(fixture.shared.fault().is_none(), "nobody is left to tell");
     let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;
     assert!(waited.is_err(), "the turn goes on");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_right_after_the_prompt_takes_its_slot_waits_for_the_turn() -> std::io::Result<()>
+{
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let Ok(guard) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    assert_eq!(
+        fixture.shared.cancel_phase().await,
+        CancelPhase::Pending,
+        "the turn has not begun yet, but the prompt holds its slot"
+    );
+    fixture.shared.begin_turn().await;
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Pending);
+    fixture.shared.message_accepted().await;
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Live);
+    drop(guard);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_dropped_before_it_begins_leaves_no_cancel_waiting() -> std::io::Result<()> {
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let guard = fixture.shared.turns().begin().ok();
+    drop(guard);
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Idle);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_for_the_next_prompt_after_a_stopped_turn_waits_for_it() -> std::io::Result<()> {
+    let fixture = refusing(DriverError::general("update kind not allowed"))?;
+    let stopped = fixture.shared.turns().begin().ok();
+    fixture.shared.begin_turn().await;
+    fixture.shared.message_accepted().await;
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Interrupt {
+                source: "user".to_owned(),
+                reason: "stop".to_owned(),
+                via: Some("terminal".to_owned()),
+            },
+        )
+        .await;
+    fixture.shared.finish_turn(false).await;
+    drop(stopped);
+    assert_eq!(
+        fixture.shared.cancel_phase().await,
+        CancelPhase::Over,
+        "a cancel after the stopped turn still clears the draft"
+    );
+
+    let Ok(next) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    assert_eq!(
+        fixture.shared.cancel_phase().await,
+        CancelPhase::Pending,
+        "the next prompt holds its slot and its turn has not begun yet"
+    );
+    fixture.shared.begin_turn().await;
+    fixture.shared.message_accepted().await;
+    assert_eq!(fixture.shared.cancel_phase().await, CancelPhase::Live);
+    drop(next);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_end_of_other_work_ready_with_the_acceptance_is_settled_before_the_prompt_waits()
+-> std::io::Result<()> {
+    let fixture = accepting()?;
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    fixture.shared.begin_turn().await;
+    fixture.shared.on_user_row(false).await;
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Stop {
+                last_assistant_message: None,
+            },
+        )
+        .await;
+    fixture.shared.on_turn_row(EndKind::Stop).await;
+    assert!(
+        fixture.shared.message_accepted().await,
+        "the turn ended before the message was accepted"
+    );
+    let end = turn.wait().await;
+    let normal = end.other_work().unwrap_or(false);
+    assert!(normal, "the end of other work was a normal stop");
+    fixture.shared.finish_other_work(normal).await;
+    let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;
+    assert!(
+        waited.is_err(),
+        "the prompt waits for the end of its own turn"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_fault_before_acceptance_is_not_the_end_of_other_work() -> std::io::Result<()> {
+    let fixture = accepting()?;
+    let Ok(mut turn) = fixture.shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    fixture.shared.begin_turn().await;
+    fixture.shared.on_user_row(false).await;
+    fixture
+        .shared
+        .fail("hook_fault", "detail".to_owned(), "message".to_owned());
+    fixture
+        .shared
+        .on_hook_end(
+            None,
+            TurnEndSignal::Stop {
+                last_assistant_message: None,
+            },
+        )
+        .await;
+    fixture.shared.on_turn_row(EndKind::Stop).await;
+    assert!(fixture.shared.message_accepted().await);
+    let end = turn.wait().await;
+    assert!(
+        matches!(end, TurnEnd::Fault(_)) && end.other_work().is_none(),
+        "a fault ends the prompt although a turn end was recorded"
+    );
     Ok(())
 }

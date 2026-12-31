@@ -8,6 +8,9 @@ pub const MODEL_FAILURE_CODE: i32 = -31000;
 pub const RATE_LIMIT_CODE: i32 = -31001;
 pub const CONCURRENT_PROMPT_CODE: i32 = -31002;
 
+/// The `kind` of an error or a notice that says that Claude Code has ended.
+pub(crate) const AGENT_ENDED: &str = "agent_ended";
+
 pub fn invalid_request(message: &str) -> AcpError {
     AcpError::new(ErrorCode::INVALID_REQUEST, message)
 }
@@ -18,6 +21,50 @@ pub fn method_not_found() -> AcpError {
 
 pub fn invalid_params(message: &str) -> AcpError {
     AcpError::new(ErrorCode::INVALID_PARAMS, message)
+}
+
+const SCHEMA_MISMATCH: &str = "the value does not match the schema of the method";
+/// Serde messages that name a field of the schema or count an array, so they carry nothing of the request.
+const VALUE_FREE_PREFIXES: [&str; 3] = ["missing field `", "duplicate field `", "invalid length "];
+
+/// Values of a request can be private and long, so the reason keeps serde's wording without them.
+pub(crate) fn describe_decode_error(error: &serde_json::Error) -> String {
+    let message = error.to_string();
+    for prefix in ["invalid type: ", "invalid value: "] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return kind_and_expected(rest).map_or_else(
+                || SCHEMA_MISMATCH.to_owned(),
+                |text| format!("{prefix}{text}"),
+            );
+        }
+    }
+    for prefix in ["unknown variant", "unknown field"] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return rest.rfind(", expected ").map_or_else(
+                || SCHEMA_MISMATCH.to_owned(),
+                |index| format!("{prefix}{}", &rest[index..]),
+            );
+        }
+    }
+    if VALUE_FREE_PREFIXES
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
+        return message;
+    }
+    SCHEMA_MISMATCH.to_owned()
+}
+
+/// Serde quotes the value it found, so the kind of that value is cut before its first quote.
+fn kind_and_expected(rest: &str) -> Option<String> {
+    let index = rest.rfind(", expected ")?;
+    let (found, wanted) = rest.split_at(index);
+    let value_starts = [" `", " \""]
+        .into_iter()
+        .filter_map(|marker| found.find(marker))
+        .min()
+        .unwrap_or(found.len());
+    Some(format!("{}{wanted}", &found[..value_starts]))
 }
 
 pub fn session_not_found(session_id: &str) -> AcpError {
@@ -42,6 +89,19 @@ pub fn session_still_closing(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
+/// The session has ended, so no prompt reaches the driver; `session/load` or `session/resume` goes on with the conversation.
+pub(crate) fn agent_ended(session_id: &str, detail: &str) -> AcpError {
+    AcpError::new(
+        ErrorCode::RESOURCE_NOT_FOUND,
+        "Claude Code has ended, so this session takes no more prompts. session/load or session/resume goes on with the conversation.",
+    )
+    .data(Some(json!({
+        "sessionId": session_id,
+        "kind": AGENT_ENDED,
+        "detail": redact_hook_urls(detail),
+    })))
+}
+
 pub fn too_many_sessions(limit: usize) -> AcpError {
     AcpError::new(
         ErrorCode::INVALID_REQUEST,
@@ -61,13 +121,18 @@ pub fn concurrent_prompt(session_id: &str) -> AcpError {
 
 /// A refused hook event never reached the session, so its prompts fail with the reason instead of running on partial state.
 pub(crate) fn hook_fault(reason: &str, session_id: &str) -> AcpError {
-    AcpError::new(
-        ErrorCode::INTERNAL_ERROR,
-        redact_hook_urls(&format!(
-            "EvoMix lost an event from Claude Code ({reason}), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
-        )),
-    )
-    .data(Some(json!({"kind": "hook_fault", "sessionId": session_id})))
+    AcpError::new(ErrorCode::INTERNAL_ERROR, hook_fault_text(reason)).data(Some(json!({
+        "kind": "hook_fault",
+        "sessionId": session_id,
+        "detail": redact_hook_urls(reason),
+    })))
+}
+
+/// The sentence that tells the client what a lost hook event means, with the reason in it.
+pub(crate) fn hook_fault_text(reason: &str) -> String {
+    redact_hook_urls(&format!(
+        "EvoMix lost an event from Claude Code ({reason}), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
+    ))
 }
 
 /// The session is closed in EvoMix even when this error is returned, so a repeated close answers success.
@@ -128,6 +193,12 @@ pub(crate) fn redact_hook_urls(text: &str) -> String {
     out
 }
 
+/// What a driver says about the end of Claude Code, when its prompt has ended with this error.
+pub(crate) fn agent_end_detail(error: &DriverError) -> Option<String> {
+    let is_end = error.hook_kind.as_deref() == Some(AGENT_ENDED);
+    is_end.then(|| first_non_empty([&error.detail, &error.message]))
+}
+
 fn model_data(kind: &str, error: &DriverError) -> Value {
     let mut data = Map::new();
     data.insert("kind".to_owned(), Value::String(kind.to_owned()));
@@ -170,6 +241,18 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
             "Authentication failed. Run `claude` in this folder, sign in, then send the message again.",
         )
         .data(Some(model_data("authentication_failed", error))),
+        DriverErrorKind::General if error.hook_kind.as_deref() == Some("hook_fault") => {
+            // A lost event of Claude Code ends a prompt with an internal error, as a refused hook does.
+            AcpError::new(
+                ErrorCode::INTERNAL_ERROR,
+                non_empty_message(&error.message, "EvoMix lost an event from Claude Code"),
+            )
+            .data(Some(json!({
+                "kind": "hook_fault",
+                "detail": redact_hook_urls(&error.detail),
+                "sessionId": session_id,
+            })))
+        }
         DriverErrorKind::General => AcpError::new(
             ErrorCode::new(MODEL_FAILURE_CODE),
             non_empty_message(&error.message, "Model API error"),
@@ -190,5 +273,68 @@ fn non_empty_message(message: &str, fallback: &str) -> String {
         fallback.to_owned()
     } else {
         redact_hook_urls(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+
+    use super::*;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Strict {
+        #[serde(rename = "flag")]
+        _flag: Option<bool>,
+    }
+
+    fn reason(request: Value) -> Option<String> {
+        let decoded = serde_json::from_value::<Strict>(request);
+        decoded.err().map(|error| describe_decode_error(&error))
+    }
+
+    #[test]
+    fn a_key_or_a_value_of_the_request_is_never_repeated() {
+        let unknown_key = reason(json!({"private-key": true}));
+        assert_eq!(
+            unknown_key.as_deref(),
+            Some("unknown field, expected `flag`")
+        );
+        let wrong_value = reason(json!({"flag": "private, expected secret"}));
+        assert_eq!(
+            wrong_value.as_deref(),
+            Some("invalid type: string, expected a boolean")
+        );
+    }
+
+    #[test]
+    fn a_lost_hook_event_ends_a_prompt_with_internal_error_and_its_detail()
+    -> Result<(), serde_json::Error> {
+        let error = DriverError::new(
+            DriverErrorKind::General,
+            "EvoMix lost an event from Claude Code (PreToolUse hook refused: body is not a JSON object), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record.".to_owned(),
+            "PreToolUse hook refused: body is not a JSON object".to_owned(),
+            Some("hook_fault".to_owned()),
+        );
+
+        let mapped = serde_json::to_value(from_driver_error(&error, "session-1"))?;
+
+        assert_eq!(mapped["code"], json!(-32603), "{mapped}");
+        assert_eq!(
+            mapped["data"],
+            json!({
+                "kind": "hook_fault",
+                "detail": "PreToolUse hook refused: body is not a JSON object",
+                "sessionId": "session-1",
+            }),
+            "{mapped}"
+        );
+        let message = mapped["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("PreToolUse hook refused") && message.contains("open it again"),
+            "{mapped}"
+        );
+        Ok(())
     }
 }

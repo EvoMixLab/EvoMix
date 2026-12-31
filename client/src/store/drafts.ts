@@ -42,6 +42,8 @@ export interface DraftBox {
    * what was typed since, and this returns false.
    */
   send: (attempt: Attempt) => Promise<boolean>;
+  /** Hands over a text from the conversation, and leaves the composer as it is. */
+  sendAgain: (text: string, attempt: Attempt) => Promise<boolean>;
   /** A text is on its way to the host, and the next one waits. */
   isSending: Accessor<boolean>;
   /** Why the host has refused the last text. */
@@ -50,7 +52,7 @@ export interface DraftBox {
   doubtful: Accessor<Draft | undefined>;
   /** Ends the doubt. A text that the host does not have comes back. */
   settle: (hasArrived: boolean) => void;
-  /** Stores what has changed, without waiting. */
+  /** Stores what has changed now, and returns when everything is stored. */
   store: () => Promise<void>;
   /** Whether the storage has no room for the draft. */
   isFull: Accessor<boolean>;
@@ -66,9 +68,11 @@ export function draftOf(session: string | null): DraftBox {
   return box;
 }
 
-/** Stores every text that is not stored yet. */
+/** Stores every text that is not stored yet. Returns false if there is no room for one. */
 export async function storeDrafts() {
-  await Promise.all([...boxes.values()].map((box) => box.store()));
+  const all = [...boxes.values()];
+  await Promise.all(all.map((box) => box.store()));
+  return all.every((box) => !untracked(box.isFull));
 }
 
 /** What is stored for one composer. */
@@ -120,6 +124,10 @@ function openBox(key: string, isNew: boolean): DraftBox {
       void slot.store();
       return refusal === null;
     },
+    async sendAgain(text, attempt) {
+      if (untracked(isSending)) return false;
+      return (await handOver(named({ text }), attempt)) === null;
+    },
     settle(hasArrived) {
       const now = untracked(entry);
       if (!now?.isInDoubt || !now.sent) return;
@@ -151,7 +159,8 @@ function named({ text, setup }: { text: string; setup?: Choices }): Draft {
 function openSlot(key: string, current: () => Entry | undefined) {
   const isFull = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const store = async () => {
+  let newest = Promise.resolve();
+  const write = async () => {
     clearTimeout(timer);
     timer = undefined;
     const now = current();
@@ -167,6 +176,7 @@ function openSlot(key: string, current: () => Entry | undefined) {
       isFull.set(true);
     }
   };
+  const store = () => (newest = write());
   return {
     isFull,
     store,
@@ -174,9 +184,8 @@ function openSlot(key: string, current: () => Entry | undefined) {
       clearTimeout(timer);
       timer = setTimeout(() => void store(), PAUSE);
     },
-    flush: async () => {
-      if (timer !== undefined) await store();
-    },
+    // The storage takes one after the other, so the newest is the last. There can be room by now.
+    flush: () => (timer === undefined && !untracked(isFull) ? newest : store()),
   };
 }
 

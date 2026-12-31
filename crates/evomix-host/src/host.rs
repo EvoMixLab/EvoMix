@@ -14,7 +14,10 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use crate::{SessionEvent, SessionId, SessionSummary, Store, StoreError};
+use crate::attachments::Attachments;
+use crate::{
+    AttachError, Attachment, SessionEvent, SessionId, SessionSummary, Source, Store, StoreError,
+};
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
@@ -26,6 +29,7 @@ use runs::Runs;
 #[derive(Clone)]
 pub struct Host {
     store: Store,
+    attachments: Attachments,
     /// Gives agents their variables.
     shell: Arc<Path>,
     /// Empty before the shell is read, after that has failed, and after an agent was not found.
@@ -37,8 +41,10 @@ impl Host {
     /// Opens the database, and creates it if there is none. Agents get the variables of this login
     /// shell.
     pub async fn open(database: &Path, shell: &Path) -> Result<Self, StoreError> {
+        let store = Store::open(database).await?;
         Ok(Self {
-            store: Store::open(database).await?,
+            attachments: Attachments::open(&store).await?,
+            store,
             shell: shell.into(),
             found: Arc::default(),
             runs: Runs::default(),
@@ -88,5 +94,27 @@ impl Host {
         number: u64,
     ) -> Result<Option<SessionEvent>, StoreError> {
         self.store.event(session, number).await
+    }
+
+    /// Keeps something that a person adds to a message, until that is sent. A picture, and whatever has
+    /// no file of its own, is copied.
+    pub async fn attach(&self, source: Source) -> Result<Attachment, AttachError> {
+        self.attachments.add(source).await
+    }
+
+    /// Removes something that was attached and never sent. Does nothing if it was.
+    pub async fn detach(&self, attachment: &str) -> Result<(), StoreError> {
+        self.attachments.remove(attachment).await
+    }
+
+    /// Removes what earlier hosts have left, except these attachments, which are still in drafts.
+    /// What was sent stays with its session.
+    pub async fn keep_attachments(&self, ids: &[String]) -> Result<(), StoreError> {
+        self.attachments.keep_only(ids).await
+    }
+
+    /// Removes the attachments of deleted sessions.
+    pub async fn clean_attachments(&self) -> Result<(), StoreError> {
+        self.attachments.clean().await
     }
 }

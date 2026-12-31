@@ -1,6 +1,6 @@
 //! One running turn: who it waits for, and how it ends.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use tokio::sync::watch;
@@ -29,10 +29,24 @@ pub(crate) enum TurnEnd {
     AgentEnded(String),
 }
 
+impl TurnEnd {
+    /// Whether this end, which came while a message was still being sent, is the end of work
+    /// Claude Code started itself and so does not end the prompt; `Some(normal)` for its normal end.
+    pub(crate) fn other_work(&self) -> Option<bool> {
+        match self {
+            Self::Signal { signal, .. } => Some(matches!(signal, TurnEndSignal::Stop { .. })),
+            Self::NotSaved { .. } => Some(false),
+            Self::Fault(_) | Self::AgentEnded(_) => None,
+        }
+    }
+}
+
 /// A failure that stays for the life of the session, with the kind its ACP error carries.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Fault {
     pub(crate) kind: String,
+    /// What was wrong, for `error.data.detail`.
+    pub(crate) detail: String,
     pub(crate) message: String,
 }
 
@@ -46,6 +60,8 @@ struct Slot {
 pub(crate) struct Turns {
     slot: Mutex<Option<Slot>>,
     next_generation: AtomicU64,
+    /// A prompt holds the slot, but its first poll has not begun the turn yet.
+    starting: AtomicBool,
 }
 
 /// A running turn that the prompt holds; dropping it gives the slot up without an outcome.
@@ -65,11 +81,31 @@ impl Turns {
         let generation = self.next_generation.fetch_add(1, Ordering::SeqCst);
         let (end, rx) = watch::channel(None);
         *slot = Some(Slot { generation, end });
+        self.starting.store(true, Ordering::SeqCst);
         Ok(TurnGuard {
             turns: self.clone(),
             generation,
             rx,
         })
+    }
+
+    /// Whether a prompt holds the slot but its turn has not begun yet: a cancel that comes
+    /// before the first poll must still find the turn.
+    pub(crate) fn is_starting(&self) -> bool {
+        self.starting.load(Ordering::SeqCst)
+    }
+
+    /// The turn began, so the turn state speaks for it from now on.
+    pub(crate) fn mark_begun(&self) {
+        self.starting.store(false, Ordering::SeqCst);
+    }
+
+    /// Forgets the end the running turn was given, so [`TurnGuard::wait`] waits for the next one:
+    /// the end of work Claude Code started itself does not end the prompt that waits for its message.
+    pub(crate) fn clear_end(&self) {
+        if let Some(slot) = lock(&self.slot).as_ref() {
+            slot.end.send_modify(|end| *end = None);
+        }
     }
 
     /// Ends the running turn with `end`; a turn that already ended stays as it ended.
@@ -89,7 +125,7 @@ impl Turns {
 
 impl TurnGuard {
     /// Waits until the turn ends.
-    pub(crate) async fn wait(mut self) -> TurnEnd {
+    pub(crate) async fn wait(&mut self) -> TurnEnd {
         loop {
             if let Some(end) = self.rx.borrow().clone() {
                 return end;
@@ -97,6 +133,7 @@ impl TurnGuard {
             if self.rx.changed().await.is_err() {
                 return TurnEnd::Fault(Fault {
                     kind: "session_fault".to_owned(),
+                    detail: "the turn ended without a word".to_owned(),
                     message: "the turn ended without a word".to_owned(),
                 });
             }
@@ -112,6 +149,7 @@ impl Drop for TurnGuard {
             .is_some_and(|current| current.generation == self.generation)
         {
             *slot = None;
+            self.turns.starting.store(false, Ordering::SeqCst);
         }
     }
 }
@@ -138,7 +176,7 @@ mod tests {
     #[tokio::test]
     async fn a_turn_keeps_the_first_end_it_was_given() {
         let turns = Arc::new(Turns::default());
-        let guard = match turns.begin() {
+        let mut guard = match turns.begin() {
             Ok(guard) => guard,
             Err(_) => panic!("the turn must start"),
         };

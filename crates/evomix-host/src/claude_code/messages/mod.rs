@@ -3,8 +3,11 @@
 
 use std::time::{Duration, Instant};
 
+mod answer;
 mod ending;
 mod outgoing;
+
+use answer::{Answer, AnswerState, Piece};
 
 pub(crate) use outgoing::Outgoing;
 use outgoing::{chunk, withdrawn};
@@ -32,22 +35,6 @@ enum ShownState {
     Ignored,
 }
 
-/// One answer of the model: all rows with the same `message.id`, their text joined.
-struct Answer {
-    id: String,
-    text: String,
-    state: AnswerState,
-}
-
-enum AnswerState {
-    /// No message has taken it yet; it waits [`ANSWER_WAIT`] from `since` to go out alone.
-    Free {
-        since: Instant,
-    },
-    Matched,
-    Emitted,
-}
-
 /// The messages and answers of one turn, in the order they came.
 #[derive(Default)]
 pub(crate) struct Messages {
@@ -69,14 +56,14 @@ impl Messages {
             };
         }
         if self.answers.iter().any(|answer| {
-            matches!(answer.state, AnswerState::Emitted) && answer.text.starts_with(text)
+            matches!(answer.state, AnswerState::Emitted) && answer.written().starts_with(text)
         }) {
             self.push_shown(message_id, "", ShownState::Ignored);
             return Vec::new();
         }
         // A new message: answers that cannot belong to it go out before its text.
         let mut out = Vec::new();
-        match self.first_free(|answer| answer.text.starts_with(text)) {
+        match self.first_free(|answer| answer.written().starts_with(text)) {
             Some(index) => {
                 self.emit_free_before(index, &mut out);
                 self.push_shown(message_id, text, ShownState::Matched { answer: index });
@@ -106,7 +93,7 @@ impl Messages {
         let ShownState::Matched { answer } = message.state else {
             return Vec::new();
         };
-        if self.answers[answer].text == message.text {
+        if self.answers[answer].written() == message.text {
             return Vec::new();
         }
         // The display and the transcript disagree, so the message waits again and the answer is free.
@@ -123,12 +110,37 @@ impl Messages {
         text: &str,
         now: Instant,
     ) -> Vec<Outgoing> {
+        self.answer_piece(message_id, text, true, now)
+    }
+
+    /// A block of another type in an assistant row: its type in brackets is shown, and the
+    /// comparison with the shown messages leaves it out, because the model did not write it.
+    pub(crate) fn answer_other(
+        &mut self,
+        message_id: &str,
+        text: &str,
+        now: Instant,
+    ) -> Vec<Outgoing> {
+        self.answer_piece(message_id, text, false, now)
+    }
+
+    fn answer_piece(
+        &mut self,
+        message_id: &str,
+        text: &str,
+        written: bool,
+        now: Instant,
+    ) -> Vec<Outgoing> {
         if text.is_empty() {
             return Vec::new();
         }
+        let piece = Piece {
+            written,
+            text: text.to_owned(),
+        };
         let mut out = Vec::new();
         if let Some(index) = self.answers.iter().position(|a| a.id == message_id) {
-            self.answers[index].text.push_str(text);
+            self.answers[index].pieces.push(piece);
             match self.answers[index].state {
                 AnswerState::Emitted => out.push(chunk(message_id, text)),
                 AnswerState::Free { .. } => self.match_answer(index, &mut out),
@@ -138,7 +150,7 @@ impl Messages {
         }
         self.answers.push(Answer {
             id: message_id.to_owned(),
-            text: text.to_owned(),
+            pieces: vec![piece],
             state: AnswerState::Free { since: now },
         });
         let index = self.answers.len() - 1;
@@ -197,7 +209,7 @@ impl Messages {
 
     /// Pairs a free answer with the first shown message that is still open and matches it.
     fn match_answer(&mut self, index: usize, out: &mut Vec<Outgoing>) {
-        let text = self.answers[index].text.clone();
+        let text = self.answers[index].written();
         let Some(message) = (0..self.shown.len()).find(|&message| {
             self.shown[message].state == ShownState::Open && matches(&self.shown[message], &text)
         }) else {
@@ -220,10 +232,7 @@ impl Messages {
     fn emit(&mut self, index: usize, out: &mut Vec<Outgoing>) {
         if matches!(self.answers[index].state, AnswerState::Free { .. }) {
             self.answers[index].state = AnswerState::Emitted;
-            out.push(chunk(
-                &self.answers[index].id,
-                &self.answers[index].text.clone(),
-            ));
+            out.push(chunk(&self.answers[index].id, &self.answers[index].text()));
         }
     }
 

@@ -15,6 +15,11 @@ impl PostedHook {
         Self(tokio::spawn(async move { post_url(&url, &body).await }))
     }
 
+    /// Closes the connection without waiting for the answer.
+    pub(crate) fn hang_up(self) {
+        self.0.abort();
+    }
+
     pub(crate) async fn reply(self) -> TestResult<HttpReply> {
         self.reply_within(Duration::from_secs(2)).await
     }

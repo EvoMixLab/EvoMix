@@ -1,17 +1,23 @@
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
     RequestId, RequestPermissionRequest, RequestPermissionResponse,
 };
-use agent_client_protocol::{Client, Error as AcpError};
+use agent_client_protocol::{Client, Error as AcpError, RequestCancellationHandle};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::acp::outbound_budget::OutboundBudget;
+use crate::acp::permission_flow::lock;
 use crate::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 
 pub(crate) struct AcpPermissionChannel {
     connection: ConnectionTo<Client>,
     outbound: OutboundBudget,
+    /// The SDK's cancel handle of each request still waiting, so a cancel and the drop of the request share one attempt.
+    waiting: Arc<Mutex<HashMap<String, RequestCancellationHandle>>>,
 }
 
 impl AcpPermissionChannel {
@@ -19,6 +25,7 @@ impl AcpPermissionChannel {
         Self {
             connection,
             outbound,
+            waiting: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 }
@@ -31,12 +38,16 @@ impl PermissionChannel for AcpPermissionChannel {
         // Not held back by the output budget: a request is one frame, and the hook that asked waits for its answer.
         let sent = self.connection.send_request(request);
         let request_id = id_value(sent.id());
+        let key = request_id.to_string();
+        lock(&self.waiting).insert(key.clone(), sent.cancellation_handle());
+        let waiting = self.waiting.clone();
         let (mut sender, receiver) = oneshot::channel();
         tokio::spawn(async move {
             let answer = tokio::select! {
                 result = sent.block_task() => Some(result),
                 () = sender.closed() => None,
             };
+            lock(&waiting).remove(&key);
             if let Some(result) = answer
                 && sender.send(result).is_err()
             {
@@ -50,13 +61,11 @@ impl PermissionChannel for AcpPermissionChannel {
     }
 
     fn cancel_request(&self, request_id: &Value) {
-        let Ok(id) = serde_json::from_value::<RequestId>(request_id.clone()) else {
-            tracing::warn!(
-                "permission request id could not be parsed; the request cannot be cancelled"
-            );
+        // A request that has been answered is no longer waiting, so there is nothing to cancel.
+        let Some(cancellation) = lock(&self.waiting).get(&request_id.to_string()).cloned() else {
             return;
         };
-        if let Err(error) = self.connection.send_cancel_request(id) {
+        if let Err(error) = cancellation.cancel() {
             self.outbound.close();
             tracing::warn!(%error, "could not cancel the permission request at the client");
         }

@@ -20,9 +20,12 @@
   "time": {
     "yesterday": "Yesterday"
   },
+  "size": "%{kilobytes} KB",
   "finder": {
     "show": "Show in Finder",
-    "failed": "The Finder cannot show this.",
+    "failed": "The Finder cannot show this."
+  },
+  "failure": {
     "ok": "OK"
   },
   "sidebar": {
@@ -33,7 +36,35 @@
     "server": "Server"
   },
   "session": {
-    "more": "More"
+    "more": "More",
+    "stopAgent": "Stop Agent",
+    "stopHint": "Stop the agent and everything it started",
+    "notStopped": "EvoMix could not stop the agent.",
+    "you": "You",
+    "loading": "Loading…",
+    "working": "Working…",
+    "message": "Message %{agent}",
+    "waiting": "Waiting for %{agent}",
+    "later": "%{agent} gets this with your next message.",
+    "blocked": "%{agent} did not get this.",
+    "stopped": "Stopped",
+    "ended": "%{agent} ended unexpectedly.",
+    "interrupted": "EvoMix was closed while %{agent} was working.",
+    "partDone": "%{agent} may have done a part of the work.",
+    "sendAgain": "Send Again",
+    "toEnd": "Go to the End",
+    "unreadable": "EvoMix cannot read this part of the session.",
+    "tryAgain": "Try Again",
+    "notSaved": "EvoMix could not save what the agent did, so it stopped the agent."
+  },
+  "tool": {
+    "input": "Input",
+    "output": "Output",
+    "nothingYet": "Nothing yet.",
+    "nothing": "No output.",
+    "missing": "%{size} are not shown.",
+    "copyAll": "Copy All",
+    "notCopied": "EvoMix could not copy this."
   },
   "newSession": {
     "title": "What should the agent do?",
@@ -96,6 +127,24 @@
     "database": {
       "title": "EvoMix cannot open your sessions."
     }
+  },
+  "quit": {
+    "one": "An agent is still working",
+    "two": "Two agents are still working",
+    "many": "%{count} agents are still working",
+    "oneStops": "If you quit EvoMix, it stops. You can go on with its session later.",
+    "allStop": "If you quit EvoMix, they stop. You can go on with their sessions later.",
+    "cancel": "Cancel",
+    "stop": "Stop and Quit",
+    "stopping": "Stopping…",
+    "textLost": "EvoMix cannot keep your unsent text",
+    "noRoom": "The space for it is full. If you quit EvoMix, it is lost.",
+    "anyway": "Quit Anyway",
+    "hostFailed": "EvoMix could not close your sessions"
+  },
+  "menuBar": {
+    "file": "File",
+    "session": "Session"
   },
   "versions": {
     "app": "Version %{version}",
@@ -275,6 +324,26 @@
       "warningText": "The folder does not exist.",
       "chooseAnother": "Choose Another",
       "neutral": "Codex is still starting."
+    },
+    "attachments": {
+      "title": "Attachments",
+      "message": "Message with attachments",
+      "many": "Message with many attachments",
+      "dropping": "Message under something that is dragged",
+      "drop": "Drop to add to your message",
+      "login": "login.png",
+      "whiteboard": "whiteboard.png",
+      "old": "old.png",
+      "png": "PNG, 1.5 MB",
+      "requirements": "requirements.pdf",
+      "pdf": "PDF, 2.4 MB",
+      "photo": "photo.heic",
+      "shop": "Requirements for the new web shop.pdf",
+      "smallPdf": "PDF, 119 KB",
+      "design": "design",
+      "folder": "Folder",
+      "numbered": "Screenshot %{number}.png",
+      "show": "Show in Finder"
     }
   },
   "ui": {
@@ -299,5 +368,15 @@
     "failed": "Failed",
     "refused": "Refused",
     "stopped": "Stopped"
+  },
+  "attachment": {
+    "picture": "Picture %{name}",
+    "card": "%{name}, %{about}",
+    "broken": "This picture cannot be shown.",
+    "preparing": "Preparing…",
+    "remove": "Remove %{name}",
+    "previous": "Previous Picture",
+    "next": "Next Picture",
+    "position": "%{number} of %{count}"
   }
 }

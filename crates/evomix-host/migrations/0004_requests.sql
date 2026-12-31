@@ -1,0 +1,3 @@
+-- Changes no table. From here on, events can have requests of agents. An older EvoMix cannot read them.
+-- It does not know this file, so it says that the database is from a newer version.
+-- A later change of a stored form needs a file of its own for the same reason, even if no table changes.

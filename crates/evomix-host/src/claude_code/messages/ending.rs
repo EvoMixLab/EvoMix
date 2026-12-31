@@ -15,7 +15,7 @@ impl Messages {
             }
             let found = (cursor..self.answers.len()).find(|&answer| {
                 matches!(self.answers[answer].state, AnswerState::Free { .. })
-                    && self.ends_with(&self.shown[index], &self.answers[answer].text, normal)
+                    && self.ends_with(&self.shown[index], &self.answers[answer].written(), normal)
             });
             if let Some(answer) = found {
                 self.shown[index].state = ShownState::Matched { answer };
@@ -25,7 +25,7 @@ impl Messages {
         }
         if normal && !unreadable {
             for index in 0..self.shown.len() {
-                if self.shown[index].state == ShownState::Open && self.shown[index].complete {
+                if self.shown[index].state == ShownState::Open {
                     self.shown[index].state = ShownState::Withdrawn;
                     out.push(withdrawn(&self.shown[index].id));
                 }
@@ -34,25 +34,46 @@ impl Messages {
         for index in 0..self.answers.len() {
             if matches!(self.answers[index].state, AnswerState::Free { .. }) {
                 self.answers[index].state = AnswerState::Emitted;
-                out.push(chunk(
-                    &self.answers[index].id,
-                    &self.answers[index].text.clone(),
-                ));
+                out.push(chunk(&self.answers[index].id, &self.answers[index].text()));
             }
         }
+        self.settle_matched(unreadable, &mut out);
+        out
+    }
+
+    /// Sends what a matched message still misses from its answer, and takes the message back
+    /// when the display went another way than the transcript. A turn with an unreadable line
+    /// takes no message back: the missing line can be its answer.
+    fn settle_matched(&mut self, unreadable: bool, out: &mut Vec<Outgoing>) {
         for index in 0..self.shown.len() {
             let ShownState::Matched { answer } = self.shown[index].state else {
                 continue;
             };
             let shown = &self.shown[index].text;
-            let answer = &self.answers[answer].text;
-            if answer.len() > shown.len() && answer.starts_with(shown.as_str()) {
-                out.push(chunk(&self.shown[index].id, &answer[shown.len()..]));
-                // The rest is sent from the transcript: batches that come later are ignored.
-                self.shown[index].state = ShownState::Ignored;
+            let written = self.answers[answer].written();
+            if written.starts_with(shown.as_str()) {
+                let rest = self.answers[answer].rest_after(shown.len());
+                if !rest.is_empty() {
+                    out.push(chunk(&self.shown[index].id, &rest));
+                    // The rest is sent from the transcript: batches that come later are ignored.
+                    self.shown[index].state = ShownState::Ignored;
+                }
+            } else if !shown.starts_with(written.as_str()) {
+                // The display went another way than the transcript, and the transcript counts.
+                self.answers[answer].state = AnswerState::Emitted;
+                if unreadable {
+                    // The display stays, and the answer is out: a later end sends nothing again.
+                    self.shown[index].state = ShownState::Ignored;
+                } else {
+                    out.push(withdrawn(&self.shown[index].id));
+                    self.shown[index].state = ShownState::Withdrawn;
+                }
+                out.push(chunk(
+                    &self.answers[answer].id,
+                    &self.answers[answer].text(),
+                ));
             }
         }
-        out
     }
 
     /// Whether the answer can belong to the message when the turn ends: after an error the

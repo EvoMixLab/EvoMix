@@ -38,12 +38,12 @@ fn driver_errors() -> [DriverError; 6] {
         DriverError::model_error("oauth_org_not_allowed", "org not allowed"),
         DriverError::model_error("server_error", "API Error: overloaded"),
         DriverError::general("backend exploded"),
-        DriverError {
-            kind: DriverErrorKind::General,
-            message: "empty detail message".to_owned(),
-            detail: String::new(),
-            hook_kind: Some("billing_error".to_owned()),
-        },
+        DriverError::new(
+            DriverErrorKind::General,
+            "empty detail message",
+            String::new(),
+            Some("billing_error".to_owned()),
+        ),
     ]
 }
 
@@ -123,12 +123,12 @@ async fn driver_error_messages_never_leak_hook_token_on_wire() -> TestResult {
     let token = "cafebabe0123456789abcdef01234567";
     let url_with_token = format!("http://127.0.0.1:45678/hook/{token}/PermissionRequest");
     let driver = MockDriver::with_prompt(move |_ctx, _index, _blocks| {
-        let error = DriverError {
-            kind: DriverErrorKind::General,
-            message: format!("Hook request failed at {url_with_token}"),
-            detail: format!("detail body from {url_with_token} failed"),
-            hook_kind: Some("hook_error".to_owned()),
-        };
+        let error = DriverError::new(
+            DriverErrorKind::General,
+            format!("Hook request failed at {url_with_token}"),
+            format!("detail body from {url_with_token} failed"),
+            Some("hook_error".to_owned()),
+        );
         Box::pin(async move { Err(error) })
     });
     let session = WireSession::start(driver).await?;

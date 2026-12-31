@@ -74,6 +74,7 @@ fn assert_hook_fault(frame: &Value, reason: &str, session_id: &str) {
         json!("hook_fault"),
         "{frame}"
     );
+    assert_eq!(frame["error"]["data"]["detail"], json!(reason), "{frame}");
     assert_eq!(
         frame["error"]["data"]["sessionId"],
         json!(session_id),

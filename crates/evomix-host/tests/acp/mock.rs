@@ -8,7 +8,7 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SessionUpdate, ToolCallStatus,
 };
 use evomix_host::acp::driver::{BoxFuture, DriverError};
-use evomix_host::acp::outgoing::{UpdateSender, UpdateSink};
+use evomix_host::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use evomix_host::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
@@ -66,6 +66,14 @@ impl UpdateSink for RecordingUpdateSink {
             list.push(update);
         }
         Box::pin(async { Ok(()) })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async {
+            Err(DriverError::general(
+                "the recording test sink keeps updates only, so this notice is not recorded",
+            ))
+        })
     }
 
     fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
@@ -184,17 +192,25 @@ impl PermissionChannel for MockPermissionChannel {
 }
 
 /// Waits up to two seconds for `condition` to hold without busy-spinning.
-pub async fn eventually<F>(mut condition: F) -> TestResult
+pub async fn eventually<F>(condition: F) -> TestResult
 where
     F: FnMut() -> bool,
 {
-    tokio::time::timeout(Duration::from_secs(2), async {
+    eventually_within(Duration::from_secs(2), condition).await
+}
+
+/// Like `eventually`, for work that takes a busy computer longer.
+pub async fn eventually_within<F>(max: Duration, mut condition: F) -> TestResult
+where
+    F: FnMut() -> bool,
+{
+    tokio::time::timeout(max, async {
         while !condition() {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
     })
     .await
-    .map_err(|_| "condition did not hold within 2 seconds".into())
+    .map_err(|_| format!("condition did not hold within {} seconds", max.as_secs()).into())
 }
 
 pub fn selected(

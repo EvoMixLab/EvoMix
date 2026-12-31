@@ -25,7 +25,7 @@ pub(super) fn parse(line: &[u8]) -> Result<RawLine, Unreadable> {
 
 /// Claude Code cuts some texts in the middle of an emoji, and the half that is left, such as
 /// `\ud83d`, does not fit into a Rust string.
-fn without_half_characters(line: &str) -> String {
+pub(super) fn without_half_characters(line: &str) -> String {
     let mut repaired = String::with_capacity(line.len());
     let mut rest = line;
     while let Some(start) = rest.find('\\') {

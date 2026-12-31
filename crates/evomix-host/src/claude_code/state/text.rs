@@ -16,12 +16,29 @@ impl Shared {
     pub(crate) async fn begin_turn(&self) {
         let mut turn = self.turn.lock().await;
         turn.begin();
+        self.turns().mark_begun();
         self.changed.send_modify(|count| *count += 1);
+    }
+
+    /// The turn that ended was work Claude Code started itself, while a message was still being
+    /// sent: its text is settled like any other turn's, and a turn for the message begins.
+    pub(crate) async fn finish_other_work(&self, normal: bool) {
+        let mut turn = self.turn.lock().await;
+        let unreadable = turn.unreadable_lines();
+        let outgoing = turn.messages.turn_end(normal, unreadable > 0);
+        turn.begin_after_other_work();
+        self.turns().clear_end();
+        self.changed.send_modify(|count| *count += 1);
+        self.emit(outgoing).await;
+        if unreadable > 0 {
+            self.problem("transcript_unreadable", missing_lines_detail(unreadable));
+        }
     }
 
     /// The turn could not be sent to Claude Code, so nothing runs.
     pub(crate) async fn abandon_turn(&self) {
         self.turn.lock().await.abandon();
+        self.changed.send_modify(|count| *count += 1);
     }
 
     /// The turn ended: `normal` for its normal end, false after an error or a stop.
@@ -76,20 +93,40 @@ impl Shared {
     }
 
     /// Takes one line of the transcript: the turn's boundaries, thoughts, tool calls and results,
-    /// and the text of answers.
+    /// and the text of answers. A row that stands before a `user` row is a late row of the turn
+    /// before, and counts for nothing.
     pub(crate) async fn on_record(&self, record: Record) {
         match record {
             Record::Assistant {
                 message_id, blocks, ..
-            } => self.on_assistant(&message_id, blocks).await,
-            Record::ToolResults { results, .. } => {
-                for result in results {
-                    self.complete(&result).await;
+            } => {
+                if self.text_open().await {
+                    self.on_assistant(&message_id, blocks).await;
                 }
             }
-            Record::User { .. } => self.on_user_row().await,
+            Record::ToolResults { results, text, .. } => {
+                if let Some(text) = text.as_deref() {
+                    self.mark_taken(text);
+                }
+                if self.text_open().await {
+                    for result in results {
+                        self.complete(&result).await;
+                    }
+                }
+            }
+            Record::User { text, .. } => {
+                let ours = self.mark_taken(&text);
+                self.on_user_row(ours).await;
+            }
+            Record::Prompt { .. } => self.on_user_row(false).await,
             Record::TurnEnd(row) => self.on_turn_row(EndKind::of_row(row)).await,
         }
+    }
+
+    /// Whether rows now count: a `user` row stands before them, of the running turn or of a turn
+    /// Claude Code started itself.
+    async fn text_open(&self) -> bool {
+        self.turn.lock().await.text_open()
     }
 
     async fn on_assistant(&self, message_id: &str, blocks: Vec<Block>) {
@@ -99,23 +136,37 @@ impl Shared {
                 Block::Thinking(text) => self.thought(&text).await,
                 Block::ToolUse(tool) => {
                     self.tools
-                        .bind_tool_use(&tool.id, &tool.name, &tool.input)
+                        .bind_tool_use(&tool.id, &tool.name, &tool.input, None)
                         .await;
                 }
                 Block::ToolResult(result) => self.complete(&result).await,
-                Block::Other(_) => {}
+                Block::Other(kind) => self.answer_other(message_id, &kind).await,
             }
         }
     }
 
     async fn answer(&self, message_id: &str, text: &str) {
+        self.answer_piece(message_id, text, true).await;
+    }
+
+    /// A block of another type becomes its type in brackets, which the model did not write.
+    async fn answer_other(&self, message_id: &str, kind: &str) {
+        self.answer_piece(message_id, &format!("[{kind}]"), false)
+            .await;
+    }
+
+    async fn answer_piece(&self, message_id: &str, text: &str, written: bool) {
         let mut turn = self.turn.lock().await;
         // An answer belongs to the turn whose `user` row stands before it.
         if !turn.text_open() {
             return;
         }
         let now = Instant::now();
-        let outgoing = turn.messages.answer_text(message_id, text, now);
+        let outgoing = if written {
+            turn.messages.answer_text(message_id, text, now)
+        } else {
+            turn.messages.answer_other(message_id, text, now)
+        };
         self.changed.send_modify(|count| *count += 1);
         self.emit(outgoing).await;
     }
@@ -139,10 +190,10 @@ impl Shared {
         self.changed.subscribe()
     }
 
-    /// The error for a turn Claude Code did not write to its transcript.
-    pub(crate) fn not_saved_message(&self) -> String {
+    /// What happened to a turn Claude Code did not write to its transcript, without advice.
+    pub(crate) fn not_saved_detail(&self) -> String {
         format!(
-            "Claude Code did not save this turn to its transcript at {}. Check that the disk has free space and that the folder is writable, then try again.",
+            "Claude Code did not save this turn to its transcript at {}.",
             self.transcript_path().display()
         )
     }

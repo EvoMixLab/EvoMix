@@ -5,6 +5,7 @@ import { t } from "nsh/i18n";
 import type { SessionSummary } from "evomix-native";
 import { shortPath } from "../format";
 import { showInFinder } from "../reveal";
+import { canStop, stopAgent } from "../store/sessions";
 import { Button } from "../ui/button";
 import { Menu, MenuItem } from "../ui/menu";
 
@@ -37,6 +38,11 @@ export function SessionHeader(props: { session: SessionSummary }) {
           <MenuItem
             label={t("finder.show")}
             onSelect={() => void showInFinder(props.session.folder)}
+          />
+          <MenuItem
+            label={t("session.stopAgent")}
+            disabled={!canStop(props.session)}
+            onSelect={() => void stopAgent(props.session.id)}
           />
         </Menu>
       </View>

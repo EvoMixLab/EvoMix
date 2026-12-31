@@ -1,14 +1,16 @@
 import { batch, computed, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
+import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
-import type { Problem, SessionSummary } from "evomix-native";
+import type { Problem, SessionState, SessionSummary } from "evomix-native";
+import { tellFailure } from "../failure";
 import { lookForAgents } from "./agents";
 import { mistake } from "./mistake";
 
 /** What stands beside the list. */
 export type Page =
   | { name: "new" }
-  | { name: "session"; id: string }
+  | { name: "session"; id: string; hasJustBegun?: boolean }
   | { name: "server" }
   | { name: "gallery" };
 
@@ -18,6 +20,7 @@ const known = signal<ReadonlyMap<string, SessionSummary> | undefined>(undefined)
 const news = signal<ReadonlySet<string>>(new Set());
 const trouble = signal<Problem | null>(null);
 const isBusy = signal(false);
+const stopping = signal<ReadonlySet<string>>(new Set());
 
 /** Without a reference to this function, no more news would come. */
 let stopListening: (() => void) | undefined;
@@ -43,6 +46,28 @@ export const areKnown = () => known() !== undefined;
 
 /** Whether a session has finished and the person has not opened it since. */
 export const isNews = (id: string) => news().has(id);
+
+export const isAtWork = (state: SessionState) => state === "working" || state === "needsAnswer";
+
+/** Whether the agent of this session has been told to stop, and has not stopped yet. */
+export const isStopping = (id: string) => stopping().has(id);
+
+/** An agent can be stopped from the first moment, also before its program runs. */
+export const canStop = ({ id, running, state }: SessionSummary) =>
+  (running || isAtWork(state)) && !isStopping(id);
+
+/** Ends the agent and everything that it has started. */
+export async function stopAgent(id: string) {
+  if (untracked(stopping).has(id)) return;
+  stopping.update((ids) => new Set(ids).add(id));
+  try {
+    await Host.stop(id);
+  } catch (error) {
+    void tellFailure(t("session.notStopped"), String(error));
+  } finally {
+    stopping.update((ids) => new Set([...ids].filter((other) => other !== id)));
+  }
+}
 
 /** What keeps the sessions from opening. */
 export const problem: Accessor<Problem | null> = trouble;

@@ -45,12 +45,12 @@ fn driver_interrupted_while_asking() -> (Arc<MockDriver>, HookReply) {
                 ));
             };
             *lock(&slot) = reply.json().ok();
-            Err(DriverError {
-                kind: DriverErrorKind::General,
-                message: "interrupted by user".to_owned(),
-                detail: "Interrupt".to_owned(),
-                hook_kind: None,
-            })
+            Err(DriverError::new(
+                DriverErrorKind::General,
+                "interrupted by user",
+                "Interrupt",
+                None,
+            ))
         })
     });
     (driver, hook_reply)

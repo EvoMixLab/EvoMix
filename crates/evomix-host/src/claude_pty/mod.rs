@@ -4,6 +4,7 @@
 
 mod blocks;
 pub mod display;
+pub mod history;
 mod jsonl;
 pub mod lines;
 pub mod pasted;

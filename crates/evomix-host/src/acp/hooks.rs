@@ -10,12 +10,14 @@ use axum::routing::post;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::acp::driver::TerminalQuestions;
 use crate::acp::hook_ingress::{QueuedAction, ToolAction, spawn_tool_worker};
 use crate::acp::hook_replies::{RouteState, hook_endpoint, not_found};
 use crate::acp::hook_types::HookEventSender;
+use crate::acp::outgoing::UpdateSender;
 use crate::acp::permission_flow::{FlowInner, lock};
 use crate::acp::permissions::PermissionChannel;
-use crate::acp::settings::TempSettings;
+use crate::acp::settings::{DEFAULT_APPROVAL_EXPIRY_SECS, TempSettings};
 use crate::acp::token;
 use crate::acp::tools::ToolHandle;
 
@@ -31,7 +33,7 @@ impl Default for HookReceiverConfig {
     fn default() -> Self {
         Self {
             session_id: SessionId::new("session"),
-            approval_expiry: Duration::from_secs(1800),
+            approval_expiry: Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS),
             pairing_wait: Duration::from_millis(50),
         }
     }
@@ -144,6 +146,11 @@ impl HookReceiver {
                 tool_actions: tool_action_tx,
             }),
         })
+    }
+
+    /// The questions that stand only in the terminal, asked through this session's permission channel.
+    pub(crate) fn terminal_questions(&self, updates: UpdateSender) -> TerminalQuestions {
+        TerminalQuestions::new(self.inner.flow.clone(), updates)
     }
 
     pub fn settings_path(&self) -> &Path {

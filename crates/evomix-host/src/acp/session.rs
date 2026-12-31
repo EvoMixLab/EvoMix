@@ -7,6 +7,7 @@ use agent_client_protocol::{Client, Error as AcpError};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
+use crate::acp::capabilities::ClientNotices;
 use crate::acp::driver::{Driver, DriverError};
 use crate::acp::error::{session_already_open, session_still_closing, too_many_sessions};
 use crate::acp::outbound_budget::OutboundBudget;
@@ -121,6 +122,13 @@ enum Detach {
     Absent,
 }
 
+/// What one look at a session id found for a start.
+enum Attempt {
+    Begun(StartGuard),
+    /// The session has ended and its driver close still runs, so the start waits for that close and looks again.
+    AwaitingClose(Arc<SessionEntry>),
+}
+
 pub(crate) struct ConnectionState {
     pub driver: Arc<dyn Driver>,
     pub config: AcpServerConfig,
@@ -133,6 +141,8 @@ pub(crate) struct ConnectionState {
     permission_channel: OnceLock<Arc<dyn PermissionChannel>>,
     /// Byte budget for every frame queued for the client; see `outbound_budget`.
     pub(crate) outbound: OutboundBudget,
+    /// What the client asked for in `initialize`; a session reads it when it starts.
+    notices: Mutex<ClientNotices>,
 }
 
 impl ConnectionState {
@@ -148,11 +158,20 @@ impl ConnectionState {
             connection: OnceLock::new(),
             permission_channel: OnceLock::new(),
             outbound,
+            notices: Mutex::new(ClientNotices::default()),
         }
     }
 
     pub fn ensure_connection(&self, cx: &ConnectionTo<Client>) {
         let _ = self.connection.set(cx.clone());
+    }
+
+    pub fn set_notices(&self, notices: ClientNotices) {
+        *lock(&self.notices) = notices;
+    }
+
+    pub fn notices(&self) -> ClientNotices {
+        *lock(&self.notices)
     }
 
     pub fn permission_channel(&self) -> Result<Arc<dyn PermissionChannel>, AcpError> {
@@ -181,27 +200,40 @@ impl ConnectionState {
         lock(&self.sessions).insert(entry.session_id.0.to_string(), entry)
     }
 
-    /// Holds `session_id` for a start; refused while the id is open, closing or held, or at the connection limit.
-    pub fn begin_start(state: &Arc<Self>, session_id: &str) -> Result<StartGuard, AcpError> {
-        let mut starting = lock(&state.starting);
+    /// Holds `session_id` for a start. While an ended session's driver close runs, the start waits for it;
+    /// otherwise it is refused while the id is open, closing or held, or at the connection limit.
+    pub async fn begin_start(state: &Arc<Self>, session_id: &str) -> Result<StartGuard, AcpError> {
+        loop {
+            match state.attempt_start(session_id)? {
+                Attempt::Begun(guard) => return Ok(guard),
+                Attempt::AwaitingClose(entry) => entry.wait_driver_close_finished().await,
+            }
+        }
+    }
+
+    fn attempt_start(self: &Arc<Self>, session_id: &str) -> Result<Attempt, AcpError> {
+        let mut starting = lock(&self.starting);
         if let Some(hold) = starting.get(session_id) {
             return Err(held_id_refusal(session_id, hold.close_requested));
         }
-        let running = state
+        let running = self
             .get_session(session_id)
             .filter(|entry| entry.driver_running());
         if let Some(entry) = running {
+            if entry.is_ended() && !entry.close_finished() {
+                return Ok(Attempt::AwaitingClose(entry));
+            }
             return Err(held_id_refusal(session_id, entry.is_closed()));
         }
-        if state.counted_sessions(&starting) >= MAX_OPEN_SESSIONS {
+        if self.counted_sessions(&starting) >= MAX_OPEN_SESSIONS {
             return Err(too_many_sessions(MAX_OPEN_SESSIONS));
         }
         starting.insert(session_id.to_owned(), Hold::new(false));
-        Ok(StartGuard {
-            state: state.clone(),
+        Ok(Attempt::Begun(StartGuard {
+            state: self.clone(),
             session_id: session_id.to_owned(),
             armed: true,
-        })
+        }))
     }
 
     /// Open sessions and holds together, which is what the connection limit counts.

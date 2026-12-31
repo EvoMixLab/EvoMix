@@ -67,7 +67,7 @@ async fn a_faulted_turn_stopped_during_a_wedged_driver_close_is_cancelled() -> T
         eventually(|| session.record.close_count() == 1).await?;
 
         session.stop(method, &pending).await?;
-        // The server takes messages in their order, so with this answer it has taken the stop as well.
+        // With this answer the server has taken a cancel. The other two run in tasks, which the wait below gives time.
         session.client.call("evomix/unknown", json!({})).await?;
         let early = pending.reply_within(Duration::from_millis(300)).await;
         assert!(
@@ -88,7 +88,7 @@ async fn a_faulted_turn_stopped_during_a_wedged_driver_close_is_cancelled() -> T
 }
 
 #[tokio::test]
-async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_ends() -> TestResult {
+async fn a_start_for_the_id_during_a_wedged_driver_close_waits_until_it_ends() -> TestResult {
     let driver = driver_ignoring_cancel();
     let session = WireSession::start_with(driver.clone(), held_close_config()).await?;
     let release = session.record.hold_close();
@@ -97,20 +97,13 @@ async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_end
     eventually(|| session.record.close_count() == 1).await?;
 
     let resume = json!({"sessionId": session.id, "cwd": "/tmp", "mcpServers": []});
-    let refused = session
-        .client
-        .call("session/resume", resume.clone())
-        .await?;
-    assert_eq!(
-        error_code(&refused),
-        Some(-32600),
-        "an id whose driver is still closing stays held: {refused}"
-    );
+    let mut resuming = session.client.start_call("session/resume", resume).await?;
     assert!(
-        refused["error"]["message"]
-            .as_str()
-            .is_some_and(|text| text.contains("has not finished closing")),
-        "the refusal says the session has not finished closing: {refused}"
+        resuming
+            .reply_within(Duration::from_millis(300))
+            .await
+            .is_none(),
+        "a resume waits while the driver's close runs"
     );
     assert_eq!(
         driver.count(),
@@ -121,8 +114,9 @@ async fn a_start_for_the_id_during_a_wedged_driver_close_is_refused_until_it_end
 
     let reply = pending.wait_within(Duration::from_secs(5)).await?;
     assert_eq!(reply["result"]["stopReason"], json!("cancelled"), "{reply}");
-    let reopened = session.client.call("session/resume", resume).await?;
+    let reopened = resuming.wait().await?;
     assert!(reopened.get("error").is_none(), "{reopened}");
+    assert_eq!(driver.count(), 2, "the id opens once the close has ended");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

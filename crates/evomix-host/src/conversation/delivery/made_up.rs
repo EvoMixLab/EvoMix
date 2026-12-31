@@ -54,7 +54,7 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
 
     fn store(&mut self, event: &Event) -> u64 {
         let number = self.events.len() as u64 + 1;
-        self.standing.add(event, 0);
+        self.standing.add(number, event, 0);
         let event = event.clone();
         self.events.push(SessionEvent { number, event });
         number
@@ -187,7 +187,7 @@ fn live<const WHILE_WORKING: bool>(seed: u64) -> History<WHILE_WORKING> {
             42..45 => history.act(true),
             _ => history.act(false),
         }
-        let is_finished = history.standing.state == SessionState::Finished;
+        let is_finished = history.standing.state() == SessionState::Finished;
         assert!(
             !is_finished || !history.has_open_message(),
             "{:?}",

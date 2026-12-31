@@ -57,24 +57,36 @@ impl Writer {
         (Self { commands }, task)
     }
 
-    /// Writes `text` as one paste, then Enter; resolves when the Enter went out.
-    pub(crate) async fn prompt(&self, text: &CleanedText) -> Result<(), DriverError> {
-        let steps = vec![
-            Write::Bytes(paste(text)),
-            Write::Wait(PROMPT_SETTLE),
-            Write::Bytes(SEND.to_vec()),
-        ];
+    /// Writes `text` as one paste and waits until Claude Code has taken it into its input box;
+    /// the key that sends it goes out separately.
+    pub(crate) async fn paste(&self, text: &CleanedText) -> Result<(), DriverError> {
+        let steps = vec![Write::Bytes(paste(text)), Write::Wait(PROMPT_SETTLE)];
         self.run(steps).await
+    }
+
+    /// Writes the key that sends the pasted text, in a write of its own.
+    pub(crate) async fn send_key(&self) -> Result<(), DriverError> {
+        self.run(vec![Write::Bytes(SEND.to_vec())]).await
     }
 
     /// Runs `steps` in order, after everything sent before them; resolves when they are done.
     pub(crate) async fn run(&self, steps: Vec<Write>) -> Result<(), DriverError> {
+        let wait = self.queue(steps).await?;
+        wait.await.map_err(|_| closed())?
+    }
+
+    /// Queues `steps` behind everything sent before them without waiting for them. The receiver says
+    /// how they ended.
+    pub(crate) async fn queue(
+        &self,
+        steps: Vec<Write>,
+    ) -> Result<oneshot::Receiver<Result<(), DriverError>>, DriverError> {
         let (done, wait) = oneshot::channel();
         self.commands
             .send(Command { steps, done })
             .await
             .map_err(|_| closed())?;
-        wait.await.map_err(|_| closed())?
+        Ok(wait)
     }
 }
 

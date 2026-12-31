@@ -226,6 +226,14 @@ impl WireClient {
             .collect()
     }
 
+    /// How many `$/cancel_request` notifications name this request id.
+    pub fn cancels_of(&self, request_id: &Value) -> usize {
+        self.cancel_request_notifications()
+            .iter()
+            .filter(|note| note.pointer("/params/requestId") == Some(request_id))
+            .count()
+    }
+
     pub async fn close_write(&self) -> TestResult<()> {
         self.shared.writer.lock().await.shutdown().await?;
         Ok(())

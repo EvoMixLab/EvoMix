@@ -12,6 +12,8 @@ export interface DialogProps {
   description?: string;
   /** The buttons, the one that confirms last. */
   actions: JSX.Element;
+  /** While what the dialog has started goes on, nobody can close it. */
+  busy?: boolean;
   children?: JSX.Element;
 }
 
@@ -29,6 +31,8 @@ export function Dialog(props: DialogProps) {
       accessibilityDescription={props.description}
       backdropClass="bg-scrim"
       class={CARD}
+      closeOnEscape={!props.busy}
+      closeOnBackdropPress={!props.busy}
       onOpenChange={({ open }) => props.onOpenChange(open)}
     >
       {/* What is taller than the window scrolls, so that the buttons stay in it. */}

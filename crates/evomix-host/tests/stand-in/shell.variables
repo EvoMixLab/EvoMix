@@ -1,0 +1,5 @@
+# For whoever starts the shell where it lies, such as the test in `client/.speed`. It finds only the
+# stand-in for Codex, which keeps its conversations in a folder of its own.
+export PATH="${1%/*}"
+export CODEX_HOME="/tmp/evomix-stand-in-$(/usr/bin/id -u)"
+/bin/mkdir -p "$CODEX_HOME"

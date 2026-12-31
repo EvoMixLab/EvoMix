@@ -6,7 +6,7 @@ use semver::Version;
 use tokio::process::Command;
 
 use crate::acp::driver::{DriverError, SessionSpec};
-use crate::claude_code::failure;
+use crate::claude_code::{failure, failure_advice};
 use crate::{Environment, Program, ProgramError};
 
 /// The oldest Claude Code version whose hooks and terminal behavior the driver relies on.
@@ -22,22 +22,22 @@ const INSTALL_DOCS: &str = "https://code.claude.com/docs/en/setup";
 pub(crate) async fn find(environment: &Environment) -> Result<Program, DriverError> {
     match Program::find_named("claude", LOWEST_VERSION, environment.clone()).await {
         Ok(program) => Ok(program),
-        Err(ProgramError::Missing { .. }) => Err(failure(
+        Err(ProgramError::Missing { .. }) => Err(failure_advice(
             "claude_not_found",
-            format!(
-                "Claude Code is not installed: `claude` is not in your PATH. Install it from {INSTALL_DOCS} and try again."
-            ),
+            "Claude Code is not installed: `claude` is not in your PATH.".to_owned(),
+            &format!("Install it from {INSTALL_DOCS} and try again."),
         )),
         Err(ProgramError::TooOld {
             path,
             found,
             lowest,
-        }) => Err(failure(
+        }) => Err(failure_advice(
             "claude_version",
             format!(
-                "Claude Code at {} is version {found}, and EvoMix needs {lowest} or later. Update Claude Code and try again.",
+                "Claude Code at {} is version {found}, and EvoMix needs {lowest} or later.",
                 path.display()
             ),
+            "Update Claude Code and try again.",
         )),
         Err(ProgramError::NoVersion { path, reason }) => Err(failure(
             "claude_version",
@@ -49,6 +49,22 @@ pub(crate) async fn find(environment: &Environment) -> Result<Program, DriverErr
     }
 }
 
+/// Refuses a program the caller found when its version is below what the driver needs.
+pub(crate) fn check_version(program: &Program) -> Result<(), DriverError> {
+    if program.version < LOWEST_VERSION {
+        return Err(failure_advice(
+            "claude_version",
+            format!(
+                "Claude Code at {} is version {}, and EvoMix needs {LOWEST_VERSION} or later.",
+                program.path.display(),
+                program.version
+            ),
+            "Update Claude Code and try again.",
+        ));
+    }
+    Ok(())
+}
+
 /// The command that starts a new conversation under the session's id.
 pub(crate) fn new_session(program: &Program, spec: &SessionSpec) -> Command {
     let mut command = program.command();
@@ -56,14 +72,32 @@ pub(crate) fn new_session(program: &Program, spec: &SessionSpec) -> Command {
     let session_id: &str = &spec.session_id.0;
     command.arg("--session-id").arg(session_id);
     command.arg("--settings").arg(&spec.settings_path);
+    add_choices(&mut command, spec);
+    terminal_environment(&mut command);
+    command
+}
+
+/// The command that continues the conversation `spec.session_id` names, which Claude Code
+/// appends to its own record; a conversation it does not have ends with an error.
+pub(crate) fn resume(program: &Program, spec: &SessionSpec) -> Command {
+    let mut command = program.command();
+    command.current_dir(&spec.cwd);
+    let session_id: &str = &spec.session_id.0;
+    command.arg("--resume").arg(session_id);
+    command.arg("--settings").arg(&spec.settings_path);
+    add_choices(&mut command, spec);
+    terminal_environment(&mut command);
+    command
+}
+
+/// The model and permission mode, each only when the person chose one.
+fn add_choices(command: &mut Command, spec: &SessionSpec) {
     if let Some(model) = &spec.model {
         command.arg("--model").arg(model);
     }
     if let Some(mode) = &spec.permission_mode {
         command.arg("--permission-mode").arg(mode);
     }
-    terminal_environment(&mut command);
-    command
 }
 
 /// Gives the program the terminal it runs on: `TERM` and `COLORTERM`, and none of what another
@@ -120,4 +154,50 @@ fn is_leftover_terminal(name: &OsStr) -> bool {
         return false;
     };
     NAMES.contains(&name) || PREFIXES.iter().any(|prefix| name.starts_with(prefix))
+}
+
+/// Refuses to start when the person's environment holds a variable that takes away what EvoMix
+/// needs from Claude Code, whatever its version.
+pub(crate) fn refuse_environment(environment: &Environment) -> Result<(), DriverError> {
+    if is_set(environment, "CLAUDE_CODE_SKIP_PROMPT_HISTORY") {
+        return Err(failure_advice(
+            "claude_environment",
+            "CLAUDE_CODE_SKIP_PROMPT_HISTORY is set, so Claude Code would keep no transcript. EvoMix needs the transcript to show and continue the session.".to_owned(),
+            "Unset it and try again.",
+        ));
+    }
+    if is_set(environment, "CLAUDE_CODE_DISABLE_TERMINAL_TITLE") {
+        return Err(failure_advice(
+            "claude_environment",
+            "CLAUDE_CODE_DISABLE_TERMINAL_TITLE is set, so Claude Code would not report its state and EvoMix could not tell when it is ready.".to_owned(),
+            "Unset it and try again.",
+        ));
+    }
+    Ok(())
+}
+
+/// Refuses to start when a variable keeps Claude Code from saving the transcript before 2.1.337.
+pub(crate) fn refuse_child_session(
+    environment: &Environment,
+    program: &Program,
+) -> Result<(), DriverError> {
+    if program.version < CHILD_SESSION_SAVED_FROM
+        && is_set(environment, "CLAUDE_CODE_CHILD_SESSION")
+    {
+        return Err(failure_advice(
+            "claude_environment",
+            format!(
+                "CLAUDE_CODE_CHILD_SESSION is set, and Claude Code {} does not save a session that was started inside another one, so EvoMix would have no transcript.",
+                program.version
+            ),
+            &format!(
+                "Unset it, or update Claude Code to {CHILD_SESSION_SAVED_FROM} or later, and try again."
+            ),
+        ));
+    }
+    Ok(())
+}
+
+fn is_set(environment: &Environment, name: &str) -> bool {
+    environment.get(name).is_some_and(|value| !value.is_empty())
 }

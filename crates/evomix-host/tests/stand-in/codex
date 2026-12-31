@@ -25,6 +25,12 @@ my %methods = (
     'thread/resume' => \&open_thread,
     'turn/start' => \&take_text,
 );
+my %words = (
+    use => sub { run_tool($_[0], "ran $_[0]\n") },
+    print => sub { run_tool("print $_[0]", substr("0123456789\n" x (1 + $_[0] / 11), 0, $_[0])) },
+    work => \&work,
+    write => \&write_pieces,
+);
 while (my $line = <STDIN>) {
     my $message = decode_json $line;
     my ($id, $method) = ($message->{id}, $message->{method} // '');
@@ -90,8 +96,8 @@ sub take_text {
     return if $text eq 'overlook';
     exit 3 if $text eq 'crash early';
     sleep 1 if $text eq 'think';
-    # A hook of the person keeps it from Codex.
-    if ($text eq 'a secret') {
+    # A hook of the person keeps it from Codex, with all messages that are in it.
+    if ($text =~ /^a secret$/m) {
         my %run = (eventName => 'userPromptSubmit', entries => [{kind => 'feedback', text => 'it is a secret'}]);
         notify('hook/started', turnId => $turn, run => {%run, status => 'running', entries => []});
         notify('hook/completed', turnId => $turn, run => {%run, status => 'blocked'});
@@ -111,12 +117,41 @@ sub take_text {
     return fail($1) if $text =~ /^fail (.*)\z/;
     return end_turn(status => 'completed') if $text eq 'be silent';
     $lingers = 1 if $text eq 'linger';
-    say_text($text =~ /^say (.*)/s ? $1 : $text eq 'crash' ? 'half of' : 'ok');
+    my ($word, $rest) = split / /, $text, 2;
+    if (my $does = $words{$word}) {
+        $does->($rest);
+    } else {
+        say_text($text =~ /^say (.*)/s ? $1 : $text eq 'crash' ? 'half of' : 'ok');
+    }
     if ($text eq 'crash') {
         print STDERR "out of memory\n";
         exit 3;
     }
     end_turn(status => 'completed') if $text ne 'wait';
+}
+
+# A command, and what it prints.
+sub run_tool {
+    my ($command, $output) = @_;
+    my $item = {type => 'commandExecution', id => 'item-' . ++$items, command => $command};
+    notify('item/started', turnId => $turn, item => {%$item, status => 'inProgress'});
+    notify('item/completed', turnId => $turn, item => {%$item, status => 'completed', aggregatedOutput => $output});
+}
+
+# Many small steps, as an agent makes them.
+sub work {
+    for my $step (1 .. $_[0]) {
+        say_text("Now step $step.");
+        run_tool("step $step", "done with step $step\n");
+    }
+    say_text('The last words.');
+}
+
+# An answer in pieces.
+sub write_pieces {
+    my $id = 'item-' . ++$items;
+    notify('item/agentMessage/delta', turnId => $turn, itemId => $id, delta => "piece $_ ") for 1 .. $_[0];
+    notify('item/completed', turnId => $turn, item => {type => 'agentMessage', id => $id, text => 'repeated'});
 }
 
 sub say_text {
