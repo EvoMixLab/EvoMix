@@ -7,7 +7,7 @@ use serde_json::Number;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Answer {
-    /// The numbers are places in the list of grants. Without one, it counts once.
+    /// The numbers are places in the list of grants. Without one, the yes counts only this time.
     Allow {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         grants: Vec<usize>,

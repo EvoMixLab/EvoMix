@@ -70,6 +70,11 @@ impl Standing {
         self.run.requests.waits_since()
     }
 
+    /// The event that has to come before this one, if there is one.
+    pub fn replaced_by(&self, event: &Event) -> Option<Event> {
+        self.run.requests.replaced_by(event)
+    }
+
     /// `number` is the one that the event gets in its session.
     pub fn add(&mut self, number: u64, event: &Event, now: u64) {
         if let Event::Message { text, .. } = event {

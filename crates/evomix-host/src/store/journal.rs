@@ -173,7 +173,6 @@ impl Journal {
     async fn commit(&mut self, running: bool) -> Result<u64, StoreError> {
         let written = self.write(running).await;
         if let Err(failure) = &written {
-            self.events.clear();
             let store = &self.store;
             // The agent is stopped, so nobody can answer it any more.
             store.list.change(&self.session, |summary| {
@@ -193,16 +192,21 @@ impl Journal {
     async fn write(&mut self, running: bool) -> Result<u64, StoreError> {
         let mut standing = self.standing.clone();
         let now = now();
-        for (number, event) in (self.number() + 1..).zip(&self.events) {
-            standing.add(number, event, now);
+        let before = self.number();
+        let mut numbers = before + 1..;
+        let mut events = Vec::with_capacity(self.events.len());
+        for event in self.events.drain(..) {
+            let replaced = standing.replaced_by(&event);
+            for (event, number) in replaced.into_iter().chain([event]).zip(&mut numbers) {
+                standing.add(number, &event, now);
+                events.push(event);
+            }
         }
         let has_changed = standing != self.standing || running != self.running;
         let changed = has_changed.then_some((&standing, running));
         let pool = &self.store.pool;
-        let before = self.number();
-        let written = insert_events(pool, &self.session, before, &self.events, changed).await;
+        let written = insert_events(pool, &self.session, before, &events, changed).await;
         let number = written.map_err(|error| self.store.broken(error))?;
-        self.events.clear();
         (self.standing, self.running) = (standing, running);
         // The list comes first, so that it is up to date for whoever learns of the events.
         let (store, standing) = (&self.store, &self.standing);
@@ -341,7 +345,7 @@ async fn insert(
 mod tests {
     use std::path::Path;
 
-    use evomix_protocol::AgentKind;
+    use evomix_protocol::{AgentKind, Why};
 
     use super::*;
     use crate::store::state::tests::asked;
@@ -429,6 +433,35 @@ mod tests {
             matches!(&last[..], [entry] if entry.event == asked("b")),
             "{last:?}"
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_request_with_the_identifier_of_an_open_one_ends_that_first()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let (store, mut journal) = created(folder.path()).await?;
+        let over = |id: &str| Event::Withdrawn {
+            id: id.to_owned(),
+            why: Why::Over,
+        };
+        for (events, stored, open) in [
+            (
+                vec![asked("a"), asked("b"), asked("a")],
+                vec![asked("a"), asked("b"), over("a"), asked("a")],
+                [3, 5],
+            ),
+            (vec![asked("b")], vec![over("b"), asked("b")], [5, 7]),
+        ] {
+            let before = journal.number();
+            journal.add(events);
+            assert!(journal.record().await);
+
+            let last = store.events_after(journal.session(), before).await?;
+            let last: Vec<Event> = last.into_iter().map(|entry| entry.event).collect();
+            assert_eq!(last, stored);
+            assert_eq!(store.sessions_after(0).await[0].requests, open);
+        }
         Ok(())
     }
 

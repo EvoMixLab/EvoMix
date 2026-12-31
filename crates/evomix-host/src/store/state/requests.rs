@@ -1,4 +1,6 @@
-/// What a running agent has asked, and nobody has answered yet. The oldest comes first.
+use evomix_protocol::{Event, Why};
+
+/// What a running agent has asked, and still waits for. The oldest comes first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(super) struct OpenRequests(Vec<OpenRequest>);
 
@@ -12,9 +14,20 @@ struct OpenRequest {
 }
 
 impl OpenRequests {
-    /// An agent that uses the identifier of an open request again does not wait for that one any more.
+    /// What ends the open request with the same identifier as this one, because its agent does not wait
+    /// for it any more.
+    pub fn replaced_by(&self, event: &Event) -> Option<Event> {
+        let Event::Asked { id, .. } = event else {
+            return None;
+        };
+        let is_open = self.0.iter().any(|request| request.id == *id);
+        is_open.then(|| Event::Withdrawn {
+            id: id.clone(),
+            why: Why::Over,
+        })
+    }
+
     pub fn ask(&mut self, id: &str, number: u64, now: u64) {
-        self.close(id);
         self.0.push(OpenRequest {
             id: id.to_owned(),
             number,
@@ -48,8 +61,9 @@ impl OpenRequests {
 #[cfg(test)]
 pub(super) mod tests {
     use evomix_protocol::SessionState::{Failed, Finished, NeedsAnswer, Stopped, Working};
-    use evomix_protocol::{About, Answer, Event, Refusals, Request, Why};
+    use evomix_protocol::{About, Answer, Refusals, Request};
 
+    use super::*;
     use crate::store::state::Standing;
     use crate::store::state::tests::{after, failed, message, taken, text};
 
@@ -121,8 +135,6 @@ pub(super) mod tests {
                 vec![],
             ),
             (vec![allowed("x"), withdrawn("y")], Working, vec![]),
-            (vec![asked("a"), asked("a")], NeedsAnswer, vec![2]),
-            (vec![asked("a"), asked("a"), allowed("a")], Working, vec![]),
         ] {
             let standing = after(&events);
             assert_eq!(standing.state(), state, "{events:?}");
