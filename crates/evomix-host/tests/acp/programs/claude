@@ -131,6 +131,25 @@ if ($mode ne "no-session-start" && $mode ne "idle-no-session-start") {
     record({ event => "session-start", status => $?, source => $source });
 }
 
+# What another program does to the transcript between the start hook and the first prompt.
+if (exists $option{resume} && (my $change = $ENV{FAKE_CLAUDE_TRANSCRIPT_AFTER_START})) {
+    select(undef, undef, undef, 0.25);
+    if ($change eq "replace") {
+        open(my $old, "<", $transcript) or die "transcript: $!\n";
+        my @rows = <$old>;
+        close $old;
+        open(my $new, ">", "$transcript.tmp") or die "transcript: $!\n";
+        print {$new} @rows;
+        close $new;
+        rename("$transcript.tmp", $transcript) or die "transcript: $!\n";
+    } elsif ($change eq "truncate") {
+        truncate($transcript, 10) or die "truncate: $!\n";
+    } elsif ($change eq "delete") {
+        unlink($transcript) or die "unlink: $!\n";
+    }
+    record({ event => "transcript-changed", how => $change });
+}
+
 unless ($mode eq "stay-line-mode") {
     system("stty raw -echo");
     record({ event => "raw", status => $? });

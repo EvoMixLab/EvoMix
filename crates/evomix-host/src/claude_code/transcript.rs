@@ -25,18 +25,32 @@ enum Command {
 }
 
 impl Tailer {
-    /// Starts following `path` from `offset` bytes on, where `inode` is the file that held those
-    /// bytes when the offset was taken, or `None` when there was no file yet, with `reader` as
-    /// what it has taken so far.
-    pub(crate) fn start(
+    /// Starts following a new session's transcript at `path`, which Claude Code may not have
+    /// made yet, with `reader` as what it has taken so far.
+    pub(crate) fn start_new(
         path: PathBuf,
-        offset: u64,
-        inode: Option<u64>,
         shared: Arc<Shared>,
         reader: Transcript,
     ) -> (Self, JoinHandle<()>) {
         let (commands, receiver) = mpsc::channel(QUEUE);
-        let task = tokio::spawn(run(path, offset, inode, shared, receiver, reader));
+        let task = tokio::spawn(run(Following::New { path }, shared, receiver, reader));
+        (Self { commands }, task)
+    }
+
+    /// Starts following a conversation that exists already, whose `follower` is open, with
+    /// `reader` as what it has taken so far.
+    pub(crate) fn start_following(
+        follower: Follower,
+        shared: Arc<Shared>,
+        reader: Transcript,
+    ) -> (Self, JoinHandle<()>) {
+        let (commands, receiver) = mpsc::channel(QUEUE);
+        let task = tokio::spawn(run(
+            Following::Open(Box::new(follower)),
+            shared,
+            receiver,
+            reader,
+        ));
         (Self { commands }, task)
     }
 
@@ -49,21 +63,29 @@ impl Tailer {
     }
 }
 
+/// What the tailer starts from: a transcript Claude Code may not have made yet, or an open
+/// follower.
+enum Following {
+    New { path: PathBuf },
+    Open(Box<Follower>),
+}
+
 async fn run(
-    path: PathBuf,
-    offset: u64,
-    inode: Option<u64>,
+    beginning: Following,
     shared: Arc<Shared>,
     mut commands: mpsc::Receiver<Command>,
     mut transcript: Transcript,
 ) {
-    let mut follower = match Follower::new(&path, offset, inode).await {
-        Ok(follower) => follower,
-        Err(error) => {
-            tracing::warn!(%error, "the transcript could not be followed");
-            shared.transcript_unreadable(&error.to_string()).await;
-            return;
-        }
+    let mut follower = match beginning {
+        Following::Open(follower) => *follower,
+        Following::New { path } => match Follower::new(&path, 0, None).await {
+            Ok(follower) => follower,
+            Err(error) => {
+                tracing::warn!(%error, "the transcript could not be followed");
+                shared.transcript_unreadable(&error.to_string()).await;
+                return;
+            }
+        },
     };
     loop {
         tokio::select! {

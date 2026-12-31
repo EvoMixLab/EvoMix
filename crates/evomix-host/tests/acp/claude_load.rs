@@ -3,7 +3,7 @@
 use serde_json::{Value, json};
 
 use crate::TestResult;
-use crate::claude_fake::{ANSWER, FakeClaude, call, config, error_message};
+use crate::claude_fake::{ANSWER, FakeClaude, call, config, error_kind, error_message};
 use crate::claude_session::{Session, load_params, open};
 use crate::claude_transcript::{
     load_in, open_call_rows, taken_back_rows, unreadable_rows, write_lines, write_transcript,
@@ -206,6 +206,67 @@ async fn loading_leaves_out_a_line_it_cannot_read_and_shows_the_rest() -> TestRe
     assert_eq!(session.texts("user_message_chunk"), ["First"]);
     assert_eq!(session.texts("agent_message_chunk"), ["Answer."]);
     session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// Loads a conversation whose transcript is changed right after Claude Code's start hook.
+async fn load_with_transcript_changed(how: &str) -> TestResult<Value> {
+    let fake = FakeClaude::new()?;
+    let id = "00000000-0000-4000-8000-0000000000cd";
+    write_lines(&fake, id, &unreadable_rows(id))?;
+    let client = WireClient::start_with(
+        fake.driver_with(&[("FAKE_CLAUDE_TRANSCRIPT_AFTER_START", how)]),
+        config(),
+    );
+    client.initialize().await?;
+    let reply = call(
+        &client,
+        "session/load",
+        json!({"sessionId": id, "cwd": fake.cwd()?, "mcpServers": []}),
+    )
+    .await?;
+    client.shutdown_and_join().await??;
+    Ok(reply)
+}
+
+#[tokio::test]
+async fn a_transcript_replaced_at_start_fails_the_load() -> TestResult {
+    let reply = load_with_transcript_changed("replace").await?;
+
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("transcript_unreadable"), "{reply}");
+    let message = error_message(&reply);
+    assert!(message.contains("replaced"), "{message}");
+    assert!(
+        message.contains("Close the session and open it again"),
+        "{message}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_transcript_shorter_than_at_start_fails_the_load() -> TestResult {
+    let reply = load_with_transcript_changed("truncate").await?;
+
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("transcript_unreadable"), "{reply}");
+    assert!(
+        error_message(&reply).contains("shorter than the rows already read"),
+        "{reply}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_transcript_missing_at_start_fails_the_load() -> TestResult {
+    let reply = load_with_transcript_changed("delete").await?;
+
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    assert_eq!(error_kind(&reply), Some("transcript_unreadable"), "{reply}");
+    assert!(
+        error_message(&reply).contains("Close the session and open it again"),
+        "{reply}"
+    );
     Ok(())
 }
 

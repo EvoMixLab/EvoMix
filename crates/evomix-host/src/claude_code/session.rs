@@ -88,21 +88,7 @@ async fn start_with(
     let session_id = spec.session_id.0.to_string();
     let mut starting = Starting::spawn(&launch_command, spec).await?;
     match starting.wait(&session_id, ready_timeout).await? {
-        Startup::Ready {
-            transcript_path,
-            transcript_len,
-            transcript_ino,
-        } => {
-            let Some(transcript_path) = transcript_path else {
-                return Err(failure(
-                    "startup_failed",
-                    "Claude Code did not say where its transcript is".to_owned(),
-                ));
-            };
-            starting
-                .begin(transcript_path, transcript_len, transcript_ino, start)
-                .await
-        }
+        Startup::Ready(transcript) => starting.begin(transcript, start).await,
         Startup::Exited => Err(starting.exited(start, &session_id).await),
         Startup::NotReady {
             session_started,
