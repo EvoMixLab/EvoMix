@@ -1,16 +1,20 @@
 //! How the running turn moves toward its end: the hook that says how, the last row that says
 //! when, the terminal's `state=done`, and the lines of the transcript that cannot be read.
 
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 
 use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::state::Shared;
-use crate::claude_code::turn_end::EndKind;
+use crate::claude_code::turn_end::{CancelPhase, EndKind};
 
 impl Shared {
     /// The `user` row of the turn's message was read: rows after it belong to this turn.
-    pub(crate) async fn on_user_row(&self) {
+    pub(crate) async fn on_user_row(&self, ours: bool) {
         let mut turn = self.turn.lock().await;
+        if ours {
+            turn.claim_text();
+        }
         if turn.open_text() {
             self.changed.send_modify(|count| *count += 1);
         }
@@ -28,6 +32,9 @@ impl Shared {
 
     /// Claude Code sent its end hook; the turn ends at its last row or at a limit.
     pub(crate) async fn on_hook_end(&self, prompt_id: Option<String>, signal: TurnEndSignal) {
+        if matches!(signal, TurnEndSignal::Interrupt { .. }) {
+            self.interrupts.fetch_add(1, Ordering::SeqCst);
+        }
         let mut turn = self.turn.lock().await;
         let end = turn.hook_end(prompt_id, signal, Instant::now());
         self.changed.send_modify(|count| *count += 1);
@@ -39,6 +46,31 @@ impl Shared {
     /// The terminal reported `state=working`.
     pub(crate) async fn on_state_working(&self) {
         self.turn.lock().await.state_working();
+        self.working.send_modify(|count| *count += 1);
+    }
+
+    /// How many Interrupt hooks have come in this session.
+    pub(crate) fn interrupts(&self) -> u64 {
+        self.interrupts.load(Ordering::SeqCst)
+    }
+
+    /// Where the running turn stands for a cancel. A prompt that holds its slot but has not
+    /// begun its turn yet is Pending, before the state the turn before it left behind.
+    pub(crate) async fn cancel_phase(&self) -> CancelPhase {
+        let turn = self.turn.lock().await;
+        if self.turns().is_starting() {
+            return CancelPhase::Pending;
+        }
+        turn.cancel_phase()
+    }
+
+    /// Claude Code accepted the turn's message, so a cancel may press keys from now on. Returns
+    /// whether an end of other work had ended the turn before the acceptance.
+    pub(crate) async fn message_accepted(&self) -> bool {
+        let mut turn = self.turn.lock().await;
+        let ended = turn.mark_accepted();
+        self.changed.send_modify(|count| *count += 1);
+        ended
     }
 
     /// The terminal reported `state=done`.
@@ -75,14 +107,29 @@ impl Shared {
         }
     }
 
+    /// Lines of the transcript could not be read when the session was loaded; the history shows
+    /// what could be read.
+    pub(crate) fn loaded_unreadable(&self, count: usize) {
+        let detail = if count == 1 {
+            "1 line of Claude Code's transcript could not be read; the conversation shows what could be read.".to_owned()
+        } else {
+            format!(
+                "{count} lines of Claude Code's transcript could not be read; the conversation shows what could be read."
+            )
+        };
+        self.problem("transcript_unreadable", detail);
+    }
+
     /// The transcript file itself can no longer be read, so no turn can end at its last row.
     pub(crate) async fn transcript_unreadable(&self, reason: &str) {
+        let detail = format!(
+            "EvoMix can no longer read Claude Code's transcript at {}: {reason}",
+            self.transcript_path.display()
+        );
         self.fail(
             "transcript_unreadable",
-            format!(
-                "EvoMix can no longer read Claude Code's transcript at {}: {reason}. Close the session and open it again.",
-                self.transcript_path.display()
-            ),
+            detail.clone(),
+            format!("{detail}. Close the session and open it again."),
         );
     }
 }

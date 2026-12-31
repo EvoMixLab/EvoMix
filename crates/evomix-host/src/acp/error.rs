@@ -241,6 +241,18 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
             "Authentication failed. Run `claude` in this folder, sign in, then send the message again.",
         )
         .data(Some(model_data("authentication_failed", error))),
+        DriverErrorKind::General if error.hook_kind.as_deref() == Some("hook_fault") => {
+            // A lost event of Claude Code ends a prompt with an internal error, as a refused hook does.
+            AcpError::new(
+                ErrorCode::INTERNAL_ERROR,
+                non_empty_message(&error.message, "EvoMix lost an event from Claude Code"),
+            )
+            .data(Some(json!({
+                "kind": "hook_fault",
+                "detail": redact_hook_urls(&error.detail),
+                "sessionId": session_id,
+            })))
+        }
         DriverErrorKind::General => AcpError::new(
             ErrorCode::new(MODEL_FAILURE_CODE),
             non_empty_message(&error.message, "Model API error"),
@@ -267,9 +279,8 @@ fn non_empty_message(message: &str, fallback: &str) -> String {
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
-    use serde_json::{Value, json};
 
-    use super::describe_decode_error;
+    use super::*;
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
@@ -295,5 +306,35 @@ mod tests {
             wrong_value.as_deref(),
             Some("invalid type: string, expected a boolean")
         );
+    }
+
+    #[test]
+    fn a_lost_hook_event_ends_a_prompt_with_internal_error_and_its_detail()
+    -> Result<(), serde_json::Error> {
+        let error = DriverError::new(
+            DriverErrorKind::General,
+            "EvoMix lost an event from Claude Code (PreToolUse hook refused: body is not a JSON object), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record.".to_owned(),
+            "PreToolUse hook refused: body is not a JSON object".to_owned(),
+            Some("hook_fault".to_owned()),
+        );
+
+        let mapped = serde_json::to_value(from_driver_error(&error, "session-1"))?;
+
+        assert_eq!(mapped["code"], json!(-32603), "{mapped}");
+        assert_eq!(
+            mapped["data"],
+            json!({
+                "kind": "hook_fault",
+                "detail": "PreToolUse hook refused: body is not a JSON object",
+                "sessionId": "session-1",
+            }),
+            "{mapped}"
+        );
+        let message = mapped["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("PreToolUse hook refused") && message.contains("open it again"),
+            "{mapped}"
+        );
+        Ok(())
     }
 }

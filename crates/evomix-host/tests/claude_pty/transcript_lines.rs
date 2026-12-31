@@ -134,8 +134,23 @@ fn only_a_human_origin_is_the_persons_word() {
     ] {
         let mut notice = user(kind, json!("Background task finished."));
         notice["origin"] = json!({"kind": kind});
-        assert_eq!(take(&mut transcript, &notice), None, "{kind}");
+        assert_eq!(
+            take(&mut transcript, &notice),
+            Some(Record::Prompt {
+                uuid: kind.to_owned()
+            }),
+            "{kind}: a prompt Claude Code wrote itself"
+        );
     }
+
+    let mut reminder = user("u7", json!("A reminder."));
+    reminder["origin"] = json!({"kind": "human"});
+    reminder["isMeta"] = json!(true);
+    assert_eq!(
+        take(&mut transcript, &reminder),
+        None,
+        "a reminder with a human origin is no prompt"
+    );
 
     let mut person = user("u6", json!("Carry on."));
     person["isSidechain"] = json!(false);

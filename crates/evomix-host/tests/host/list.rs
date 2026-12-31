@@ -5,7 +5,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use evomix_host::{
-    AgentKind, NewSession, Session, SessionId, SessionState, SessionSummary, Store, StoreError,
+    AgentKind, Event, NewSession, Session, SessionId, SessionState, SessionSummary, Store,
+    StoreError,
 };
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -75,6 +76,8 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
         model: Some("m1".to_owned()),
         folder: programs().display().to_string(),
         last_message,
+        requests: Vec::new(),
+        waits_since: None,
         revision: 2,
     };
     assert_eq!(listed, [expected]);
@@ -152,15 +155,16 @@ async fn a_failed_write_shows_the_session_as_failed() -> TestResult {
     ] {
         let data = tempfile::tempdir()?;
         let store = database(data.path()).await?;
-        let session = start_in(&store, None).await?;
+        let session = start_with(&store, "ask after the turn").await?;
         let id = session.id().clone();
-        until(&store, &id, SessionState::Finished, true).await?;
+        until(&store, &id, SessionState::NeedsAnswer, true).await?;
         let unstored = format!("NEW.body LIKE '{{\"type\":\"{unstored}\"%'");
         refuse_events(&data.path().join("sessions.db"), &unstored).await?;
 
         let _ = say(&session, "say something").await;
 
-        until(&store, &id, SessionState::Failed, false).await?;
+        let failed = until(&store, &id, SessionState::Failed, false).await?;
+        assert_eq!((failed.requests, failed.waits_since), (Vec::new(), None));
         drop((session, store));
         let store = database(data.path()).await?;
         assert_eq!(
@@ -168,6 +172,36 @@ async fn a_failed_write_shows_the_session_as_failed() -> TestResult {
             after_a_restart,
             "{unstored}"
         );
+    }
+    Ok(())
+}
+
+/// A crash loses the open requests, so the database must not say that a session needs an answer.
+#[tokio::test]
+async fn the_database_keeps_the_state_below_a_request() -> TestResult {
+    for (message, kept, after_stop) in [
+        ("ask in the turn", "working", SessionState::Stopped),
+        ("ask after the turn", "finished", SessionState::Finished),
+    ] {
+        let data = tempfile::tempdir()?;
+        let store = database(data.path()).await?;
+        let before = now()?;
+        let session = start_with(&store, message).await?;
+
+        let asking = until(&store, session.id(), SessionState::NeedsAnswer, true).await?;
+        let mut events = stored(&store, session.id()).await?.into_iter();
+        let asked = events.find(|entry| matches!(entry.event, Event::Asked { .. }));
+        assert_eq!(asking.requests, [asked.ok_or("nothing was asked")?.number]);
+        let since = asking.waits_since.ok_or("nobody waits")?;
+        assert!((before..=now()?).contains(&since), "{since}");
+        let options = SqliteConnectOptions::new().filename(data.path().join("sessions.db"));
+        let state = sqlx::query_scalar("SELECT state FROM session");
+        let state: String = state.fetch_one(&mut options.connect().await?).await?;
+        assert_eq!(state, kept, "{message}");
+
+        in_time(session.stop()).await?;
+        let stopped = until(&store, session.id(), after_stop, false).await?;
+        assert_eq!((stopped.requests, stopped.waits_since), (Vec::new(), None));
     }
     Ok(())
 }
@@ -211,6 +245,8 @@ async fn a_database_from_before_the_list_opens() -> TestResult {
         model: None,
         folder: "/".to_owned(),
         last_message: 0,
+        requests: Vec::new(),
+        waits_since: None,
         revision: 1,
     };
     assert_eq!(

@@ -108,6 +108,13 @@ impl RawUser {
         self.row_source.as_deref() == Some("harness") && self.is_meta != Some(true)
     }
 
+    /// The `origin.kind` of the row, when it has one.
+    pub(super) fn origin_kind(&self) -> Option<&str> {
+        self.origin
+            .as_ref()
+            .and_then(|origin| origin.kind.as_deref())
+    }
+
     pub(super) fn is_person(&self) -> bool {
         self.interrupted_message_id.is_none()
             && self.row_source.is_none()
