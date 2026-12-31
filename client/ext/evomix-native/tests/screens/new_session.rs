@@ -16,7 +16,7 @@ const TRUST: &str = "role:button[Trust and Start]";
 const AGENTS: &str = "role:button[Choose an Agent]";
 const DEFAULT_MODEL: &str = "role:button[Default Model]";
 
-fn choose_folder(app: &mut Headless, world: &World) -> TestResult {
+pub fn choose_folder(app: &mut Headless, world: &World) -> TestResult {
     app.on_open_dialog(vec![world.project()])?;
     app.expect("role:button[Choose a Folder]")?;
     app.press("role:button[Choose a Folder]")?;

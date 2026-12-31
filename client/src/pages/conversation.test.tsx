@@ -270,6 +270,32 @@ describe("a part of a conversation", () => {
     expect(slow.asked()).toBe(2);
   });
 
+  test("is read without scrolling while the rows do not fill the window", async () => {
+    const few = (from: number) => part(calls(4, from), { more: true });
+    const parts = slowly(few(301), few(201), part([message(1, "Go")]));
+    const { app } = await openSession(parts);
+
+    await app.waitUntil(() => shows(app, "Go"));
+
+    expect(parts.asked()).toBe(3);
+  });
+
+  test("is not read any more once the window is full, or when one cannot be read", async () => {
+    const few = (from: number) => part(calls(8, from), { more: true });
+    const many = slowly(...Array.from({ length: 9 }, (_, index) => few(901 - 100 * index)));
+    const full = await openSession(many);
+    await full.app.waitUntil(() => many.asked() > 1);
+    await full.app.wait(500);
+    expect(many.asked()).toBeLessThan(6);
+
+    const failing = slowly(few(301), part([], { more: true, problem: DISK_FULL }), few(201));
+    const { app } = await openSession(failing);
+    await app.waitUntil(() => app.count(TRY_AGAIN) === 1);
+    await app.wait(500);
+
+    expect(failing.asked()).toBe(2);
+  });
+
   test("that cannot be read can be tried again", async () => {
     const answers = [
       part(calls(60, 201), { more: true }),

@@ -128,6 +128,24 @@
       "title": "EvoMix cannot open your sessions."
     }
   },
+  "quit": {
+    "one": "An agent is still working",
+    "two": "Two agents are still working",
+    "many": "%{count} agents are still working",
+    "oneStops": "If you quit EvoMix, it stops. You can go on with its session later.",
+    "allStop": "If you quit EvoMix, they stop. You can go on with their sessions later.",
+    "cancel": "Cancel",
+    "stop": "Stop and Quit",
+    "stopping": "Stopping…",
+    "textLost": "EvoMix cannot keep your unsent text",
+    "noRoom": "The space for it is full. If you quit EvoMix, it is lost.",
+    "anyway": "Quit Anyway",
+    "hostFailed": "EvoMix could not close your sessions"
+  },
+  "menuBar": {
+    "file": "File",
+    "session": "Session"
+  },
   "versions": {
     "app": "Version %{version}",
     "protocol": "Protocol %{version}"

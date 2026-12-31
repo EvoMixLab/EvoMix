@@ -52,6 +52,10 @@ export const isAtWork = (state: SessionState) => state === "working" || state ==
 /** Whether the agent of this session has been told to stop, and has not stopped yet. */
 export const isStopping = (id: string) => stopping().has(id);
 
+/** An agent can be stopped from the first moment, also before its program runs. */
+export const canStop = ({ id, running, state }: SessionSummary) =>
+  (running || isAtWork(state)) && !isStopping(id);
+
 /** Ends the agent and everything that it has started. */
 export async function stopAgent(id: string) {
   if (untracked(stopping).has(id)) return;

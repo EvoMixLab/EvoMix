@@ -37,6 +37,7 @@ export const NO_HOST = {
   "Host.start": null,
   "Host.send": null,
   "Host.stop": null,
+  "Host.close": async () => null,
 };
 
 const NO_ROWS: Part = { rows: [], more: false, problem: null };

@@ -98,11 +98,16 @@ impl Host {
         }
     }
 
-    /// Stops all agents and closes the sessions.
-    pub async fn close() {
-        if let Some(host) = opened() {
-            in_background(async move { host.close().await }).await;
-        }
+    /// Stops all agents and closes the sessions. Nothing else works after that.
+    pub async fn close() -> Option<Problem> {
+        let host = opened()?;
+        let closed = attempt(async move {
+            host.close().await;
+            Ok::<_, Problem>(())
+        });
+        let problem = closed.await.err();
+        global::<Opened>().set(Opened(None));
+        problem
     }
 }
 
