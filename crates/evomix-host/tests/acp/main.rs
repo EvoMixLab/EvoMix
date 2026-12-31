@@ -8,6 +8,7 @@ mod claude_environment;
 mod claude_fake;
 mod claude_hooks_unreachable;
 mod claude_load;
+mod claude_message_hooks;
 mod claude_prompt;
 mod claude_resume;
 mod claude_session;

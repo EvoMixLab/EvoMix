@@ -6,7 +6,6 @@ use std::time::Duration;
 use tokio::sync::watch;
 
 use crate::acp::driver::DriverError;
-use crate::claude_code::failure;
 use crate::claude_code::ready;
 use crate::claude_code::session::{ClaudeSession, ENDED};
 use crate::claude_code::state::Shared;
@@ -14,6 +13,20 @@ use crate::claude_code::text::CleanedText;
 
 /// How often the send key is pressed again while Claude Code has not accepted the message.
 const KEY_REPEAT: Duration = Duration::from_millis(250);
+
+/// Why a message did not go out or was not confirmed.
+pub(super) enum SendFailure {
+    /// Claude Code must be ended: the prompt fails with `kind` and `detail`.
+    End { kind: &'static str, detail: String },
+    /// The terminal could not be written, such as one whose Claude Code is gone.
+    Write(DriverError),
+}
+
+impl From<DriverError> for SendFailure {
+    fn from(error: DriverError) -> Self {
+        Self::Write(error)
+    }
+}
 
 impl ClaudeSession {
     /// Pastes the message and presses the key that sends it until Claude Code accepts it: the
@@ -25,12 +38,12 @@ impl ClaudeSession {
         &self,
         text: &CleanedText,
         deadline: tokio::time::Instant,
-    ) -> Result<(), DriverError> {
+    ) -> Result<(), SendFailure> {
         let mut accepted = self.shared.acceptance();
         let seen = *accepted.borrow();
         match tokio::time::timeout_at(deadline, self.shared.writer.paste(text)).await {
             Ok(result) => result?,
-            Err(_) => return Err(self.not_accepted().await),
+            Err(_) => return Err(self.not_accepted()),
         }
         let mut watch = HookWatch::new(&self.shared, self.hooks_timeout);
         loop {
@@ -41,8 +54,11 @@ impl ClaudeSession {
             if watch.clock_expired(now) {
                 self.shared.catch_up().await;
                 watch.refresh(&self.shared);
+                if watch.confirmed() {
+                    return Ok(());
+                }
                 if watch.taken() {
-                    return Err(self.hooks_unreachable(self.hooks_timeout).await);
+                    return Err(self.hooks_unreachable(self.hooks_timeout));
                 }
                 // The report was not this message's: it is still in the box or still being read.
                 watch.stop_clock();
@@ -50,17 +66,20 @@ impl ClaudeSession {
             if now >= deadline {
                 self.shared.catch_up().await;
                 watch.refresh(&self.shared);
+                if watch.confirmed() {
+                    return Ok(());
+                }
                 if watch.taken() {
-                    return Err(self.hooks_unreachable(self.accept_timeout).await);
+                    return Err(self.hooks_unreachable(self.accept_timeout));
                 }
                 if self.shared.turn_unreadable().await > 0 {
-                    return Err(self.not_confirmed().await);
+                    return Err(self.not_confirmed());
                 }
-                return Err(self.not_accepted().await);
+                return Err(self.not_accepted());
             }
             match tokio::time::timeout_at(deadline, self.shared.writer.send_key()).await {
                 Ok(result) => result?,
-                Err(_) => return Err(self.not_accepted().await),
+                Err(_) => return Err(self.not_accepted()),
             }
             self.wait_for_key(deadline, &mut accepted, &mut watch)
                 .await?;
@@ -100,41 +119,41 @@ impl ClaudeSession {
     }
 
     /// Claude Code took the message and works on it, but no HTTP hook reaches EvoMix: the
-    /// transcript has the message and no HTTP hook came within `waited`. Claude Code is ended and
-    /// the prompt fails with `hooks_unreachable`.
-    async fn hooks_unreachable(&self, waited: Duration) -> DriverError {
+    /// transcript has the message and no HTTP hook came within `waited`. Claude Code must be
+    /// ended, and the prompt fails with `hooks_unreachable`.
+    fn hooks_unreachable(&self, waited: Duration) -> SendFailure {
         let waited = ready::seconds(waited);
-        let detail = format!(
-            "Claude Code took the message and started working on it, but no HTTP hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
-        );
-        self.shared.agent_ended(detail.clone()).await;
-        let _ = self.runtime.begin_teardown();
-        failure("hooks_unreachable", detail)
+        SendFailure::End {
+            kind: "hooks_unreachable",
+            detail: format!(
+                "Claude Code took the message and started working on it, but no HTTP hook of this session reached EvoMix within {waited}, so EvoMix cannot see what Claude Code does. Add `http://127.0.0.1:*` to `allowedHttpHookUrls` in Claude Code's settings, then close the session and resume it. Do not send the message again: Claude Code had already taken it."
+            ),
+        }
     }
 
-    /// The message was never accepted: Claude Code is ended and the session is closed, and the
-    /// prompt fails with `message_not_accepted`.
-    async fn not_accepted(&self) -> DriverError {
+    /// The message was never accepted: Claude Code must be ended, and the prompt fails with
+    /// `message_not_accepted`.
+    fn not_accepted(&self) -> SendFailure {
         let waited = ready::seconds(self.accept_timeout);
-        let detail = format!(
-            "Claude Code did not accept the message within {waited} and was ended. Close the session, resume it and send the message again."
-        );
-        self.shared.agent_ended(detail.clone()).await;
-        let _ = self.runtime.begin_teardown();
-        failure("message_not_accepted", detail)
+        SendFailure::End {
+            kind: "message_not_accepted",
+            detail: format!(
+                "Claude Code did not accept the message within {waited} and was ended. Close the session, resume it and send the message again."
+            ),
+        }
     }
 
     /// The message was not confirmed: a line of the transcript could not be read, so it may hold
-    /// the message's `user` row. Claude Code is ended, and the person has to look at the
+    /// the message's `user` row. Claude Code must be ended, and the person has to look at the
     /// conversation instead of sending the message again.
-    async fn not_confirmed(&self) -> DriverError {
+    fn not_confirmed(&self) -> SendFailure {
         let waited = ready::seconds(self.accept_timeout);
-        let detail = format!(
-            "Claude Code did not accept the message within {waited} and was ended, and a line of its transcript could not be read, so EvoMix cannot tell whether Claude Code took the message. Close the session and resume it to see whether the message is in the conversation."
-        );
-        self.shared.agent_ended(detail.clone()).await;
-        let _ = self.runtime.begin_teardown();
-        failure("message_not_accepted", detail)
+        SendFailure::End {
+            kind: "message_not_accepted",
+            detail: format!(
+                "EvoMix did not see Claude Code accept the message within {waited}, and a line of its transcript could not be read, so EvoMix cannot tell whether Claude Code took the message. Claude Code is ended; close the session and resume it to see whether the message is in the conversation."
+            ),
+        }
     }
 }
 

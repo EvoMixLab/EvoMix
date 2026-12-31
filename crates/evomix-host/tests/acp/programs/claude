@@ -430,7 +430,14 @@ sub answer {
         transcript($late_row);
         $late_row = undef;
     }
-    user_prompt_row($prompt_id, $text);
+    my $row_text = $text;
+    if ($ENV{FAKE_CLAUDE_CHANGED_ROW}) {
+        # Claude Code changes a message on its way: a tab becomes four spaces, a decomposed accent composes, and the text gets the paste wrapper.
+        $row_text =~ s/\t/    /g;
+        $row_text =~ s/e\x{0301}/\x{e9}/g;
+        $row_text = "\n\n<pasted_content id=\"abcd\">\n$row_text\n</pasted_content id=\"abcd\">\n";
+    }
+    user_prompt_row($prompt_id, $row_text);
     if ($ENV{FAKE_CLAUDE_COMPACT_HOOK}) {
         # A full conversation is summarized at the start of the turn: SessionStart comes through the command bridge.
         session_start("compact");

@@ -15,6 +15,7 @@ use crate::claude_code::failure;
 use crate::claude_code::history;
 use crate::claude_code::ready::Startup;
 use crate::claude_code::runtime::{CLOSE_TIMEOUT, Runtime};
+use crate::claude_code::send::SendFailure;
 use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
@@ -172,8 +173,6 @@ impl ClaudeSession {
         self.shared.expect_prompt(text);
         let deadline = tokio::time::Instant::now() + self.accept_timeout;
         let sent = tokio::select! {
-            // A message that is not accepted ends Claude Code and the turn itself; its error must win.
-            biased;
             result = self.send_prompt(text, deadline) => result,
             end = turn.wait() => {
                 self.shared.clear_prompt();
@@ -181,19 +180,29 @@ impl ClaudeSession {
             }
         };
         self.shared.clear_prompt();
-        if let Err(error) = sent {
-            if error.hook_kind.as_deref() == Some("write_failed") {
-                // A key written to a terminal whose Claude Code is gone fails before the
-                // supervisor has said how it ended; that end is the error the person needs.
-                let grace = CLOSE_TIMEOUT + Duration::from_secs(1);
-                if let Ok(end) = tokio::time::timeout(grace, turn.wait()).await {
-                    return self.finish(end).await;
+        match sent {
+            Ok(()) => self.finish(turn.wait().await).await,
+            Err(SendFailure::Write(error)) => {
+                if error.hook_kind.as_deref() == Some("write_failed") {
+                    // A key written to a terminal whose Claude Code is gone fails before the
+                    // supervisor has said how it ended; that end is the error the person needs.
+                    let grace = CLOSE_TIMEOUT + Duration::from_secs(1);
+                    if let Ok(end) = tokio::time::timeout(grace, turn.wait()).await {
+                        return self.finish(end).await;
+                    }
                 }
+                self.shared.abandon_turn().await;
+                Err(error)
             }
-            self.shared.abandon_turn().await;
-            return Err(error);
+            Err(SendFailure::End { kind, detail }) => {
+                // Ending Claude Code here, after the select, keeps the turn end it sets from
+                // racing the error the message failed with.
+                self.shared.agent_ended(detail.clone()).await;
+                let _ = self.runtime.begin_teardown();
+                self.shared.abandon_turn().await;
+                Err(failure(kind, detail))
+            }
         }
-        self.finish(turn.wait().await).await
     }
 
     /// Turns the end of the running turn into the prompt's answer.
