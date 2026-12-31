@@ -10,6 +10,8 @@ export type Source = Pick<Conversation, "earlier" | "follow" | "toolText">;
 /** After this time, a person may wonder why the agent does not react. */
 const PATIENCE = 1_000;
 const TROUBLES: readonly RowKind[] = ["problem", "ended", "interrupted"];
+/** After one of these, sending the last message again could repeat work. */
+const WORK: readonly RowKind[] = ["answer", "tool", "request"];
 
 export const isTrouble = (kind: RowKind) => TROUBLES.includes(kind);
 
@@ -96,7 +98,7 @@ export class OpenConversation {
     const entries = this.rows.all();
     const last = entries.at(-1);
     if (!last || !isTrouble(last.kind)) return undefined;
-    const before = entries.findLast(({ kind }) => ["message", "answer", "tool"].includes(kind));
+    const before = entries.findLast(({ kind }) => kind === "message" || WORK.includes(kind));
     return before?.kind === "message" ? { row: last.number, text: before.row().text } : undefined;
   });
 

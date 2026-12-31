@@ -6,6 +6,7 @@ import type { OpenConversation } from "../store/conversation";
 import type { Entry } from "../store/rows";
 import { Message } from "../ui/message";
 import { Column } from "./Column";
+import { RequestRow } from "./RequestLines";
 import { ToolRow } from "./ToolRow";
 import { Trouble } from "./Trouble";
 
@@ -27,6 +28,7 @@ export interface ConversationRowProps {
 export function ConversationRow(props: ConversationRowProps) {
   const kind = computed(() => props.entry.kind);
   const row = () => props.entry.row();
+  const request = () => (kind() === "request" ? row().requests[0] : undefined);
   return (
     <Column>
       <If when={kind() === "message"}>
@@ -46,7 +48,10 @@ export function ConversationRow(props: ConversationRowProps) {
         />
       </If>
       <If when={kind() === "tool"}>
-        <ToolRow row={row()} calls={props.conversation.calls} />
+        <ToolRow row={row()} calls={props.conversation.calls} agent={props.agent} />
+      </If>
+      <If when={request()}>
+        {(line) => <RequestRow line={line()} agent={props.agent} />}
       </If>
       <If when={isTrouble(kind())}>
         <Trouble row={row()} agent={props.agent} onSendAgain={props.onSendAgain} />

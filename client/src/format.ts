@@ -44,6 +44,7 @@ const formats = computed(() => {
     day: new Intl.DateTimeFormat(locale(), day),
     date: new Intl.DateTimeFormat(locale(), { ...day, year: "numeric" }),
     whole: new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }),
+    list: new Intl.ListFormat(locale(), { type: "unit", style: "short" }),
   };
 });
 
@@ -61,6 +62,9 @@ export function when(time: number, now: number) {
 export function size(bytes: number) {
   return t("size", { kilobytes: formats().whole.format(Math.ceil(bytes / 1_000)) });
 }
+
+/** "one, two" */
+export const list = (texts: readonly string[]) => formats().list.format(texts);
 
 /** "~/code/web-shop" */
 export function shortPath(path: string) {
