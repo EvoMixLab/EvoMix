@@ -8,7 +8,7 @@ use std::time::Duration;
 use evomix_host::acp::{AcpServer, AcpServerConfig, Driver};
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
 use crate::TestResult;
 use crate::wire_pump::{Shared, lock, spawn_pump, write_line};
@@ -85,9 +85,15 @@ impl WireClient {
             auto_permission: Mutex::new(None),
             server_task: AsyncMutex::new(Some(server_task)),
             next_id: AtomicI64::new(1),
+            reads: watch::Sender::new(true),
         });
         spawn_pump(BufReader::new(client_read).lines(), shared.clone(), perm_tx);
         Self { shared }
+    }
+
+    /// Whether the client takes what the server sends.
+    pub fn set_reading(&self, reads: bool) {
+        self.shared.reads.send_replace(reads);
     }
 
     pub async fn send_json(&self, value: &Value) -> TestResult<()> {

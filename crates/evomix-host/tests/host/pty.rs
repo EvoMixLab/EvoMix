@@ -1,11 +1,17 @@
+use std::ffi::OsStr;
+use std::fmt::Debug;
 use std::io;
 use std::io::Write as _;
 use std::os::fd::OwnedFd;
+use std::os::unix::ffi::OsStrExt;
+use std::pin::pin;
+use std::sync::mpsc::channel;
+use std::thread;
 use std::time::{Duration, Instant};
 
-use rustix::termios::{tcgetpgrp, tcgetwinsize};
+use rustix::termios::{OptionalActions, tcgetattr, tcgetpgrp, tcgetwinsize, tcsetattr, ttyname};
 use tokio::process::{Child, Command};
-use tokio::time::sleep;
+use tokio::time::{sleep, timeout};
 
 use evomix_host::Pty;
 
@@ -187,4 +193,66 @@ async fn the_read_gives_what_the_program_wrote_and_then_ends() -> TestResult {
     let mut buf = [0u8; 64];
     assert_eq!(pty.read(&mut buf).await?, 0);
     Ok(())
+}
+
+/// Runs this on a thread and a runtime of its own. A task that spins cannot be timed out on its own
+/// thread.
+fn on_its_own_thread<Work>(work: impl FnOnce() -> Work + Send + 'static) -> TestResult
+where
+    Work: Future<Output = TestResult>,
+{
+    let (sender, result) = channel();
+    thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build();
+        let done = runtime
+            .map_err(Into::into)
+            .and_then(|runtime| runtime.block_on(work()));
+        let _ = sender.send(done.map_err(|error| error.to_string()));
+    });
+    Ok(result.recv_timeout(Duration::from_secs(10))??)
+}
+
+/// Asserts that the terminal has ended for this write.
+fn assert_ended<Written: Debug>(written: io::Result<Written>) {
+    let error = written.map_err(|error| error.kind());
+    assert!(matches!(error, Err(io::ErrorKind::BrokenPipe)), "{error:?}");
+}
+
+#[test]
+fn a_write_that_waits_fails_once_nobody_has_the_terminal_open() -> TestResult {
+    on_its_own_thread(|| async {
+        let (pty, slave) = Pty::open(50, 200)?;
+        // In line mode macOS drops what is too much, instead of waiting.
+        let mut attributes = tcgetattr(&slave)?;
+        attributes.make_raw();
+        tcsetattr(&slave, OptionalActions::Now, &attributes)?;
+        let mut writing = pin!(pty.write_all(&[b'x'; 70_000]));
+        let written = timeout(Duration::from_millis(300), &mut writing).await;
+        assert!(written.is_err(), "the write does not wait: {written:?}");
+
+        drop(slave);
+
+        assert_ended(writing.await);
+        Ok(())
+    })
+}
+
+#[test]
+fn the_end_of_the_terminal_is_final_even_when_a_program_opens_it_again() -> TestResult {
+    on_its_own_thread(|| async {
+        let (pty, slave) = Pty::open(50, 200)?;
+        let name = ttyname(&slave, Vec::new())?;
+        drop(slave);
+        let mut buf = [0u8; 64];
+        assert_eq!(pty.read(&mut buf).await?, 0);
+        assert_ended(pty.write(b"x").await);
+
+        let _slave = std::fs::File::open(OsStr::from_bytes(name.as_bytes()))?;
+
+        assert_eq!(pty.read(&mut buf).await?, 0);
+        assert_ended(pty.write(b"x").await);
+        Ok(())
+    })
 }

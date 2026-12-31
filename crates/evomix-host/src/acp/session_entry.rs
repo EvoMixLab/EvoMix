@@ -161,11 +161,17 @@ impl SessionEntry {
     }
 
     /// Starts the driver's close unless a prompt runs; `finish_turn` starts it when that prompt ends.
+    ///
+    /// In a task of its own, because a driver may call this inside `prompt`, and a cancel that comes meanwhile
+    /// holds the turn lock until `prompt` has returned.
     pub(crate) fn on_agent_end(self: &Arc<Self>) {
-        let turn = lock(&self.turn);
-        if turn.is_none() {
-            self.start_end_close();
-        }
+        let entry = self.clone();
+        self.end.runtime().spawn(async move {
+            let turn = lock(&entry.turn);
+            if turn.is_none() {
+                entry.start_end_close();
+            }
+        });
     }
 
     /// The close runs in a task of its own, so that no caller which is dropped can cut it off.

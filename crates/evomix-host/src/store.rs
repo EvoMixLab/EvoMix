@@ -4,6 +4,7 @@ mod list;
 mod news;
 mod open;
 pub(crate) mod state;
+mod stored;
 
 use std::future::Future;
 use std::path::Path;
@@ -21,6 +22,7 @@ pub use error::StoreError;
 pub(crate) use journal::{Journal, Progress};
 use list::List;
 use news::News;
+pub(crate) use stored::Stored;
 
 /// How many events one read returns at most, so that it holds the connection only briefly.
 const PAGE: u32 = 1000;
@@ -277,6 +279,29 @@ mod tests {
 
         let still_there = sqlx::query("SELECT x FROM kept");
         still_there.fetch_all(&store.pool).await?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn another_host_has_to_wait_until_the_database_is_closed()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let path = folder.path().join("sessions.db");
+        let store = Store::open(&path).await?;
+        // As a commit on a slow disk does.
+        let in_use = store.pool.acquire().await?;
+        let closing = store.clone();
+        let closing = tokio::spawn(async move { closing.close().await });
+        while !store.pool.is_closed() {
+            yield_now().await;
+        }
+
+        let early = open::lock(&path).await;
+        assert!(matches!(early, Err(StoreError::InUse { .. })), "{early:?}");
+
+        drop(in_use);
+        closing.await?;
+        open::lock(&path).await?;
         Ok(())
     }
 

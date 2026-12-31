@@ -14,6 +14,7 @@ use tokio::io::{
 use tokio::task::JoinHandle;
 
 use crate::TestResult;
+use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::wire_harness::fast_config;
 
@@ -68,20 +69,14 @@ async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() ->
     Ok(())
 }
 
-/// The driver is stuck behind the client, so it ignores the cancel. Its end must not wait for that client as well.
+/// The driver gets stuck behind the client once it is cancelled. Its end must not wait for that client as well.
 #[tokio::test]
 async fn a_driver_that_ignores_cancel_is_closed_while_the_client_reads_nothing() -> TestResult {
-    let sent = Arc::new(AtomicUsize::new(0));
-    let driver = driver_sending_updates(sent.clone(), Arc::new(AtomicBool::new(false)));
+    let driver = driver_flooding_after_cancel();
     let asks = json!({"_meta": {"evomix/problem": true}});
     let mut client = StalledClient::with_prompt(driver.clone(), asks).await?;
-    tokio::time::sleep(STALL).await;
-    let sent_before = sent.load(Ordering::SeqCst);
-    assert!(
-        sent_before < UPDATES,
-        "every update left while the client was stalled"
-    );
-
+    let record = driver.record(0)?;
+    eventually(|| record.prompt_count() == 1).await?;
     let cancel = json!({
         "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": client.session_id},
     });
@@ -90,7 +85,6 @@ async fn a_driver_that_ignores_cancel_is_closed_while_the_client_reads_nothing()
         .write_all(format!("{cancel}\n").as_bytes())
         .await?;
 
-    let record = driver.record(0)?;
     tokio::time::timeout(RELEASE_WINDOW, async {
         while record.close_count() == 0 {
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -99,6 +93,21 @@ async fn a_driver_that_ignores_cancel_is_closed_while_the_client_reads_nothing()
     .await
     .map_err(|_| "the driver kept running because the client reads nothing")?;
     Ok(())
+}
+
+/// The server reads nothing while its output is full, so the output may only fill up after the cancel has arrived.
+fn driver_flooding_after_cancel() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, _index, _blocks| {
+        let updates = ctx.record.updates.clone();
+        let mut cancel_rx = ctx.cancel_rx.clone();
+        Box::pin(async move {
+            let _ = cancel_rx.changed().await;
+            for index in 0..UPDATES {
+                updates.send(text_update(index)).await?;
+            }
+            std::future::pending().await
+        })
+    })
 }
 
 /// The flush may fail once the forwarder has stopped; what matters is that it returns.
