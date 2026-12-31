@@ -13,11 +13,21 @@ import { appear, gone, quick } from "./motion";
 const POPUP = `min-w-44 rounded-lg border border-border bg-popover p-1 shadow-lg ${appear}`;
 const ITEM = `flex-row items-center gap-2 rounded-sm px-2 py-1.5 ${quick} hover:bg-accent focus:bg-accent active:bg-accent focus-visible:outline-2 focus-visible:outline-ring disabled:opacity-60`;
 
-/** `trigger` is what opens the menu, usually a `Button`. */
-export function Menu(props: { trigger: JSX.Element; children: JSX.Element }) {
+export interface MenuProps {
+  /** What opens the menu, usually a `Button`. */
+  trigger: JSX.Element;
+  children: JSX.Element;
+  onOpen?: () => void;
+}
+
+export function Menu(props: MenuProps) {
   return (
     <BaseMenu
       trigger={props.trigger}
+      // Its `onOpen` does not come when somebody opens the menu again while it fades out.
+      onOpenChange={({ open }) => {
+        if (open) props.onOpen?.();
+      }}
       offset={4}
       popupClass={POPUP}
       popupStartingClass={gone}

@@ -1,11 +1,11 @@
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 import type { Problem } from "evomix-native";
-import { openScreens } from "../open-screens";
+import { openScreens, problem } from "../open-screens";
 
 const PATH = "/data/sessions.db";
-const IN_USE: Problem = { code: "inUse", path: PATH, reason: null };
-const DAMAGED: Problem = { code: "damaged", path: PATH, reason: "file is not a database" };
+const IN_USE = problem("inUse", PATH);
+const DAMAGED = problem("damaged", PATH, "file is not a database");
 const TRY_AGAIN = "role:button[Try Again]";
 
 function buttons(app: App) {
@@ -29,7 +29,7 @@ describe("sessions that cannot be opened", () => {
       ["Quit", "Try Again"],
     ],
     [
-      { code: "newer", path: PATH, reason: null },
+      problem("newer", PATH),
       [
         "Your sessions need a newer EvoMix.",
         "A newer version has saved them in a new form. Update this app to open them.",
@@ -46,19 +46,19 @@ describe("sessions that cannot be opened", () => {
       ["Show in Finder", "Try Again"],
     ],
     [
-      { code: "database", path: PATH, reason: "disk is full" },
+      problem("database", PATH, "disk is full"),
       ["EvoMix cannot open your sessions.", "/data/sessions.db\ndisk is full"],
       ["Show in Finder", "Try Again"],
     ],
     [
-      { code: "database", path: null, reason: "there is no folder" },
+      problem("database", null, "there is no folder"),
       ["EvoMix cannot open your sessions.", "there is no folder"],
       ["Quit", "Try Again"],
     ],
   ];
-  for (const [problem, texts, actions] of cases) {
-    test(`${problem.code}, ${problem.reason}`, async () => {
-      const { app } = await openScreens({ answers: { "Host.open": problem } });
+  for (const [found, texts, actions] of cases) {
+    test(`${found.code}, ${found.reason}`, async () => {
+      const { app } = await openScreens({ answers: { "Host.open": found } });
 
       // Nothing else of the app is there, because it would not work.
       expect(app.texts()).toEqual([...texts, ...actions]);

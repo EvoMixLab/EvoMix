@@ -43,6 +43,7 @@ const formats = computed(() => {
     time: new Intl.DateTimeFormat(locale(), { hour: "numeric", minute: "2-digit", hourCycle }),
     day: new Intl.DateTimeFormat(locale(), day),
     date: new Intl.DateTimeFormat(locale(), { ...day, year: "numeric" }),
+    whole: new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }),
   };
 });
 
@@ -54,6 +55,11 @@ export function when(time: number, now: number) {
   if (days === 1) return t("time.yesterday");
   const isThisYear = new Date(time).getFullYear() === new Date(now).getFullYear();
   return (isThisYear ? formats().day : formats().date).format(time);
+}
+
+/** "119 KB", which has 1,000 bytes as in the Finder. */
+export function size(bytes: number) {
+  return t("size", { kilobytes: formats().whole.format(Math.ceil(bytes / 1_000)) });
 }
 
 /** "~/code/web-shop" */

@@ -77,6 +77,7 @@ export function Button(props: ButtonProps) {
     <BaseButton
       class={box()}
       accessibilityLabel={props.label}
+      accessibilityHint={props.tooltip}
       disabled={props.disabled}
       busy={Boolean(props.loading)}
       tooltip={hint(props)}

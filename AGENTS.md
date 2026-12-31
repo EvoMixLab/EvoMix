@@ -68,6 +68,12 @@ cargo fmt --check --manifest-path client/ext/evomix-native/Cargo.toml
 cargo clippy --all-targets --manifest-path client/ext/evomix-native/Cargo.toml -- -D warnings
 ```
 
+Its lock file also lists the dependencies of `evomix-host` and `evomix-protocol`. A pull request that changes them updates this file too. Otherwise the App job fails for everybody after the merge:
+
+```bash
+cargo metadata --format-version 1 --manifest-path client/ext/evomix-native/Cargo.toml > /dev/null
+```
+
 ## Code
 
 | Unit | Review above | Hard limit |

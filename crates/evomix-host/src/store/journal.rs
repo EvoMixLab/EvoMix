@@ -175,7 +175,8 @@ impl Journal {
             store.list.change(&self.session, |summary| {
                 summary.state = SessionState::Failed;
             });
-            store.news.add(&self.session, Err(failure.clone()));
+            let unsaved = StoreError::Unsaved(Box::new(failure.clone()));
+            store.news.add(&self.session, Err(unsaved));
             self.failure = Some(failure.clone());
         }
         written

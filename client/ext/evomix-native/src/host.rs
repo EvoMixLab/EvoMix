@@ -1,13 +1,12 @@
 use std::path::PathBuf;
 use std::{env, io};
 
-use evomix_host::StoreError;
+use evomix_host::{MessageId, SessionId, StoreError};
 use nsh_core::prelude::*;
-use tokio::sync::oneshot;
 
-use crate::background::{attempt, in_background};
+use crate::background::{attempt, in_background, until_stopped};
 use crate::problem::{Problem, ProblemCode};
-use crate::types::SessionSummary;
+use crate::types::{AgentKind, AgentsAnswer, ModelsAnswer, NewSession, SessionSummary};
 
 /// The login shell that gives agents their variables. Without it in the context of the engine, it
 /// is the one in `SHELL`.
@@ -53,14 +52,50 @@ impl Host {
         #[args(sessions)] listener: Callback<Vec<SessionSummary>>,
         cx: CallCx<'_>,
     ) -> Stop {
-        let (stop, stopped) = oneshot::channel::<()>();
-        cx.start(async move {
-            tokio::select! {
-                () = tell_sessions(listener) => {}
-                _ = stopped => {}
-            }
-        });
-        Stop::new(move || drop(stop))
+        until_stopped(tell_sessions(listener), cx)
+    }
+
+    /// Looks for every agent, with the variables that the person's shell has now.
+    pub async fn agents() -> AgentsAnswer {
+        ask(|host| async move { host.agents().await }).await.into()
+    }
+
+    /// The models that an agent offers.
+    pub async fn models(agent: AgentKind) -> ModelsAnswer {
+        ask(move |host| async move { host.models(agent.into()).await })
+            .await
+            .into()
+    }
+
+    /// Keeps the yes of the person to a folder. It counts for all agents.
+    pub async fn trust(folder: String) -> Option<Problem> {
+        ask(|host| async move { host.trust(folder.as_ref()).await })
+            .await
+            .err()
+    }
+
+    /// Stores a session with its first message, and starts the agent. Called again with the same
+    /// session, it does nothing.
+    pub async fn start(session: NewSession) -> Option<Problem> {
+        ask(|host| async move { host.start(session.into()).await })
+            .await
+            .err()
+    }
+
+    /// Stores a message, and starts the agent if it is not running. Called again with the same
+    /// message, it does nothing.
+    pub async fn send(session: String, message: String, text: String) -> Option<Problem> {
+        let session = SessionId(session);
+        ask(|host| async move { host.send(&session, MessageId(message), &text).await })
+            .await
+            .err()
+    }
+
+    /// Stops the agent of a session, and returns when it is gone.
+    pub async fn stop(session: String) {
+        if let Some(host) = opened() {
+            in_background(async move { host.stop(&SessionId(session)).await }).await;
+        }
     }
 
     /// Stops all agents and closes the sessions.
@@ -69,6 +104,21 @@ impl Host {
             in_background(async move { host.close().await }).await;
         }
     }
+}
+
+/// Lets the host do this on the background threads.
+pub async fn ask<T, E, F>(work: impl FnOnce(evomix_host::Host) -> F) -> Result<T, Problem>
+where
+    F: Future<Output = Result<T, E>> + Send + 'static,
+    T: Send + 'static,
+    E: Into<Problem> + Send + 'static,
+{
+    let Some(host) = opened() else {
+        // The screens wait until the sessions are open.
+        let reason = "the sessions are not open yet".to_owned();
+        return Err(Problem::new(ProblemCode::Database, None, Some(reason)));
+    };
+    attempt(work(host)).await
 }
 
 fn login_shell() -> PathBuf {
