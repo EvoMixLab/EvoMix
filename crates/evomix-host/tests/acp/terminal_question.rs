@@ -246,3 +246,28 @@ async fn a_question_asked_during_a_prompt_gets_the_clients_answer() -> TestResul
     session.client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn closing_the_session_cancels_an_open_question() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let mut question = session.record.terminal_questions.ask().await?;
+    let _request = session.client.next_permission_request().await?;
+    session
+        .client
+        .call("session/close", json!({"sessionId": session.id}))
+        .await?;
+    assert_eq!(question.answer().await, TerminalAnswer::Cancelled);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_lost_connection_cancels_an_open_question() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let mut question = session.record.terminal_questions.ask().await?;
+    let _request = session.client.next_permission_request().await?;
+    session.client.close_write().await?;
+    assert_eq!(question.answer().await, TerminalAnswer::Cancelled);
+    session.client.join_server().await??;
+    Ok(())
+}
