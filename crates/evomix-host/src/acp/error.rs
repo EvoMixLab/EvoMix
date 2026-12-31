@@ -21,13 +21,8 @@ pub fn invalid_params(message: &str) -> AcpError {
 }
 
 const SCHEMA_MISMATCH: &str = "the value does not match the schema of the method";
-/// Serde messages that name a field or count an array, so they carry no value of the request.
-const VALUE_FREE_PREFIXES: [&str; 4] = [
-    "missing field `",
-    "duplicate field `",
-    "unknown field `",
-    "invalid length ",
-];
+/// Serde messages that name a field of the schema or count an array, so they carry nothing of the request.
+const VALUE_FREE_PREFIXES: [&str; 3] = ["missing field `", "duplicate field `", "invalid length "];
 
 /// Values of a request can be private and long, so the reason keeps serde's wording without them.
 pub(crate) fn describe_decode_error(error: &serde_json::Error) -> String {
@@ -40,11 +35,13 @@ pub(crate) fn describe_decode_error(error: &serde_json::Error) -> String {
             );
         }
     }
-    if let Some(rest) = message.strip_prefix("unknown variant ") {
-        return rest.rfind(", expected ").map_or_else(
-            || SCHEMA_MISMATCH.to_owned(),
-            |index| format!("unknown variant{}", &rest[index..]),
-        );
+    for prefix in ["unknown variant", "unknown field"] {
+        if let Some(rest) = message.strip_prefix(prefix) {
+            return rest.rfind(", expected ").map_or_else(
+                || SCHEMA_MISMATCH.to_owned(),
+                |index| format!("{prefix}{}", &rest[index..]),
+            );
+        }
     }
     if VALUE_FREE_PREFIXES
         .iter()
@@ -255,5 +252,39 @@ fn non_empty_message(message: &str, fallback: &str) -> String {
         fallback.to_owned()
     } else {
         redact_hook_urls(message)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde::Deserialize;
+    use serde_json::{Value, json};
+
+    use super::describe_decode_error;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Strict {
+        #[serde(rename = "flag")]
+        _flag: Option<bool>,
+    }
+
+    fn reason(request: Value) -> Option<String> {
+        let decoded = serde_json::from_value::<Strict>(request);
+        decoded.err().map(|error| describe_decode_error(&error))
+    }
+
+    #[test]
+    fn a_key_or_a_value_of_the_request_is_never_repeated() {
+        let unknown_key = reason(json!({"private-key": true}));
+        assert_eq!(
+            unknown_key.as_deref(),
+            Some("unknown field, expected `flag`")
+        );
+        let wrong_value = reason(json!({"flag": "private, expected secret"}));
+        assert_eq!(
+            wrong_value.as_deref(),
+            Some("invalid type: string, expected a boolean")
+        );
     }
 }
