@@ -1,3 +1,4 @@
+mod attachment;
 mod event;
 mod health;
 mod identifiers;
@@ -7,6 +8,7 @@ pub mod terminal;
 mod transcript;
 mod version;
 
+pub use attachment::{Attachment, AttachmentCopy, AttachmentKind};
 pub use event::{Event, SessionEvent};
 pub use health::{Health, HealthError};
 pub use identifiers::{MessageId, SessionId};
