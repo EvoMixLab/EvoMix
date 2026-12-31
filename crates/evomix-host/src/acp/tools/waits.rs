@@ -39,9 +39,8 @@ impl ToolHandle {
         receiver
     }
 
-    pub(crate) fn end_subagent_call(&self, tool_use_id: &str) {
-        self.inner.pool.end_subagent_call(tool_use_id);
-        self.inner.pool.mark_ended(tool_use_id);
+    pub(crate) fn end_subagent_call(&self, agent_id: &str, tool_use_id: &str) {
+        self.inner.pool.end_subagent_call(agent_id, tool_use_id);
         // Removing a wait drops its sender, which ends the question that waits on the call.
         lock_states(&self.inner)
             .subagent_waits

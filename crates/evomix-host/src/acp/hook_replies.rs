@@ -184,7 +184,7 @@ fn track_subagent_calls(tools: &ToolHandle, event: &str, value: &Value) {
             tools.record_subagent_pre_tool(agent_id, tool_name, &input, tool_use_id);
         }
         "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-            tools.end_subagent_call(tool_use_id)
+            tools.end_subagent_call(agent_id, tool_use_id)
         }
         "SubagentStop" => tools.forget_subagent(agent_id),
         _ => {}

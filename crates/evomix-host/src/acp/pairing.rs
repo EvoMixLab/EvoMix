@@ -233,6 +233,11 @@ impl PairingPool {
         lock_unpoison(&self.state).ended.contains(tool_use_id)
     }
 
+    #[cfg(test)]
+    pub(crate) fn ended_count(&self) -> usize {
+        lock_unpoison(&self.state).ended.len()
+    }
+
     /// Marks a finished call, so it answers a permission only when no unfinished call is queued.
     pub fn mark_ended(&self, tool_use_id: &str) {
         lock_unpoison(&self.state)
