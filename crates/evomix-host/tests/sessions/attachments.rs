@@ -9,7 +9,7 @@ use evomix_host::{
 use serde_json::json;
 
 use crate::TestResult;
-use crate::support::{Computer, events_until, run_sql, said, send, send_with, until};
+use crate::support::{Computer, events_until, in_time, run_sql, said, send, send_with, until};
 
 /// The beginning of a picture with one pixel.
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
@@ -88,9 +88,13 @@ async fn a_message_that_waits_keeps_its_attachments() -> TestResult {
         ..computer.session("s", "overlook")
     };
     host.start(new.clone()).await?;
-    while computer.inputs()?.is_empty() {
-        tokio::task::yield_now().await;
-    }
+    in_time(async {
+        while computer.inputs()?.is_empty() {
+            tokio::task::yield_now().await;
+        }
+        TestResult::Ok(())
+    })
+    .await??;
     host.close().await;
     let host = computer.host().await?;
 
