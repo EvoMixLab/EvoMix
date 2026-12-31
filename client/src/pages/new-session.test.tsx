@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import type { AccessibilityNode, App } from "nsh/test";
+import type { AccessibilityNode, App, ViewLayout } from "nsh/test";
 import type { AgentReport, NewSession as Started, Problem } from "evomix-native";
 import { CLAUDE, CODEX, openScreens, openWith, problem, session } from "../open-screens";
 
@@ -101,6 +101,33 @@ describe("a new session", () => {
     ]);
     expect(started[1]!.id).not.toBe("n1");
   });
+
+  for (const folder of ["web-shop", "a-folder-with-a-name-that-nobody-would-ever-choose"]) {
+    test(`fits into the smallest window: ${folder}`, async () => {
+      const setup = { session: "n1", folder: `/code/${folder}`, agent: "claudeCode", model: null };
+      const draft = JSON.stringify({ text: "Fix it", message: "m1", setup });
+      const { app } = await openScreens({
+        sessions: [],
+        storage: { "draft.new": draft },
+        answers: { "Host.agents": { agents: [CODEX, CLAUDE], problem: null } },
+        width: 720,
+      });
+
+      const box = app.layout("id:composer-box")!;
+      const parts = [`role:button[${folder}]`, AGENT, MODEL, SEND].map((name) => app.layout(name)!);
+
+      for (const [index, part] of parts.entries()) {
+        expect(part.x).toBeGreaterThan(box.x);
+        expect(part.x + part.width).toBeLessThan(box.x + box.width);
+        const covers = (other: ViewLayout) =>
+          part.x < other.x + other.width &&
+          other.x < part.x + part.width &&
+          part.y < other.y + other.height &&
+          other.y < part.y + part.height;
+        expect(parts.slice(index + 1).some(covers)).toBe(false);
+      }
+    });
+  }
 });
 
 describe("the menu of folders", () => {

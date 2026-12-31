@@ -41,7 +41,7 @@ export function NewSession() {
                 onSend={() => void start()}
                 canSend={canStart()}
                 leading={
-                  <View class="shrink flex-row items-center">
+                  <View class="shrink flex-row flex-wrap items-center">
                     <FolderMenu />
                     <AgentMenu />
                     <ModelMenu />

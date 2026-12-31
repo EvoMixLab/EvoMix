@@ -64,7 +64,7 @@ export function session(change: Partial<SessionSummary> = {}): SessionSummary {
   };
 }
 
-export interface ScreenOptions extends Pick<OpenOptions, "storage"> {
+export interface ScreenOptions extends Pick<OpenOptions, "storage" | "width"> {
   /** What the host tells first. Without them it has not told anything yet. */
   sessions?: SessionSummary[];
   /** Replaces some of the answers in `NO_HOST`. */
@@ -77,7 +77,7 @@ export interface ScreenOptions extends Pick<OpenOptions, "storage"> {
 export async function openScreens(options: ScreenOptions = {}) {
   const app: App = await open("../screens.fixture.tsx", {
     platform: "macos",
-    width: 1080,
+    width: options.width ?? 1080,
     height: 720,
     clock: { time: at(30, 23, 59, 30) },
     localeSettings: { hourCycle: "h23" },
@@ -89,7 +89,7 @@ export async function openScreens(options: ScreenOptions = {}) {
   return { app, tell };
 }
 
-/** The page for a new session, with this text, after an earlier session with Codex in "web-shop". */
+/** The page for a new session, with this text, after a session with Codex in "web-shop". */
 export function openWith(text: string, options: ScreenOptions = {}) {
   const setup = { session: "n1", folder: "/code/web-shop", agent: "codex", model: null };
   const draft = JSON.stringify({ text, message: "m1", setup });
