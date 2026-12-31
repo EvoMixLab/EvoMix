@@ -7,7 +7,7 @@ use std::time::Duration;
 use evomix_host::{Event, SessionEvent, SessionId, StoreError};
 use evomix_protocol::{self as protocol, Transcript};
 use nsh_core::prelude::*;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, SetOnce};
 
 use crate::background::until_stopped;
 use crate::host::ask;
@@ -54,7 +54,8 @@ impl Conversation {
         })
     }
 
-    /// Tells what happens after the first `earlier`. After news with a problem it ends.
+    /// Tells what happens after the first `earlier`, and waits for it. After news with a problem it
+    /// ends.
     pub fn follow(&self, #[args(news)] listener: Callback<News>, cx: CallCx<'_>) -> Stop {
         let (session, reader) = self.parts();
         until_stopped(tell_news(session, reader, listener), cx)
@@ -107,7 +108,12 @@ async fn tell_news(session: SessionId, reader: Arc<Reader>, listener: Callback<N
 }
 
 /// Turns events into rows, wherever they come from.
-struct Reader(Mutex<Known>);
+#[derive(Default)]
+struct Reader {
+    known: Mutex<Known>,
+    /// Set as soon as the end of the conversation has been read.
+    has_end: SetOnce<()>,
+}
 
 struct Known {
     transcript: Transcript,
@@ -116,13 +122,13 @@ struct Known {
     last: u64,
 }
 
-impl Default for Reader {
+impl Default for Known {
     fn default() -> Self {
-        Self(Mutex::new(Known {
+        Self {
             transcript: Transcript::new(),
             first: u64::MAX,
             last: 0,
-        }))
+        }
     }
 }
 
@@ -133,7 +139,7 @@ impl Reader {
         F: Fn(u64) -> R,
         R: Future<Output = Result<Vec<SessionEvent>, StoreError>>,
     {
-        let mut known = self.0.lock().await;
+        let mut known = self.known.lock().await;
         let (mut rows, mut count) = (Vec::new(), 0);
         let mut problem = None;
         // Without any row, this is an answer whose beginning is still missing.
@@ -155,6 +161,8 @@ impl Reader {
             let mut before = known.transcript.earlier(events);
             before.append(&mut rows);
             rows = before;
+            // It fails when this is not the first part.
+            let _ = self.has_end.set(());
         }
         Part {
             rows: rows.into_iter().map(Row::from).collect(),
@@ -169,10 +177,15 @@ impl Reader {
         F: Fn(u64) -> R,
         R: Future<Output = Result<Vec<SessionEvent>, StoreError>>,
     {
+        self.has_end.wait().await;
         loop {
-            let last = self.0.lock().await.last;
+            let last = self.known.lock().await.last;
             let events = read(last).await?;
-            let mut known = self.0.lock().await;
+            let mut known = self.known.lock().await;
+            if known.last != last {
+                // Another listener has got them.
+                continue;
+            }
             known.last = events.last().map_or(last, |event| event.number);
             let news = known.transcript.later(events);
             if news != protocol::News::default() {

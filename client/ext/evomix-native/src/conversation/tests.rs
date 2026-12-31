@@ -4,6 +4,7 @@ use std::iter::{once, repeat_n};
 use std::path::PathBuf;
 
 use evomix_host::MessageId;
+use tokio::task::yield_now;
 
 use super::*;
 use crate::rows::RowKind;
@@ -39,6 +40,15 @@ impl Stored {
         let earlier: Vec<_> = earlier.cloned().collect();
         Ok(earlier[earlier.len().saturating_sub(PAGE)..].to_vec())
     }
+
+    fn after(&self, number: u64) -> Result<Vec<SessionEvent>, StoreError> {
+        let later = self.events.iter().filter(|event| event.number > number);
+        Ok(later.take(PAGE).cloned().collect())
+    }
+}
+
+fn texts(news: Result<News, StoreError>) -> Result<Vec<String>, StoreError> {
+    news.map(|news| news.rows.into_iter().map(|row| row.text).collect())
 }
 
 fn failure() -> StoreError {
@@ -117,14 +127,14 @@ async fn opening_reads_only_the_end() {
 #[tokio::test]
 async fn the_first_part_fills_the_window() {
     let talks = (0..40).flat_map(|_| talk());
-    let stored = Stored::new(talks.chain(long_talk(3_000)));
+    let stored = Stored::new(talks.chain(long_talk(980)));
 
     let part = Reader::default()
         .earlier(|number| ready(stored.before(number)))
         .await;
 
-    assert!(part.rows.len() >= FEW_ROWS, "{} rows", part.rows.len());
-    assert_eq!(part.rows.last().map(|row| row.text.len()), Some(6_000));
+    // The last thousand events have only twelve rows.
+    assert_eq!((stored.reads.get(), part.rows.len()), (2, 82));
 }
 
 #[tokio::test]
@@ -187,9 +197,12 @@ async fn a_read_that_fails_loses_no_row() {
 
 #[tokio::test]
 async fn news_begin_after_the_first_part() {
-    let mut stored = Stored::new(talk());
+    let mut stored = Stored::new(steps(500));
     let reader = Reader::default();
-    reader.earlier(|number| ready(stored.before(number))).await;
+    for more in [true, false] {
+        let part = reader.earlier(|number| ready(stored.before(number))).await;
+        assert_eq!(part.more, more);
+    }
     let usage = Event::Usage {
         input_tokens: 1,
         output_tokens: 1,
@@ -206,16 +219,8 @@ async fn news_begin_after_the_first_part() {
     let next = |number: u64| ready(Ok(vec![stored.events[number as usize].clone()]));
     let told = [reader.later(next).await, reader.later(next).await];
 
-    let texts = told.map(|news| {
-        news.map(|news| {
-            news.rows
-                .into_iter()
-                .map(|row| row.text)
-                .collect::<Vec<_>>()
-        })
-    });
     assert_eq!(
-        texts,
+        told.map(texts),
         [Ok(vec!["more".to_owned()]), Ok(vec!["y".to_owned()])]
     );
     assert_eq!(
@@ -224,10 +229,51 @@ async fn news_begin_after_the_first_part() {
     );
 }
 
+#[tokio::test]
+async fn news_wait_until_the_end_has_been_read() {
+    let stored = Stored::new(talk());
+    stored.failing.set(Some(1));
+    let now = Stored::new(talk().chain([message("more")]));
+    let reader = Reader::default();
+    let read = |number| ready(stored.before(number));
+
+    let news = reader.later(|number| ready(now.after(number)));
+    let parts = async { [reader.earlier(read).await, reader.earlier(read).await] };
+    let (news, [refused, part]) = tokio::join!(news, parts);
+
+    assert!(refused.problem.is_some());
+    assert_eq!(part.rows.len(), 2);
+    assert_eq!(texts(news), Ok(vec!["more".to_owned()]));
+}
+
+#[tokio::test]
+async fn two_listeners_do_not_get_the_same_news() {
+    let stored = Stored::new(talk());
+    let now = Stored::new(talk().chain([message("one"), message("two")]));
+    let reader = Reader::default();
+    reader.earlier(|number| ready(stored.before(number))).await;
+
+    // Both ask before the first of them has an answer, and an answer has one event.
+    let next = |number: u64| {
+        let events = now.after(number).map(|events| events[..1].to_vec());
+        async move {
+            yield_now().await;
+            events
+        }
+    };
+    let (one, two) = tokio::join!(reader.later(next), reader.later(next));
+
+    let told = [texts(one), texts(two)].into_iter().flatten().flatten();
+    let mut told: Vec<_> = told.collect();
+    told.sort();
+    assert_eq!(told, ["one", "two"]);
+}
+
 #[test]
 fn only_a_long_text_has_a_gap() {
     let short = "x".repeat(2 * SHOWN);
     assert_eq!(cut(short.clone(), false).text, short);
+    assert_eq!(cut(short + "x", false).missing, 1.0);
 
     let long = "ä".repeat(100_000);
     let cut_text = cut(long.clone(), false);
