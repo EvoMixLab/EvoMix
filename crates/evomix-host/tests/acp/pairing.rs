@@ -149,6 +149,25 @@ async fn a_changed_input_takes_the_unfinished_call_of_the_same_tool_that_is_left
     Ok(())
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_finished_call_takes_a_request_with_its_input_when_no_other_is_open() -> TestResult {
+    let pool = PairingPool::new();
+    let wait = Duration::from_millis(50);
+    let list = json!({"command": "ls"});
+    pool.record_pre_tool("s1", "Bash", &list, "toolu_done");
+    pool.mark_ended("toolu_done");
+
+    let matched = pool.pair_or_fallback("s1", "Bash", &list, wait).await?;
+    assert_eq!(matched.tool_call_id, "toolu_done");
+
+    let matched = pool.pair_or_fallback("s1", "Bash", &list, wait).await?;
+    assert!(
+        matched.tool_call_id.starts_with("call_"),
+        "it answers one request only: {matched:?}"
+    );
+    Ok(())
+}
+
 /// Commands that only read run at the same time, and Claude Code asks about them in any order.
 #[tokio::test(start_paused = true)]
 async fn a_changed_input_finds_its_call_by_the_fields_that_stayed_the_same() -> TestResult {

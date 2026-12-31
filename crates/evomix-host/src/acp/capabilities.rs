@@ -1,10 +1,43 @@
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
-    AgentCapabilities, Implementation, InitializeResponse, McpCapabilities, PromptCapabilities,
-    SessionCapabilities, SessionCloseCapabilities, SessionResumeCapabilities,
+    AgentCapabilities, Implementation, InitializeResponse, McpCapabilities, Meta,
+    PromptCapabilities, SessionCapabilities, SessionCloseCapabilities, SessionResumeCapabilities,
 };
+use serde_json::Value;
 
 pub(crate) const AGENT_NAME: &str = "evomix-claude-code";
+const PROBLEM_KEY: &str = "evomix/problem";
+const MESSAGE_TAKEN_KEY: &str = "evomix/messageTaken";
+
+/// The notifications of EvoMix's own that a client asked for in `clientCapabilities._meta`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(crate) struct ClientNotices {
+    pub problem: bool,
+    pub message_taken: bool,
+}
+
+impl ClientNotices {
+    /// Only the boolean `true` asks for a notice; any other value counts as not asked.
+    pub fn from_initialize(params: &Value) -> Self {
+        Self {
+            problem: asks(params, PROBLEM_KEY),
+            message_taken: asks(params, MESSAGE_TAKEN_KEY),
+        }
+    }
+}
+
+fn asks(params: &Value, key: &str) -> bool {
+    let pointer = format!("/clientCapabilities/_meta/{}", key.replace('/', "~1"));
+    params.pointer(&pointer) == Some(&Value::Bool(true))
+}
+
+/// The notices EvoMix can send, in `agentCapabilities._meta`; each one still goes only to a client that asked.
+fn advertised_meta() -> Meta {
+    let mut meta = Meta::new();
+    meta.insert(PROBLEM_KEY.to_owned(), Value::Bool(true));
+    meta.insert(MESSAGE_TAKEN_KEY.to_owned(), Value::Bool(true));
+    meta
+}
 
 /// Returns the `initialize` response advertising only the implemented ACP v1 surface.
 pub fn initialize_response() -> InitializeResponse {
@@ -21,7 +54,8 @@ pub fn initialize_response() -> InitializeResponse {
             SessionCapabilities::new()
                 .close(SessionCloseCapabilities::new())
                 .resume(SessionResumeCapabilities::new()),
-        );
+        )
+        .meta(advertised_meta());
     InitializeResponse::new(ProtocolVersion::V1)
         .agent_capabilities(agent_capabilities)
         .auth_methods(Vec::new())

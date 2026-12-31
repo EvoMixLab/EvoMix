@@ -64,13 +64,14 @@ pub(crate) fn spawn_prompt(
     outbound: OutboundBudget,
 ) {
     tokio::spawn(async move {
-        let response = run_turn(&job, &config).await;
+        let (response, said_fault) = run_turn(&job, &config).await;
         job.entry.finish_turn(&job.slot);
         respond(&outbound, responder, response);
+        job.entry.prompt_answered(said_fault).await;
     });
 }
 
-async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, AcpError> {
+async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> (Result<Value, AcpError>, bool) {
     let mut cancel_rx = job.cancel_rx.clone();
     // Hooks queued before this turn are applied first, so the count taken here only sees turn ends of this turn.
     job.entry.hooks.settle_tool_actions().await;
@@ -83,6 +84,8 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
         TurnPhase::Faulted(_) => job.stopped_by_client(),
         TurnPhase::Finished(_) => job.entry.is_closed(),
     };
+    // A turn the client stopped is answered `cancelled`, so no answer has said the fault and its notice must follow.
+    let said_fault = !client_cancelled && matches!(phase, TurnPhase::Faulted(_));
 
     flush_turn_updates(
         job,
@@ -91,7 +94,9 @@ async fn run_turn(job: &PromptJob, config: &AcpServerConfig) -> Result<Value, Ac
         answered_turn.as_deref(),
     )
     .await;
-    turn_result(phase, client_cancelled, &job.entry.session_id.0).and_then(encode_prompt_outcome)
+    let response = turn_result(phase, client_cancelled, &job.entry.session_id.0)
+        .and_then(encode_prompt_outcome);
+    (response, said_fault)
 }
 
 /// Runs the driver prompt; a driver that ignores cancel past the fallback has its session closed.
@@ -132,7 +137,7 @@ async fn run_driver_phase(
     };
     if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
-        job.entry.close_unawaited(config.close_deadline).await;
+        job.entry.end_after_ignored_cancel().await;
     }
     (phase, answered)
 }

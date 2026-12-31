@@ -97,6 +97,17 @@ pub(crate) async fn open_session(client: &WireClient) -> TestResult<String> {
         .ok_or_else(|| "sessionId missing".into())
 }
 
+/// Opens a session for a client that asks for every notice of EvoMix, with `config`.
+pub(crate) async fn asking_session(
+    driver: Arc<MockDriver>,
+    config: AcpServerConfig,
+) -> TestResult<WireSession> {
+    let client = WireClient::start_with(driver.clone(), config);
+    let capabilities = json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}});
+    client.initialize_with(json!(1), capabilities).await?;
+    WireSession::open_first(client, &driver).await
+}
+
 pub(crate) fn text_prompt(session_id: &str, text: &str) -> Value {
     json!({"sessionId": session_id, "prompt": [{"type": "text", "text": text}]})
 }
