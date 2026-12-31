@@ -88,12 +88,24 @@ pub(crate) struct TurnState {
 
 impl TurnState {
     /// A new turn starts: the text of the last one is gone, and late rows of it count for nothing
-    /// until this turn's `user` row stands before them.
+    /// until this turn's `user` row stands before them. Text of work Claude Code started itself
+    /// that is still open stays: its rows go on being shown while the message is sent.
     pub(crate) fn begin(&mut self) {
+        let open = self.boundary.then(|| {
+            (
+                std::mem::take(&mut self.messages),
+                std::mem::take(&mut self.unreadable),
+            )
+        });
         *self = Self {
             active: true,
             ..Self::default()
         };
+        if let Some((messages, unreadable)) = open {
+            self.boundary = true;
+            self.messages = messages;
+            self.unreadable = unreadable;
+        }
     }
 
     pub(crate) fn abandon(&mut self) {

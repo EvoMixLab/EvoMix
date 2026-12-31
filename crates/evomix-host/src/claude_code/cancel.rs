@@ -258,7 +258,7 @@ fn clear_steps() -> Vec<Write> {
 /// sent with the draft still in the box.
 async fn report_clear(cleared: oneshot::Receiver<Result<(), DriverError>>, shared: Arc<Shared>) {
     if let Ok(Err(error)) = cleared.await {
-        shared.set_fault("write_failed", error.message);
+        shared.set_fault("write_failed", error.message.clone(), error.message);
     }
 }
 

@@ -4,7 +4,7 @@ use strict;
 use warnings;
 
 our ($input, $held, $drop_keys, $never_accept, $stray_prompt, $exit_on_drop);
-our ($working_said, $foreign_said, $unreadable_said);
+our ($working_said, $foreign_said, $unreadable_said, $own_work_said);
 my $PASTE_START = "\x1b[200~";
 my $PASTE_END = "\x1b[201~";
 
@@ -55,6 +55,16 @@ sub take_prompt {
         if ($ENV{FAKE_CLAUDE_UNREADABLE_ON_DROP} && !$unreadable_said) {
             transcript_raw("{this line cannot be read");
             $unreadable_said = 1;
+        }
+        if ($ENV{FAKE_CLAUDE_OWN_WORK_ON_DROP} && !$own_work_said) {
+            # Work Claude Code started itself ends while the message is still in the box.
+            stop("prompt-own", "Own answer.");
+            transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+                origin => { kind => "task-notification" },
+                message => { role => "user", content => "A background task has finished." } });
+            transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own answer." }]));
+            transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => JSON::PP::false() });
+            $own_work_said = 1;
         }
         substr($$input, $after, 2, "");
         stray_prompt_hook() if $stray_prompt;

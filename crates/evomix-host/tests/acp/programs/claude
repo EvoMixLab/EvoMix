@@ -56,7 +56,7 @@ our $no_http_hooks = $ENV{FAKE_CLAUDE_NO_HTTP_HOOKS} // 0;
 our $working_said = 0;
 our $foreign_said = 0;
 our $unreadable_said = 0;
-my $session = $option{"session-id"} // $option{resume} // "";
+our $own_work_said = 0;my $session = $option{"session-id"} // $option{resume} // "";
 my $source = exists $option{resume} ? "resume" : "startup";
 my $cwd = getcwd();
 
@@ -228,8 +228,7 @@ sub stray_prompt_hook {
         session_id => $session, transcript_path => $transcript, cwd => $cwd,
         prompt_id => "prompt-stray", prompt => "A background task has finished.",
         hook_event_name => "UserPromptSubmit",
-    });
-}
+    });}
 
 # Sends SessionStart the way Claude Code does: through the command hook in the session's settings.
 sub session_start {
@@ -367,6 +366,13 @@ sub answer {
     }
     my $prompt_id = "prompt-$prompts";
     my $turn_id = "turn-$prompts";
+    if ($ENV{FAKE_CLAUDE_OWN_WORK_CLOSE} && $prompts > 1) {
+        # The work Claude Code started itself before this message ends while the message is sent.
+        stop("prompt-own", "Own answer.");
+        transcript(assistant_row("row-own-2", "msg_own_2", [{ type => "text", text => "Own answer." }]));
+        transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => $FALSE });
+        select(undef, undef, undef, 0.3);
+    }
     my $late_ms = $ENV{FAKE_CLAUDE_LATE_HOOK_MS} // 0;
     if ($late_ms || $ENV{FAKE_CLAUDE_OTHER_HOOK}) {
         # Claude Code reports that it works before a hook of the message reaches EvoMix.

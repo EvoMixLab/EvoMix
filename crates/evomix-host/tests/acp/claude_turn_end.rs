@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::Value;
 
 use crate::TestResult;
-use crate::claude_session::{Session, error_kind, error_message, open};
+use crate::claude_session::{Session, error_kind, error_message, open, open_with};
 use crate::wire_frames::error_code;
 
 fn chunks(session: &Session) -> Vec<Value> {
@@ -175,6 +175,31 @@ async fn work_claude_code_starts_itself_is_shown_and_a_row_after_its_end_is_not(
         .collect();
     assert_eq!(done.len(), 1, "{updates:?}");
     assert_eq!(session.spoken(), "Hello from the fake.Own answer.");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn work_claude_code_starts_itself_that_is_still_open_is_shown_while_a_message_is_sent()
+-> TestResult {
+    let session = open_with(&[("FAKE_CLAUDE_OWN_WORK_CLOSE", "1")]).await?;
+
+    let first = session.prompt("own work open").await?;
+    assert_eq!(first["result"]["stopReason"], "end_turn", "{first}");
+    session.fake.wait_recorded("own-work-open").await?;
+    session
+        .wait_until(Duration::from_secs(5), |session| {
+            session.spoken().contains("Own start.")
+        })
+        .await?;
+
+    let second = session.prompt("hello").await?;
+
+    assert_eq!(second["result"]["stopReason"], "end_turn", "{second}");
+    assert_eq!(
+        session.spoken(),
+        "Opened.Own start.Own answer.Hello from the fake."
+    );
     session.client.shutdown_and_join().await??;
     Ok(())
 }
