@@ -69,26 +69,32 @@ impl ClaudeSession {
                 watch.stop_clock();
             }
             if now >= deadline {
-                self.shared.catch_up().await;
-                watch.refresh(&self.shared);
-                if watch.confirmed() {
-                    return Ok(());
-                }
-                if watch.taken() {
-                    return Err(self.hooks_unreachable(self.accept_timeout));
-                }
-                if self.shared.turn_unreadable().await > 0 {
-                    return Err(self.not_confirmed());
-                }
-                return Err(self.not_accepted());
+                return self.at_deadline(&mut watch).await;
             }
             match tokio::time::timeout_at(deadline, self.shared.writer.send_key()).await {
                 Ok(result) => result?,
-                Err(_) => return Err(self.not_accepted()),
+                Err(_) => return self.at_deadline(&mut watch).await,
             }
             self.wait_for_key(deadline, &mut accepted, &mut watch)
                 .await?;
         }
+    }
+
+    /// The decision at the accept deadline, after the transcript caught up: the message is
+    /// confirmed after all, or it fails with the hooks unreachable, unconfirmed, or not accepted.
+    async fn at_deadline(&self, watch: &mut HookWatch) -> Result<(), SendFailure> {
+        self.shared.catch_up().await;
+        watch.refresh(&self.shared);
+        if watch.confirmed() {
+            return Ok(());
+        }
+        if watch.taken() {
+            return Err(self.hooks_unreachable(self.accept_timeout));
+        }
+        if self.shared.turn_unreadable().await > 0 {
+            return Err(self.not_confirmed());
+        }
+        Err(self.not_accepted())
     }
 
     /// Waits until the next key press is due, the message is accepted, or EvoMix learns more

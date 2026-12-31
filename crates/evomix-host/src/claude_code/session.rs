@@ -18,7 +18,7 @@ use crate::claude_code::send::SendFailure;
 use crate::claude_code::starting::Starting;
 use crate::claude_code::state::Shared;
 use crate::claude_code::text::CleanedText;
-use crate::claude_code::turn::TurnEnd;
+use crate::claude_code::turn::{TurnEnd, TurnGuard};
 use crate::claude_code::{failure, failure_advice};
 use crate::claude_pty::transcript::Record;
 
@@ -171,13 +171,17 @@ fn is_set(environment: &Environment, name: &str) -> bool {
 
 impl ClaudeSession {
     /// Sends the message and waits for the end of the turn it starts. A turn that ends before
-    /// Claude Code accepted the message ends the prompt with that end.
+    /// Claude Code accepted the message ends the prompt with that end; a turn that ends in the
+    /// same tick as the send's failure does not hide the failure.
     async fn run_prompt(&self, text: &CleanedText) -> Result<TurnOutcome, DriverError> {
         let mut turn = self.shared.turns().begin()?;
         self.shared.begin_turn().await;
         self.shared.expect_prompt(text);
         let deadline = tokio::time::Instant::now() + self.accept_timeout;
         let sent = tokio::select! {
+            // The send is polled first, so a turn end ready in the same poll cannot win over the
+            // error of a message that was never accepted.
+            biased;
             result = self.send_prompt(text, deadline) => result,
             end = turn.wait() => {
                 self.shared.clear_prompt();
@@ -187,31 +191,37 @@ impl ClaudeSession {
         self.shared.clear_prompt();
         match sent {
             Ok(()) => self.finish(turn.wait().await).await,
-            Err(SendFailure::Write(error)) => {
-                if error.hook_kind.as_deref() == Some("write_failed") {
-                    // A key written to a terminal whose Claude Code is gone fails before the
-                    // supervisor has said how it ended; that end is the error the person needs.
-                    let grace = CLOSE_TIMEOUT + Duration::from_secs(1);
-                    if let Ok(end) = tokio::time::timeout(grace, turn.wait()).await {
-                        return self.finish(end).await;
-                    }
-                }
-                self.shared.abandon_turn().await;
-                Err(error)
-            }
+            Err(SendFailure::Write(error)) => self.after_write_failed(error, &mut turn).await,
             Err(SendFailure::End {
                 kind,
                 detail,
                 advice,
             }) => {
-                // Ending Claude Code here, after the select, keeps the turn end it sets from
-                // racing the error the message failed with.
+                // Ending Claude Code here, after the select, keeps the turn end it sets out of
+                // the select's branches.
                 self.shared.agent_ended(detail.clone()).await;
                 let _ = self.runtime.begin_teardown();
                 self.shared.abandon_turn().await;
                 Err(failure_advice(kind, detail, &advice))
             }
         }
+    }
+
+    /// A write failed. A key written to a terminal whose Claude Code is gone fails before the
+    /// supervisor has said how it ended; that end is the error the person needs.
+    async fn after_write_failed(
+        &self,
+        error: DriverError,
+        turn: &mut TurnGuard,
+    ) -> Result<TurnOutcome, DriverError> {
+        if error.hook_kind.as_deref() == Some("write_failed") {
+            let grace = CLOSE_TIMEOUT + Duration::from_secs(1);
+            if let Ok(end) = tokio::time::timeout(grace, turn.wait()).await {
+                return self.finish(end).await;
+            }
+        }
+        self.shared.abandon_turn().await;
+        Err(error)
     }
 
     /// Turns the end of the running turn into the prompt's answer.
