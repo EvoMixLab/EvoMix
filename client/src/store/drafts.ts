@@ -42,6 +42,8 @@ export interface DraftBox {
    * what was typed since, and this returns false.
    */
   send: (attempt: Attempt) => Promise<boolean>;
+  /** Hands over a text from the conversation, and leaves the composer as it is. */
+  sendAgain: (text: string, attempt: Attempt) => Promise<boolean>;
   /** A text is on its way to the host, and the next one waits. */
   isSending: Accessor<boolean>;
   /** Why the host has refused the last text. */
@@ -119,6 +121,10 @@ function openBox(key: string, isNew: boolean): DraftBox {
       entry.set({ typed: refusal ? back : typed });
       void slot.store();
       return refusal === null;
+    },
+    async sendAgain(text, attempt) {
+      if (untracked(isSending)) return false;
+      return (await handOver(named({ text }), attempt)) === null;
     },
     settle(hasArrived) {
       const now = untracked(entry);

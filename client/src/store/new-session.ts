@@ -58,5 +58,7 @@ export async function start() {
   const hasBegun = await box.send(({ text, message }) =>
     Host.start({ ...begun, message, text }),
   );
-  if (hasBegun && untracked(page).name === "new") show({ name: "session", id });
+  if (hasBegun && untracked(page).name === "new") {
+    show({ name: "session", id, hasJustBegun: true });
+  }
 }
