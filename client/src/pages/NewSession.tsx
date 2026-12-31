@@ -8,15 +8,16 @@ import { ModelMenu } from "../components/ModelMenu";
 import { Readiness } from "../components/Readiness";
 import { storeDrafts } from "../store/drafts";
 import { box, canStart, start } from "../store/new-session";
-import { session } from "../store/sessions";
+import { areKnown, session } from "../store/sessions";
 import { Composer } from "../ui/composer";
 
 /** Where a person writes what an agent should do. */
 export function NewSession() {
-  // EvoMix can end after the host has stored a session, and before it has answered.
   effect(() => {
-    const setup = box.draft()?.setup;
-    if (setup && session(setup.session)) queueMicrotask(box.clear);
+    const sent = box.doubtful()?.setup;
+    if (!sent || !areKnown()) return;
+    const hasArrived = session(sent.session) !== undefined;
+    queueMicrotask(() => box.settle(hasArrived));
   });
   cleanup(() => void storeDrafts());
   return (

@@ -11,6 +11,14 @@ export const CODEX: AgentReport = {
   reason: null,
 };
 
+export const CLAUDE: AgentReport = {
+  ...CODEX,
+  agent: "claudeCode",
+  found: "2.1.400",
+  needed: "2.1.335",
+  path: "/bin/claude",
+};
+
 /** An answer for each function of the host, so that no test reaches a real shell or agent. */
 export const NO_HOST = {
   "Host.open": null,
@@ -79,4 +87,11 @@ export async function openScreens(options: ScreenOptions = {}) {
   const tell = (changed: SessionSummary[]) => app.host.send("sessions", changed);
   if (options.sessions) await tell(options.sessions);
   return { app, tell };
+}
+
+/** The page for a new session, with this text, after an earlier session with Codex in "web-shop". */
+export function openWith(text: string, options: ScreenOptions = {}) {
+  const setup = { session: "n1", folder: "/code/web-shop", agent: "codex", model: null };
+  const draft = JSON.stringify({ text, message: "m1", setup });
+  return openScreens({ sessions: [], storage: { "draft.new": draft }, ...options });
 }

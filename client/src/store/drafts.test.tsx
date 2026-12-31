@@ -9,12 +9,19 @@ const FULL = problem("database", null, "disk is full");
 
 const SETUP = { session: "n1", folder: "/code/web-shop", agent: "codex", model: null };
 
+interface Stored {
+  text: string;
+  message: string;
+  setup: typeof SETUP;
+  sent?: Stored;
+}
+
 /** What the storage has before the app opens. */
 const kept = (text: string) => ({
   "draft.new": JSON.stringify({ text, message: "m1", setup: SETUP }),
 });
 
-function stored(app: App): { text: string; message: string; setup: typeof SETUP } {
+function stored(app: App): Stored {
   return JSON.parse(app.storage()["draft.new"] ?? "null");
 }
 
@@ -73,6 +80,8 @@ describe("unsent text", () => {
       [{ text: "Fix it", message: "m1", setup: { folder: 1 } }, "Fix it", "Choose a Folder"],
       [{ text: "Fix it", message: "m1", setup: { session: "n1", folder } }, "Fix it", "web-shop"],
       [{ text: "Fix it", message: "m1", setup: { ...SETUP, ...other } }, "Fix it", "Default Model"],
+      [{ text: "Fix it", message: "m1", setup: SETUP, sent: 1 }, "Fix it", "web-shop"],
+      [{ text: "more", setup: SETUP, sent: { text: "Fix it" } }, "Fix it\nmore", "web-shop"],
     ] as const) {
       const stored = typeof draft === "string" ? draft : JSON.stringify(draft);
       const { app } = await openScreens({ sessions: [], storage: { "draft.new": stored } });
@@ -81,18 +90,41 @@ describe("unsent text", () => {
       expect(app.count(`role:button[${button}]`)).toBe(1);
     }
   });
+});
 
-  test("goes when the host has started its session already", async () => {
-    const { app, tell } = await openScreens({ sessions: [], storage: kept("Fix it") });
+describe("a text that was on its way when EvoMix ended", () => {
+  const sent = { text: "first", message: "m1", setup: SETUP };
+  const setup = { ...SETUP, session: "n2" };
+  for (const [typed, together] of [
+    ["", "first"],
+    ["second", "first\nsecond"],
+  ] as const) {
+    const storage = {
+      "draft.new": JSON.stringify({ text: typed, message: "m2", setup, sent }),
+    };
 
-    await tell([session({ id: "n1" })]);
+    test(`goes if the list has its session, and "${typed}" stays`, async () => {
+      const { app, tell } = await openScreens({ storage });
+      // Until then nobody can change it, or send it under another name.
+      expect(app.count(COMPOSER)).toBe(0);
 
-    expect(app.value(COMPOSER)).toBe("");
-    expect(stored(app).text).toBe("");
-    // The choices stay for the next session.
-    expect(stored(app).setup.folder).toBe("/code/web-shop");
-    expect(stored(app).setup.session).not.toBe("n1");
-  });
+      await tell([session({ id: "n1" })]);
+
+      expect(app.value(COMPOSER)).toBe(typed);
+      expect(stored(app)).toEqual({ text: typed, message: "m2", setup });
+    });
+
+    test(`comes back if the list does not have it, above "${typed}"`, async () => {
+      const { app, tell } = await openScreens({ storage });
+
+      await tell([session()]);
+
+      expect(app.value(COMPOSER)).toBe(together);
+      expect(stored(app).text).toBe(together);
+      expect(stored(app).sent).toBe(undefined);
+      expect(stored(app).setup.folder).toBe("/code/web-shop");
+    });
+  }
 });
 
 describe("a text on its way to the host", () => {
@@ -108,10 +140,12 @@ describe("a text on its way to the host", () => {
     expect(app.value(COMPOSER)).toBe("");
     const { session: id, ...choices } = SETUP;
     expect(asked).toEqual([{ id, ...choices, message: "m1", text: "Fix it" }]);
-    expect(stored(app)).toEqual({ text: "Fix it", message: "m1", setup: SETUP });
+    expect(stored(app).text).toBe("");
+    expect(stored(app).sent).toEqual({ text: "Fix it", message: "m1", setup: SETUP });
     answer(null);
-    await app.waitUntil(() => stored(app).text === "");
+    await app.waitUntil(() => stored(app).sent === undefined);
 
+    expect(stored(app).text).toBe("");
     expect(stored(app).setup.folder).toBe("/code/web-shop");
   });
 
@@ -130,7 +164,7 @@ describe("a text on its way to the host", () => {
     expect(asked.length).toBe(1);
   });
 
-  test("is stored together with what was typed since", async () => {
+  test("is stored beside what was typed since", async () => {
     const { answer, start } = slowHost();
     const { app } = await openScreens({
       sessions: [],
@@ -141,11 +175,13 @@ describe("a text on its way to the host", () => {
     await app.press(SEND);
     await app.type(COMPOSER, "second");
     await app.clock!.runFor(310);
-    expect(stored(app).text).toBe("first\nsecond");
+    expect(stored(app).text).toBe("second");
+    expect(stored(app).sent?.text).toBe("first");
     expect(stored(app).message).not.toBe("m1");
     answer(null);
-    await app.waitUntil(() => stored(app).text === "second");
+    await app.waitUntil(() => stored(app).sent === undefined);
 
+    expect(stored(app).text).toBe("second");
     expect(app.value(COMPOSER)).toBe("second");
   });
 
@@ -164,6 +200,21 @@ describe("a text on its way to the host", () => {
 
     expect(stored(app).text).toBe("first\nsecond");
     expect(stored(app).message).not.toBe("m1");
+  });
+
+  test("comes back when the call fails, and can be sent again", async () => {
+    const start = () => Promise.reject(new Error("a mistake"));
+    const { app } = await openScreens({
+      sessions: [],
+      storage: kept("Fix it"),
+      answers: { "Host.start": start },
+    });
+
+    await app.press(SEND);
+
+    expect(app.value(COMPOSER)).toBe("Fix it");
+    expect(app.texts()).toContain("Error: a mistake");
+    expect(app.accessibility(SEND)?.disabled).toBe(false);
   });
 
   test("keeps its identifiers until it changes", async () => {

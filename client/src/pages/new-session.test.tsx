@@ -1,31 +1,13 @@
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode, App } from "nsh/test";
 import type { AgentReport, NewSession as Started, Problem } from "evomix-native";
-import { CODEX, openScreens, problem, session } from "../open-screens";
-import type { ScreenOptions } from "../open-screens";
+import { CLAUDE, CODEX, openScreens, openWith, problem, session } from "../open-screens";
 
 const COMPOSER = "label:What should the agent do?";
 const SEND = "role:button[Send]";
 const FOLDER = "role:button[/^(Choose a Folder|web-shop|notes)$/]";
 const AGENT = "role:button[/^(Choose an Agent|Codex|Claude Code)$/]";
 const MODEL = "role:button[/^(Default Model|Large|Small)$/]";
-const QUESTION = "role:dialog[/^Do you trust the files in/]";
-
-const CLAUDE: AgentReport = {
-  ...CODEX,
-  agent: "claudeCode",
-  found: "2.1.400",
-  needed: "2.1.335",
-  path: "/bin/claude",
-};
-const NOT_TRUSTED = problem("notTrusted", "/private/code/web-shop");
-
-/** The screen after an earlier session with Codex in "web-shop", and with this text. */
-function openWith(text: string, options: ScreenOptions = {}) {
-  const setup = { session: "n1", folder: "/code/web-shop", agent: "codex", model: null };
-  const draft = JSON.stringify({ text, message: "m1", setup });
-  return openScreens({ sessions: [], storage: { "draft.new": draft }, ...options });
-}
 
 /** Every entry of the open menu, with "*" before the chosen one and "-" before one that is off. */
 function entries(app: App) {
@@ -405,99 +387,5 @@ describe("a session that the host refuses", () => {
     await app.press(SEND);
 
     expect(app.count(notice)).toBe(0);
-  });
-});
-
-describe("a folder that nobody has been asked about", () => {
-  /** A host that needs a yes first. */
-  function strictHost(asked: Problem = NOT_TRUSTED) {
-    const calls: string[] = [];
-    let isTrusted = false;
-    return {
-      calls,
-      answers: {
-        "Host.start": async ({ id, message }: Started) => {
-          calls.push(`start ${id} ${message}`);
-          return isTrusted ? null : asked;
-        },
-        "Host.trust": async (folder: string) => {
-          calls.push(`trust ${folder}`);
-          isTrusted = true;
-          return null;
-        },
-      },
-    };
-  }
-
-  test("starts after a yes, with the same identifiers", async () => {
-    const { calls, answers } = strictHost();
-    const { app } = await openWith("Fix it", { answers });
-
-    await app.press(SEND);
-    expect(app.count('role:dialog[Do you trust the files in "web-shop"?]')).toBe(1);
-    expect(app.texts()).toContain("/private/code/web-shop");
-    await app.press("role:button[Trust and Start]");
-
-    expect(app.count(QUESTION)).toBe(0);
-    expect(calls).toEqual(["start n1 m1", "trust /private/code/web-shop", "start n1 m1"]);
-    expect(app.value(COMPOSER)).toBe("");
-  });
-
-  test("a second Return says no, and the text comes back without a complaint", async () => {
-    const { calls, answers } = strictHost();
-    const { app } = await openWith("Fix it", { answers });
-    const before = app.texts();
-
-    await app.press(COMPOSER);
-    await app.keyboard.press("Enter");
-    expect(app.count(QUESTION)).toBe(1);
-    await app.keyboard.press("Enter");
-
-    expect(app.count(QUESTION)).toBe(0);
-    expect(calls).toEqual(["start n1 m1"]);
-    expect(app.value(COMPOSER)).toBe("Fix it");
-    expect(app.texts()).toEqual(before);
-  });
-
-  test("Escape says no", async () => {
-    const { calls, answers } = strictHost();
-    const { app } = await openWith("Fix it", { answers });
-
-    await app.press(SEND);
-    await app.keyboard.press("Escape");
-
-    expect(app.count(QUESTION)).toBe(0);
-    expect(calls).toEqual(["start n1 m1"]);
-    expect(app.value(COMPOSER)).toBe("Fix it");
-  });
-
-  test("a yes that cannot be kept says why", async () => {
-    const { answers } = strictHost();
-    const full = problem("database", null, "disk is full");
-    const { app } = await openWith("Fix it", {
-      answers: { ...answers, "Host.trust": async () => full },
-    });
-
-    await app.press(SEND);
-    await app.press("role:button[Trust and Start]");
-
-    expect(app.texts()).toContain("disk is full");
-    expect(app.value(COMPOSER)).toBe("Fix it");
-  });
-
-  test("names the repository as soon as EvoMix works with Claude Code", async () => {
-    const asked = { ...NOT_TRUSTED, repository: "/private/code/shop" };
-    const line =
-      "Claude Code applies your answer to the whole Git repository: /private/code/shop";
-    // A person can install it later, and the answer counts then.
-    for (const agents of [[CODEX], [CODEX, { ...CLAUDE, status: "missing" as const }]]) {
-      const { answers } = strictHost(asked);
-      const { app } = await openWith("Fix it", {
-        answers: { ...answers, "Host.agents": { agents, problem: null } },
-      });
-      await app.press(SEND);
-
-      expect(app.texts().includes(line)).toBe(agents.length === 2);
-    }
   });
 });

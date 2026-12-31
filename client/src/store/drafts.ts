@@ -2,6 +2,7 @@ import { signal, Storage, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { randomUUID } from "crypto";
 import type { AgentKind, Model, Problem } from "evomix-native";
+import { mistake } from "./mistake";
 import { withTrust } from "./trust";
 
 const PAUSE = 300;
@@ -32,21 +33,23 @@ type Attempt = (draft: Draft) => Promise<Problem | null>;
 
 /** What one composer holds. */
 export interface DraftBox {
-  /** Undefined until the storage has been read. */
+  /** Undefined until the storage has been read, and while there is a `doubtful` one. */
   draft: Accessor<Draft | undefined>;
   /** Stored 300 ms after the last change. */
   change: (change: Partial<Omit<Draft, "message">>) => void;
   /**
-   * Empties the composer and hands its text to the host. The draft stays stored until the host has
-   * it. After a refusal the text comes back, above what was typed since, and this returns false.
+   * Empties the composer and hands its text to the host. After a refusal the text comes back, above
+   * what was typed since, and this returns false.
    */
   send: (attempt: Attempt) => Promise<boolean>;
   /** A text is on its way to the host, and the next one waits. */
   isSending: Accessor<boolean>;
   /** Why the host has refused the last text. */
   problem: Accessor<Problem | null>;
-  /** Empties the composer when the host has its message already. */
-  clear: () => void;
+  /** A text that was on its way when EvoMix ended. Only the host knows whether it has arrived. */
+  doubtful: Accessor<Draft | undefined>;
+  /** Ends the doubt. A text that the host does not have comes back. */
+  settle: (hasArrived: boolean) => void;
   /** Stores what has changed, without waiting. */
   store: () => Promise<void>;
   /** Whether the storage has no room for the draft. */
@@ -68,65 +71,73 @@ export async function storeDrafts() {
   await Promise.all([...boxes.values()].map((box) => box.store()));
 }
 
-function openBox(key: string, isNew: boolean): DraftBox {
-  const draft = signal<Draft | undefined>(undefined);
-  const problem = signal<Problem | null>(null);
-  const sending = signal<UnderWay | undefined>(undefined);
-  const slot = openSlot(key, () => unsent(untracked(draft), untracked(sending)));
+/** What is stored for one composer. */
+interface Entry {
+  /** What it holds. */
+  typed: Draft;
+  /** What it held before. The host has been asked to take it, and has not answered. */
+  sent?: Draft;
+  /** The answer never comes, because EvoMix has ended since. */
+  isInDoubt?: boolean;
+}
 
-  void Storage.getItem(key).then((stored) => draft.set(read(stored, isNew)));
+function openBox(key: string, isNew: boolean): DraftBox {
+  const entry = signal<Entry | undefined>(undefined);
+  const problem = signal<Problem | null>(null);
+  const isSending = signal(false);
+  const slot = openSlot(key, () => untracked(entry));
+
+  void Storage.getItem(key).then((stored) => entry.set(read(stored, isNew)));
   const handOver = async (sent: Draft, attempt: Attempt) => {
-    const emptied = named({ ...sent, text: "" });
-    sending.set({ sent, emptied });
+    isSending.set(true);
     problem.set(null);
-    draft.set(emptied);
     await slot.store();
-    const refusal = await withTrust(() => attempt(sent));
-    const back = refusal ? unsent(untracked(draft), { sent, emptied }) : undefined;
-    // A name that belongs to another message never works.
-    if (back) draft.set(refusal?.code === "reused" ? named(back) : back);
-    sending.set(undefined);
+    const refusal = await withTrust(() => attempt(sent)).catch(mistake);
+    isSending.set(false);
     // Whoever has said no to a folder knows why nothing was sent.
     problem.set(refusal?.code === "notTrusted" ? null : refusal);
-    void slot.store();
-    return refusal === null;
+    return refusal;
   };
   return {
-    draft,
+    draft: () => (entry()?.isInDoubt ? undefined : entry()?.typed),
+    doubtful: () => (entry()?.isInDoubt ? entry()?.sent : undefined),
     problem,
-    isSending: () => sending() !== undefined,
+    isSending,
     isFull: slot.isFull,
     store: slot.flush,
     async send(attempt) {
-      const next = untracked(draft);
-      return next && !untracked(sending) ? handOver(next, attempt) : false;
+      const now = untracked(entry);
+      if (!now || untracked(isSending)) return false;
+      const sent = now.typed;
+      const emptied = named({ ...sent, text: "" });
+      entry.set({ typed: emptied, sent });
+      const refusal = await handOver(sent, attempt);
+      const typed = untracked(entry)?.typed ?? emptied;
+      // Only another text needs another name. A name that belongs to another message never works.
+      const isSame = typed === emptied && refusal?.code !== "reused";
+      const back = isSame ? sent : together(sent, typed);
+      entry.set({ typed: refusal ? back : typed });
+      void slot.store();
+      return refusal === null;
     },
-    clear() {
-      draft.set(named({ ...untracked(draft), text: "" }));
+    settle(hasArrived) {
+      const now = untracked(entry);
+      if (!now?.isInDoubt || !now.sent) return;
+      entry.set({ typed: hasArrived ? now.typed : together(now.sent, now.typed) });
       void slot.store();
     },
     change(change) {
-      const known = untracked(draft);
-      if (!known) return;
+      const now = untracked(entry);
+      if (!now) return;
       if (change.setup) problem.set(null);
-      draft.set(named({ ...known, ...change }));
+      entry.set({ ...now, typed: named({ ...now.typed, ...change }) });
       slot.storeSoon();
     },
   };
 }
 
-/** A draft on its way to the host, and what the composer had right after that. */
-interface UnderWay {
-  sent: Draft;
-  emptied: Draft;
-}
-
-/** What the host does not have yet. The text that was sent stands above what was typed since. */
-function unsent(typed: Draft | undefined, underWay: UnderWay | undefined): Draft | undefined {
-  if (!typed || !underWay) return typed;
-  const { sent, emptied } = underWay;
-  // Only another text needs another name.
-  if (typed === emptied) return sent;
+/** The text that was sent stands above what was typed since. */
+function together(sent: Draft, typed: Draft): Draft {
   return named({ ...typed, text: [sent.text, typed.text].filter(Boolean).join("\n") });
 }
 
@@ -137,17 +148,19 @@ function named({ text, setup }: { text: string; setup?: Choices }): Draft {
 }
 
 /** One entry of the app's storage. */
-function openSlot(key: string, current: () => Draft | undefined) {
+function openSlot(key: string, current: () => Entry | undefined) {
   const isFull = signal(false);
   let timer: ReturnType<typeof setTimeout> | undefined;
   const store = async () => {
     clearTimeout(timer);
     timer = undefined;
-    const draft = current();
-    if (!draft) return;
+    const now = current();
+    if (!now) return;
+    const { typed, sent } = now;
     try {
-      const isEmpty = draft.text === "" && !draft.setup;
-      await (isEmpty ? Storage.removeItem(key) : Storage.setItem(key, JSON.stringify(draft)));
+      const isEmpty = typed.text === "" && !typed.setup && !sent;
+      const content = JSON.stringify({ ...typed, sent });
+      await (isEmpty ? Storage.removeItem(key) : Storage.setItem(key, content));
       isFull.set(false);
     } catch {
       // Nothing else makes it fail.
@@ -168,8 +181,15 @@ function openSlot(key: string, current: () => Draft | undefined) {
 }
 
 /** Another version of the app can have written it. Nobody loses a text because of that. */
-function read(stored: string | null, isNew: boolean): Draft {
-  const { text: written, message, setup } = entries(parsed(stored));
+function read(stored: string | null, isNew: boolean): Entry {
+  const all = entries(parsed(stored));
+  const typed = readDraft(all, isNew);
+  const sent = entries(all.sent);
+  return isText(sent.text) ? { typed, sent: readDraft(sent, isNew), isInDoubt: true } : { typed };
+}
+
+function readDraft(stored: Record<string, unknown>, isNew: boolean): Draft {
+  const { text: written, message, setup } = stored;
   const text = isText(written) ? written : "";
   if (!isNew) return isText(message) ? { text, message } : named({ text });
   const [choices, { session }] = [readChoices(setup), entries(setup)];
