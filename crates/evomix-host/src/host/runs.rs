@@ -1,0 +1,163 @@
+use std::collections::HashMap;
+use std::path::{Path, PathBuf, absolute};
+use std::sync::Arc;
+
+use tokio::sync::Mutex;
+use tokio::task::JoinSet;
+
+use super::launch::{Launch, cannot_open, longest_text};
+use super::trust::real_folder;
+use super::{Host, SendError, StartError};
+use crate::session::number_of;
+use crate::store::Journal;
+use crate::{Event, MessageId, NewSession, Session, SessionId};
+
+/// The latest agent of a session. Only the holder of the lock starts another one.
+type Run = Arc<Mutex<Option<Session>>>;
+
+/// The runs of all sessions that had one since the host was opened. Clones share them.
+#[derive(Clone, Default)]
+pub(super) struct Runs(Arc<Mutex<HashMap<SessionId, Run>>>);
+
+impl Runs {
+    async fn of(&self, session: &SessionId) -> Run {
+        let mut runs = self.0.lock().await;
+        runs.entry(session.clone()).or_default().clone()
+    }
+}
+
+impl Host {
+    /// Stores the session with its first message, and then starts the agent on a task of its own.
+    /// Called again with the same session, it does nothing.
+    pub async fn start(&self, new: NewSession) -> Result<(), StartError> {
+        let host = self.clone();
+        // On a task of its own, so that a caller that stops waiting does not leave a session that is
+        // stored as running and that nothing runs.
+        let work = async move { host.start_now(new).await };
+        self.store.on_own_task(work).await?
+    }
+
+    async fn start_now(&self, mut new: NewSession) -> Result<(), StartError> {
+        if new.text.chars().count() > longest_text(new.agent) {
+            return Err(StartError::TooLong);
+        }
+        let run = self.runs.of(&new.id).await;
+        let mut run = run.lock().await;
+        if let Some(known) = self.store.event(&new.id, 1).await? {
+            let (id, text) = (new.message, new.text);
+            let is_same = known.event == Event::Message { id, text };
+            return is_same.then_some(()).ok_or(StartError::Reused);
+        }
+        let folder = real_folder(&new.folder).await;
+        let folders = folder.and_then(|real| Ok((real, absolute(&new.folder)?)));
+        let (real, folder) = folders.map_err(|reason| StartError::Folder {
+            path: new.folder,
+            reason,
+        })?;
+        if let Some(asked) = self.question(&real).await? {
+            return Err(StartError::NotTrusted(asked));
+        }
+        new.folder = folder;
+        let journal = Journal::create(&self.store, &new).await?;
+        *run = Some(self.launch(Launch {
+            agent: new.agent,
+            folder: Ok(real),
+            model: new.model,
+            journal,
+            waiting: vec![(1, new.text)],
+        }));
+        Ok(())
+    }
+
+    /// Stores a message, and starts the agent if it is not running. Returns the number of the message.
+    /// Called again with the same message, it returns the same number and does nothing.
+    pub async fn send(
+        &self,
+        session: &SessionId,
+        id: MessageId,
+        text: &str,
+    ) -> Result<u64, SendError> {
+        let (host, session, text) = (self.clone(), session.clone(), text.to_owned());
+        // On a task of its own, as in `start`.
+        let work = async move { host.send_now(&session, id, text).await };
+        self.store.on_own_task(work).await?
+    }
+
+    async fn send_now(
+        &self,
+        session: &SessionId,
+        id: MessageId,
+        text: String,
+    ) -> Result<u64, SendError> {
+        let run = self.runs.of(session).await;
+        let mut run = run.lock().await;
+        if let Some(known) = self.store.message(session, &id).await? {
+            return number_of(known, &text);
+        }
+        let agent = self.store.session(session).await?.agent;
+        if text.chars().count() > longest_text(agent) {
+            return Err(SendError::TooLong);
+        }
+        let mut failure = None;
+        if let Some(run) = &*run {
+            if let Some(number) = run.send(id.clone(), &text).await? {
+                return Ok(number);
+            }
+            // The old agent has to be gone before another one starts.
+            failure = run.ended().await.err();
+        }
+        // Only now, because the last events of that run can have changed it.
+        let stored = self.store.session(session).await?;
+        let folder = self.folder_of(&stored.folder).await?;
+        let model = stored.model.clone();
+        let (journal, waiting) = Journal::go_on(&self.store, stored, failure, id, text).await?;
+        let number = journal.number();
+        *run = Some(self.launch(Launch {
+            agent,
+            folder,
+            model,
+            journal,
+            waiting,
+        }));
+        Ok(number)
+    }
+
+    /// Where the agent of a stored session has to start. If the folder cannot be opened, the message
+    /// is stored all the same, and the run tells the reason.
+    async fn folder_of(&self, stored: &Path) -> Result<Result<PathBuf, String>, SendError> {
+        let real = match real_folder(stored).await {
+            Ok(real) => real,
+            Err(reason) => return Ok(Err(cannot_open(stored, &reason))),
+        };
+        match self.question(&real).await? {
+            Some(asked) => Err(SendError::NotTrusted(asked)),
+            None => Ok(Ok(real)),
+        }
+    }
+
+    /// Stops the agent of a session, and returns after its last event. Does nothing when none runs.
+    pub async fn stop(&self, session: &SessionId) {
+        let run = self.runs.of(session).await;
+        if let Some(run) = &*run.lock().await {
+            run.stop().await;
+        }
+    }
+
+    /// Stops all agents, and closes the database, also for all clones. Another host can open it then.
+    pub async fn close(&self) {
+        let runs = self.runs.0.lock().await;
+        let mut stopping = JoinSet::new();
+        for run in runs.values().cloned() {
+            stopping.spawn(async move {
+                let run = run.lock_owned().await;
+                if let Some(run) = &*run {
+                    run.stop().await;
+                }
+                run
+            });
+        }
+        // Until the database is closed, these locks keep every agent from starting again.
+        let _locks = stopping.join_all().await;
+        self.store.close().await;
+    }
+}

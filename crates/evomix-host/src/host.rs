@@ -1,9 +1,13 @@
 //! What the app talks to.
 
 mod agents;
+mod error;
+mod launch;
 mod models;
+mod runs;
 #[cfg(test)]
 mod tests;
+mod trust;
 
 use std::path::Path;
 use std::sync::Arc;
@@ -14,7 +18,9 @@ use crate::{SessionEvent, SessionId, SessionSummary, Store, StoreError};
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
+pub use error::{NotTrusted, SendError, StartError, TrustError};
 pub use models::{Model, ModelsError};
+use runs::Runs;
 
 /// The sessions on this computer, and the agents that a person can use for them. Clones share it.
 #[derive(Clone)]
@@ -22,8 +28,9 @@ pub struct Host {
     store: Store,
     /// Gives agents their variables.
     shell: Arc<Path>,
-    /// Empty before the shell is read, and after that has failed.
+    /// Empty before the shell is read, after that has failed, and after an agent was not found.
     found: Arc<Mutex<Option<Arc<Found>>>>,
+    runs: Runs,
 }
 
 impl Host {
@@ -34,6 +41,7 @@ impl Host {
             store: Store::open(database).await?,
             shell: shell.into(),
             found: Arc::default(),
+            runs: Runs::default(),
         })
     }
 
@@ -80,10 +88,5 @@ impl Host {
         number: u64,
     ) -> Result<Option<SessionEvent>, StoreError> {
         self.store.event(session, number).await
-    }
-
-    /// Closes the database, also for all clones. Another host can open it then.
-    pub async fn close(&self) {
-        self.store.close().await;
     }
 }

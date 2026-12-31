@@ -1,0 +1,126 @@
+use std::path::{Path, PathBuf};
+use std::{fmt, io};
+
+use crate::StoreError;
+
+/// Why a session has not begun. Nothing of it is stored.
+#[derive(Debug)]
+pub enum StartError {
+    /// The folder that the agent should work in cannot be opened.
+    Folder {
+        path: PathBuf,
+        reason: io::Error,
+    },
+    /// Nobody has said yes to the folder.
+    NotTrusted(NotTrusted),
+    /// The agent does not take that many characters.
+    TooLong,
+    /// There is another session with this identifier.
+    Reused,
+    Store(StoreError),
+}
+
+/// Why a message was not accepted. It is not stored.
+#[derive(Debug)]
+pub enum SendError {
+    /// The agent has to be started again, and nobody has said yes to the folder to which the path of
+    /// the session leads now.
+    NotTrusted(NotTrusted),
+    /// The agent does not take that many characters.
+    TooLong,
+    /// The identifier already names another message, which has this number.
+    Reused {
+        number: u64,
+    },
+    Store(StoreError),
+}
+
+/// A folder that a person has to be asked about before an agent may start in it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotTrusted {
+    /// The path without symbolic links. A person should see it, and `Host::trust` takes it.
+    pub folder: PathBuf,
+    /// The root of the Git repository around it, if that is another folder.
+    pub repository: Option<PathBuf>,
+}
+
+/// Why a yes to a folder was not kept.
+#[derive(Debug)]
+pub enum TrustError {
+    Folder { path: PathBuf, reason: io::Error },
+    Store(StoreError),
+}
+
+fn cannot_open(
+    formatter: &mut fmt::Formatter<'_>,
+    folder: &Path,
+    reason: &io::Error,
+) -> fmt::Result {
+    write!(
+        formatter,
+        "cannot open the folder {}: {reason}",
+        folder.display()
+    )
+}
+
+impl fmt::Display for NotTrusted {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            formatter,
+            "nobody has said yes to {}",
+            self.folder.display()
+        )
+    }
+}
+
+impl fmt::Display for StartError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Folder { path, reason } => cannot_open(formatter, path, reason),
+            Self::NotTrusted(asked) => asked.fmt(formatter),
+            Self::TooLong => formatter.write_str("the message is too long for the agent"),
+            Self::Reused => formatter.write_str("another session has this identifier"),
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for StartError {}
+
+impl From<StoreError> for StartError {
+    fn from(failure: StoreError) -> Self {
+        Self::Store(failure)
+    }
+}
+
+impl fmt::Display for SendError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotTrusted(asked) => asked.fmt(formatter),
+            Self::TooLong => formatter.write_str("the message is too long for the agent"),
+            Self::Reused { number } => {
+                write!(formatter, "message {number} already has this identifier")
+            }
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for SendError {}
+
+impl From<StoreError> for SendError {
+    fn from(failure: StoreError) -> Self {
+        Self::Store(failure)
+    }
+}
+
+impl fmt::Display for TrustError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Folder { path, reason } => cannot_open(formatter, path, reason),
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for TrustError {}
