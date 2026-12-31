@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::watch;
 
-use crate::acp::error::hook_fault_text;
+use crate::acp::error::redact_hook_urls;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::session_entry::lock;
 
@@ -36,7 +36,7 @@ impl FaultNotice {
         lock(&self.state).prompts_open += 1;
     }
 
-    /// Returns the text to report once a prompt's answer is queued, if no prompt is left to say the fault.
+    /// Returns the reason to report once a prompt's answer is queued, if no prompt is left to say the fault.
     pub(crate) fn prompt_answered(&self, said_fault: bool) -> Option<String> {
         let mut state = lock(&self.state);
         state.prompts_open -= 1;
@@ -44,7 +44,7 @@ impl FaultNotice {
         self.due(&mut state)
     }
 
-    /// Returns the text to report when the fault is seen, unless a running prompt will say it or report it.
+    /// Returns the reason to report when the fault is seen, unless a running prompt will say it or report it.
     pub(crate) fn fault_seen(&self) -> Option<String> {
         let mut state = lock(&self.state);
         self.due(&mut state)
@@ -56,7 +56,7 @@ impl FaultNotice {
         }
         let reason = self.faults.borrow().clone()?;
         state.sent = true;
-        Some(hook_fault_text(&reason))
+        Some(redact_hook_urls(&reason))
     }
 }
 

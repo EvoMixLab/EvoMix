@@ -74,11 +74,14 @@ pub fn concurrent_prompt(session_id: &str) -> AcpError {
 
 /// A refused hook event never reached the session, so its prompts fail with the reason instead of running on partial state.
 pub(crate) fn hook_fault(reason: &str, session_id: &str) -> AcpError {
-    AcpError::new(ErrorCode::INTERNAL_ERROR, hook_fault_text(reason))
-        .data(Some(json!({"kind": "hook_fault", "sessionId": session_id})))
+    AcpError::new(ErrorCode::INTERNAL_ERROR, hook_fault_text(reason)).data(Some(json!({
+        "kind": "hook_fault",
+        "sessionId": session_id,
+        "detail": redact_hook_urls(reason),
+    })))
 }
 
-/// The text of a lost hook event, which the prompt's error and the `hook_fault` problem both carry.
+/// The sentence that tells the client what a lost hook event means, with the reason in it.
 pub(crate) fn hook_fault_text(reason: &str) -> String {
     redact_hook_urls(&format!(
         "EvoMix lost an event from Claude Code ({reason}), so it no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."

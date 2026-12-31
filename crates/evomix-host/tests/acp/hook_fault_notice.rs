@@ -67,7 +67,7 @@ fn problem_written(session: &WireSession) -> bool {
 }
 
 #[tokio::test]
-async fn a_lost_event_while_no_prompt_runs_is_reported_once_with_the_error_text() -> TestResult {
+async fn a_lost_event_while_no_prompt_runs_is_reported_once_with_its_reason() -> TestResult {
     let session = asking_session(MockDriver::new(), fast_config()).await?;
     lose_an_event(&session).await?;
     eventually(|| problem_written(&session)).await?;
@@ -85,8 +85,18 @@ async fn a_lost_event_while_no_prompt_runs_is_reported_once_with_the_error_text(
     let refused = session.prompt("after the event").await?;
     assert_eq!(error_code(&refused), Some(HOOK_FAULT_CODE), "{refused}");
     assert_eq!(
-        refused["error"]["message"], detail,
-        "the notice repeats the text of the error: {refused}"
+        refused["error"]["data"]["detail"], detail,
+        "the notice carries the reason that the error data carries: {refused}"
+    );
+    let message = refused["error"]["message"].as_str().unwrap_or_default();
+    let reason = detail.as_str().unwrap_or_default();
+    assert!(
+        !reason.is_empty() && message.contains(reason) && reason.len() < message.len(),
+        "the message still says the reason, within the longer sentence: {refused}"
+    );
+    assert!(
+        !reason.contains("open it again"),
+        "the notice carries the reason, not the advice: {found:?}"
     );
     let later = session.prompt("and again").await?;
     assert_eq!(error_code(&later), Some(HOOK_FAULT_CODE), "{later}");
