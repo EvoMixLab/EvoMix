@@ -1,7 +1,8 @@
 //! Made-up histories of a session, in which stops, crashes and refusals come at any time. Afterwards
 //! the agent knows every message that no hook has blocked. It never got one again that it had begun to
 //! answer or that a hook had blocked. Two reasons excuse that: the host died in that very moment, or the
-//! message was on its way when the agent dropped an earlier one.
+//! message was on its way when the agent dropped an earlier one. A session is never finished while it
+//! has a message that the agent may not know.
 
 mod agent;
 
@@ -131,6 +132,22 @@ impl<const WHILE_WORKING: bool> History<WHILE_WORKING> {
         self.store(event);
     }
 
+    /// Whether there is a message of which nobody has told what became of it.
+    fn has_open_message(&self) -> bool {
+        let mut open = Vec::new();
+        for SessionEvent { number, event } in &self.events {
+            match event {
+                Event::Message { .. } => open.push(*number),
+                Event::Taken { through } => open.retain(|message| message > through),
+                Event::Blocked { first, through, .. } => {
+                    open.retain(|message| !(first..=through).contains(&message));
+                }
+                _ => {}
+            }
+        }
+        !open.is_empty()
+    }
+
     fn act(&mut self, host_dies: bool) {
         let Some(mut run) = self.run.take() else {
             return;
@@ -170,6 +187,12 @@ fn live<const WHILE_WORKING: bool>(seed: u64) -> History<WHILE_WORKING> {
             42..45 => history.act(true),
             _ => history.act(false),
         }
+        let is_finished = history.standing.state == SessionState::Finished;
+        assert!(
+            !is_finished || !history.has_open_message(),
+            "{:?}",
+            history.events
+        );
     }
     history
 }
