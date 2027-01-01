@@ -16,7 +16,10 @@ mod startup;
 mod storage;
 mod support;
 mod terminal;
+mod terminal_input;
+mod terminal_views;
 mod watcher;
+mod window;
 
 use std::path::PathBuf;
 

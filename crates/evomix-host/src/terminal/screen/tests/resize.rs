@@ -133,6 +133,7 @@ fn no_spare_rows_stay_behind_after_a_new_size() {
         assert_eq!(rows_made(&screen), 1000 + usize::from(rows));
     }
     read(&mut screen, b"\x1b[?1049h");
+    assert_eq!(rows_made(&screen), 12, "the second screen was hidden");
     assert!(screen.resize(20, 13).is_ok());
     assert_eq!(rows_made(&screen), 13, "on the second screen");
     read(&mut screen, b"\x1b[?1049l");

@@ -19,14 +19,16 @@ use crate::TestResult;
 use crate::support::in_time;
 
 /// Starts a shell on the slave, with the terminal in raw mode so that bytes pass through as sent.
-async fn spawn_on(slave: OwnedFd, script: &str) -> io::Result<Child> {
+/// Dropping the child kills it.
+pub async fn spawn_on(slave: OwnedFd, script: &str) -> io::Result<Child> {
     let command = format!("stty raw -echo; {script}");
     let mut process = Command::new("/bin/sh");
     process
         .args(["-c", &command])
         .stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
-        .stderr(slave);
+        .stderr(slave)
+        .kill_on_drop(true);
     process.spawn()
 }
 
