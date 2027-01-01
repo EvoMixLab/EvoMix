@@ -166,10 +166,7 @@ fn assert_answered_ticket_stays_answered(
     assert!(!outcome.cancel_acp_request);
     assert_eq!(
         outcome.http_body,
-        Some(permission_hook_reply(allow_decision(
-            &context.tool_input,
-            None
-        )))
+        Some(permission_hook_reply(allow_decision(None, None)))
     );
 
     assert!(ticket.settle_response(answer, context).is_none());

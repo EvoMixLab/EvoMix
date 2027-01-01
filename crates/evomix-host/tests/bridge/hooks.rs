@@ -191,29 +191,25 @@ fn reading_and_others() -> Vec<Row> {
     ]
 }
 
-/// Every answer that the request takes, and the decision that it has to become.
-fn answers(input: &Value, suggestion: &Value, can_last: bool) -> Vec<(Answer, Value)> {
+/// Every answer that the request takes, and the decision that it has to become. `yes` is the one for once.
+fn answers(yes: Value, suggestion: &Value, can_last: bool) -> Vec<(Answer, Value)> {
     let refuse = |reason: Option<&str>, goes_on| Answer::Refuse {
         reason: reason.map(str::to_owned),
         goes_on,
     };
     let denied = |message: &str, interrupt| json!({"behavior": "deny", "message": message, "interrupt": interrupt});
     let mut answers = vec![
-        (
-            Answer::Allow { grants: Vec::new() },
-            json!({"behavior": "allow", "updatedInput": input}),
-        ),
         (refuse(None, false), denied(DECLINED, true)),
         (refuse(None, true), denied(DECLINED, false)),
         (refuse(Some("Not now"), true), denied("Not now", false)),
     ];
     if can_last {
-        let mut updates = suggestion.clone();
-        updates[0]["destination"] = json!("session");
-        let allowed =
-            json!({"behavior": "allow", "updatedInput": input, "updatedPermissions": updates});
-        answers.push((Answer::Allow { grants: vec![0] }, allowed));
+        let mut lasting = yes.clone();
+        lasting["updatedPermissions"] = suggestion.clone();
+        lasting["updatedPermissions"][0]["destination"] = json!("session");
+        answers.push((Answer::Allow { grants: vec![0] }, lasting));
     }
+    answers.push((Answer::Allow { grants: Vec::new() }, yes));
     answers
 }
 
@@ -227,7 +223,11 @@ async fn every_tool_is_asked_for_and_every_answer_has_its_reply() -> TestResult 
         let server = tool.starts_with("mcp__").then_some(server);
         let hook = json!({"cwd": "/work/client", "tool_name": tool, "tool_input": input,
             "permission_suggestions": suggestion, "mcp_server": server});
-        for (answer, expected) in answers(&input, &suggestion, !grants.is_empty()) {
+        let yes = match tool {
+            "ExitPlanMode" => json!({"behavior": "allow", "updatedInput": input}),
+            _ => json!({"behavior": "allow"}),
+        };
+        for (answer, expected) in answers(yes, &suggestion, !grants.is_empty()) {
             let (id, request, before) = session.ask(&hook).await?;
             let Some(Event::ToolStarted { id: call, .. }) = before.last() else {
                 return Err(format!("{tool}: a call in front, not {before:?}").into());

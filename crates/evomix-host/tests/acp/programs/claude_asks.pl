@@ -5,7 +5,8 @@ use warnings;
 use FakeClaude qw(turn_duration_row assistant_row user_result_row);
 use JSON::PP qw(decode_json encode_json);
 
-# Waits in its hook until somebody has decided, as Claude Code does, and runs the command after a yes.
+# Waits in its hook until somebody has decided, as Claude Code does, and runs the command after a yes. With
+# an input in the answer, Claude Code could ask once more in its terminal.
 sub ask_to_run {
     my ($command, $url, $turn) = @_;
     my ($number, $input) = ($FakeClaude::PROMPTS, { command => $command });
@@ -21,7 +22,8 @@ sub ask_to_run {
     my $is_allowed = $decision->{behavior} eq "allow";
     my $output = $decision->{message};
     if ($is_allowed) {
-        $output = `$decision->{updatedInput}{command} 2>&1`;
+        die "asks once more\n" if exists $decision->{updatedInput};
+        $output = `$command 2>&1`;
         hook("PostToolUse", {
             %call, hook_event_name => "PostToolUse", tool_response => { stdout => $output },
         });
