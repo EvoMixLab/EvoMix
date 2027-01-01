@@ -207,7 +207,7 @@ fn replies(questions: Vec<Question>, values: Vec<Option<Value>>) -> Outcome {
     replies.map_or(Outcome::Misfit, Outcome::Replied)
 }
 
-/// None when a chosen option is not among the options of the question.
+/// None when a chosen option is not among the options, or a text answers a secret question.
 fn reply(input: &Input, value: Value) -> Option<Reply> {
     let words = match value {
         Value::Choice { places, own } => {
@@ -219,10 +219,14 @@ fn reply(input: &Input, value: Value) -> Option<Reply> {
                 .iter()
                 .map(|place| options.get(*place).map(|option| option.label.as_str()))
                 .collect::<Option<_>>()?;
-            let words: Vec<&str> = labels.into_iter().chain(own.as_deref()).collect();
+            let own = own.as_deref().filter(|text| !text.is_empty());
+            let words: Vec<&str> = labels.into_iter().chain(own).collect();
             words.join(", ")
         }
-        Value::Text(text) => text,
+        Value::Text(text) => match input {
+            Input::Text { secret: true, .. } => return None,
+            _ => text,
+        },
         Value::Number(number) => number.to_string(),
         Value::YesNo(yes) => return Some(Reply::YesNo(yes)),
         Value::Hidden => return Some(Reply::Hidden),
