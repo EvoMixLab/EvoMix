@@ -66,9 +66,10 @@ jobs:
           tar -xzf nsh.tar.gz
           echo "$RUNNER_TEMP/nsh/bin" >> "$GITHUB_PATH"
       # Without the generated lock file, any new release of a dependency of nsh would compile nsh again.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
+          path: &compiled |
             client/.nsh/rust/Cargo.lock
             client/target
             ${{ env.MODULE }}/target
@@ -85,3 +86,9 @@ jobs:
       - name: Check that the lock files are up to date
         # Without --intent-to-add, a lock file that was removed and generated again goes unnoticed.
         run: git add --intent-to-add . && git diff --exit-code
+      # GitHub keeps 10 GB of caches, and a pull request can only read its own and those of main, so only main saves one.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: *compiled
+          key: ${{ steps.cache.outputs.cache-primary-key }}
