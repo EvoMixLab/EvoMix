@@ -107,6 +107,26 @@ async fn approval_expiry_denies_http_sends_cancel_request_and_ignores_late_reply
 }
 
 #[tokio::test]
+async fn a_question_the_client_never_takes_is_denied_at_the_hook_expiry() -> TestResult {
+    let mut config = fast_config();
+    config.approval_expiry = Duration::from_millis(150);
+    let session = WireSession::start_with(MockDriver::new(), config).await?;
+    // The client stops reading, and the call's announcement is larger than the transport buffer, so it waits.
+    session.client.set_reading(false);
+    let command = "x".repeat(1 << 20);
+    let hook = session.post_permission("Bash", json!({"command": command}), json!([]))?;
+    let decision = tokio::time::timeout(Duration::from_secs(10), hook.decision()).await??;
+    assert_eq!(
+        decision,
+        denied("Permission request could not be forwarded to the client"),
+        "{decision}"
+    );
+    session.client.set_reading(true);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_client_that_disconnects_during_a_question_denies_with_what_to_do() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
     let hook = session.post_permission("Bash", json!({"command": "pwd"}), json!([]))?;

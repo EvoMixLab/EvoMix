@@ -1,3 +1,4 @@
+use std::future::Future;
 use std::time::Duration;
 
 use tokio::sync::watch;
@@ -11,6 +12,32 @@ pub(crate) enum RaceResult<R> {
     Expired,
     /// The call that the question waits on has ended.
     Ended,
+}
+
+/// What ended the wait for a question's call to be shown to the client.
+pub(crate) enum ShowResult<T> {
+    Shown(T),
+    Expired,
+    /// A turn cancel or the session close, which deny the questions that still wait.
+    Cancelled,
+}
+
+/// Runs `future` until the hook's own limit ends or a cancel wakes it, so a client that does not read cannot hold the hook.
+pub(crate) async fn race_show<T>(
+    expiry: Duration,
+    future: impl Future<Output = T>,
+    cancel_rx: &mut watch::Receiver<u64>,
+) -> ShowResult<T> {
+    let timer = expiry_future(expiry);
+    tokio::pin!(future);
+    tokio::pin!(timer);
+    // A call that is already shown counts even when a cancel arrives at the same moment.
+    tokio::select! {
+        biased;
+        result = &mut future => ShowResult::Shown(result),
+        _ = cancel_rx.changed() => ShowResult::Cancelled,
+        _ = &mut timer => ShowResult::Expired,
+    }
 }
 
 fn expiry_future(expiry: Duration) -> BoxFuture<'static, ()> {
@@ -45,7 +72,7 @@ mod tests {
 
     use tokio::sync::{oneshot, watch};
 
-    use super::{RaceResult, race_request};
+    use super::{RaceResult, ShowResult, race_request, race_show};
     use crate::acp::driver::BoxFuture;
     use crate::acp::tools::CallEnd;
 
@@ -80,6 +107,23 @@ mod tests {
         );
         let outcome = tokio::time::timeout(Duration::from_secs(3600), race).await;
         assert!(matches!(outcome, Ok(RaceResult::Expired)));
+    }
+
+    // Without an expiry, only a cancel or close can end a question that the client never takes.
+    #[tokio::test]
+    async fn a_cancel_wakes_a_show_wait_that_has_no_expiry() {
+        let (cancel_sender, mut cancel_rx) = watch::channel(0_u64);
+        cancel_sender.send_replace(1);
+        let showing = race_show(Duration::ZERO, std::future::pending::<()>(), &mut cancel_rx).await;
+        assert!(matches!(showing, ShowResult::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn a_shown_call_counts_when_a_cancel_arrives_too() {
+        let (cancel_sender, mut cancel_rx) = watch::channel(0_u64);
+        cancel_sender.send_replace(1);
+        let showing = race_show(Duration::ZERO, std::future::ready(7_u8), &mut cancel_rx).await;
+        assert!(matches!(showing, ShowResult::Shown(7)));
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@ use tokio::sync::watch;
 
 use crate::acp::agent_end::IGNORED_CANCEL_DETAIL;
 use crate::acp::driver::{DriverError, DriverErrorKind, TurnOutcome};
-use crate::acp::error::{agent_end_detail, from_driver_error, hook_fault};
+use crate::acp::error::{agent_end_detail, from_driver_error_naming, hook_fault};
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::router::AcpServerConfig;
 use crate::acp::router_requests::respond;
@@ -105,10 +105,6 @@ pub(crate) fn spawn_prompt(
         } = run_turn(&job, &config).await;
         let said_fault = answer_turn(&job, phase, agent_end, &outbound, responder).await;
         job.entry.prompt_answered(said_fault).await;
-        // A close that the client awaits ends the session itself, after the last updates are out.
-        if job.entry.is_closed() && job.entry.close_finished() {
-            job.entry.finish_closed_session().await;
-        }
         drop(slot_guard);
     });
 }
@@ -154,8 +150,10 @@ async fn answer_turn(
     };
     // A turn the client stopped is answered `cancelled`, so no answer has said the fault and its notice must follow.
     let said_fault = !stopped && matches!(phase, TurnPhase::Faulted(_));
-    let response =
-        turn_result(phase, stopped, &job.entry.session_id.0).and_then(encode_prompt_outcome);
+    // Read after the notices above were flushed, so the loss of the last updates is settled by now.
+    let updates_lost = job.entry.loss.lost_by_now();
+    let response = turn_result(phase, stopped, &job.entry.session_id.0, updates_lost)
+        .and_then(encode_prompt_outcome);
     respond(outbound, responder, response);
     job.entry.finish_turn_holding(&mut turn, &job.slot);
     drop(turn);
@@ -364,6 +362,7 @@ fn turn_result(
     phase: TurnPhase,
     stopped_by_client: bool,
     session_id: &str,
+    updates_lost: bool,
 ) -> Result<TurnOutcome, AcpError> {
     if stopped_by_client {
         return Ok(TurnOutcome::cancelled());
@@ -373,7 +372,9 @@ fn turn_result(
         TurnPhase::Finished(Err(err)) if err.kind == DriverErrorKind::Cancelled => {
             Ok(TurnOutcome::cancelled())
         }
-        TurnPhase::Finished(Err(err)) => Err(from_driver_error(&err, session_id)),
+        TurnPhase::Finished(Err(err)) => {
+            Err(from_driver_error_naming(&err, session_id, updates_lost))
+        }
         TurnPhase::Faulted(reason) => Err(hook_fault(&reason, session_id)),
         TurnPhase::Cancelled => Ok(TurnOutcome::cancelled()),
     }

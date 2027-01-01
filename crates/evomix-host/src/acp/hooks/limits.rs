@@ -59,6 +59,7 @@ impl Listener for BoundedListener {
                 }
             };
             let Ok(permit) = self.permits.clone().try_acquire_owned() else {
+                tracing::warn!(%addr, "a hook connection beyond the limit was closed");
                 drop(stream);
                 continue;
             };

@@ -36,21 +36,46 @@ async fn a_wrong_mcp_servers_value_names_the_field() -> TestResult {
         .await?;
     assert_eq!(error_code(&not_a_list), Some(-32602), "{not_a_list}");
     assert!(
-        message_of(&not_a_list).contains("mcpServers"),
+        message_of(&not_a_list).contains("mcpServers must be a list"),
         "{not_a_list}"
     );
-    let wrong_entry = session
+    let wrong_field = session
         .client
         .call(
             "session/new",
             json!({"cwd": "/tmp", "mcpServers": [{"name": 5, "command": "/bin/true"}]}),
         )
         .await?;
-    assert_eq!(error_code(&wrong_entry), Some(-32602), "{wrong_entry}");
+    assert_eq!(error_code(&wrong_field), Some(-32602), "{wrong_field}");
     assert!(
-        message_of(&wrong_entry).contains("mcpServers[0]"),
-        "{wrong_entry}"
+        message_of(&wrong_field).contains("mcpServers[0]: name: "),
+        "{wrong_field}"
     );
+    let missing_field = session
+        .client
+        .call(
+            "session/new",
+            json!({"cwd": "/tmp", "mcpServers": [{"name": "fs"}]}),
+        )
+        .await?;
+    assert_eq!(error_code(&missing_field), Some(-32602), "{missing_field}");
+    assert!(
+        message_of(&missing_field).contains("mcpServers[0]: missing field `command`"),
+        "{missing_field}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_null_mcp_servers_list_is_the_empty_list() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let reply = session
+        .client
+        .call("session/new", json!({"cwd": "/tmp", "mcpServers": null}))
+        .await?;
+    assert!(reply.get("error").is_none(), "{reply}");
+    assert!(reply["result"]["sessionId"].is_string(), "{reply}");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

@@ -29,7 +29,7 @@ mod permission_decisions;
 mod permission_flow;
 mod permission_race;
 mod prompt;
-mod prompt_rules;
+pub(crate) mod prompt_rules;
 mod retired;
 mod router;
 mod router_requests;

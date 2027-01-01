@@ -208,6 +208,45 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
 }
 
 #[tokio::test]
+async fn a_released_session_keeps_no_call_or_pairing_id() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-released"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .record_pre_tool("hook-session", "toolu_open", "Bash", &input)
+        .await;
+    handle
+        .record_pre_tool(
+            "hook-session",
+            "toolu_queued",
+            "Bash",
+            &json!({"command": "pwd"}),
+        )
+        .await;
+    assert_ne!(
+        tracker_counts(&handle),
+        TrackerCounts::default(),
+        "the calls are tracked before the release"
+    );
+    assert_eq!(handle.inner.pool.counts().queued, 2);
+
+    handle.sweep_open("Not completed").await;
+    handle.release();
+
+    assert_eq!(tracker_counts(&handle), TrackerCounts::default());
+    let pool = handle.inner.pool.counts();
+    assert_eq!(
+        (pool.known, pool.queued, pool.orphans, pool.aliases),
+        (0, 0, 0, 0),
+        "the pairing ids leave with the session: {pool:?}"
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_subagent_call_survives_the_turn_end_and_is_never_announced()
 -> Result<(), Box<dyn std::error::Error>> {
     let (updates, announced, drain) = spawn_announce_counter();

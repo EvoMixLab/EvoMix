@@ -94,6 +94,13 @@ impl ToolHandle {
         }
     }
 
+    /// Drops the tables of a session that has ended. Its open calls must be swept and flushed before this.
+    pub(crate) fn release(&self) {
+        let released = std::mem::take(&mut *lock_states(&self.inner));
+        drop(released);
+        self.inner.pool.clear();
+    }
+
     /// Synchronous pool insert for a `PreToolUse` id so a later `PermissionRequest` pairs with it; never announces.
     pub fn register_tool_use_id(
         &self,

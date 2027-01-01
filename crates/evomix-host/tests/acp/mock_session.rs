@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{ContentBlock, McpServerStdio, SessionId};
+use agent_client_protocol::v1::schema::{ContentBlock, McpServerStdio, SessionId, SessionUpdate};
 use evomix_host::acp::{
     AgentEnd, BoxFuture, DriverError, DriverSession, HookEvent, HookEventStream, SessionSpec,
     TerminalQuestions, ToolHandle, TurnOutcome, UpdateSender,
@@ -56,6 +56,8 @@ pub struct MockSessionRecord {
     pub close_calls: AtomicUsize,
     pub close_gate: Mutex<Option<watch::Receiver<bool>>>,
     pub close_error: Mutex<Option<DriverError>>,
+    /// The updates that the next close sends once its queue has stopped, so that the sends are refused.
+    pub close_sends: Mutex<Option<(usize, SessionUpdate)>>,
     pub close_panic: AtomicBool,
     pub cancel_delay: Mutex<Duration>,
     pub cancel_watch: watch::Sender<u64>,
@@ -107,6 +109,7 @@ impl MockSessionRecord {
             close_calls: AtomicUsize::new(0),
             close_gate: Mutex::new(None),
             close_error: Mutex::new(None),
+            close_sends: Mutex::new(None),
             close_panic: AtomicBool::new(false),
             cancel_delay: Mutex::new(Duration::ZERO),
             cancel_watch,
@@ -155,6 +158,11 @@ impl MockSessionRecord {
     /// Makes the next close report `error` once it has finished, as a driver that failed to stop would.
     pub fn fail_close(&self, error: DriverError) {
         *lock(&self.close_error) = Some(error);
+    }
+
+    /// Makes the next close send `count` copies of `update` after its queue has stopped, so the sends are refused.
+    pub fn send_on_close(&self, count: usize, update: SessionUpdate) {
+        *lock(&self.close_sends) = Some((count, update));
     }
 
     /// Makes the next close panic inside the driver.
@@ -227,6 +235,7 @@ impl DriverSession for MockDriverSession {
         let record = self.record.clone();
         let gate = lock(&record.close_gate).clone();
         let failure = lock(&record.close_error).clone();
+        let sends = lock(&record.close_sends).clone();
         Box::pin(async move {
             record.close_calls.fetch_add(1, Ordering::SeqCst);
             record
@@ -236,6 +245,12 @@ impl DriverSession for MockDriverSession {
                 .cancel_watch
                 .send_modify(|value| *value = value.wrapping_add(1));
             crate::mock_driver::pass_gate(gate).await;
+            if let Some((count, update)) = sends {
+                for _ in 0..count {
+                    // The queue has stopped by now, so the send is refused; the close itself still succeeds.
+                    let _ = record.updates.send(update.clone()).await;
+                }
+            }
             if record.close_panic.load(Ordering::SeqCst) {
                 panic!("the driver panicked while closing");
             }

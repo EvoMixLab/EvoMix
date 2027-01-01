@@ -2,8 +2,9 @@ use std::future::Future;
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::{
-    CloseSessionRequest, CloseSessionResponse, ContentBlock, LoadSessionRequest, McpServer,
-    NewSessionRequest, PromptRequest, PromptResponse, ResumeSessionRequest, StopReason,
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, LoadSessionRequest, McpServerHttp,
+    McpServerSse, McpServerStdio, NewSessionRequest, PromptRequest, PromptResponse,
+    ResumeSessionRequest, StopReason,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Client, Error as AcpError};
@@ -14,17 +15,19 @@ use tokio::sync::watch;
 use crate::acp::capabilities::{ClientNotices, initialize_response};
 use crate::acp::error::{
     agent_ended, close_failed, concurrent_prompt, describe_decode_error, invalid_params,
-    invalid_request, method_not_found, session_not_found,
+    invalid_request, method_not_found, session_not_found, updates_lost,
 };
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::prompt::{PromptJob, spawn_prompt};
 use crate::acp::prompt_rules;
 use crate::acp::session::ConnectionState;
+use crate::acp::session_close::CloseFailure;
 use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::{StartAnswer, start_session};
 use crate::acp::turn::{
-    foreign_resource_host, format_prompt_text, has_control_character, has_unreadable_resource_path,
+    foreign_resource_host, format_prompt_text, has_empty_resource_path, has_removed_path_character,
+    has_unreadable_resource_path,
 };
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
@@ -137,20 +140,50 @@ fn check_mcp_servers(params: &Value, what: &str) -> Result<(), AcpError> {
     let Some(servers) = params.get("mcpServers") else {
         return Ok(());
     };
+    // A null list is the empty list, as this server has always taken it.
+    if servers.is_null() {
+        return Ok(());
+    }
     let Some(list) = servers.as_array() else {
         return Err(invalid_params(&format!(
             "Invalid {what} parameters: mcpServers must be a list of servers"
         )));
     };
     for (index, server) in list.iter().enumerate() {
-        if let Err(error) = serde_json::from_value::<McpServer>(server.clone()) {
+        if let Err(reason) = check_mcp_server(server) {
             return Err(invalid_params(&format!(
-                "Invalid {what} parameters: mcpServers[{index}]: {}",
-                describe_decode_error(&error)
+                "Invalid {what} parameters: mcpServers[{index}]: {reason}"
             )));
         }
     }
     Ok(())
+}
+
+/// Reads an entry as the struct of its transport, because the untagged stdio fallback hides the field that is wrong.
+fn check_mcp_server(server: &Value) -> Result<(), String> {
+    match server.get("type") {
+        None => check_transport::<McpServerStdio>(server),
+        Some(Value::String(transport)) => match transport.as_str() {
+            "stdio" => check_transport::<McpServerStdio>(server),
+            "http" => check_transport::<McpServerHttp>(server),
+            "sse" => check_transport::<McpServerSse>(server),
+            _ => Err("type: unknown transport, expected stdio, http or sse".to_owned()),
+        },
+        Some(_) => Err("type: invalid type, expected a text".to_owned()),
+    }
+}
+
+/// Names the path of the field that is wrong; the root path is left out, because the reason already says what is missing.
+fn check_transport<T: DeserializeOwned>(server: &Value) -> Result<(), String> {
+    serde_path_to_error::deserialize::<_, T>(server)
+        .map(drop)
+        .map_err(|error| {
+            let reason = describe_decode_error(error.inner());
+            match error.path().to_string().as_str() {
+                "." => reason,
+                path => format!("{path}: {reason}"),
+            }
+        })
 }
 
 fn spawn_session_start(
@@ -201,12 +234,20 @@ fn handle_close(state: &Arc<ConnectionState>, params: &Value, responder: Respond
                 state
                     .close_session(&request.session_id.0)
                     .await
-                    .map_err(|error| close_failed(&error))?;
+                    .map_err(|failure| close_error(&failure))?;
                 serde_json::to_value(CloseSessionResponse::new())
                     .map_err(AcpError::into_internal_error)
             });
         }
         Err(error) => respond_error(&state.outbound, responder, error),
+    }
+}
+
+/// A close that did not finish names the driver's failure, and says whether the limit dropped the last updates.
+fn close_error(failure: &CloseFailure) -> AcpError {
+    match &failure.driver {
+        Some(driver) => close_failed(driver, failure.updates_lost),
+        None => updates_lost(),
     }
 }
 
@@ -223,8 +264,10 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
         let reason = "Only non-empty text and resource_link prompt blocks are supported";
         return Some(reason.to_owned());
     }
-    let reason = if has_control_character(blocks) {
-        "the path of a linked file has a line break or another control character"
+    let reason = if has_removed_path_character(blocks) {
+        "the path of a linked file has a line break, a control character or a mark of writing direction, which would change the file it names; rename the file without them, or paste its text into the message"
+    } else if has_empty_resource_path(blocks) {
+        "a linked file has no path, so its address names no file; give the path of the file, or remove the link"
     } else if has_unreadable_resource_path(blocks) {
         "the path of a linked file is not text, because its escapes do not decode to UTF-8; rename the file to a UTF-8 name, or paste its text into the message"
     } else if let Some(host) = foreign_resource_host(blocks) {
@@ -237,14 +280,26 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
     Some(format!("prompt refused: {reason}"))
 }
 
-/// Why a prompt does not start: an ended session says so, a closed one is gone, and otherwise a prompt is running.
-fn turn_refusal(entry: &SessionEntry, session_key: &str) -> AcpError {
+/// Answers why a prompt does not start: an ended session says so and whether its last updates were dropped,
+/// a closed one is gone, and otherwise a prompt is running.
+fn refuse_prompt(
+    state: &Arc<ConnectionState>,
+    entry: Arc<SessionEntry>,
+    session_key: String,
+    responder: Responder<Value>,
+) {
+    let outbound = state.outbound.clone();
     if let Some(detail) = entry.ended_detail() {
-        agent_ended(session_key, &detail)
+        // Waits for the end to settle, so the answer knows whether the updates of that end were dropped.
+        tokio::spawn(async move {
+            let updates_lost = entry.end_settled().await;
+            let error = agent_ended(&session_key, &detail, updates_lost);
+            respond_error(&outbound, responder, error);
+        });
     } else if entry.is_closed() {
-        session_not_found(session_key)
+        respond_error(&outbound, responder, session_not_found(&session_key));
     } else {
-        concurrent_prompt(session_key)
+        respond_error(&outbound, responder, concurrent_prompt(&session_key));
     }
 }
 
@@ -269,11 +324,7 @@ fn handle_prompt_request(
     }
     // Prompts are never queued: while one waits for a load, a second one is refused at once.
     if !entry.claim_waiting_prompt() {
-        return respond_error(
-            &state.outbound,
-            responder,
-            turn_refusal(&entry, &session_key),
-        );
+        return refuse_prompt(state, entry, session_key, responder);
     }
     wait_for_load(state, entry, session_key, request.prompt, responder);
 }
@@ -342,11 +393,7 @@ fn start_prompt_turn(
             };
             spawn_prompt(job, responder, state.config.clone(), state.outbound.clone());
         }
-        None => respond_error(
-            &state.outbound,
-            responder,
-            turn_refusal(&entry, &session_key),
-        ),
+        None => refuse_prompt(state, entry, session_key, responder),
     }
 }
 

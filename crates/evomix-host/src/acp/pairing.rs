@@ -120,6 +120,12 @@ impl PairingPool {
         }
     }
 
+    /// Drops every id of this session, which has ended, so its memory is released with its calls.
+    pub(crate) fn clear(&self) {
+        let released = std::mem::take(&mut *lock_unpoison(&self.state));
+        drop(released);
+    }
+
     pub fn record_pre_tool(
         &self,
         session_id: &str,

@@ -11,7 +11,7 @@ use crate::acp::driver::{DriverError, DriverSession};
 use crate::acp::error::AGENT_ENDED;
 use crate::acp::fault_notice::{FaultNotice, send_notice};
 use crate::acp::hooks::HookReceiver;
-use crate::acp::outgoing::{OwnWorkState, UpdateSender};
+use crate::acp::outgoing::{CLOSE_UPDATE_WAIT, OwnWorkState, UpdateLoss, UpdateSender};
 use crate::acp::tools::ToolHandle;
 use crate::acp::turn_control::{DriverPrompt, TurnControl};
 
@@ -27,6 +27,8 @@ pub(crate) struct SessionEntry {
     pub hooks: HookReceiver,
     pub tools: ToolHandle,
     pub updates: UpdateSender,
+    /// Counts the updates that the client has not taken, and holds the window for them once the session is over.
+    pub loss: Arc<UpdateLoss>,
     /// Whether work that Claude Code started itself runs, as the driver reports it.
     pub own_work: Arc<OwnWorkState>,
     /// The tasks that stop work Claude Code started itself; a prompt waits for them before it runs.
@@ -189,6 +191,8 @@ impl SessionEntry {
     /// In a task of its own, because a driver may call this inside `prompt`, and a cancel that comes meanwhile
     /// holds the turn lock until `prompt` has returned.
     pub(crate) fn on_agent_end(self: &Arc<Self>) {
+        // Synchronously, so the window opens at the moment Claude Code has ended, not when the task below runs.
+        self.loss.start_window();
         let entry = self.clone();
         self.end.runtime().spawn(async move {
             let turn = lock(&entry.turn);
@@ -301,7 +305,11 @@ impl SessionEntry {
     ///
     /// `detail` is the driver's own end when its answer named one, so the notice does not blame the cancel.
     /// It does not say the end when the driver has reported an end and then ended its prompt, because that says it.
-    pub(crate) async fn end_after_ignored_cancel(&self, prompt_ended: bool, detail: &str) -> bool {
+    pub(crate) async fn end_after_ignored_cancel(
+        self: &Arc<Self>,
+        prompt_ended: bool,
+        detail: &str,
+    ) -> bool {
         let is_first_end = self.end.record(detail.to_owned());
         let says_end = is_first_end || !prompt_ended;
         let notice = async {
@@ -310,7 +318,7 @@ impl SessionEntry {
             }
         };
         // At the same time, because the notice waits for a client that reads nothing, and the driver must not run on.
-        tokio::join!(notice, self.close_unawaited(self.end.close_deadline()));
+        tokio::join!(notice, self.close_stopped_turn(self.end.close_deadline()));
         says_end
     }
 
@@ -324,6 +332,14 @@ impl SessionEntry {
         if let Err(error) = said.await {
             tracing::warn!(%error, "agent_ended notice not sent");
         }
+    }
+
+    /// Waits until the end of the session has settled: its driver's close, or the window for its last updates, whichever
+    /// comes first. Then it tells whether an update was lost, so the answer that says Claude Code has ended can name it.
+    pub(crate) async fn end_settled(&self) -> bool {
+        let bound = self.end.close_deadline() + CLOSE_UPDATE_WAIT;
+        let _ = tokio::time::timeout(bound, self.wait_driver_close_finished()).await;
+        self.loss.lost_by_now()
     }
 }
 

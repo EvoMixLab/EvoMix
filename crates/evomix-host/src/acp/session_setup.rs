@@ -14,9 +14,10 @@ use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSessi
 use crate::acp::error::from_driver_error;
 use crate::acp::fault_notice::{FaultNotice, watch_fault};
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::{AcpUpdateQueue, OwnWorkState, QueueRelease, UpdateSender};
+use crate::acp::outgoing::{
+    AcpUpdateQueue, OwnWorkState, QueueParts, QueueRelease, UpdateLoss, UpdateSender,
+};
 use crate::acp::session::{ConnectionState, StartGuard};
-use crate::acp::session_close::close_and_log;
 use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
 use crate::acp::tools::ToolHandle;
@@ -31,6 +32,7 @@ struct PreparedEnv {
     hook_rx: Option<crate::acp::hook_types::HookEventStream>,
     /// Opened by the caller once the answer is written; `None` when the queue already runs.
     release: Option<QueueRelease>,
+    loss: Arc<UpdateLoss>,
 }
 
 impl PreparedEnv {
@@ -58,7 +60,12 @@ async fn prepare_env(
     kind: SessionKind,
 ) -> Result<PreparedEnv, AcpError> {
     let own_work = Arc::new(OwnWorkState::default());
-    let (updates, forwarder_handle, release) = AcpUpdateQueue::start(
+    let QueueParts {
+        updates,
+        forwarder: forwarder_handle,
+        release,
+        loss,
+    } = AcpUpdateQueue::start(
         session_id.clone(),
         cx.clone(),
         state.config.update_queue_capacity,
@@ -99,6 +106,7 @@ async fn prepare_env(
         forwarder_handle,
         hook_rx: Some(hook_rx),
         release,
+        loss,
     })
 }
 
@@ -218,6 +226,7 @@ fn build_entry(
         hooks: env.hooks,
         tools: env.tools,
         updates: env.updates,
+        loss: env.loss,
         own_work: env.own_work,
         own_work_cancels: std::sync::Mutex::new(Vec::new()),
         driver_session,
@@ -391,6 +400,8 @@ async fn finish_start(
     if kind != SessionKind::New
         && let Err(error) = replay_history(&entry, history).await
     {
+        // The client never got this session's answer, so its updates are not a loss to report.
+        entry.loss.discard();
         entry.close_sync();
         entry.close_unawaited(state.config.close_deadline).await;
         return Err(from_driver_error(&error, &session_id.0));
@@ -411,13 +422,15 @@ async fn publish_entry(
 ) -> Result<(), AcpError> {
     match guard.publish(entry.clone()) {
         Ok(Some(old)) => {
+            // An ended session keeps the updates its client has not read, so it is closed as an unawaited end.
             let deadline = state.config.close_deadline;
-            tokio::spawn(async move { close_and_log(&old, deadline).await });
+            tokio::spawn(async move { old.close_unawaited(deadline).await });
         }
         Ok(None) => {}
         Err(error) => {
             // Registered with the id released in the same step, so the close that refused this start finds the entry.
             guard.register_refused(entry.clone());
+            entry.loss.discard();
             entry.close_sync();
             entry.close_unawaited(state.config.close_deadline).await;
             return Err(error);

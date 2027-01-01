@@ -15,6 +15,7 @@ fn queue_sink(sender: mpsc::Sender<QueueItem>, budget_bytes: usize) -> ChannelQu
         budget: Arc::new(Semaphore::new(budget_bytes)),
         notices: ClientNotices::default(),
         own_work: Arc::new(OwnWorkState::default()),
+        loss: Arc::new(UpdateLoss::untracked()),
     }
 }
 

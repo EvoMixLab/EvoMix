@@ -78,6 +78,7 @@ mod tools;
 mod turn;
 mod turn_end_updates;
 mod turn_prompt_calls;
+mod updates_lost;
 mod wedged_close;
 mod wire_frames;
 mod wire_harness;

@@ -20,7 +20,7 @@ use crate::acp::driver::{
 use crate::acp::fault_notice::FaultNotice;
 use crate::acp::hook_event_channel;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::{Notice, OwnWorkState, UpdateSender, UpdateSink};
+use crate::acp::outgoing::{Notice, OwnWorkState, UpdateLoss, UpdateSender, UpdateSink};
 use crate::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 use crate::acp::router::AcpServerConfig;
 use crate::acp::session::ConnectionState;
@@ -128,6 +128,7 @@ async fn build_entry_with_updates(
         hooks,
         tools,
         updates,
+        loss: Arc::new(UpdateLoss::untracked()),
         own_work: Arc::new(OwnWorkState::default()),
         own_work_cancels: Mutex::new(Vec::new()),
         driver_session,
@@ -343,7 +344,10 @@ async fn closing_a_session_waits_for_close_deadline_not_cancel_fallback()
     let state = ConnectionState::new(Arc::new(UnusedDriver), config);
     state.register_session(entry);
 
-    state.close_session(&session_id).await?;
+    state
+        .close_session(&session_id)
+        .await
+        .map_err(|failure| format!("{failure:?}"))?;
 
     assert!(
         closed.load(Ordering::SeqCst),
@@ -392,12 +396,19 @@ async fn closing_a_session_is_bounded_when_its_client_stops_reading()
         .await;
 
     let started = tokio::time::Instant::now();
-    close_driver_entry(&entry, Duration::from_secs(15)).await?;
+    let failure = close_driver_entry(&entry, Duration::from_secs(15))
+        .await
+        .err()
+        .ok_or("the close answered without reporting the dropped updates")?;
 
     let elapsed = started.elapsed();
     assert!(
-        elapsed < Duration::from_secs(60),
-        "the close is bounded although the client takes no more updates: {elapsed:?}"
+        failure.driver.is_none() && failure.updates_lost,
+        "the dropped updates are reported, and the driver did not fail: {failure:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(5) && elapsed < Duration::from_secs(60),
+        "the close waits for the update limit, and is bounded although the client takes no more updates: {elapsed:?}"
     );
     Ok(())
 }

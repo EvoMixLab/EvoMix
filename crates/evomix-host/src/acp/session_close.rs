@@ -1,27 +1,45 @@
-//! Closing a session: stop its turn and wait for its answer, fail open calls, then close the driver.
+//! Closing a session: stop its turn, send its last updates within the close window, stop the queue, then close the driver.
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::sync::watch;
+use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
 use crate::acp::session_entry::{PROMPT_STOP_WAIT, SessionEntry, lock};
 
-/// How long a close waits for the last updates of the session to reach the client.
-const CLOSE_UPDATE_WAIT: Duration = Duration::from_secs(5);
+/// What an awaited close did not finish. A failed driver close keeps the session's identifier held, and updates that
+/// the client did not take within the close window are reported as lost.
+#[derive(Debug)]
+pub(crate) struct CloseFailure {
+    pub(crate) driver: Option<DriverError>,
+    pub(crate) updates_lost: bool,
+}
+
+impl CloseFailure {
+    fn outcome(driver: Result<(), DriverError>, updates_lost: bool) -> Result<(), Self> {
+        match driver {
+            Ok(()) if !updates_lost => Ok(()),
+            driver => Err(Self {
+                driver: driver.err(),
+                updates_lost,
+            }),
+        }
+    }
+}
 
 impl SessionEntry {
-    /// Marks the session closed, stops its running turn and waits for its prompt to be answered, at most 5 s.
-    pub(crate) async fn close_turn(&self) {
+    /// Stops the running turn and waits for its answer, at most `PROMPT_STOP_WAIT`. Its updates go on meanwhile.
+    async fn stop_turn(&self) {
         self.mark_closed();
         self.cancel_turn();
         let _ = tokio::time::timeout(PROMPT_STOP_WAIT, self.wait_turn_answered()).await;
     }
 
     /// Waits until no turn is registered, which happens once the prompt answer is queued.
-    pub(crate) async fn wait_turn_answered(&self) {
+    async fn wait_turn_answered(&self) {
         let mut ended = self.turn_ended.subscribe();
         loop {
             if self.active_turn().is_none() {
@@ -33,32 +51,61 @@ impl SessionEntry {
         }
     }
 
-    /// Closes a session that no client awaits, keeping a failure for the next close to report.
+    /// Closes a session that no client awaits. Returns the task that sends the failure or the lost updates to the
+    /// client, which a connection that ends waits for.
     ///
-    /// The forwarder goes on while a turn runs, because a turn whose driver ignored the cancel still sends its last
-    /// updates; it stops once no turn is left.
-    pub async fn close_unawaited(&self, close_deadline: Duration) {
+    /// A failed driver close is kept for the next close to report, unless the notice has already named it.
+    pub async fn close_unawaited(&self, close_deadline: Duration) -> Option<JoinHandle<()>> {
         self.mark_closed();
         self.hooks.close();
         if !self.claim_driver_close() {
             self.wait_driver_close_finished().await;
-        } else {
-            // Dropped after the failure is stored, so a waiter that wakes finds it.
-            let _finished = DriverCloseFinished(&self.close_finished);
-            if let Err(error) = self.run_driver_close(close_deadline).await {
-                tracing::warn!(%error, "driver close failed");
-                *lock(&self.close_failure) = Some(error);
-            }
+            return None;
         }
-        if self.active_turn().is_none() {
-            self.finish_closed_session().await;
+        // Dropped after the notice and the failure are settled, so a waiter that wakes finds both.
+        let _finished = DriverCloseFinished(&self.close_finished);
+        self.stop_turn().await;
+        self.close_queue().await;
+        self.teardown();
+        match self.run_driver_close(close_deadline).await {
+            Ok(()) => self.loss.end_unawaited(None),
+            Err(error) => {
+                tracing::warn!(%error, "driver close failed");
+                let notice = self.loss.end_unawaited(Some(&error));
+                *lock(&self.close_failure) = Some(error);
+                notice
+            }
         }
     }
 
-    /// Fails the calls that are still open and stops the forwarder, once no close call is left to do it.
-    pub(crate) async fn finish_closed_session(&self) {
-        self.close_remaining_calls().await;
-        self.stop_forwarder();
+    /// Ends a session whose turn is the caller and has been stopped, because its driver ignored cancel. That turn stays
+    /// registered until it answers, so nothing here waits for it: the driver closes now, and the queue closes once the
+    /// turn has answered. A close that another caller has started is left to that caller.
+    pub(crate) async fn close_stopped_turn(self: &Arc<Self>, close_deadline: Duration) {
+        self.mark_closed();
+        self.hooks.close();
+        self.loss.start_window();
+        if !self.claim_driver_close() {
+            return;
+        }
+        if let Err(error) = self.run_driver_close(close_deadline).await {
+            tracing::warn!(%error, "driver close failed");
+            *lock(&self.close_failure) = Some(error);
+        }
+        let entry = self.clone();
+        self.end
+            .runtime()
+            .spawn(async move { entry.finish_stopped_turn().await });
+    }
+
+    /// Runs once the stopped turn has answered: its last updates go out within the window, the queue stops, and a close
+    /// that no client asked for reports what was lost. Only then is the driver's close finished for its waiters.
+    async fn finish_stopped_turn(&self) {
+        let _finished = DriverCloseFinished(&self.close_finished);
+        self.wait_turn_answered().await;
+        self.close_queue().await;
+        let failure = lock(&self.close_failure);
+        self.loss.end_unawaited(failure.as_ref());
     }
 
     /// Whether this caller is the first to start the driver's close, and so must run it.
@@ -79,6 +126,46 @@ impl SessionEntry {
             Some(error) => Err(error),
             None => Ok(()),
         }
+    }
+
+    /// Opens the close window, sends the last updates within it, then stops the forwarder and drops the tables.
+    ///
+    /// A client that does not read loses what it has not taken when the window ends, and the loss is counted when the
+    /// forwarder stops. The window is the only wait here: the driver's close comes after it.
+    async fn close_queue(&self) {
+        self.loss.start_window();
+        if self.forwarder_running() {
+            match self.loss.within_window(self.sweep_and_flush()).await {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => {
+                    tracing::warn!(%error, "the last updates of the closed session could not be sent");
+                }
+                Err(_elapsed) => self.loss.flush_timed_out(),
+            }
+        }
+        self.stop_queue().await;
+        self.tools.release();
+    }
+
+    /// Stops the forwarder and waits until it has ended, so that every update it still held is counted as lost.
+    async fn stop_queue(&self) {
+        let task = lock(&self.forwarder_task).take();
+        if let Some(task) = task {
+            task.abort();
+            let _ = task.await;
+        }
+        self.loss.stopped();
+    }
+
+    /// Whether the forwarder still passes updates on; once it is stopped, the updates still queued are dropped.
+    fn forwarder_running(&self) -> bool {
+        lock(&self.forwarder_task).is_some()
+    }
+
+    /// Stops the hooks and forgets the turn, once the queue has stopped and before the driver closes.
+    fn teardown(&self) {
+        self.hooks.close();
+        *lock(&self.turn) = None;
     }
 
     /// Runs the driver's close for the caller that claimed it, bounded by `close_deadline`.
@@ -108,31 +195,16 @@ impl SessionEntry {
         result
     }
 
-    /// Fails the calls that are still open, so every call on the wire has a final status before the session goes.
-    ///
-    /// A client that does not read must not hold the close: the sweep and the flush together are bounded.
-    async fn close_remaining_calls(&self) {
-        if lock(&self.forwarder_task).is_none() {
-            return;
-        }
-        let finished = async {
-            self.tools.sweep_open("Not completed").await;
-            self.tools.flush().await?;
-            self.updates.flush().await
-        };
-        match tokio::time::timeout(CLOSE_UPDATE_WAIT, finished).await {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "the last updates of the closed session could not be sent");
-            }
-            Err(_) => {
-                tracing::warn!("the client did not take the last updates of the closed session")
-            }
-        }
+    /// Fails the calls that are still open, so every call on the wire has a final status before the session goes,
+    /// then sends every queued update to the connection.
+    async fn sweep_and_flush(&self) -> Result<(), DriverError> {
+        self.tools.sweep_open("Not completed").await;
+        self.tools.flush().await?;
+        self.updates.flush().await
     }
 
-    /// Stops the task that passes updates to the connection.
-    pub(crate) fn stop_forwarder(&self) {
+    /// Stops the task that passes updates to the connection, without counting what it held.
+    fn stop_forwarder(&self) {
         if let Some(task) = lock(&self.forwarder_task).take() {
             task.abort();
         }
@@ -157,29 +229,20 @@ impl Drop for DriverCloseFinished<'_> {
     }
 }
 
-/// Closes one session's driver runtime once, bounded by `close_deadline`; a repeated close waits for that close and reports a failure nobody has reported.
+/// Closes one session's driver runtime once, bounded by `close_deadline`, and answers the close that asked for it.
+/// A repeated close waits for that close, then reports a failure that nobody has reported yet.
 pub(crate) async fn close_driver_entry(
     entry: &Arc<SessionEntry>,
     close_deadline: Duration,
-) -> Result<(), DriverError> {
+) -> Result<(), CloseFailure> {
     if !entry.claim_driver_close() {
-        // Another caller closes the driver: stop the turn as this close would, and wait for its answer and that close.
-        entry.close_turn().await;
-        entry.close_remaining_calls().await;
-        entry.close_sync();
         entry.wait_driver_close_finished().await;
-        return entry.take_close_failure();
+        return CloseFailure::outcome(entry.take_close_failure(), entry.loss.close_answer());
     }
     let _finished = DriverCloseFinished(&entry.close_finished);
-    entry.close_turn().await;
-    entry.close_remaining_calls().await;
-    entry.close_sync();
-    entry.run_driver_close(close_deadline).await
-}
-
-/// For a close that no client awaits, so a failure can only be logged.
-pub(crate) async fn close_and_log(entry: &Arc<SessionEntry>, close_deadline: Duration) {
-    if let Err(error) = close_driver_entry(entry, close_deadline).await {
-        tracing::warn!(%error, "driver close failed");
-    }
+    entry.stop_turn().await;
+    entry.close_queue().await;
+    entry.teardown();
+    let driver = entry.run_driver_close(close_deadline).await;
+    CloseFailure::outcome(driver, entry.loss.close_answer())
 }
