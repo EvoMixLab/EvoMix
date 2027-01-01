@@ -4,6 +4,7 @@ import { t } from "nsh/i18n";
 import type { RequestLine, SessionSummary } from "evomix-native";
 import { takesLong } from "../patience";
 import type { Asked, OpenRequests } from "../store/requests";
+import { isStopping, stopAgent } from "../store/sessions";
 import { FocusHome, keysWithin, whenFocusGoes } from "../ui/focus";
 import { Scrolled } from "../ui/scrolled";
 import type { TurnPage } from "../ui/scrolled";
@@ -115,6 +116,8 @@ export function Request(props: RequestProps) {
             answers={answers}
             agent={props.session.agent}
             hasMessage={props.hasMessage}
+            isStopping={isStopping(props.session.id)}
+            onStop={() => void stopAgent(props.session.id)}
           />
         </View>
       </View>

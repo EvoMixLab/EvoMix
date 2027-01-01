@@ -9,6 +9,8 @@ export interface ReasonFieldProps {
   label: string;
   /** Says how the agent gets the text. */
   help: string;
+  /** What the button that sends it says. */
+  send: string;
   value: string;
   /** Whether a press counts. */
   isOn: boolean;
@@ -38,7 +40,7 @@ export function ReasonField(props: ReasonFieldProps) {
       <View class="flex-row flex-wrap items-center justify-between gap-2">
         <Button label={t("panel.back")} variant="ghost" onPress={props.onBack} />
         <Button
-          label={t("panel.goOn")}
+          label={props.send}
           disabled={props.value.trim() === ""}
           paused={!props.isOn}
           onPress={props.onSend}

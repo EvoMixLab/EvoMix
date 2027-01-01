@@ -3,10 +3,11 @@ import { t } from "nsh/i18n";
 import type { AgentKind, Problem } from "evomix-native";
 import { Unreadable } from "../components/Unreadable";
 import type { Asked } from "../store/requests";
+import { Button } from "../ui/button";
 import { Notice } from "../ui/notice";
 import { Scrolled } from "../ui/scrolled";
 import type { Answers } from "./answering";
-import { Decisions } from "./Decisions";
+import { Decisions, ROW } from "./Decisions";
 import { Offers } from "./Offers";
 import { asker, refusalHint } from "./panel-text";
 import { ReasonField } from "./ReasonField";
@@ -17,6 +18,8 @@ export interface RequestFootProps {
   agent: AgentKind;
   /** Whether a message of the person waits for the agent. */
   hasMessage: boolean;
+  isStopping: boolean;
+  onStop: () => void;
 }
 
 /** The answer of the person: what to allow and the buttons, or the field for a reason. */
@@ -44,10 +47,27 @@ export function RequestFoot(props: RequestFootProps) {
           </View>
         )}
       </If>
-      <If when={asked.reason() !== null} else={<Buttons {...props} />}>
-        <Reason asked={asked} answers={answers} agent={props.agent} />
+      <If when={asked.content()?.topic === "terminal"} else={<Answer {...props} />}>
+        <View class={`${ROW} border-t border-border`}>
+          <Button
+            label={t("ui.stop")}
+            variant="outline"
+            tooltip={t("session.stopHint")}
+            paused={!answers.isOn()}
+            loading={props.isStopping}
+            onPress={props.onStop}
+          />
+        </View>
       </If>
     </>
+  );
+}
+
+function Answer(props: RequestFootProps) {
+  return (
+    <If when={props.asked.reason() !== null} else={<Buttons {...props} />}>
+      <Reason asked={props.asked} answers={props.answers} agent={props.agent} />
+    </If>
   );
 }
 
@@ -70,6 +90,7 @@ function Buttons(props: RequestFootProps) {
       <Decisions
         class={asked.content()?.offers.length ? "" : "border-t border-border"}
         refusals={asked.content()?.refusals}
+        isPlan={asked.content()?.topic === "plan"}
         agent={agent()}
         allow={answers.allowLabel()}
         hint={hint()}
@@ -95,10 +116,13 @@ function Reason(props: Pick<RequestFootProps, "asked" | "answers" | "agent">) {
     props.agent === "codex"
       ? t("panel.asMessage", { agent: agent() })
       : t("panel.asReason", { who: who() });
+  const label = () =>
+    asked.content()?.topic === "plan" ? t("panel.change") : t("panel.instead", { who: who() });
   return (
     <ReasonField
-      label={t("panel.instead", { who: who() })}
+      label={label()}
       help={help()}
+      send={answers.sendLabel()}
       value={asked.reason() ?? ""}
       isOn={answers.isOn()}
       onChange={(reason) => asked.reason.set(reason)}

@@ -1,8 +1,11 @@
 import { View } from "nsh";
-import type { OpenRequest } from "evomix-native";
+import { t } from "nsh/i18n";
+import type { Offer, OpenRequest } from "evomix-native";
 import type { Asked } from "../store/requests";
 import { Checkbox } from "../ui/checkbox";
-import { offerLimits, offerText } from "./panel-text";
+import { ExactBox } from "../ui/exact-box";
+import { MarkedText } from "../ui/exact-text";
+import { offerLimits, offerText } from "./offer-text";
 
 export interface OffersProps {
   asked: Asked;
@@ -20,15 +23,30 @@ export function Offers(props: OffersProps) {
       <Each of={props.request.offers} key="index">
         {(offer, place) => (
           <Checkbox
-            label={offerText(offer(), props.request)}
+            label={offerText(offer(), props.request, props.agent)}
             details={[offerLimits(offer(), props.request, props.agent)]}
             checked={props.asked.checked().includes(place())}
             onChange={(isChecked) => {
               if (props.isOn) props.asked.check(place(), isChecked);
             }}
-          />
+          >
+            {offer().kind === "rules" ? <Rules offer={offer()} /> : undefined}
+          </Checkbox>
         )}
       </Each>
     </View>
+  );
+}
+
+function Rules(props: { offer: Offer }) {
+  return (
+    <ExactBox
+      label={t("offer.ruleTexts")}
+      pieces={props.offer.texts.flatMap(({ pieces }) => pieces)}
+    >
+      <Each of={props.offer.texts} key="index">
+        {(rule) => <MarkedText pieces={rule().pieces} />}
+      </Each>
+    </ExactBox>
   );
 }

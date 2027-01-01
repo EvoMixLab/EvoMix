@@ -1,70 +1,71 @@
 import { t } from "nsh/i18n";
-import type {
-  AgentKind,
-  Detail,
-  Exact,
-  FileChange,
-  Offer,
-  OpenRequest,
-  Right,
-} from "evomix-native";
-import { folderName, formatCount, list, shortPath } from "../format";
-import { runs, spokenText } from "../ui/exact-runs";
-import type { ExactPiece } from "../ui/exact-runs";
-import { question } from "../components/request-text";
+import type { AgentKind, Detail, Exact, OpenRequest, Right } from "evomix-native";
+import { duration, formatCount, list, shortPath } from "../format";
+import { spokenText } from "../ui/exact-runs";
+import { title as about, question } from "../components/request-text";
+import type { Subject } from "../components/request-text";
+import { pathPieces } from "./file-text";
+import { plain, shortHost, shortName } from "./names";
 
-/** A longer name hides what stands behind it. */
-const MOST_OF_A_NAME = 80;
 /** With more lines than this, nobody sees at once how many there are. */
 const FEW_LINES = 5;
-
-/** A text of an agent in a title, a label or a line, where its marks have no color. */
-export function plain({ pieces, end, missing }: Exact): string {
-  const parts = [...runs(pieces), ...runs(end)].map(({ text }) => text);
-  if (missing > 0) parts.splice(runs(pieces).length, 0, "…");
-  return parts.join("");
-}
-
-/** A name that an agent has given, which can have any length. */
-function shortName(name: Exact): string {
-  const letters = Array.from(plain(name));
-  if (letters.length <= MOST_OF_A_NAME) return letters.join("");
-  return `${letters.slice(0, MOST_OF_A_NAME).join("")}…`;
-}
 
 /** Who asks: the agent, or its subagent. */
 export function asker({ subagent }: OpenRequest, agent: string): string {
   return subagent === null ? agent : shortName(subagent);
 }
 
-/** What the agent asks, such as "Codex wants to run a command". */
-export function title({ topic, files, subagent }: OpenRequest, agent: string): string {
-  const name = subagent && shortName(subagent);
-  const subject = { topic, summary: "", count: files.length, subagent: name, server: null };
-  return question(subject, agent);
+function subject({ topic, files, subagent, server, tool, address }: OpenRequest): Subject {
+  const host = topic === "connect" && address ? shortHost(address.host) : "";
+  return {
+    topic,
+    summary: tool ? shortName(tool) : host,
+    count: files.length,
+    subagent: subagent && shortName(subagent),
+    server: server && shortName(server),
+  };
 }
+
+/** What the agent asks, such as "Codex wants to run a command". */
+export const title = (request: OpenRequest, agent: string) => question(subject(request), agent);
 
 /** What screen readers say when the request comes into view: its title and what it is about. */
 export function announcement(request: OpenRequest, agent: string, folder: string): string {
-  const { text, files } = request;
-  const paths = list(files.map(({ path }) => spokenText(pathPieces(path, folder))));
-  const summary = text ? spokenText(text.pieces).split("\n", 1)[0]! : paths;
-  return t("request.about", { title: title(request, agent), summary });
+  const summary = spokenSummary(request, folder);
+  return about({ ...subject(request), ...(summary && { summary }) }, agent);
+}
+
+/** Empty if the title says it already. */
+function spokenSummary({ text, files, address, rights }: OpenRequest, folder: string): string {
+  if (text) return spokenText(text.pieces).replace(/^#+ /, "").split("\n", 1)[0]!;
+  if (address) {
+    return spokenText([address.start, address.host, address.end].flatMap(({ pieces }) => pieces));
+  }
+  if (files.length > 0) return list(files.map(({ path }) => spokenText(pathPieces(path, folder))));
+  return list(rights.map(rightText));
+}
+
+/** Where and how the agent does it, in one line. */
+export function circumstances(request: OpenRequest): string {
+  const { topic, target, protocol } = request;
+  if (protocol) return t("panel.over", { protocol: shortName(protocol) });
+  if (!target) return placeOf(request);
+  return topic === "plan" ? shortPath(plain(target)) : t("panel.into", { program: plain(target) });
 }
 
 /** Nobody but the system can put a program there, so its name says which one it is. */
 const SYSTEM_FOLDER = /^\/(usr\/)?bin\//;
 
-/** Where and how a command runs, in one line. */
-export function circumstances({ text, folder, shell }: OpenRequest): string {
-  const place = folder && shortPath(plain(folder));
+function placeOf({ text, folder, shell }: OpenRequest): string {
+  if (!folder) return "";
+  const place = shortPath(plain(folder));
   const program = shell && plain(shell).replace(SYSTEM_FOLDER, "");
   const where = program
-    ? t("panel.folderAndShell", { folder: place ?? "", shell: program })
-    : t("panel.folder", { folder: place ?? "" });
+    ? t("panel.folderAndShell", { folder: place, shell: program })
+    : t("panel.folder", { folder: place });
   const lines = text?.lines ?? 0;
-  const length = lines > FEW_LINES ? t("panel.lines", { count: formatCount(lines) }) : "";
-  return [place && where, length].filter(Boolean).join(t("separator"));
+  if (lines <= FEW_LINES) return where;
+  return [where, t("panel.lines", { count: formatCount(lines) })].join(t("separator"));
 }
 
 /** Codex does not say that a command leaves its sandbox, so EvoMix says it of each without rights. */
@@ -80,49 +81,35 @@ export function rightText({ kind, place, name }: Right): string {
   return t(`right.${kind}.${where}`, { name: name ? shortPath(plain(name)) : "" });
 }
 
-/** What else the agent has said. Its own names stay if EvoMix does not know them. */
+/**
+ * What else the agent has said, or nothing if it says that something is as always. Its own names
+ * stay if EvoMix does not know them.
+ */
 export function detailText({ name, value }: Detail): string {
-  const known = name.original;
-  if (known === "grantRoot" || known === "environmentId") {
-    return t(`panel.${known}`, { value: shortPath(plain(value)) });
+  const said = plain(value);
+  switch (name.original) {
+    case "grantRoot":
+    case "environmentId":
+      return t(`panel.${name.original}`, { value: shortPath(said) });
+    case "run_in_background":
+    case "dangerouslyDisableSandbox":
+      if (said === "false") return "";
+      if (said === "true") return t(`panel.${name.original}`);
+      break;
+    case "timeout":
+      if (/^\d+$/.test(said)) return t("panel.timeout", { time: duration(Number(said)) });
   }
-  return t("panel.detail", { name: plain(name), value: plain(value) });
-}
-
-/** A path as people know it: from the folder of the session, or from their own folder. */
-export function pathPieces({ pieces }: Exact, folder: string): ExactPiece[] {
-  const [first, ...others] = pieces;
-  if (first?.kind !== "text") return pieces;
-  const inside = `${folder}/`;
-  const isInside = first.text.startsWith(inside);
-  const text = isInside ? first.text.slice(inside.length) : shortPath(first.text);
-  return [{ ...first, text }, ...others];
-}
-
-/** What happens to a file, unless its content changes. */
-export function fate({ kind, to }: FileChange): string {
-  if (kind === "create") return t("panel.new");
-  if (kind === "delete") return t("panel.deleted");
-  return to ? t("panel.moved", { path: shortPath(plain(to)) }) : "";
-}
-
-/** Why somebody should look twice at a file. */
-export function fileWarnings(file: FileChange, folder: string): string[] {
-  const { isOutside, leadsTo, path, to } = file;
-  return [
-    isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
-    leadsTo ? t("panel.leadsTo", { path: shortPath(plain(leadsTo)) }) : "",
-    [path, to, leadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
-  ].filter(Boolean);
+  return t("panel.detail", { name: plain(name), value: said });
 }
 
 /** Whether a line has marks for what nobody would see. Boxes and files say so themselves. */
 export function hasHidden(request: OpenRequest): boolean {
-  const { subagent, reason, folder, shell, rights, details } = request;
-  const names = rights.map(({ name }) => name);
+  const { subagent, server, tool, target, protocol, folder, shell } = request;
+  const { reason, about, rights, input, details } = request;
+  const names = [...rights, ...input].map(({ name }) => name);
   const said = details.flatMap(({ name, value }) => [name, value]);
-  const shown = [subagent, reason, folder, shell, ...names, ...said];
-  return shown.some((text) => text?.hasMarks);
+  const lines = [subagent, server, tool, target, protocol, folder, shell, reason, about];
+  return [...lines, ...names, ...said].some((text) => text?.hasMarks);
 }
 
 /** What follows after a plain refusal. `hasMessage` is a message that waits for the agent. */
@@ -131,23 +118,9 @@ export function refusalHint(request: OpenRequest, agent: string, hasMessage: boo
   return hasMessage ? t("panel.takesMessage", { agent }) : t("panel.stops", { agent });
 }
 
-/** What the person can allow for the session. */
-export function offerText({ kind }: Offer, { files }: OpenRequest): string {
-  if (kind === "sameCommand") return t("offer.sameCommand");
-  // A moved file has two places.
-  const places = files.flatMap(({ path, to }) => (to ? [path, to] : [path]));
-  const count = new Set(places.map(plain)).size;
-  return count > 1 ? t("offer.sameFiles", { count: formatCount(count) }) : t("offer.sameFile");
-}
-
-/** How far it goes, and how long it lasts. */
-export function offerLimits(offer: Offer, request: OpenRequest, agent: string): string {
-  const isCommand = offer.kind === "sameCommand";
-  const places = offer.texts.length > 0 ? t("offer.onlyFolder") : t("offer.anyFolder");
-  const limits = [
-    isCommand ? places : "",
-    request.onlySubagent ? t("offer.onlySubagent") : "",
-    t("offer.until", { agent }),
-  ];
-  return limits.filter(Boolean).join(" ");
-}
+/**
+ * The Markdown of a plan. Lines such as "[name]: address" would vanish in it, so they become
+ * ordinary text.
+ */
+export const planText = (plan: Exact) =>
+  plain(plan).replace(/^((?:[ >*+-]|\d+[.)])*)\[(?=[^\n]*\]:)/gm, "$1\\[");

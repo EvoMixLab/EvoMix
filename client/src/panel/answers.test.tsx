@@ -11,6 +11,7 @@ import {
   file,
   files,
   MORE_WAYS,
+  offer,
   openPanel,
   PANEL,
   REFUSE,
@@ -60,8 +61,8 @@ describe("a yes", () => {
   });
 
   test("says how far it goes for a subagent, for any folder and for files", async () => {
-    const offers = [{ kind: "sameCommand" as const, texts: [] }];
-    const same = [{ kind: "sameFiles" as const, texts: [] }];
+    const offers = [offer("sameCommand")];
+    const same = [offer("sameFiles")];
     const { app } = await openPanel({
       2: command({ offers, onlySubagent: true, subagent: exact("Explore") }),
       3: files([file(), file({ path: exact("/code/web-shop/b.ts") })], { offers: same }),

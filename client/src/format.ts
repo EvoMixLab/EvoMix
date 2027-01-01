@@ -45,6 +45,7 @@ const formats = computed(() => {
     date: new Intl.DateTimeFormat(locale(), { ...day, year: "numeric" }),
     whole: new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }),
     list: new Intl.ListFormat(locale(), { type: "unit", style: "short" }),
+    all: new Intl.ListFormat(locale(), { type: "conjunction" }),
   };
 });
 
@@ -68,6 +69,18 @@ export const formatCount = (count: number) => formats().whole.format(count);
 
 /** "one, two" */
 export const list = (texts: readonly string[]) => formats().list.format(texts);
+
+/** "one, two, and three" */
+export const listAll = (texts: readonly string[]) => formats().all.format(texts);
+
+/** "10 minutes" or "90 seconds" */
+export function duration(milliseconds: number) {
+  const seconds = milliseconds / 1_000;
+  const isWhole = seconds >= 60 && seconds % 60 === 0;
+  const [count, unit] = isWhole ? [seconds / 60, "minute"] : [seconds, "second"];
+  const style = { style: "unit", unit, unitDisplay: "long" } as const;
+  return new Intl.NumberFormat(locale(), style).format(count);
+}
 
 /** "~/code/web-shop" */
 export function shortPath(path: string) {

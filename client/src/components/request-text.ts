@@ -6,9 +6,9 @@ import { folderName, formatCount, list, shortPath } from "../format";
 const COMPLETE: readonly RequestTopic[] = ["connect", "tool", "terminal"];
 
 /** What a row of its own says, such as "Codex wants to run a command: npm test". */
-export function title(line: RequestLine, agent: string): string {
-  const { topic, summary } = line;
-  const asks = question(line, agent);
+export function title(subject: Subject, agent: string): string {
+  const { topic, summary } = subject;
+  const asks = question(subject, agent);
   const isComplete = summary === "" || COMPLETE.includes(topic);
   return isComplete ? asks : t("request.about", { title: asks, summary });
 }

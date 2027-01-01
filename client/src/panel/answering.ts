@@ -46,14 +46,20 @@ export function useAnswers({ asked, requests, session, passFocus, focusComposer 
     const reason = untracked(asked.reason)?.trim();
     if (reason) void give({ ...NO, reason }, true);
   };
-  const allowLabel = () =>
-    asked.checked().length > 0 ? t("panel.allowSession") : t("panel.allowOnce");
+  const topic = () => asked.content()?.topic;
+  const allowLabel = () => {
+    if (topic() === "plan") return t("panel.approve");
+    return asked.checked().length > 0 ? t("panel.allowSession") : t("panel.allowOnce");
+  };
+  const sendLabel = () => (topic() === "plan" ? t("ui.send") : t("panel.goOn"));
   const goBack = () => asked.reason.set(null);
 
   const offer = offerDecision(() => {
+    // Stopping does more than refusing, and has a key of its own.
+    if (topic() === "terminal") return null;
     if (asked.reason() !== null) {
-      const [goOn, back] = [t("panel.goOn"), t("panel.back")];
-      return { allow: goOn, refuse: back, onAllow: sendReason, onRefuse: goBack };
+      const [send, back] = [sendLabel(), t("panel.back")];
+      return { allow: send, refuse: back, onAllow: sendReason, onRefuse: goBack };
     }
     return {
       allow: allowLabel(),
@@ -65,6 +71,7 @@ export function useAnswers({ asked, requests, session, passFocus, focusComposer 
   return {
     isOn,
     allowLabel,
+    sendLabel,
     allow,
     refuse,
     letGoOn: () => void give(NO, false),

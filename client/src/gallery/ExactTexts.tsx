@@ -1,5 +1,7 @@
 import { View } from "nsh";
 import { t } from "nsh/i18n";
+import { ExactAddress } from "../ui/exact-address";
+import { ExactFields } from "../ui/exact-fields";
 import type { ExactPiece } from "../ui/exact-runs";
 import { ExactText, MarkedText } from "../ui/exact-text";
 import { Section } from "./Section";
@@ -43,6 +45,32 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
           }}
         />
         <MarkedText pieces={[text(t("gallery.exactTexts.arabic"))]} />
+        <ExactAddress
+          label={t("gallery.exactTexts.address")}
+          start={[text("https://")]}
+          host={[text(t("gallery.exactTexts.host"))]}
+          end={[text("/cookies")]}
+          technical="xn--pple-43d.com"
+          original={`https://${t("gallery.exactTexts.host")}/cookies`}
+        />
+        <ExactFields
+          label={t("gallery.exactTexts.fields")}
+          fields={[
+            {
+              name: t("gallery.exactTexts.owner"),
+              pieces: [text(t("gallery.exactTexts.ada")), mark("U+200B")],
+            },
+            {
+              name: t("gallery.exactTexts.body"),
+              pieces: [text(t("gallery.exactTexts.five"))],
+              gap: {
+                message: t("gallery.exactTexts.gap"),
+                end: [text(t("gallery.exactTexts.nine"))],
+                onShowAll: () => props.onChoose(t("gallery.exactTexts.body")),
+              },
+            },
+          ]}
+        />
       </View>
     </Section>
   );
