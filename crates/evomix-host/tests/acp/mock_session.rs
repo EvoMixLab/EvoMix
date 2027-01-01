@@ -11,7 +11,7 @@ use evomix_host::acp::{
     TerminalQuestions, ToolHandle, TurnOutcome, UpdateSender,
 };
 use serde_json::Value;
-use tokio::sync::{Mutex as AsyncMutex, mpsc, watch};
+use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::TestResult;
@@ -63,6 +63,8 @@ pub struct MockSessionRecord {
     pub cancel_watch: watch::Sender<u64>,
     pub close_watch: watch::Sender<u64>,
     pub hook_rx: AsyncMutex<mpsc::UnboundedReceiver<HookEvent>>,
+    /// The program of this session: it runs until `end_program` drops the sender, or until the record is dropped.
+    program_end: Mutex<Option<oneshot::Sender<()>>>,
 }
 
 fn forward_hook_events(
@@ -115,8 +117,14 @@ impl MockSessionRecord {
             cancel_watch,
             close_watch,
             hook_rx: AsyncMutex::new(hook_rx),
+            program_end: Mutex::new(Some(spec.program_end)),
         });
         (record, forwarder)
+    }
+
+    /// Ends the program of this session. A start that was stopped keeps its session id held until then.
+    pub fn end_program(&self) {
+        drop(lock(&self.program_end).take());
     }
 
     pub fn hook_url(&self, event: &str) -> TestResult<String> {

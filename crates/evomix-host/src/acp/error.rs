@@ -87,11 +87,11 @@ pub fn session_already_open(session_id: &str) -> AcpError {
     .data(Some(json!({"sessionId": session_id})))
 }
 
-/// The start that holds the id has not answered yet, so the client waits for that answer before it sends prompts.
+/// The start that holds the id has not answered yet, or it stopped while its program still runs.
 pub fn session_still_starting(session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::INVALID_REQUEST,
-        "This session is still starting. Wait for the answer to the request that started it, then send prompts to it.",
+        "This session is still starting. Wait for the answer to the request that started it; if that start failed or was cancelled, try again once its program has ended.",
     )
     .data(Some(json!({"sessionId": session_id})))
 }

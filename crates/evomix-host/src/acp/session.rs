@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::{Client, Error as AcpError};
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinSet;
 
 use crate::acp::capabilities::ClientNotices;
@@ -28,9 +28,17 @@ pub(crate) struct StartGuard {
     state: Arc<ConnectionState>,
     session_id: String,
     armed: bool,
+    /// Ends when the driver's program of this start has ended. Until then the id stays held, because a start that
+    /// stopped can leave its program running.
+    program_ended: Option<oneshot::Receiver<()>>,
 }
 
 impl StartGuard {
+    /// Keeps the id held after this guard ends, until the sender of `program_ended` is dropped.
+    pub fn watch_program(&mut self, program_ended: oneshot::Receiver<()>) {
+        self.program_ended = Some(program_ended);
+    }
+
     /// Registers the started session and returns the entry it replaced; a close during the start
     /// refuses it while the id stays held.
     pub fn publish(
@@ -66,8 +74,28 @@ impl StartGuard {
 
 impl Drop for StartGuard {
     fn drop(&mut self) {
-        if self.armed {
+        if !self.armed {
+            return;
+        }
+        let Some(mut program_ended) = self.program_ended.take() else {
             release(&mut lock(&self.state.starting), &self.session_id);
+            return;
+        };
+        // The driver drops its sender once the program has ended, so a receiver that is still empty means it runs.
+        let running = matches!(
+            program_ended.try_recv(),
+            Err(oneshot::error::TryRecvError::Empty)
+        );
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) if running => {
+                let state = self.state.clone();
+                let session_id = self.session_id.clone();
+                handle.spawn(async move {
+                    let _ = program_ended.await;
+                    release(&mut lock(&state.starting), &session_id);
+                });
+            }
+            _ => release(&mut lock(&self.state.starting), &self.session_id),
         }
     }
 }
@@ -241,6 +269,7 @@ impl ConnectionState {
             state: self.clone(),
             session_id: session_id.to_owned(),
             armed: true,
+            program_ended: None,
         }))
     }
 

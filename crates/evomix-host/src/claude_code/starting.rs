@@ -207,7 +207,7 @@ impl Starting {
         let (turn_reports, reports_receiver) = mpsc::unbounded_channel();
         let (reader, signs) = launch::spawn_reader(pty.clone(), output.clone(), turn_reports);
         Ok(Self {
-            guard: Guard::new(process, reader),
+            guard: Guard::new(process, reader, spec.program_end),
             pty,
             output,
             signs,

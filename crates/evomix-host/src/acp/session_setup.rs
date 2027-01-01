@@ -7,7 +7,7 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{Client, Error as AcpError, RequestCancellation};
 use serde_json::Value;
 use tokio::runtime::Handle;
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 
 use crate::acp::agent_end::{AgentEnd, EndState};
 use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSession, SessionSpec};
@@ -297,7 +297,7 @@ pub(crate) async fn start_session(
         Some(id) => id,
         None => SessionId::new(token::random_uuid_v4().map_err(AcpError::into_internal_error)?),
     };
-    let guard = tokio::select! {
+    let mut guard = tokio::select! {
         biased;
         () = cancellation.cancelled() => return Err(AcpError::request_cancelled()),
         () = state.outbound.closed() => return Err(AcpError::request_cancelled()),
@@ -315,6 +315,9 @@ pub(crate) async fn start_session(
         Handle::current(),
         state.config.close_deadline,
     ));
+    // The driver holds this sender while its program runs; see `SessionSpec::program_end`.
+    let (program_end, program_ended) = oneshot::channel();
+    guard.watch_program(program_ended);
     let spec = SessionSpec {
         session_id: session_id.clone(),
         cwd: parts.cwd,
@@ -327,6 +330,7 @@ pub(crate) async fn start_session(
         hook_events,
         terminal_questions: env.hooks.terminal_questions(env.updates.clone()),
         agent_end: AgentEnd::new(end.clone()),
+        program_end,
     };
     let identity = StartIdentity {
         kind,
