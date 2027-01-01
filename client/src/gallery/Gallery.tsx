@@ -4,8 +4,10 @@ import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
 import { Attachments } from "./Attachments";
 import { Buttons } from "./Buttons";
+import { Choices } from "./Choices";
 import { Composers } from "./Composers";
 import { Dialogs } from "./Dialogs";
+import { ExactTexts } from "./ExactTexts";
 import { Lists } from "./Lists";
 import { Menus } from "./Menus";
 import { Messages } from "./Messages";
@@ -34,6 +36,7 @@ export function Gallery(props: { onBack: () => void }) {
         />
       </View>
       <Buttons onChoose={(name) => chosen.set(name)} />
+      <Choices />
       <TextFields onChoose={(name) => chosen.set(name)} />
       <Menus onChoose={(name) => chosen.set(name)} />
       <Dialogs onChoose={(name) => chosen.set(name)} />
@@ -43,6 +46,7 @@ export function Gallery(props: { onBack: () => void }) {
       <Composers onChoose={(name) => chosen.set(name)} />
       <Attachments onChoose={(name) => chosen.set(name)} />
       <Messages />
+      <ExactTexts onChoose={(name) => chosen.set(name)} />
     </Scroll>
   );
 }

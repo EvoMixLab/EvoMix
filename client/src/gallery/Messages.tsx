@@ -1,7 +1,9 @@
+import { X } from "lucide";
 import { signal, View } from "nsh";
 import type { JSX } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "../ui/button";
+import { DecisionNote } from "../ui/decision-note";
 import { Message } from "../ui/message";
 import { ToolCall, ToolText } from "../ui/tool-call";
 import type { ToolStatus } from "../ui/tool-call";
@@ -32,6 +34,22 @@ export function Messages() {
         </ToolExample>
         <ToolExample name={t("gallery.messages.build")} status="failed">
           <ToolText text={t("gallery.messages.buildError")} />
+        </ToolExample>
+        <ToolExample
+          name={t("gallery.messages.install")}
+          summary={t("gallery.messages.npm")}
+          status="refused"
+          notesSayMore
+          notes={<DecisionNote icon={X} text={t("gallery.messages.refusal")} />}
+        >
+          <ToolText text={t("gallery.messages.nothingYet")} />
+        </ToolExample>
+        <ToolExample
+          name={t("gallery.messages.install")}
+          summary={t("gallery.messages.pnpm")}
+          status="waiting"
+        >
+          <ToolText text={t("gallery.messages.nothingYet")} />
         </ToolExample>
         <ToolExample name={t("gallery.messages.deploy")} status="stopped">
           <ToolText text={t("gallery.messages.deployOutput")} />
@@ -73,6 +91,8 @@ function ToolExample(props: {
   name: string;
   summary?: string;
   status: ToolStatus;
+  notes?: JSX.Element;
+  notesSayMore?: boolean;
   children: JSX.Element;
 }) {
   const open = signal(false);
@@ -81,6 +101,8 @@ function ToolExample(props: {
       name={props.name}
       summary={props.summary}
       status={props.status}
+      notes={props.notes}
+      notesSayMore={props.notesSayMore}
       open={open()}
       onOpenChange={(next) => open.set(next)}
     >

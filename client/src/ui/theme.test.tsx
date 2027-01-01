@@ -1,4 +1,5 @@
 import { describe, expect, test } from "nsh/test";
+import { LOOKS } from "./exact-text";
 import theme from "./theme.json";
 
 interface Color {
@@ -66,8 +67,22 @@ describe("the theme", () => {
       }
     });
 
+    test(`${mode}: text is 4.5:1 in a choice and in an exact text, on a mark too`, () => {
+      const box = on(colors.card, colors.muted);
+      const alpha = Number(/bg-warning\/(\d+)/.exec(LOOKS.mark)?.[1]) / 100;
+      const mark = over({ ...color(colors.warning), alpha }, box);
+      for (const behind of [on(colors.card), box]) {
+        expect(contrast(color(colors["muted-foreground"]), behind)).toBeGreaterThanOrEqual(4.5);
+      }
+      for (const behind of [on(colors.card), box, mark]) {
+        expect(contrast(color(colors.foreground), behind)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+
     test(`${mode}: the colors of a state are 3:1, on a selected row too`, () => {
       const rows = [page, on(colors.accent), on(colors.sidebar), on(colors.sidebar, colors.accent)];
+      // An exact text warns in a box of its own.
+      rows.push(on(colors.card, colors.muted));
       const states = [colors.success, colors.warning, colors.info, colors["destructive-text"]];
       for (const behind of rows) {
         for (const state of states) {

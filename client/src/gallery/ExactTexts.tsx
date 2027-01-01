@@ -1,0 +1,49 @@
+import { View } from "nsh";
+import { t } from "nsh/i18n";
+import type { ExactPiece } from "../ui/exact-runs";
+import { ExactText, MarkedText } from "../ui/exact-text";
+import { Section } from "./Section";
+
+const text = (words: string): ExactPiece => ({ kind: "text", text: words, count: 1 });
+const mark = (name: string, count = 1): ExactPiece => ({ kind: "character", text: name, count });
+
+export function ExactTexts(props: { onChoose: (name: string) => void }) {
+  return (
+    <Section title={t("gallery.exactTexts.title")}>
+      <View class="w-full max-w-xl gap-3">
+        <ExactText
+          label={t("gallery.exactTexts.command")}
+          pieces={[
+            text(t("gallery.exactTexts.docs")),
+            mark("U+202E"),
+            text(t("gallery.exactTexts.turned")),
+            mark("U+202C"),
+            text(t("gallery.exactTexts.comment")),
+          ]}
+          original={t("gallery.exactTexts.original")}
+        />
+        <ExactText
+          label={t("gallery.exactTexts.input")}
+          pieces={[
+            text(t("gallery.exactTexts.one")),
+            { kind: "emptyLines", text: "", count: 58 },
+            text(t("gallery.exactTexts.two")),
+            { kind: "spaces", text: "", count: 40 },
+            text(t("gallery.exactTexts.three")),
+            { kind: "tabs", text: "", count: 20 },
+            text(t("gallery.exactTexts.four")),
+            { kind: "blanks", text: "", count: 30 },
+            text(t("gallery.exactTexts.five")),
+            mark("U+200B", 3000),
+          ]}
+          gap={{
+            message: t("gallery.exactTexts.gap"),
+            end: [text(t("gallery.exactTexts.nine"))],
+            onShowAll: () => props.onChoose(t("ui.showAll")),
+          }}
+        />
+        <MarkedText pieces={[text(t("gallery.exactTexts.arabic"))]} />
+      </View>
+    </Section>
+  );
+}

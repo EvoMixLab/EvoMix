@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { openLive } from "./open-edges";
+import { openEdges, openLive, picture } from "./open-edges";
 
 describe("text fields", () => {
   test("a field is named by its label and reports what is typed and sent", async () => {
@@ -79,6 +79,61 @@ describe("text fields", () => {
     await app.press("role:button[Create branch]");
 
     expect(app.texts()).toContain("Chosen: fix-login");
+  });
+
+  test("a field without a visible label still has its name", async () => {
+    const app = await openGallery();
+
+    expect(app.count("label:Another time")).toBe(1);
+    expect(app.count("text:Another time")).toBe(0);
+  });
+
+  test.skip("a secret looks the same whatever it is (needs a real window: a headless run draws no picture)", async () => {
+    const app = await openGallery();
+    const shown = async (secret: string) => {
+      await app.clear("label:Access token");
+      await app.type("label:Access token", secret);
+      // The caret would blink in the picture.
+      await app.keyboard.press("tab");
+      return picture(app);
+    };
+
+    const first = await shown("abc");
+    expect(await shown("xyz")).toBe(first);
+    // Another number of dots shows that the field is in the picture.
+    expect(await shown("abcdef")).not.toBe(first);
+  });
+
+  test("a secret has one line, because several could not be hidden", async () => {
+    const app = await openEdges();
+
+    await app.type("label:Private key", "one\ntwo");
+
+    expect(app.value("label:Private key")).not.toContain("\n");
+    expect(app.layout("label:Private key")!.height).toBe(32);
+  });
+
+  test("a secret with spaces warns, because a pasted line break becomes one", async () => {
+    const app = await openGallery();
+    const warning = "This has spaces. Pasted line breaks become spaces.";
+
+    // When we tried it, app.paste did not work in a secret field, so this paste goes to a plain one.
+    await app.paste("label:Name", { text: "one\ntwo" });
+    expect(app.value("label:Name")).toBe("one two");
+    await app.type("label:Access token", "one");
+    expect(app.texts()).not.toContain(warning);
+    await app.type("label:Access token", " two");
+
+    expect(app.texts()).toContain(warning);
+    expect(app.accessibility("label:Access token")?.description).toContain(warning);
+  });
+
+  test("screen readers hear dots for a secret, never its characters", async () => {
+    const app = await openGallery();
+
+    await app.type("label:Access token", "xyz");
+
+    expect(app.accessibility("label:Access token")?.value).toBe("•••");
   });
 
   test("a field of several lines keeps them", async () => {

@@ -3,10 +3,13 @@ import { Ellipsis } from "lucide";
 import { mount, signal, Text, View } from "nsh";
 import { Window } from "nsh/desktop";
 import { Button } from "./button";
+import { Checkbox } from "./checkbox";
 import { Composer } from "./composer";
 import { Dialog } from "./dialog";
+import { ExactText } from "./exact-text";
 import { Menu, MenuItem } from "./menu";
 import { Message } from "./message";
+import { RadioGroup } from "./radio-group";
 import { Tabs } from "./tabs";
 import { TextField } from "./text-field";
 import { ToolCall } from "./tool-call";
@@ -30,12 +33,31 @@ mount(() => (
         <Button label={LONG} />
       </View>
       <Message from="agent" name="Agent" text={MARKDOWN} />
-      <Held />
+      <View class="flex-row items-start gap-3">
+        <Held />
+        <Fixed />
+      </View>
       <FolderComposer />
       <IconMenu />
+      <Gapped label="Gapped" />
     </View>
   </Window>
 ));
+
+function Gapped(props: { label: string }) {
+  return (
+    <ExactText
+      label={props.label}
+      pieces={[{ kind: "text", text: "head", count: 1 }]}
+      gap={{
+        message: "9 KB are not shown.",
+        end: [{ kind: "text", text: "tail", count: 1 }],
+        onShowAll: () => {},
+      }}
+      original={null}
+    />
+  );
+}
 
 function LongDialog() {
   const open = signal(false);
@@ -94,13 +116,33 @@ function Relabelled() {
 /** Tool calls the screen holds open or shut: a press alone must not change them. */
 function Held() {
   return (
-    <View class="gap-2">
+    <View class="flex-1 gap-2">
       <ToolCall name="Held open" status="done" open onOpenChange={() => {}}>
         <Text class="text-foreground">Held open text</Text>
       </ToolCall>
       <ToolCall name="Held closed" status="done" open={false} onOpenChange={() => {}}>
         <Text class="text-foreground">Held closed text</Text>
       </ToolCall>
+    </View>
+  );
+}
+
+/** Fields and choices that nobody can change, whatever is pressed. */
+function Fixed() {
+  return (
+    <View class="flex-1 gap-2">
+      <Checkbox label="Held checked" checked onChange={() => {}} />
+      <RadioGroup
+        label="Decided"
+        options={[
+          { value: "this", label: "This one" },
+          { value: "other", label: "Not this one" },
+        ]}
+        value="this"
+        onChange={() => {}}
+        disabled
+      />
+      <TextField label="Private key" value="" secret multiline onChange={() => {}} />
     </View>
   );
 }

@@ -1,4 +1,11 @@
-import { Check, ChevronRight, LoaderCircle, Square, X } from "lucide";
+import {
+  Check,
+  ChevronRight,
+  LoaderCircle,
+  MessageCircleQuestionMark,
+  Square,
+  X,
+} from "lucide";
 import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { Button as BaseButton, Collapsible } from "nsh/base";
@@ -6,15 +13,17 @@ import { t } from "nsh/i18n";
 import { Icon } from "./icon";
 import { quick } from "./motion";
 
-export type ToolStatus = "running" | "done" | "failed" | "stopped";
+export type ToolStatus = "running" | "waiting" | "done" | "failed" | "refused" | "stopped";
 
 const STATUS = {
   running: {
     icon: LoaderCircle,
     class: "size-4 animate-spin tint-muted-foreground motion-reduce:animate-none",
   },
+  waiting: { icon: MessageCircleQuestionMark, class: "size-4 tint-warning" },
   done: { icon: Check, class: "size-4 tint-success" },
   failed: { icon: X, class: "size-4 tint-destructive-text" },
+  refused: { icon: X, class: "size-4 tint-muted-foreground" },
   stopped: { icon: Square, class: "size-4 tint-muted-foreground" },
 };
 
@@ -25,33 +34,40 @@ export interface ToolCallProps {
   /** What it works on, such as a file or a command. */
   summary?: string;
   status: ToolStatus;
-  /** Whether `children` shows. The screen keeps it: a list reuses its rows for other calls. */
+  /** Whether `children` shows, which the screen keeps, because a list reuses its rows for other calls. */
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** What opens below the line. */
   children: JSX.Element;
+  /** What shows below the call. While it is closed, only when `notesSayMore` is set. */
+  notes?: JSX.Element;
+  /** Whether `notes` says more than the status, such as a reason or a permission for the session. */
+  notesSayMore?: boolean;
 }
 
-/** A tool the agent used. Every call opens on a press, also while it runs. */
+/** A tool the agent used, which opens on a press, also while it runs. */
 export function ToolCall(props: ToolCallProps) {
   return (
-    <View class="overflow-hidden rounded-md border border-border">
-      <Collapsible open={props.open} reveal content={props.children}>
-        <BaseButton
-          class={`${ROW} ${quick} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring`}
-          accessibilityLabel={[props.name, props.summary, t(`ui.${props.status}`)]
-            .filter(Boolean)
-            .join(", ")}
-          expanded={props.open}
-          onPress={() => props.onOpenChange(!props.open)}
-        >
-          <Summary call={props} />
-          <Icon
-            icon={ChevronRight}
-            class={`size-4 tint-muted-foreground ${quick} ${props.open ? "rotate-90" : ""}`}
-          />
-        </BaseButton>
-      </Collapsible>
+    <View class="gap-1.5">
+      <View class="overflow-hidden rounded-md border border-border">
+        <Collapsible open={props.open} reveal content={props.children}>
+          <BaseButton
+            class={`${ROW} ${quick} hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring`}
+            accessibilityLabel={[props.name, props.summary, t(`ui.${props.status}`)]
+              .filter(Boolean)
+              .join(", ")}
+            expanded={props.open}
+            onPress={() => props.onOpenChange(!props.open)}
+          >
+            <Summary call={props} />
+            <Icon
+              icon={ChevronRight}
+              class={`size-4 tint-muted-foreground ${quick} ${props.open ? "rotate-90" : ""}`}
+            />
+          </BaseButton>
+        </Collapsible>
+      </View>
+      {props.open || props.notesSayMore ? props.notes : null}
     </View>
   );
 }
