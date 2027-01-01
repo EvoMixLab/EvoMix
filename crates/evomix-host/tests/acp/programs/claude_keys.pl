@@ -66,6 +66,11 @@ sub take_prompt {
             transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration", durationMs => 5, isMeta => JSON::PP::false() });
             $own_work_said = 1;
         }
+        if ($ENV{FAKE_CLAUDE_OWN_WORK_DISPLAY_ON_DROP} && !$own_work_said) {
+            # Work Claude Code started itself begins and ends while the message is still in the box.
+            own_work_display_on_drop();
+            $own_work_said = 1;
+        }
         substr($$input, $after, 2, "");
         stray_prompt_hook() if $stray_prompt;
         if ($exit_on_drop) {

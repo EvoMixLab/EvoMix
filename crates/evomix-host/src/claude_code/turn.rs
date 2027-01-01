@@ -13,7 +13,7 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 }
 
 /// How a turn ended, as the driver saw it.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum TurnEnd {
     /// Claude Code sent its end hook and the transcript's last row of the turn was read;
     /// `prompt_id` names the turn the hook belongs to.
@@ -39,6 +39,14 @@ impl TurnEnd {
             Self::Fault(_) | Self::AgentEnded(_) => None,
         }
     }
+
+    /// The turn that ended, as its end hook named it.
+    pub(crate) fn prompt_id(&self) -> Option<&str> {
+        match self {
+            Self::Signal { prompt_id, .. } | Self::NotSaved { prompt_id } => prompt_id.as_deref(),
+            Self::Fault(_) | Self::AgentEnded(_) => None,
+        }
+    }
 }
 
 /// A failure that stays for the life of the session, with the kind its ACP error carries.
@@ -56,12 +64,24 @@ struct Slot {
 }
 
 /// The turn that runs now, if any.
-#[derive(Default)]
 pub(crate) struct Turns {
     slot: Mutex<Option<Slot>>,
     next_generation: AtomicU64,
     /// A prompt holds the slot, but its first poll has not begun the turn yet.
     starting: AtomicBool,
+    /// Counts the turns that have given the slot up, to wake whoever waits for that.
+    freed: watch::Sender<u64>,
+}
+
+impl Default for Turns {
+    fn default() -> Self {
+        Self {
+            slot: Mutex::new(None),
+            next_generation: AtomicU64::new(0),
+            starting: AtomicBool::new(false),
+            freed: watch::channel(0).0,
+        }
+    }
 }
 
 /// A running turn that the prompt holds; dropping it gives the slot up without an outcome.
@@ -93,6 +113,21 @@ impl Turns {
     /// before the first poll must still find the turn.
     pub(crate) fn is_starting(&self) -> bool {
         self.starting.load(Ordering::SeqCst)
+    }
+
+    /// Whether a prompt holds the slot, begun or on its way.
+    pub(crate) fn holds_slot(&self) -> bool {
+        lock(&self.slot).is_some()
+    }
+
+    /// Waits until no prompt holds the slot any more, so its turn has settled.
+    pub(crate) async fn wait_free(&self) {
+        let mut freed = self.freed.subscribe();
+        while self.holds_slot() {
+            if freed.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     /// The turn began, so the turn state speaks for it from now on.
@@ -150,6 +185,7 @@ impl Drop for TurnGuard {
         {
             *slot = None;
             self.turns.starting.store(false, Ordering::SeqCst);
+            self.turns.freed.send_modify(|count| *count += 1);
         }
     }
 }

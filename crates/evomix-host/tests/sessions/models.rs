@@ -119,15 +119,24 @@ async fn an_agent_that_says_nothing_is_given_up() -> TestResult {
 }
 
 #[tokio::test]
-async fn claude_code_offers_nothing_yet() -> TestResult {
+async fn claude_code_offers_the_short_names_of_its_families() -> TestResult {
     let computer = Computer::new(&[])?;
 
     let host = computer.host().await?;
-    let error = host.models(AgentKind::ClaudeCode).await.err();
+    let models = host.models(AgentKind::ClaudeCode).await?;
 
-    let reason = error.map(|error| error.reason);
-    assert_eq!(reason.as_deref(), Some("EvoMix cannot run Claude Code yet"));
-    Ok(())
+    let expected = [
+        ("fable", "Fable"),
+        ("opus", "Opus"),
+        ("sonnet", "Sonnet"),
+        ("haiku", "Haiku"),
+    ];
+    let model = |(id, name): (&str, &str)| Model {
+        id: id.to_owned(),
+        name: name.to_owned(),
+    };
+    assert_eq!(models, expected.map(model));
+    computer.assert_nothing_runs()
 }
 
 #[tokio::test]

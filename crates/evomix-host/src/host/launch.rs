@@ -3,13 +3,18 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use rustix::io::Errno;
 
 use super::Host;
+use crate::acp::{AcpServer, AcpServerConfig};
 use crate::conversation::does_not_start;
 use crate::store::Journal;
-use crate::{Agent, AgentKind, Codex, CodexSettings, Program, ProgramError, Session, Setup};
+use crate::{
+    Agent, AgentKind, ClaudeCode, ClaudeCodeDriver, Codex, CodexSettings, Program, ProgramError,
+    Session, Setup, Start,
+};
 
 /// A session whose agent has to start.
 pub(super) struct Launch {
@@ -25,19 +30,59 @@ pub(super) struct Launch {
 /// The most characters that this agent takes in one text.
 pub(super) const fn longest_text(agent: AgentKind) -> usize {
     match agent {
-        // The one of Claude Code comes with its adapter in #11.
-        AgentKind::Codex | AgentKind::ClaudeCode => Codex::LONGEST_TEXT,
+        AgentKind::Codex => Codex::LONGEST_TEXT,
+        AgentKind::ClaudeCode => ClaudeCode::LONGEST_TEXT,
     }
 }
 
 impl Host {
     /// Returns at once.
-    pub(super) fn launch(&self, mut launch: Launch) -> Session {
-        if launch.agent == AgentKind::ClaudeCode {
-            // Nobody can choose it before #11, so this run ends before it needs an adapter.
-            launch.folder = Err("EvoMix cannot run Claude Code yet.".to_owned());
+    pub(super) fn launch(&self, launch: Launch) -> Session {
+        match launch.agent {
+            AgentKind::Codex => self.run(Codex::new(CodexSettings::default()), launch),
+            AgentKind::ClaudeCode => self.run_claude_code(launch),
         }
-        self.run(Codex::new(CodexSettings::default()), launch)
+    }
+
+    /// Claude Code runs on a terminal, behind the ACP server of this crate in this process.
+    fn run_claude_code(&self, launch: Launch) -> Session {
+        let setup = Setup {
+            folder: launch.folder.clone().unwrap_or_default(),
+            resume: launch.journal.resume(),
+            model: launch.model,
+        };
+        let host = self.clone();
+        let start = async move {
+            let folder = launch.folder?;
+            let Program {
+                path,
+                version,
+                environment,
+            } = host.find::<ClaudeCode>().await?;
+            let trusted = super::trust::repository_root(&folder)
+                .await
+                .unwrap_or(folder);
+            let _trust = crate::claude_trust::trust_in_claude_code(&environment, &trusted)
+                .await
+                .map_err(|error| error.to_string())?;
+            let driver = ClaudeCodeDriver::with_program(path, version, environment);
+            let server = AcpServer::new(Arc::new(driver), AcpServerConfig::default());
+            Ok(Start::Server(Box::new(move |incoming, outgoing| {
+                Box::pin(async move {
+                    server
+                        .serve(incoming, outgoing)
+                        .await
+                        .map_err(|error| error.to_string())
+                })
+            })))
+        };
+        Session::run(
+            ClaudeCode::new(),
+            &setup,
+            start,
+            launch.journal,
+            launch.waiting,
+        )
     }
 
     fn run<A: Agent>(&self, agent: A, launch: Launch) -> Session {
@@ -48,13 +93,13 @@ impl Host {
         };
         let arguments = agent.arguments(&setup);
         let host = self.clone();
-        let command = async move {
+        let start = async move {
             let folder = launch.folder?;
             let mut command = host.find::<A>().await?.command();
             command.args(arguments).current_dir(folder);
-            Ok(command)
+            Ok(Start::Program(command))
         };
-        Session::run(agent, &setup, command, launch.journal, launch.waiting)
+        Session::run(agent, &setup, start, launch.journal, launch.waiting)
     }
 
     /// Finds the program of an agent with the variables that are known.

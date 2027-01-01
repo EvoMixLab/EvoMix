@@ -11,17 +11,17 @@ use std::time::Duration;
 
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
 use tokio::net::unix::{OwnedWriteHalf, pipe};
-use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::coop::consume_budget;
 use tokio::time::{Instant, timeout_at};
 
 use self::delivery::{Delivery, Reaction};
-use crate::output::last_errors;
-use crate::process::{End, Process, Streams};
+use crate::process::{Process, Streams};
+use crate::running::{Over, Running};
+use crate::server::Server;
 use crate::session::number_of;
 use crate::store::Journal;
-use crate::{Agent, AgentKind, Event, MessageId, SendError, Setup};
+use crate::{Agent, AgentKind, Event, MessageId, SendError, Setup, Start};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.
@@ -72,38 +72,36 @@ impl<A: Agent> Conversation<A> {
         conversation
     }
 
-    /// Starts the agent, and goes on until it is gone. `command` finds its program, or says for people
+    /// Starts the agent, and goes on until it is gone. `start` finds what runs it, or says for people
     /// to read why there is none.
     pub async fn run(
         mut self,
-        command: impl Future<Output = Result<Command, String>>,
+        start: impl Future<Output = Result<Start, String>>,
         mut requests: Requests,
     ) {
-        let last = match self.start(command, &mut requests).await {
-            Ok((process, streams)) => vec![self.follow(process, streams, requests).await],
+        let last = match self.start(start, &mut requests).await {
+            Ok((running, input, output)) => {
+                vec![self.follow(running, input, output, requests).await]
+            }
             Err(last) => last,
         };
         self.journal.end(last).await;
     }
 
-    /// Fails with the last events of this run. Until the program is found, the run takes messages and
-    /// can be stopped.
+    /// Fails with the last events of this run. Until what runs the agent is started, the run takes
+    /// messages and can be stopped.
     async fn start(
         &mut self,
-        command: impl Future<Output = Result<Command, String>>,
+        start: impl Future<Output = Result<Start, String>>,
         requests: &mut Requests,
-    ) -> Result<(Process, Streams), Vec<Event>> {
+    ) -> Result<(Running, OwnedWriteHalf, pipe::Receiver), Vec<Event>> {
         let failed = |reason| vec![Event::Failed(reason), Event::Waiting];
-        let mut command = pin!(command);
+        let mut start = pin!(start);
         while self.journal.record().await {
             tokio::select! {
-                command = &mut command => {
-                    let command = command.map_err(failed)?;
-                    // This takes a moment. Given up half way, it could leave the program running.
-                    let process = Process::start(&command).await;
-                    let program = Path::new(command.as_std().get_program());
-                    let reason = |error| failed(does_not_start(A::KIND, program, &error));
-                    return process.map_err(reason);
+                start = &mut start => {
+                    let start = start.map_err(failed)?;
+                    return Self::launch(start).await;
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { id, text, answer }) => self.send(id, text, answer).await,
@@ -115,26 +113,57 @@ impl<A: Agent> Conversation<A> {
         Err(Vec::new())
     }
 
+    /// Starts the program or the server that `start` asks for.
+    async fn launch(start: Start) -> Result<(Running, OwnedWriteHalf, pipe::Receiver), Vec<Event>> {
+        let failed = |reason| vec![Event::Failed(reason), Event::Waiting];
+        match start {
+            Start::Program(command) => {
+                // This takes a moment. Given up half way, it could leave the program running.
+                let process = Process::start(&command).await;
+                let program = Path::new(command.as_std().get_program());
+                let reason = |error| failed(does_not_start(A::KIND, program, &error));
+                let (
+                    process,
+                    Streams {
+                        input,
+                        output,
+                        errors,
+                    },
+                ) = process.map_err(reason)?;
+                let process = Box::new(process);
+                Ok((Running::Program { process, errors }, input, output))
+            }
+            Start::Server(serve) => {
+                let started = Server::start(serve);
+                let (server, input, output) = started.map_err(|error| {
+                    failed(format!("EvoMix cannot start {}.\n{error}", A::KIND.name()))
+                })?;
+                Ok((Running::Server(server), input, output))
+            }
+        }
+    }
+
     /// Goes on until the agent is gone, and returns the last event.
     async fn follow(
         &mut self,
-        mut process: Process,
-        streams: Streams,
+        mut running: Running,
+        input: OwnedWriteHalf,
+        output: pipe::Receiver,
         requests: Requests,
     ) -> Event {
-        let mut output = BufReader::new(streams.output).split(b'\n');
+        let mut output = BufReader::new(output).split(b'\n');
         let stopped = self
-            .pass_on(&mut process, streams.input, &mut output, requests)
+            .pass_on(&mut running, input, &mut output, requests)
             .await;
-        match self.finish(process, &mut output).await {
-            // An agent that had failed before it was stopped is reported as such.
-            Ok(end) if stopped && !end.by_itself => Event::Stopped,
-            end => Event::Ended {
-                status: end.map_or_else(|error| error.to_string(), |end| end.status.to_string()),
-                errors: last_errors(streams.errors)
-                    .await
-                    .unwrap_or_else(|error| error.to_string()),
-            },
+        let over = self.finish(running, &mut output).await;
+        // An agent that had failed before it was stopped is reported as such.
+        if stopped && over.clean {
+            Event::Stopped
+        } else {
+            Event::Ended {
+                status: over.status,
+                errors: over.errors,
+            }
         }
     }
 
@@ -142,7 +171,7 @@ impl<A: Agent> Conversation<A> {
     /// cannot be stored.
     async fn pass_on(
         &mut self,
-        process: &mut Process,
+        running: &mut Running,
         mut input: OwnedWriteHalf,
         output: &mut Output,
         mut requests: Requests,
@@ -174,7 +203,7 @@ impl<A: Agent> Conversation<A> {
                         return false;
                     }
                 }
-                () = process.ended() => return false,
+                () = running.ended() => return false,
             }
         }
         false
@@ -226,12 +255,16 @@ impl<A: Agent> Conversation<A> {
     }
 
     /// Waits until the agent is gone, and takes in what it still has to say.
-    async fn finish(&mut self, process: Process, output: &mut Output) -> io::Result<End> {
+    async fn finish(&mut self, running: Running, output: &mut Output) -> Over {
+        let (process, errors) = match running {
+            Running::Program { process, errors } => (process, errors),
+            Running::Server(server) => return self.finish_server(server, output).await,
+        };
         let mut stop = pin!(process.stop());
         // Only the reading may be cut short, because storing may not.
-        let status = loop {
+        let end = loop {
             tokio::select! {
-                status = &mut stop => break status,
+                end = &mut stop => break end,
                 lines = next_lines(output) => {
                     if lines.is_empty() {
                         break stop.await;
@@ -244,7 +277,21 @@ impl<A: Agent> Conversation<A> {
         // All of it is read before any of it is stored with the last event, so that a slow disk
         // cannot cut the reading short.
         self.receive(rest_of(output).await);
-        status
+        Over::of_program(end, errors).await
+    }
+
+    /// A server is over when its output ends, so everything up to that end is read, without the
+    /// limits that a program's output has.
+    async fn finish_server(&mut self, server: Server, output: &mut Output) -> Over {
+        loop {
+            let lines = next_lines(output).await;
+            if lines.is_empty() {
+                break;
+            }
+            self.receive(lines);
+            self.journal.record().await;
+        }
+        server.stop(A::KIND).await
     }
 }
 

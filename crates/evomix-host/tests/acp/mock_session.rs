@@ -51,6 +51,8 @@ pub struct MockSessionRecord {
     pub session_dropped: AtomicBool,
     pub prompt_calls: AtomicUsize,
     pub cancel_calls: AtomicUsize,
+    /// How many `cancel` calls have returned.
+    pub cancel_finished: AtomicUsize,
     pub close_calls: AtomicUsize,
     pub close_gate: Mutex<Option<watch::Receiver<bool>>>,
     pub close_error: Mutex<Option<DriverError>>,
@@ -100,6 +102,7 @@ impl MockSessionRecord {
             session_dropped: AtomicBool::new(false),
             prompt_calls: AtomicUsize::new(0),
             cancel_calls: AtomicUsize::new(0),
+            cancel_finished: AtomicUsize::new(0),
             close_calls: AtomicUsize::new(0),
             close_gate: Mutex::new(None),
             close_error: Mutex::new(None),
@@ -208,6 +211,7 @@ impl DriverSession for MockDriverSession {
             if !delay.is_zero() {
                 tokio::time::sleep(delay).await;
             }
+            record.cancel_finished.fetch_add(1, Ordering::SeqCst);
             Ok(())
         })
     }

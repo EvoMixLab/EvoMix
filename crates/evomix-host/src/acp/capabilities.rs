@@ -8,12 +8,14 @@ use serde_json::Value;
 pub(crate) const AGENT_NAME: &str = "evomix-claude-code";
 const PROBLEM_KEY: &str = "evomix/problem";
 const MESSAGE_TAKEN_KEY: &str = "evomix/messageTaken";
+const OWN_WORK_KEY: &str = "evomix/ownWork";
 
 /// The notifications of EvoMix's own that a client asked for in `clientCapabilities._meta`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct ClientNotices {
     pub problem: bool,
     pub message_taken: bool,
+    pub own_work: bool,
 }
 
 impl ClientNotices {
@@ -22,6 +24,7 @@ impl ClientNotices {
         Self {
             problem: asks(params, PROBLEM_KEY),
             message_taken: asks(params, MESSAGE_TAKEN_KEY),
+            own_work: asks(params, OWN_WORK_KEY),
         }
     }
 }
@@ -36,6 +39,7 @@ fn advertised_meta() -> Meta {
     let mut meta = Meta::new();
     meta.insert(PROBLEM_KEY.to_owned(), Value::Bool(true));
     meta.insert(MESSAGE_TAKEN_KEY.to_owned(), Value::Bool(true));
+    meta.insert(OWN_WORK_KEY.to_owned(), Value::Bool(true));
     meta
 }
 

@@ -154,10 +154,10 @@ impl ClaudeSession {
                 biased;
                 result = sending.as_mut() => break result,
                 end = turn.wait() => {
-                    let Some(normal) = end.other_work() else {
+                    if end.other_work().is_none() {
                         return self.finish(end).await;
-                    };
-                    self.shared.finish_other_work(normal).await;
+                    }
+                    self.shared.finish_other_work(&end).await;
                 }
             }
         };
@@ -168,10 +168,10 @@ impl ClaudeSession {
                     // settled first; the prompt waits for the end of its own turn. A fault or the
                     // end of Claude Code ends the prompt as it is.
                     let end = turn.wait().await;
-                    let Some(normal) = end.other_work() else {
+                    if end.other_work().is_none() {
                         return self.finish(end).await;
-                    };
-                    self.shared.finish_other_work(normal).await;
+                    }
+                    self.shared.finish_other_work(&end).await;
                     self.shared.message_accepted().await;
                 }
                 self.finish(turn.wait().await).await
@@ -214,7 +214,10 @@ impl ClaudeSession {
     /// Turns the end of the running turn into the prompt's answer.
     async fn finish(&self, end: TurnEnd) -> Result<TurnOutcome, DriverError> {
         self.shared.clear_prompt();
-        match end {
+        let own = self.shared.own_outcome(&end);
+        let ended_prompt = end.prompt_id().map(str::to_owned);
+        self.shared.remember_prompt_ended(end.prompt_id());
+        let result = match end {
             TurnEnd::Fault(fault) => {
                 self.shared.finish_turn(false).await;
                 let _ = self.shared.updates.flush().await;
@@ -248,7 +251,13 @@ impl ClaudeSession {
                 }
                 outcome
             }
-        }
+        };
+        // Work that Claude Code started itself also ends when the prompt's turn ends for good,
+        // but not the work that began while this turn was finishing.
+        self.shared
+            .end_own_work_with_prompt(ended_prompt.as_deref(), own)
+            .await;
+        result
     }
 }
 

@@ -2,23 +2,43 @@
 
 use std::path::Path;
 
-use evomix_host::{AgentKind, AgentReport, AgentStatus, Host, Version};
+use evomix_host::{AgentKind, AgentStatus, Host, Version};
 
 use crate::TestResult;
 use crate::stand_in::programs;
 use crate::support::Computer;
 
-async fn codex(host: &Host) -> TestResult<AgentStatus> {
-    let reports = host.agents().await?;
-    let [
-        AgentReport {
-            agent,
-            needed,
-            status,
-        },
-    ] = <[_; 1]>::try_from(reports).map_err(|reports| format!("{reports:?}"))?;
-    assert_eq!((agent, needed), (AgentKind::Codex, Version::new(0, 160, 0)));
+/// The status of one agent in the menu, which holds Codex and Claude Code, each once.
+async fn status(host: &Host, wanted: AgentKind) -> TestResult<AgentStatus> {
+    let mut reports = host.agents().await?;
+    let codex = reports
+        .iter()
+        .position(|report| report.agent == AgentKind::Codex)
+        .ok_or("the menu does not hold Codex")?;
+    let codex = reports.remove(codex);
+    assert_eq!(
+        (codex.agent, codex.needed),
+        (AgentKind::Codex, Version::new(0, 160, 0))
+    );
+    let claude_code = reports
+        .iter()
+        .position(|report| report.agent == AgentKind::ClaudeCode)
+        .ok_or("the menu does not hold Claude Code")?;
+    let claude_code = reports.remove(claude_code);
+    assert_eq!(
+        (claude_code.agent, claude_code.needed),
+        (AgentKind::ClaudeCode, Version::new(2, 1, 335))
+    );
+    assert!(reports.is_empty(), "the menu holds more: {reports:?}");
+    let status = match wanted {
+        AgentKind::Codex => codex.status,
+        AgentKind::ClaudeCode => claude_code.status,
+    };
     Ok(status)
+}
+
+async fn codex(host: &Host) -> TestResult<AgentStatus> {
+    status(host, AgentKind::Codex).await
 }
 
 #[tokio::test]
@@ -84,5 +104,17 @@ async fn a_shell_that_fails_is_an_error() -> TestResult {
         assert_eq!(error.reason.to_string(), reason);
         host.close().await;
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn claude_code_is_in_the_menu_and_missing_without_its_program() -> TestResult {
+    let computer = Computer::new(&[])?;
+    let host = computer.host().await?;
+
+    assert_eq!(
+        status(&host, AgentKind::ClaudeCode).await?,
+        AgentStatus::Missing
+    );
     Ok(())
 }

@@ -62,21 +62,31 @@ fn nothing_starts_before_the_question_is_answered() -> TestResult {
 
 #[test]
 fn an_agent_that_cannot_be_used_says_why_until_that_is_repaired() -> TestResult {
+    let install = "text:/^EvoMix works with Codex 0\\.160\\.0 or later and Claude Code 2\\.1\\.335 or later\\. Install one of them, and then check again\\.$/";
     let world = World::new(&[("STAND_IN_VERSION", "0.150.0")])?;
     let mut app = world.start()?;
     app.expect("text:No agent is ready.")?;
+    app.expect(install)?;
     app.press(AGENTS)?;
     app.expect("role:menuitemradio[Codex (0.150.0 is too old, 0.160.0 is needed)]")?;
+    app.expect("role:menuitemradio[Claude Code (not installed)]")?;
 
     let nothing = tempfile::tempdir()?;
     world.set_shell(nothing.path(), &[])?;
     app.press("role:menuitem[Check Again]")?;
     app.press(AGENTS)?;
     app.expect("role:menuitemradio[Codex (not installed)]")?;
+    app.expect("role:menuitemradio[Claude Code (not installed)]")?;
 
     world.set_shell(&programs(), &[("STAND_IN_VERSION", "unknown")])?;
     app.press("role:menuitem[Check Again]")?;
-    app.expect("text:Codex does not start.")?;
+    app.expect("text:No agent is ready.")?;
+    app.expect(install)?;
+    app.press(AGENTS)?;
+    app.expect("role:menuitemradio[Codex (does not start)]")?;
+    app.expect("role:menuitemradio[Claude Code (not installed)]")?;
+    app.press("role:menuitem[Check Again]")?;
+    app.expect("text:No agent is ready.")?;
 
     world.break_shell(3)?;
     app.press("role:button[Check Again]")?;

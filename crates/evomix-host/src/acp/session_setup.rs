@@ -14,7 +14,7 @@ use crate::acp::driver::{CreatedSession, DriverError, DriverSession, LoadedSessi
 use crate::acp::error::from_driver_error;
 use crate::acp::fault_notice::{FaultNotice, watch_fault};
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::{AcpUpdateQueue, QueueRelease, UpdateSender};
+use crate::acp::outgoing::{AcpUpdateQueue, OwnWorkState, QueueRelease, UpdateSender};
 use crate::acp::session::{ConnectionState, StartGuard};
 use crate::acp::session_entry::{SessionEntry, close_and_log};
 use crate::acp::session_parts::{ParsedParts, SessionKind, SessionParts, parse_parts};
@@ -24,6 +24,7 @@ use crate::acp::{hook_event_channel, token};
 struct PreparedEnv {
     hooks: HookReceiver,
     updates: UpdateSender,
+    own_work: Arc<OwnWorkState>,
     tools: ToolHandle,
     forwarder_handle: tokio::task::JoinHandle<()>,
     hook_rx: Option<crate::acp::hook_types::HookEventStream>,
@@ -55,12 +56,14 @@ async fn prepare_env(
     cx: &ConnectionTo<Client>,
     kind: SessionKind,
 ) -> Result<PreparedEnv, AcpError> {
+    let own_work = Arc::new(OwnWorkState::default());
     let (updates, forwarder_handle, release) = AcpUpdateQueue::start(
         session_id.clone(),
         cx.clone(),
         state.config.update_queue_capacity,
         state.outbound.clone(),
         state.notices(),
+        own_work.clone(),
     );
     let release = queue_hold(kind, release);
     let (hook_tx, hook_rx) = hook_event_channel(state.config.hook_queue_capacity);
@@ -90,6 +93,7 @@ async fn prepare_env(
     Ok(PreparedEnv {
         hooks,
         updates,
+        own_work,
         tools,
         forwarder_handle,
         hook_rx: Some(hook_rx),
@@ -194,6 +198,8 @@ fn build_entry(
         hooks: env.hooks,
         tools: env.tools,
         updates: env.updates,
+        own_work: env.own_work,
+        own_work_cancels: std::sync::Mutex::new(Vec::new()),
         driver_session,
         forwarder_task: std::sync::Mutex::new(Some(env.forwarder_handle)),
         turn: std::sync::Mutex::new(None),

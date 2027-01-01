@@ -18,6 +18,14 @@ pub struct ModelsError {
     pub reason: String,
 }
 
+/// Claude Code has no list to ask for; its documentation names one short name per family.
+const CLAUDE_CODE_MODELS: [(&str, &str); 4] = [
+    ("fable", "Fable"),
+    ("opus", "Opus"),
+    ("sonnet", "Sonnet"),
+    ("haiku", "Haiku"),
+];
+
 impl Host {
     /// The models that this agent offers. They are kept until [`Host::agents`] is called again.
     pub async fn models(&self, agent: AgentKind) -> Result<Vec<Model>, ModelsError> {
@@ -27,8 +35,13 @@ impl Host {
                 let ask = || self.ask_codex(&found.environment);
                 found.codex_models.get_or_try_init(ask).await.cloned()
             }
-            // This comes with its adapter in #11.
-            AgentKind::ClaudeCode => Err(ModelsError::new("EvoMix cannot run Claude Code yet")),
+            AgentKind::ClaudeCode => Ok(CLAUDE_CODE_MODELS
+                .iter()
+                .map(|(id, name)| Model {
+                    id: (*id).to_owned(),
+                    name: (*name).to_owned(),
+                })
+                .collect()),
         }
     }
 

@@ -48,7 +48,8 @@ impl Host {
     pub async fn agents(&self) -> Result<Vec<AgentReport>, EnvironmentError> {
         let found = self.read_shell(&mut *self.found.lock().await).await?;
         let codex = report::<Codex>(&found.environment).await;
-        Ok(vec![codex])
+        let claude_code = report::<crate::ClaudeCode>(&found.environment).await;
+        Ok(vec![codex, claude_code])
     }
 
     /// What is known already. Reads the shell if that has not worked yet.

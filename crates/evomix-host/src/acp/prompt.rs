@@ -10,6 +10,7 @@ use agent_client_protocol::{Error as AcpError, v1::schema::ContentBlock};
 use serde_json::Value;
 use tokio::sync::watch;
 
+use crate::acp::agent_end::IGNORED_CANCEL_DETAIL;
 use crate::acp::driver::{DriverError, DriverErrorKind, TurnOutcome};
 use crate::acp::error::{agent_end_detail, from_driver_error, hook_fault};
 use crate::acp::outbound_budget::OutboundBudget;
@@ -137,6 +138,9 @@ async fn run_driver_phase(
     if let Some(reason) = job.entry.hook_fault_reason() {
         return TurnPhase::Faulted(reason).into();
     }
+    if let Some(ended) = settle_own_work_cancels(job, config.cancel_fallback).await {
+        return ended;
+    }
     let session = job.entry.driver_session.clone();
     let Some(prompt) = job
         .slot
@@ -174,6 +178,23 @@ async fn run_driver_phase(
         answered_turn,
         agent_end,
     }
+}
+
+/// Waits for the cancels of work Claude Code started itself, so a cancel cannot reach the prompt
+/// that follows it. A driver that is too slow is closed, and the prompt ends with Claude Code.
+async fn settle_own_work_cancels(job: &PromptJob, cancel_fallback: Duration) -> Option<EndedTurn> {
+    if job.entry.settle_own_work_cancels(cancel_fallback).await {
+        return None;
+    }
+    tracing::warn!("driver ignored cancel past the fallback; closing its session");
+    job.entry.end_after_ignored_cancel(false).await;
+    let error = DriverError::new(
+        DriverErrorKind::General,
+        IGNORED_CANCEL_DETAIL.to_owned(),
+        String::new(),
+        Some("agent_ended".to_owned()),
+    );
+    Some(TurnPhase::Finished(Err(error)).into())
 }
 
 /// The turn that a driver answer names, if it names one.

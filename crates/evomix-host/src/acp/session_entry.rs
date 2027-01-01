@@ -11,7 +11,7 @@ use crate::acp::driver::{DriverError, DriverSession};
 use crate::acp::error::AGENT_ENDED;
 use crate::acp::fault_notice::{FaultNotice, send_notice};
 use crate::acp::hooks::HookReceiver;
-use crate::acp::outgoing::UpdateSender;
+use crate::acp::outgoing::{OwnWorkState, UpdateSender};
 use crate::acp::tools::ToolHandle;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -63,6 +63,10 @@ pub(crate) struct SessionEntry {
     pub hooks: HookReceiver,
     pub tools: ToolHandle,
     pub updates: UpdateSender,
+    /// Whether work that Claude Code started itself runs, as the driver reports it.
+    pub own_work: Arc<OwnWorkState>,
+    /// The tasks that stop work Claude Code started itself; a prompt waits for them before it runs.
+    pub own_work_cancels: Mutex<Vec<JoinHandle<()>>>,
     pub driver_session: Arc<dyn DriverSession>,
     pub forwarder_task: Mutex<Option<JoinHandle<()>>>,
     pub turn: Mutex<Option<Arc<TurnControl>>>,
@@ -217,12 +221,46 @@ impl SessionEntry {
     }
 
     /// Holds the turn lock while cancelling, so a turn that ends first is not cancelled in place of the next one.
+    /// Without a prompt, a cancel stops the work that Claude Code started itself, once for each run.
     pub fn cancel_if_turn_active(&self) {
         let turn = lock(&self.turn);
         if let Some(slot) = turn.as_ref() {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(slot);
+        } else if self.own_work.take_cancel() {
+            self.spawn_own_work_cancel();
         }
+    }
+
+    /// Asks the driver to stop the work that Claude Code started itself, on a task of its own.
+    fn spawn_own_work_cancel(&self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let session = self.driver_session.clone();
+        let handle = runtime.spawn(async move {
+            if let Err(error) = session.cancel().await {
+                tracing::warn!(%error, "driver did not accept cancel of its own work");
+            }
+        });
+        lock(&self.own_work_cancels).push(handle);
+    }
+
+    /// Waits until the cancels of work Claude Code started itself have ended, so a cancel cannot
+    /// reach the prompt that follows it; false when one is too slow.
+    pub(crate) async fn settle_own_work_cancels(&self, cancel_fallback: Duration) -> bool {
+        let handles: Vec<_> = std::mem::take(&mut *lock(&self.own_work_cancels));
+        if handles.is_empty() {
+            return true;
+        }
+        let all = async {
+            for handle in handles {
+                if let Err(error) = handle.await {
+                    tracing::warn!(%error, "own work cancel task failed");
+                }
+            }
+        };
+        tokio::time::timeout(cancel_fallback, all).await.is_ok()
     }
 
     /// Closes a session that no client awaits, keeping a failure for the next close to report.

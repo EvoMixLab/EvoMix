@@ -76,12 +76,20 @@ async fn on_event(event: HookEvent, shared: &Shared) {
         shared.http_hook_arrived();
     }
     match event {
-        HookEvent::UserPromptSubmit(hook) => shared.prompt_accepted(hook.prompt.as_deref()),
+        HookEvent::UserPromptSubmit(hook) => {
+            let accepted =
+                shared.prompt_accepted(hook.prompt_id.as_deref(), hook.prompt.as_deref());
+            if !accepted {
+                // A prompt that is not EvoMix's message is work that Claude Code started itself.
+                shared.own_work_begins(hook.prompt_id.clone()).await;
+            }
+        }
         HookEvent::MessageDisplay(hook) => {
             // A hook from a subagent carries its agent id; that text is not part of the conversation.
             if hook.extra.contains_key("agent_id") {
                 return;
             }
+            shared.own_work_begins(hook.prompt_id.clone()).await;
             shared
                 .on_display(Batch {
                     message_id: hook.message_id,

@@ -374,6 +374,97 @@ my %SCENARIOS = (
         main::write_rows(assistant_row("row-slowanswer-1", "msg_slowanswer_1", [{ type => "text", text => "Slow answer." }]), turn_duration_row());
         main::done_report();
     },
+    "own work with hooks" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-ownhooks-1", 0, "First answer.", 1);
+        main::stop($c->{prompt_id}, "First answer.");
+        main::write_rows(assistant_row("row-ownhooks-1", "msg_ownhooks_1", [{ type => "text", text => "First answer." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.2);
+        # Work Claude Code starts itself: its own prompt, its text and its end.
+        main::hook("UserPromptSubmit", {
+            session_id => $c->{session}, transcript_path => $c->{transcript}, cwd => $c->{cwd},
+            prompt_id => "prompt-own", prompt => "A background task has finished.",
+            hook_event_name => "UserPromptSubmit",
+        });
+        main::transcript({ type => "user", uuid => "row-ownhooks-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
+            message => { role => "user", content => "A background task has finished." } });
+        main::message_display("prompt-own", "turn-own", "display-own-1", 0, "Own ", 0);
+        main::message_display("prompt-own", "turn-own", "display-own-1", 1, "answer.", 1);
+        main::transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own answer." }]));
+        main::stop("prompt-own", "Own answer.");
+        main::write_rows({ type => "system", subtype => "turn_duration", uuid => "row-own-duration",
+            durationMs => 5, isMeta => $FALSE });
+        main::record({ event => "own-work-done" });
+    },
+    "own work with late display" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-ownlate-1", 0, "First answer.", 1);
+        main::stop($c->{prompt_id}, "First answer.");
+        main::write_rows(assistant_row("row-ownlate-1", "msg_ownlate_1", [{ type => "text", text => "First answer." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.2);
+        main::hook("UserPromptSubmit", {
+            session_id => $c->{session}, transcript_path => $c->{transcript}, cwd => $c->{cwd},
+            prompt_id => "prompt-own", prompt => "A background task has finished.",
+            hook_event_name => "UserPromptSubmit",
+        });
+        main::transcript({ type => "user", uuid => "row-ownlate-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
+            message => { role => "user", content => "A background task has finished." } });
+        main::message_display("prompt-own", "turn-own", "display-ownlate-2", 0, "Own answer.", 1);
+        main::transcript(assistant_row("row-ownlate-2", "msg_ownlate_2", [{ type => "text", text => "Own answer." }]));
+        main::stop("prompt-own", "Own answer.");
+        main::write_rows({ type => "system", subtype => "turn_duration", uuid => "row-ownlate-duration",
+            durationMs => 5, isMeta => $FALSE });
+        main::record({ event => "own-work-late-done" });
+        main::wait_release();
+        # A late display batch of the own turn that has ended begins nothing.
+        main::message_display("prompt-own", "turn-own", "display-ownlate-3", 0, "Late.", 1);
+        main::record({ event => "late-display-sent" });
+    },
+    "own work fails" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-ownfail-1", 0, "First answer.", 1);
+        main::stop($c->{prompt_id}, "First answer.");
+        main::write_rows(assistant_row("row-ownfail-1", "msg_ownfail_1", [{ type => "text", text => "First answer." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.2);
+        main::hook("UserPromptSubmit", {
+            session_id => $c->{session}, transcript_path => $c->{transcript}, cwd => $c->{cwd},
+            prompt_id => "prompt-own", prompt => "A loop runs.",
+            hook_event_name => "UserPromptSubmit",
+        });
+        main::transcript({ type => "user", uuid => "row-ownfail-user", promptId => "prompt-own",
+            origin => { kind => "loop" },
+            message => { role => "user", content => "A loop runs." } });
+        main::stop_failure("prompt-own", "rate_limit", "API Error: Rate limit reached", undef);
+        main::write_rows(error_row("rate_limit"));
+        main::record({ event => "own-work-failed" });
+    },
+    "own work until ctrl-c" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-ownloop-1", 0, "Ready.", 1);
+        main::stop($c->{prompt_id}, "Ready.");
+        main::write_rows(assistant_row("row-ownloop-0", "msg_ownloop_0", [{ type => "text", text => "Ready." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.2);
+        main::hook("UserPromptSubmit", {
+            session_id => $c->{session}, transcript_path => $c->{transcript}, cwd => $c->{cwd},
+            prompt_id => "prompt-own", prompt => "A loop runs.",
+            hook_event_name => "UserPromptSubmit",
+        });
+        main::transcript({ type => "user", uuid => "row-ownloop-user", promptId => "prompt-own",
+            origin => { kind => "loop" },
+            message => { role => "user", content => "A loop runs." } });
+        main::message_display("prompt-own", "turn-own", "display-ownloop-2", 0, "Own half", 0);
+        main::transcript(assistant_row("row-ownloop-1", "msg_ownloop_1", [{ type => "text", text => "Own half" }]));
+        main::record({ event => "own-work-running" });
+        main::await_stop(sub { $_[0] eq "ctrl-c" });
+        main::stop_with_answer("prompt-own", "msg_ownloop_2", "row-ownloop-2", "Own half, then the rest.");
+        main::record({ event => "own-work-stopped" });
+    },
     "" => sub {
         my ($c) = @_;
         select(undef, undef, undef, ($ENV{FAKE_CLAUDE_TURN_MS} // 0) / 1000);

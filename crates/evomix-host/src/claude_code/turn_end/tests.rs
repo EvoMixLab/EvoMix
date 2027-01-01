@@ -309,7 +309,7 @@ fn a_cancel_after_a_stopped_turn_still_finds_it_over_and_after_a_normal_one_idle
 }
 
 #[test]
-fn a_last_row_of_other_work_whose_hook_was_dropped_closes_its_text_and_ends_no_turn() {
+fn a_last_row_of_other_work_whose_hook_was_dropped_closes_its_text_and_ends_no_prompt() {
     let mut turn = TurnState::default();
     assert!(turn.open_text(), "other work opened its text");
     let now = Instant::now();
@@ -318,9 +318,10 @@ fn a_last_row_of_other_work_whose_hook_was_dropped_closes_its_text_and_ends_no_t
         "no turn of EvoMix runs, so the hook is dropped"
     );
     turn.begin();
+    let end = turn.last_row(EndKind::Stop);
     assert!(
-        turn.last_row(EndKind::Stop).is_none(),
-        "the row ends no prompt"
+        matches!(end, Some(TurnEnd::Signal { .. })),
+        "the row ends the other work, so the client hears of it: {end:?}"
     );
     assert!(!turn.text_open(), "the other work's text is closed");
     assert!(turn.open_text(), "the message's row opens its own text");

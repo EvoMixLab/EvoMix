@@ -20,7 +20,7 @@ use crate::acp::driver::{
 use crate::acp::fault_notice::FaultNotice;
 use crate::acp::hook_event_channel;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::UpdateSender;
+use crate::acp::outgoing::{OwnWorkState, UpdateSender};
 use crate::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 use crate::acp::router::AcpServerConfig;
 use crate::acp::session::ConnectionState;
@@ -119,6 +119,8 @@ async fn build_entry_with(
         hooks,
         tools,
         updates,
+        own_work: Arc::new(OwnWorkState::default()),
+        own_work_cancels: Mutex::new(Vec::new()),
         driver_session,
         forwarder_task: Mutex::new(None),
         turn: Mutex::new(None),

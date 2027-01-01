@@ -69,7 +69,10 @@ pub(crate) enum CancelPhase {
 #[derive(Default)]
 pub(crate) struct TurnState {
     pub(crate) messages: Messages,
+    /// A turn runs: EvoMix's prompt turn, or work that Claude Code started itself.
     active: bool,
+    /// The active turn belongs to EvoMix's prompt; false for work that Claude Code started itself.
+    ours: bool,
     /// Claude Code accepted the turn's message: its `UserPromptSubmit` matched what was sent.
     accepted: bool,
     /// A `user` row opened the text: rows after it belong to that turn until it ends or its last
@@ -93,16 +96,56 @@ impl TurnState {
     /// until this turn's `user` row stands before them. Text of work Claude Code started itself
     /// that is still open stays: its rows go on being shown while the message is sent.
     pub(crate) fn begin(&mut self) {
-        self.start(true);
+        self.start(true, true);
     }
 
     /// A turn begins after other work ended while the message was sent: text open now is the
     /// message's own turn.
     pub(crate) fn begin_after_other_work(&mut self) {
-        self.start(false);
+        self.start(true, false);
     }
 
-    fn start(&mut self, open_is_other: bool) {
+    /// Work that Claude Code started itself begins with no prompt turn running. Returns whether
+    /// this begins it.
+    pub(crate) fn begin_own(&mut self) -> bool {
+        if self.active {
+            return false;
+        }
+        self.start(false, false);
+        true
+    }
+
+    /// A `user` row that is not EvoMix's message opens the text: returns whether work that Claude
+    /// Code started itself begins with it, either as a turn of its own or beside the message that
+    /// is still being sent.
+    pub(crate) fn other_work_opens(&mut self) -> bool {
+        if self.boundary {
+            return false;
+        }
+        if !self.active {
+            self.start(false, false);
+            true
+        } else if self.ours && !self.accepted {
+            self.other_text = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.active
+    }
+
+    pub(crate) fn is_ours(&self) -> bool {
+        self.ours
+    }
+
+    pub(crate) fn is_accepted(&self) -> bool {
+        self.accepted
+    }
+
+    fn start(&mut self, ours: bool, open_is_other: bool) {
         let open = self.boundary.then(|| {
             (
                 std::mem::take(&mut self.messages),
@@ -111,6 +154,7 @@ impl TurnState {
         });
         *self = Self {
             active: true,
+            ours,
             other_text: open_is_other && open.is_some(),
             ..Self::default()
         };
@@ -147,7 +191,8 @@ impl TurnState {
                 CancelPhase::Over
             } else if self.ended {
                 CancelPhase::Idle
-            } else if self.accepted {
+            } else if !self.ours || self.accepted {
+                // Work that Claude Code started itself runs as soon as its turn stands.
                 CancelPhase::Live
             } else {
                 CancelPhase::Pending
@@ -248,16 +293,32 @@ impl TurnState {
             return None;
         }
         if self.other_text && self.hook.as_ref().is_none_or(|hook| hook.kind != kind) {
-            // The end hook of the other work came before this turn began: its last row closes its
-            // text and ends no turn.
+            // The end hook of the other work came before this turn began: its last row ends that
+            // work without a hook to say how.
             self.boundary = false;
             self.other_text = false;
             self.hook = None;
             self.hook_at = None;
-            return None;
+            return Some(TurnEnd::Signal {
+                prompt_id: None,
+                signal: signal_of_row(kind),
+            });
         }
         self.row = Some(kind);
-        let hook = self.hook.as_ref()?;
+        let Some(hook) = self.hook.as_ref() else {
+            // Work that Claude Code started itself ends at its last row, though its hook has not
+            // come; an end of EvoMix's prompt waits for the hook that says how it ended.
+            if self.ours {
+                return None;
+            }
+            self.ended = true;
+            self.boundary = false;
+            self.other_text = false;
+            return Some(TurnEnd::Signal {
+                prompt_id: None,
+                signal: signal_of_row(kind),
+            });
+        };
         if hook.kind != kind {
             return None;
         }
@@ -304,7 +365,15 @@ impl TurnState {
             return None;
         }
         match hook.kind {
-            EndKind::Stop => self.done_at.map(|at| at + NOT_SAVED_WAIT),
+            EndKind::Stop => {
+                // Work that Claude Code started itself has no `state=done` report to wait for.
+                let done = if self.ours {
+                    self.done_at
+                } else {
+                    self.done_at.or(self.hook_at)
+                };
+                done.map(|at| at + NOT_SAVED_WAIT)
+            }
             EndKind::Failure | EndKind::Interrupt => self.hook_at.map(|at| at + LAST_ROW_WAIT),
         }
     }
@@ -328,6 +397,25 @@ impl TurnState {
                 signal: hook.signal.clone(),
             },
         })
+    }
+}
+
+/// How a turn ended, from its last row alone, when no hook said how.
+fn signal_of_row(kind: EndKind) -> TurnEndSignal {
+    match kind {
+        EndKind::Stop => TurnEndSignal::Stop {
+            last_assistant_message: None,
+        },
+        EndKind::Failure => TurnEndSignal::StopFailure {
+            error: "unknown".to_owned(),
+            error_details: None,
+            last_assistant_message: None,
+        },
+        EndKind::Interrupt => TurnEndSignal::Interrupt {
+            source: "user".to_owned(),
+            reason: "stop".to_owned(),
+            via: None,
+        },
     }
 }
 

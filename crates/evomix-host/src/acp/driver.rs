@@ -216,7 +216,8 @@ pub trait DriverSession: Send + Sync + 'static {
     /// Runs one turn; every update goes through the spec's `updates` sender before this resolves.
     fn prompt(&self, prompt: Vec<ContentBlock>) -> BoxFuture<'_, Result<TurnOutcome, DriverError>>;
 
-    /// Asks the running turn to stop. Called at most once per cancelled turn, never while idle.
+    /// Asks the running turn to stop, or the work that Claude Code started itself when no prompt
+    /// runs. Called at most once per cancelled turn and once per run of such work, never while idle.
     fn cancel(&self) -> BoxFuture<'_, Result<(), DriverError>>;
 
     /// Ends the runtime. Idempotent.
