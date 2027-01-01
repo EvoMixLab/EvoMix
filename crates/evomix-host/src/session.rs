@@ -11,8 +11,8 @@ use crate::message::Message;
 use crate::server::Serve;
 use crate::store::{Journal, Progress};
 use crate::{
-    Agent, AgentKind, Event, MessageId, Program, SendError, SessionEvent, SessionId, Setup, Store,
-    StoreError,
+    Agent, AgentKind, Choices, ChooseError, Event, MessageId, Program, SendError, SessionEvent,
+    SessionId, Setup, Store, StoreError,
 };
 
 /// What runs the agent of a session: a program of its own, or a server in this process.
@@ -27,8 +27,7 @@ pub struct NewSession {
     pub id: SessionId,
     pub agent: AgentKind,
     pub folder: PathBuf,
-    /// Without one, the agent's own configuration decides.
-    pub model: Option<String>,
+    pub choices: Choices,
     /// The identifier of the message.
     pub message: MessageId,
     pub text: String,
@@ -88,7 +87,7 @@ impl Session {
         let setup = Setup {
             folder: new.folder.clone(),
             resume: resume.map(ToOwned::to_owned),
-            model: new.model.clone(),
+            choices: new.choices.clone(),
         };
         let mut command = program.command();
         command
@@ -145,6 +144,15 @@ impl Session {
         let stored = self.store.message(&self.id, &message.id).await?;
         let number = |stored| number_of(stored, &message.text, &message.names());
         stored.map(number).transpose()
+    }
+
+    /// Keeps what a person has chosen for the next message. Returns nothing when this run is over, and
+    /// then nothing is stored.
+    pub(crate) async fn choose(&self, choices: Choices) -> Option<Result<(), ChooseError>> {
+        let (answer, chosen) = oneshot::channel();
+        let request = Request::Choose { choices, answer };
+        self.requests.send(request).ok()?;
+        chosen.await.ok()
     }
 
     /// Returns after the last event.

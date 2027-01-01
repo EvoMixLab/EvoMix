@@ -1,6 +1,6 @@
 //! Opening a session: what Claude Code is asked, and what EvoMix learns from its answers.
 
-use evomix_host::Event;
+use evomix_host::{Choices, Counts, Event};
 use serde_json::json;
 
 use crate::TestResult;
@@ -79,6 +79,19 @@ fn a_session_that_resumes_goes_on_with_its_identifier_and_the_model() -> TestRes
     talk.answer(2, json!({}));
     assert_eq!(talk.take_events(), [opened("earlier")]);
     Ok(())
+}
+
+/// It takes a model only when it starts.
+#[test]
+fn another_model_needs_a_new_start() {
+    let model = |name: &str| Choices {
+        model: Some(name.to_owned()),
+        ..Choices::default()
+    };
+    let mut talk = Talk::start(None, Some(MODEL));
+    assert_eq!(talk.choose(&model(MODEL)), Counts::Already);
+    assert_eq!(talk.choose(&model("other")), Counts::AfterNewStart);
+    assert_eq!(talk.choose(&model(MODEL)), Counts::Already);
 }
 
 #[test]

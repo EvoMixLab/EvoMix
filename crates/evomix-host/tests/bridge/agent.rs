@@ -1,6 +1,6 @@
 //! The constants of Claude Code that the host relies on.
 
-use evomix_host::{Agent, AgentKind, ClaudeCode, Setup, Version};
+use evomix_host::{Agent, AgentKind, Choices, ClaudeCode, Setup, Version};
 
 #[test]
 fn claude_code_is_the_program_claude_and_takes_no_message_while_it_works() {
@@ -17,7 +17,7 @@ fn the_program_gets_no_arguments_because_the_server_starts_it() {
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
     assert!(ClaudeCode::new().arguments(&setup).is_empty());
 }

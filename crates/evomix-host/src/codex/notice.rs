@@ -100,8 +100,7 @@ struct TokenUsage {
 impl Turns {
     /// Reads a notification. Those of other threads belong to sub-agents and are left out.
     pub fn notice(&mut self, method: &str, params: Value, thread: Option<&str>) -> Step {
-        let other = params["threadId"].as_str();
-        if other.is_some() && thread.is_some() && other != thread {
+        if is_about_another(thread, &params) {
             return Step::default();
         }
         let step = match method {
@@ -296,6 +295,12 @@ impl TurnError {
         }
         reason
     }
+}
+
+/// Whether a notification belongs to another thread than this one, such as that of a sub-agent.
+pub fn is_about_another(thread: Option<&str>, params: &Value) -> bool {
+    let other = params["threadId"].as_str();
+    other.is_some() && thread.is_some() && other != thread
 }
 
 pub fn read<Params: DeserializeOwned>(method: &str, params: Value) -> Result<Params, String> {

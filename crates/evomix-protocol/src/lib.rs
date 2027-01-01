@@ -1,4 +1,5 @@
 mod attachment;
+mod choices;
 mod event;
 mod health;
 mod identifiers;
@@ -9,6 +10,7 @@ mod transcript;
 mod version;
 
 pub use attachment::{Attachment, AttachmentCopy, AttachmentKind};
+pub use choices::{Choices, Mode, UsedMode, Uses};
 pub use event::{Event, SessionEvent};
 pub use health::{Health, HealthError};
 pub use identifiers::{MessageId, SessionId};

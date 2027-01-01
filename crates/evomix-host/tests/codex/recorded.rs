@@ -1,9 +1,13 @@
 //! Sessions of a real Codex 0.179.0, recorded with a separate configuration in an empty folder.
 //! Identifiers, paths, names and account details were replaced, and noise was removed. The numbers of
 //! the messages in `clientUserMessageId` and `clientId` were added later, because EvoMix did not send
-//! them yet.
+//! them yet. So were `approvalsReviewer` and the model of each text, and `thread/start` lost its `cwd`.
+//!
+//! For `choices.txt`, `mode.txt`, `settings.txt` and `rerouted.txt`, Codex ran without an account and with
+//! a program in the place of the model. In `settings.txt` the client had also declared
+//! `experimentalApi`, which EvoMix does not do yet, and that was removed from the first line.
 
-use evomix_host::{ApprovalMode, Codex, CodexSettings, Event};
+use evomix_host::{Choices, Event, Mode};
 
 use crate::TestResult;
 use crate::replay::Talk;
@@ -11,14 +15,13 @@ use crate::replay::Talk;
 /// The identifier of the session in `recordings/task.txt`.
 const TASK: &str = "00000000-0000-7000-8000-000000000001";
 
-const MODEL: Option<&str> = Some("example-model");
-
-/// The settings of the recordings that chose some.
-fn codex(approval: ApprovalMode) -> Codex {
-    Codex::new(CodexSettings {
+/// What was chosen in the recordings that chose something.
+fn chosen(mode: Mode) -> Choices {
+    Choices {
+        mode: Some(mode),
+        model: Some("example-model".to_owned()),
         effort: Some("low".to_owned()),
-        approval: Some(approval),
-    })
+    }
 }
 
 fn ready(session: &str) -> Event {
@@ -65,7 +68,7 @@ fn failed(message: &str) -> Event {
 
 #[test]
 fn a_coding_task_runs_from_start_to_finish() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::Auto), None, MODEL);
+    let mut talk = Talk::start(None, chosen(Mode::Auto));
 
     let events = talk.replay(include_str!("recordings/task.txt"))?;
 
@@ -101,7 +104,7 @@ fn a_coding_task_runs_from_start_to_finish() -> TestResult {
 
 #[test]
 fn a_session_resumes_in_another_process() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), Some(TASK), MODEL);
+    let mut talk = Talk::start(Some(TASK), chosen(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("recordings/resume.txt"))?;
 
@@ -117,7 +120,7 @@ fn a_session_resumes_in_another_process() -> TestResult {
 
 #[test]
 fn requests_for_approval_are_declined() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None, MODEL);
+    let mut talk = Talk::start(None, chosen(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("recordings/approval.txt"))?;
 
@@ -145,7 +148,7 @@ fn requests_for_approval_are_declined() -> TestResult {
 
 #[test]
 fn tools_of_mcp_servers_and_web_searches_are_reported() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None, MODEL);
+    let mut talk = Talk::start(None, chosen(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("recordings/tools.txt"))?;
 
@@ -172,7 +175,7 @@ fn tools_of_mcp_servers_and_web_searches_are_reported() -> TestResult {
 
 #[test]
 fn a_turn_that_fails_is_reported_once() -> TestResult {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
+    let mut talk = Talk::start(None, Choices::default());
 
     let events = talk.replay(include_str!("recordings/signed_out.txt"))?;
 
@@ -195,7 +198,7 @@ fn a_turn_that_fails_is_reported_once() -> TestResult {
 #[test]
 fn a_session_that_cannot_be_resumed_says_why() -> TestResult {
     let lost = "00000000-0000-7000-8000-000000000404";
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), Some(lost), None);
+    let mut talk = Talk::start(Some(lost), Choices::default());
 
     let events = talk.replay(include_str!("recordings/lost.txt"))?;
 

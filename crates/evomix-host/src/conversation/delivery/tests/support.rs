@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use super::*;
-use crate::{AttachmentKind, MessageId, Version};
+use crate::{AttachmentKind, MessageId, Mode, Version};
 
 /// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
 /// `taken, x`.
@@ -19,6 +19,8 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = LONGEST;
+    const MODES: &'static [Mode] = &[];
+    const EFFORTS: Option<&'static [&'static str]> = None;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -38,6 +40,15 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
         Step {
             lines: input.iter().map(line).collect(),
             ..Step::default()
+        }
+    }
+
+    /// The name of the model says from when on it counts.
+    fn choose(&mut self, choices: &Choices) -> Counts {
+        match choices.model.as_deref() {
+            Some("next") => Counts::WithNextText,
+            Some("later") => Counts::AfterNewStart,
+            _ => Counts::Already,
         }
     }
 

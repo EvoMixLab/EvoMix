@@ -1,4 +1,4 @@
-use crate::SessionId;
+use crate::{Choices, SessionId, Uses};
 
 /// A coding agent that EvoMix can run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -75,8 +75,10 @@ pub struct SessionSummary {
     /// Whether the agent's program is running. Between two turns it is, too.
     pub running: bool,
     pub agent: AgentKind,
-    /// Without one, the agent's own configuration decides.
-    pub model: Option<String>,
+    pub choices: Choices,
+    pub uses: Uses,
+    /// The agent works with a choice only from the next message on.
+    pub choice_waits: bool,
     /// For people to read. The host keeps the exact bytes.
     pub folder: String,
     /// When the latest message of the person was stored, in milliseconds since 1970.

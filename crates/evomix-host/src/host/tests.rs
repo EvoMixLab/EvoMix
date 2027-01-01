@@ -9,7 +9,7 @@ use tokio::time::timeout;
 
 use super::*;
 use crate::store::Journal;
-use crate::{AgentKind, Event, MessageId, NewSession};
+use crate::{AgentKind, Choices, Event, MessageId, NewSession};
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -27,7 +27,7 @@ async fn journal(host: &Host) -> Result<Journal, SendError> {
         id: session(),
         agent: AgentKind::Codex,
         folder: "/code".into(),
-        model: None,
+        choices: Choices::default(),
         message: MessageId("m".to_owned()),
         text: "Fix the login".to_owned(),
         attachments: Vec::new(),

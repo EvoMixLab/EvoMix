@@ -5,6 +5,7 @@ use std::sync::Arc;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
+use super::choices::is_offered;
 use super::launch::{Launch, cannot_open, longest_text};
 use super::trust::real_folder;
 use super::{Host, SendError, StartError};
@@ -21,7 +22,7 @@ type Run = Arc<Mutex<Option<Session>>>;
 pub(super) struct Runs(Arc<Mutex<HashMap<SessionId, Run>>>);
 
 impl Runs {
-    async fn of(&self, session: &SessionId) -> Run {
+    pub async fn of(&self, session: &SessionId) -> Run {
         let mut runs = self.0.lock().await;
         runs.entry(session.clone()).or_default().clone()
     }
@@ -51,6 +52,7 @@ impl Host {
             text: new.text.clone(),
             attachments: new.attachments.clone(),
         };
+        is_offered(new.agent, &new.choices)?;
         let first = self.checked(&new.id, new.agent, first).await?;
         let folder = real_folder(&new.folder).await;
         let folders = folder.and_then(|real| Ok((real, absolute(&new.folder)?)));
@@ -66,7 +68,7 @@ impl Host {
         *run = Some(self.launch(Launch {
             agent: new.agent,
             folder: Ok(real),
-            model: new.model,
+            choices: new.choices,
             journal,
             waiting: vec![(1, first)],
         }));
@@ -112,13 +114,13 @@ impl Host {
         // Only now, because the last events of that run can have changed it.
         let stored = self.store.session(session).await?;
         let folder = self.folder_of(&stored.folder).await?;
-        let model = stored.model.clone();
+        let choices = stored.choices.clone();
         let (journal, waiting) = Journal::go_on(&self.store, stored, failure, message).await?;
         let number = journal.number();
         *run = Some(self.launch(Launch {
             agent,
             folder,
-            model,
+            choices,
             journal,
             waiting,
         }));

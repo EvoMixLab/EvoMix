@@ -2,8 +2,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use evomix_host::{
-    AgentKind, ApprovalMode, Codex, CodexSettings, Environment, Event, MessageId, NewSession,
-    Program, Session, SessionId, Store,
+    AgentKind, Choices, Codex, Environment, Event, MessageId, Mode, NewSession, Program, Session,
+    SessionId, Store,
 };
 use tokio::time::timeout;
 
@@ -61,7 +61,11 @@ fn new_session(folder: &Path, message: &str) -> TestResult<NewSession> {
         id: SessionId(message.to_owned()),
         agent: AgentKind::Codex,
         folder: folder.canonicalize()?,
-        model: None,
+        choices: Choices {
+            mode: Some(Mode::Auto),
+            model: None,
+            effort: Some("low".to_owned()),
+        },
         message: MessageId(message.to_owned()),
         text: message.to_owned(),
         attachments: Vec::new(),
@@ -74,12 +78,7 @@ async fn codex(
     resume: Option<&str>,
     store: &Store,
 ) -> TestResult<Session> {
-    let settings = CodexSettings {
-        effort: Some("low".to_owned()),
-        approval: Some(ApprovalMode::Auto),
-    };
-    let agent = Codex::new(settings);
-    Ok(Session::start(agent, program, new, resume, store).await?)
+    Ok(Session::start(Codex::new(), program, new, resume, store).await?)
 }
 
 /// The tests from here on run with the Codex and the login of the person who asks for them:

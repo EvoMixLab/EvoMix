@@ -1,7 +1,7 @@
 //! The types of `evomix-protocol` once more, for TypeScript.
 
 use evomix_host::{
-    self as host, AgentKind as Agent, SessionState as State, SessionSummary as Summary,
+    self as host, AgentKind as Agent, Choices, SessionState as State, SessionSummary as Summary,
 };
 use evomix_host::{MessageId, SessionId};
 use nsh_core::prelude::*;
@@ -62,7 +62,7 @@ impl From<Summary> for SessionSummary {
             state: summary.state.into(),
             running: summary.running,
             agent: summary.agent.into(),
-            model: summary.model,
+            model: summary.choices.model,
             folder: summary.folder,
             last_message: summary.last_message as f64,
         }
@@ -176,7 +176,10 @@ impl From<NewSession> for host::NewSession {
             id: SessionId(new.id),
             agent: new.agent.into(),
             folder: new.folder.into(),
-            model: new.model,
+            choices: Choices {
+                model: new.model,
+                ..Choices::default()
+            },
             message: MessageId(new.message),
             text: new.text,
             attachments: Vec::new(),

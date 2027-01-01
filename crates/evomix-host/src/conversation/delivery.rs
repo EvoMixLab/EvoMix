@@ -12,7 +12,9 @@ use std::ops::RangeInclusive;
 use crate::attachments::Files;
 use crate::message::{Load, Message};
 use crate::session::Unread;
-use crate::{Agent, AgentKind, Attachment, Event, Part, Setup, Step};
+use crate::{
+    Agent, AgentKind, Attachment, Choices, Counts, Event, Part, SendError, Setup, Step, Uses,
+};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
@@ -35,6 +37,8 @@ pub struct Delivery<A> {
     error_is_last: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
+    /// From when on it works with what a person has chosen.
+    choice: Counts,
 }
 
 /// What follows for the program, the database and the run.
@@ -45,6 +49,8 @@ pub struct Reaction {
     /// The attachments of each message for the next text. Somebody has to look at their files, and
     /// then to tell [`Delivery::found`] what the agent gets for each message.
     pub wanted: Vec<Vec<Attachment>>,
+    /// What the agent works with, if that is news.
+    pub uses: Option<Box<Uses>>,
     /// The agent has to go. The next message starts it again.
     pub stop: bool,
 }
@@ -63,12 +69,35 @@ impl<A: Agent> Delivery<A> {
             has_failed: false,
             error_is_last: false,
             is_over: false,
+            choice: Counts::Already,
         }
     }
 
     pub fn start(&mut self, setup: &Setup) -> Reaction {
         let step = self.agent.start(setup);
         self.react(step)
+    }
+
+    /// Whether the agent has something to do, or will have it in a moment.
+    pub fn is_at_work(&self) -> bool {
+        !self.is_ready || self.is_working || !self.waiting.is_empty()
+    }
+
+    /// Takes what a person has chosen, while the agent waits. Returns whether it has to wait for the next
+    /// message.
+    pub fn choose(&mut self, choices: &Choices) -> bool {
+        self.choice = self.agent.choose(choices);
+        self.choice != Counts::Already
+    }
+
+    /// Whether this agent can take the next message, or only the one that starts after it. Fails if the
+    /// message would join what the agent has begun by itself since a person has chosen something else.
+    pub fn takes_next(&self) -> Result<bool, SendError> {
+        match self.choice {
+            Counts::Already => Ok(true),
+            _ if self.is_working => Err(SendError::AtWork),
+            choice => Ok(choice == Counts::WithNextText),
+        }
     }
 
     /// Takes a message that has just been stored under this number.
@@ -107,6 +136,7 @@ impl<A: Agent> Delivery<A> {
 
     fn take_in(&mut self, step: Step, reaction: &mut Reaction) {
         reaction.lines.extend(step.lines);
+        reaction.uses = step.uses.or(reaction.uses.take());
         self.is_over |= step.start_again;
         for event in step.events {
             let event = self.checked(event);
@@ -218,13 +248,16 @@ impl<A: Agent> Delivery<A> {
         messages.dedup_by(|next, last| next.says_the_same(last));
         self.given.push(*first..=*last);
         self.is_working = true;
+        self.choice = Counts::Already;
         let step = self.agent.send(*first..=*last, &input(messages, files));
         self.take_in(step, reaction);
     }
 
-    /// An agent whose turn fails is about to wait, or to go.
+    /// An agent whose turn fails is about to wait, or to go. What a person has chosen for a text does
+    /// not count in a turn that runs already.
     fn takes_messages(&self) -> bool {
-        let while_working = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
+        let joins = !self.has_failed && self.choice == Counts::Already;
+        let while_working = A::TAKES_MESSAGES_WHILE_WORKING && joins;
         self.is_ready && !self.is_over && (while_working || !self.is_working)
     }
 

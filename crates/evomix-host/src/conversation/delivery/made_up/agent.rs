@@ -6,7 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use fastrand::Rng;
 
-use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
+use crate::{Agent, AgentKind, Choices, Counts, Event, Mode, Part, Setup, Step, Version};
 
 /// The numbers of the messages in a text, and what the agent got.
 pub type Given = (RangeInclusive<u64>, Vec<Part>);
@@ -32,6 +32,8 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = 40;
+    const MODES: &'static [Mode] = &[];
+    const EFFORTS: Option<&'static [&'static str]> = None;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -44,6 +46,10 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
         let _ = self.texts.send((messages, input.to_vec()));
         Step::default()
+    }
+
+    fn choose(&mut self, _choices: &Choices) -> Counts {
+        Counts::Already
     }
 
     fn receive(&mut self, _line: &str) -> Step {

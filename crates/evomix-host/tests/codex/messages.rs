@@ -1,7 +1,7 @@
 //! When Codex has taken a message into its conversation, and when it has to be started again.
 
 use evomix_host::Part::{File, Picture, Text};
-use evomix_host::{Codex, CodexSettings, Event};
+use evomix_host::{Choices, Event};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -90,7 +90,7 @@ fn a_session_that_cannot_be_opened_never_gets_ready() -> TestResult {
         (Some("earlier"), 1, resume),
         (Some("earlier"), 2, resume),
     ] {
-        let mut talk = Talk::start(Codex::new(CodexSettings::default()), earlier, None);
+        let mut talk = Talk::start(earlier, Choices::default());
         if request == 2 {
             talk.receive(r#"{"id":1,"result":{}}"#);
         }

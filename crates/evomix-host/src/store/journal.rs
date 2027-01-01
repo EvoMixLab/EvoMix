@@ -1,7 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use evomix_protocol::SessionState;
+use evomix_protocol::{Mode, SessionState, Uses};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
@@ -128,6 +128,12 @@ impl Journal {
         self.progress.borrow().number
     }
 
+    /// Shows in the list what the agent works with.
+    pub fn show_uses(&self, uses: Uses) {
+        let list = &self.store.list;
+        list.change(&self.session, |summary| summary.uses = uses);
+    }
+
     pub fn add(&mut self, events: Vec<Event>) {
         self.events.extend(events);
     }
@@ -211,6 +217,9 @@ impl Journal {
                 events.push(event);
             }
         }
+        let begins = running && !self.running;
+        let has_message = |event: &Event| matches!(event, Event::Message { .. });
+        let has_message = events.iter().any(has_message);
         let has_changed = standing != self.standing || running != self.running;
         let changed = has_changed.then_some((&standing, running));
         let pool = &self.store.pool;
@@ -232,6 +241,11 @@ impl Journal {
             summary.requests = standing.requests();
             summary.waits_since = standing.waits_since();
             summary.running = running;
+            if begins {
+                summary.uses = Uses::default();
+            }
+            // What was chosen counts for it.
+            summary.choice_waits &= !has_message;
         });
         store.news.add(&self.session, Ok(number));
         self.progress
@@ -277,15 +291,17 @@ async fn insert_session(
 ) -> Result<u64, Unstored> {
     let mut transaction = pool.begin().await?;
     let query = "INSERT INTO session \
-                 (id, agent, folder, running, title, state, model, last_message) \
-                 VALUES (?, ?, ?, 1, ?, ?, ?, ?)";
+                 (id, agent, folder, running, title, state, mode, model, effort, last_message) \
+                 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)";
     sqlx::query(query)
         .bind(&new.id.0)
         .bind(new.agent.stored())
         .bind(new.folder.as_os_str().as_bytes())
         .bind(&standing.title)
         .bind(standing.below.stored())
-        .bind(&new.model)
+        .bind(new.choices.mode.map(Mode::stored))
+        .bind(&new.choices.model)
+        .bind(&new.choices.effort)
         .bind(integer(standing.last_message))
         .execute(&mut *transaction)
         .await?;

@@ -14,8 +14,8 @@ use crate::message::Message;
 use crate::session::Unread;
 use crate::store::Journal;
 use crate::{
-    Agent, AgentKind, ClaudeCode, ClaudeCodeDriver, Codex, CodexSettings, Program, ProgramError,
-    Session, Setup, Start,
+    Agent, AgentKind, Choices, ClaudeCode, ClaudeCodeDriver, Codex, Program, ProgramError, Session,
+    Setup, Start,
 };
 
 /// A session whose agent has to start.
@@ -23,7 +23,7 @@ pub(super) struct Launch {
     pub agent: AgentKind,
     /// Where a person lets agents work, or why the run cannot begin.
     pub folder: Result<PathBuf, String>,
-    pub model: Option<String>,
+    pub choices: Choices,
     pub journal: Journal,
     /// The messages that the agent does not know, the oldest first.
     pub waiting: Vec<(u64, Message)>,
@@ -41,7 +41,7 @@ impl Host {
     /// Returns at once.
     pub(super) fn launch(&self, launch: Launch) -> Session {
         match launch.agent {
-            AgentKind::Codex => self.run(Codex::new(CodexSettings::default()), launch),
+            AgentKind::Codex => self.run(Codex::new(), launch),
             AgentKind::ClaudeCode => self.run_claude_code(launch),
         }
     }
@@ -51,7 +51,7 @@ impl Host {
         let setup = Setup {
             folder: launch.folder.clone().unwrap_or_default(),
             resume: launch.journal.resume(),
-            model: launch.model,
+            choices: launch.choices,
         };
         let host = self.clone();
         let start = async move {
@@ -89,7 +89,7 @@ impl Host {
         let setup = Setup {
             folder: launch.folder.clone().unwrap_or_default(),
             resume: launch.journal.resume(),
-            model: launch.model,
+            choices: launch.choices,
         };
         let arguments = agent.arguments(&setup);
         let host = self.clone();

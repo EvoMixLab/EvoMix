@@ -3,6 +3,7 @@ use std::path::Path;
 use evomix_protocol::{AgentKind, Why};
 
 use super::*;
+use crate::Choices;
 use crate::store::state::tests::asked;
 
 /// Stores a session with one message in this folder.
@@ -12,7 +13,7 @@ async fn created(folder: &Path) -> Result<(Store, Journal), SendError> {
         id: SessionId("s".to_owned()),
         agent: AgentKind::Codex,
         folder: folder.to_owned(),
-        model: None,
+        choices: Choices::default(),
         message: MessageId("m".to_owned()),
         text: "Fix the login".to_owned(),
         attachments: Vec::new(),
