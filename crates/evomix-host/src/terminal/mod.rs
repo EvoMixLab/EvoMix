@@ -75,9 +75,9 @@ impl Terminal {
         let mut state = self.shared.state();
         let (columns, rows) = state.size.last();
         let running = state.begin(screen(columns, rows, self.shared.options.lines_above));
-        let reported = running.reported();
         let task = Task::new(Arc::clone(&self.shared), program, running);
         drop(state);
+        let reported = task.reported();
         // A terminal that has ended already takes no size, and the task sees its end.
         let _ = task.pty.resize(rows, columns);
         tokio::spawn(task.run());

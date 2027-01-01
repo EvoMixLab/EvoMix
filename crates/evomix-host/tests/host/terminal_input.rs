@@ -99,8 +99,11 @@ async fn more_than_1_mb_is_refused_and_changes_nothing() -> TestResult {
     let _program = run(&terminal, &reader("", &file)).await?;
     let mut window = Window::open(&terminal).await;
     window.shows("ready").await?;
-    let paste = Input::Paste("x".repeat((1 << 20) + 1));
-    assert!(window.view.input(paste) == Err(InputError::Full));
+    // Nothing would be left of the second text, but cleaning 100 MB takes seconds.
+    for letter in ["x", "\x07"] {
+        let paste = Input::Paste(letter.repeat((1 << 20) + 1));
+        assert!(window.view.input(paste) == Err(InputError::Full));
+    }
     let last = in_time(terminal.watch(|screen| Some(screen.last_input()))).await??;
     assert!(last.is_none(), "nothing has happened");
     window.view.input(keys("a"))?;

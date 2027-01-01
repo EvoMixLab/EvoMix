@@ -61,9 +61,17 @@ impl View {
     /// Puts what a person does into the queue. An error if there is no room, or if the program has
     /// ended.
     pub fn input(&self, input: Input) -> Result<(), InputError> {
-        let size = self.own().size;
         let mut state = self.shared.state();
+        if is_used(&input)
+            && let Some((columns, rows)) = self.own().size
+        {
+            state.ask_for_size(columns, rows);
+        }
         let running = state.running()?;
+        if let Input::Paste(text) = &input {
+            // Cleaning 100 MB would hold up everybody for seconds.
+            running.queue.has_room(text.len())?;
+        }
         let bytes = bytes(&input, &running.screen, self.shared.options.line_break);
         if !bytes.is_empty() {
             running.queue.add_typed(bytes)?;
@@ -71,9 +79,6 @@ impl View {
         }
         if is_used(&input) {
             running.screen.set_last_input(Instant::now());
-            if let Some((columns, rows)) = size {
-                state.ask_for_size(columns, rows);
-            }
         }
         Ok(())
     }
@@ -81,8 +86,10 @@ impl View {
     /// The size that fits into this view. The latest call of any view counts, at once or after a
     /// short wait.
     pub fn resize(&self, columns: u16, rows: u16) {
+        // Locked first, or a key at the same time could bring back the size before this one.
+        let mut state = self.shared.state();
         self.own().size = Some((columns, rows));
-        self.shared.state().ask_for_size(columns, rows);
+        state.ask_for_size(columns, rows);
     }
 
     fn own(&self) -> MutexGuard<'_, Own> {

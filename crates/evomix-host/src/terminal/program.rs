@@ -21,7 +21,6 @@ pub(super) struct Running {
     pub number: u64,
     pub screen: Screen,
     pub queue: Queue,
-    reported: watch::Sender<Reported>,
     /// Wakes the task when there is something to write, or a new size. When it is gone, the task
     /// ends.
     bell: watch::Sender<()>,
@@ -33,38 +32,30 @@ impl Running {
             number,
             screen,
             queue: Queue::default(),
-            reported: watch::Sender::default(),
             bell: watch::Sender::default(),
         }
-    }
-
-    pub(super) fn reported(&self) -> watch::Receiver<Reported> {
-        self.reported.subscribe()
     }
 
     pub(super) fn ring(&self) {
         self.bell.send_replace(());
     }
 
-    /// Takes in output. Gives the time until which the end of a marked screen is awaited.
-    pub(super) fn read(&mut self, output: &[u8]) -> Result<Option<Instant>, Crashed> {
+    pub(super) fn read(&mut self, output: &[u8]) -> Result<Said, Crashed> {
         let said = self.screen.read(output)?;
-        Ok(self.take_in(&said))
+        Ok(self.take_in(said))
     }
 
-    fn give_up_waiting(&mut self) -> Result<Option<Instant>, Crashed> {
+    fn give_up_waiting(&mut self) -> Result<Said, Crashed> {
         let said = self.screen.give_up_waiting()?;
-        Ok(self.take_in(&said))
+        Ok(self.take_in(said))
     }
 
-    fn take_in(&mut self, said: &Said) -> Option<Instant> {
+    fn take_in(&mut self, said: Said) -> Said {
         if !said.answers.is_empty() {
             self.queue.add_answers(&said.answers);
             self.ring();
         }
-        self.reported
-            .send_if_modified(|reported| reported.add(said));
-        self.screen.deadline()
+        said
     }
 }
 
@@ -75,6 +66,7 @@ pub(super) struct Task {
     pub pty: Pty,
     number: u64,
     bell: watch::Receiver<()>,
+    reported: watch::Sender<Reported>,
 }
 
 impl Task {
@@ -84,7 +76,12 @@ impl Task {
             pty,
             number: running.number,
             bell: running.bell.subscribe(),
+            reported: watch::Sender::default(),
         }
+    }
+
+    pub(super) fn reported(&self) -> watch::Receiver<Reported> {
+        self.reported.subscribe()
     }
 
     /// Reads and writes at the same time. So a program that does not read holds up nothing that it
@@ -97,25 +94,35 @@ impl Task {
         };
     }
 
-    async fn read(&self) -> Result<(), Ended> {
+    pub(super) async fn read(&self) -> Result<(), Ended> {
         let mut buffer = vec![0; READ];
+        // Until then the end of a marked screen is awaited.
         let mut deadline = None;
         loop {
+            let said;
             select! {
                 // The end of a marked screen may be there although its time is up.
                 biased;
                 count = self.pty.read(&mut buffer) => {
                     let count = count.ok().filter(|&count| count > 0).ok_or(Ended)?;
                     let mut state = self.shared.state();
-                    deadline = state.program(self.number)?.read(&buffer[..count])?;
+                    let running = state.program(self.number)?;
+                    said = running.read(&buffer[..count])?;
+                    deadline = running.screen.deadline();
                 }
                 () = reached(deadline) => {
                     let mut state = self.shared.state();
-                    deadline = state.program(self.number)?.give_up_waiting()?;
+                    let running = state.program(self.number)?;
+                    said = running.give_up_waiting()?;
+                    deadline = running.screen.deadline();
                 }
             }
+            // This waits for everybody who looks at the reports. They may use the terminal
+            // meanwhile, so the state must not be locked here.
+            self.reported
+                .send_if_modified(|reported| reported.add(&said));
             self.shared.changed();
-            // tokio lets a task read 128 times in a row, and nothing is written in the meantime.
+            // Without this, the task reads on while there is output, and nothing else is done.
             yield_now().await;
         }
     }

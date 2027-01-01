@@ -4,7 +4,7 @@
 use std::future::{Future, ready};
 use std::os::fd::OwnedFd;
 use std::pin::pin;
-use std::sync::Arc;
+use std::sync::{Arc, Barrier, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -17,7 +17,7 @@ use tokio::task::yield_now;
 use tokio::time::{advance, sleep, timeout};
 
 use super::frames::microseconds;
-use super::program::Task;
+use super::program::{Running, Task};
 use super::{InputError, Options, Screen, Terminal, View};
 use crate::pty::Pty;
 
@@ -85,6 +85,16 @@ async fn a_change_comes_at_once_and_the_next_one_16_ms_later() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn a_click_counts_for_the_size_also_while_nothing_runs() {
+    let terminal = Terminal::new(OPTIONS);
+    let (one, other) = (terminal.open(), terminal.open());
+    one.resize(100, 30);
+    other.resize(60, 20);
+    assert!(one.input(Input::Keys("x".to_owned())) == Err(InputError::Ended));
+    assert_eq!(terminal.size(), (100, 30));
+}
+
 #[tokio::test]
 async fn a_program_begins_with_the_size_that_was_asked_for_last() -> TestResult {
     let terminal = Terminal::new(OPTIONS);
@@ -96,6 +106,24 @@ async fn a_program_begins_with_the_size_that_was_asked_for_last() -> TestResult 
     assert_eq!((size.ws_col, size.ws_row), (90, 20));
     let frame = view.after(0).await;
     assert_eq!((frame.columns, frame.rows), (90, 20));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_program_hears_the_first_and_the_last_size_of_a_dragged_window() -> TestResult {
+    let terminal = Terminal::new(OPTIONS);
+    let slave = run(&terminal)?;
+    let view = terminal.open();
+    let columns = || tcgetwinsize(&slave).map(|size| size.ws_col);
+    for asked in (110..=120).rev() {
+        view.resize(asked, 40);
+        sleep(Duration::from_millis(10)).await;
+        assert_eq!(columns()?, 120, "after somebody has asked for {asked}");
+    }
+    sleep(Duration::from_millis(80)).await;
+    assert_eq!(columns()?, 120, "another one may follow");
+    sleep(Duration::from_millis(20)).await;
+    assert_eq!(columns()?, 110);
     Ok(())
 }
 
@@ -124,7 +152,75 @@ async fn a_program_that_prints_without_a_pause_holds_up_nothing_else() -> TestRe
             yield_now().await;
         }
     }
+    let running = terminal.shared.state().running().is_ok();
+    assert!(!running, "a task that is stopped closes the terminal");
     printing.join().map_err(|_| "the thread has failed")?;
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_marked_screen_that_is_finished_counts_although_its_time_is_up() -> TestResult {
+    let terminal = Terminal::new(OPTIONS);
+    let (task, slave) = task(&terminal)?;
+    let mut reading = pin!(task.read());
+    write(&slave, b"\x1b[?2026hhalf")?;
+    while terminal
+        .shared
+        .state()
+        .running()?
+        .screen
+        .deadline()
+        .is_none()
+    {
+        assert!(at_once(reading.as_mut()).await.is_none(), "it goes on");
+        yield_now().await;
+    }
+    assert!(at_once(reading.as_mut()).await.is_none(), "it waits");
+
+    write(&slave, b" and whole\x1b[?2026l")?;
+    task.pty.has_output().await?;
+    advance(Duration::from_secs(1)).await;
+    assert!(at_once(reading.as_mut()).await.is_none(), "it goes on");
+    assert!(rows(&terminal.open().after(0).await)[0] == "half and whole");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_earlier_program_does_not_take_the_new_size_away() -> TestResult {
+    let terminal = Terminal::new(OPTIONS);
+    let (_first, _second) = (task(&terminal)?, task(&terminal)?);
+    terminal.open().resize(90, 20);
+    assert!(terminal.shared.state().resize(1).is_err());
+    let size = terminal.shared.state().resize(2);
+    assert!(size.is_ok_and(|size| size == Some((90, 20))));
+    Ok(())
+}
+
+/// Only on another thread can something change between a look at the screen and the wait for more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn no_change_is_missed_that_comes_while_a_view_looks() -> TestResult {
+    const ROUNDS: usize = 2000;
+    let terminal = Terminal::new(OPTIONS);
+    let _program = run(&terminal)?;
+    let (printing, both) = (terminal.clone(), Arc::new(Barrier::new(2)));
+    let begin = Arc::clone(&both);
+    let printer = thread::spawn(move || {
+        for _ in 0..ROUNDS {
+            begin.wait();
+            let _ = print(&printing, b"x");
+        }
+    });
+    let mut missed = 0;
+    for _ in 0..ROUNDS {
+        let known = terminal.open().after(0).await.revision;
+        // A view that has shown nothing yet does not wait for the next picture.
+        let view = terminal.open();
+        both.wait();
+        let next = timeout(Duration::from_secs(5), view.after(known)).await;
+        missed += usize::from(next.is_err());
+    }
+    printer.join().map_err(|_| "the thread has failed")?;
+    assert_eq!(missed, 0, "of {ROUNDS} changes");
     Ok(())
 }
 
@@ -146,6 +242,28 @@ async fn the_last_words_of_a_program_count_also_while_a_key_waits() -> TestResul
         assert!(frame.ended);
         ending.join().map_err(|_| "the thread has failed")??;
     }
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn nobody_who_looks_at_the_reports_holds_up_the_terminal() -> TestResult {
+    let terminal = Terminal::new(OPTIONS);
+    let (pty, slave) = Pty::open(5, 40)?;
+    let reported = terminal.run(pty);
+    let (tell, hears) = mpsc::channel();
+    let asking = thread::spawn(move || {
+        let is_empty = |running: &mut Running| running.screen.drawn() == 0;
+        while terminal.shared.state().running().is_ok_and(is_empty) {
+            thread::sleep(Duration::from_millis(1));
+        }
+        tell.send(())
+    });
+    let look = reported.borrow();
+    write(&slave, b"\x1b]7501;state=idle\x07")?;
+    let heard = hears.recv_timeout(Duration::from_secs(10));
+    drop(look);
+    asking.join().map_err(|_| "the thread has failed")??;
+    assert!(heard.is_ok(), "the terminal waited for the one who looks");
     Ok(())
 }
 
