@@ -2,5 +2,7 @@
 //! agent works, with the person's own `git`, but without anything that a repository sets up.
 
 mod git;
+mod roots;
 
 pub use git::{Git, GitError};
+pub use roots::{Around, GitFolder, Root, repository_in, root_around};
