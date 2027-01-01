@@ -139,19 +139,15 @@ describe("every decision has its text", () => {
     expect(saysMore(replied)).toBe(true);
   });
 
-  test("only a reason, a permission for the session and answers say more than a state", () => {
-    for (const change of [{ outcome: "refused" as const, reason }, allowedFor(same)]) {
+  test("a reason, a session permission, answers and a misfit say more than a state", () => {
+    for (const change of [
+      { outcome: "refused" as const, reason },
+      allowedFor(same),
+      { outcome: "misfit" as const },
+    ]) {
       expect(saysMore(line(1, change))).toBe(true);
     }
-    for (const outcome of [
-      "allowed",
-      "refused",
-      "over",
-      "expired",
-      "notAnswered",
-      "misfit",
-      null,
-    ] as const) {
+    for (const outcome of ["allowed", "refused", "over", "expired", "notAnswered", null] as const) {
       expect(saysMore(line(1, { outcome }))).toBe(false);
     }
   });
