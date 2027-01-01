@@ -96,9 +96,9 @@ function refused({ topic, reason }: RequestLine): string {
   return reason === null ? t("decision.refused") : t("decision.refusedWith", { reason });
 }
 
-/** Whether the end of a request says more than the state of its tool call. */
-export function saysMore({ reason, grants, replies }: RequestLine): boolean {
-  return reason !== null || grants.length > 0 || replies.length > 0;
+/** Whether a request says more than the state of its tool call. A misfit always does. */
+export function saysMore({ outcome, reason, grants, replies }: RequestLine): boolean {
+  return outcome === "misfit" || reason !== null || grants.length > 0 || replies.length > 0;
 }
 
 /** "Yes", or what the person has written. */
