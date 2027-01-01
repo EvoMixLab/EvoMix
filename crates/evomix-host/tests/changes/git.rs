@@ -111,7 +111,7 @@ async fn a_relative_folder_in_the_path_does_not_count() -> TestResult {
     Ok(())
 }
 
-/// An agent could have written it.
+/// An agent could have written it, and could let a link lead somewhere else.
 #[tokio::test]
 async fn a_git_from_the_folder_of_the_session_does_not_count() -> TestResult {
     let folder = tempfile::tempdir()?;
@@ -125,8 +125,22 @@ async fn a_git_from_the_folder_of_the_session_does_not_count() -> TestResult {
 
     let found = find([&tools, &links, &other], &session).await??;
     assert_eq!(found.path(), outer);
-    let found = find([&tools, &links], &session).await?;
-    assert!(matches!(found, Err(GitError::Missing)), "{found:?}");
+    let (outward, through) = (session.join("outward"), folder.path().join("through"));
+    fs::create_dir(&outward)?;
+    symlink(&outer, outward.join("git"))?;
+    symlink(&other, session.join("bin"))?;
+    symlink(outward.join("git"), links.join("git 2"))?;
+    fs::create_dir(&through)?;
+    symlink("../links/git 2", through.join("git"))?;
+    let inside = [&tools, &links, &outward, &session.join("bin"), &through];
+    let found = find(inside.into_iter().chain([&other]), &session).await??;
+    assert_eq!(found.path(), outer);
+    let error = find(inside, &session)
+        .await?
+        .err()
+        .ok_or("all are inside")?;
+    let words = "git is not in the PATH, or only in the folder of the session";
+    assert_eq!(error.to_string(), words);
     let found = find([&tools, &links, &other], &other).await??;
     assert_eq!(found.path(), inner);
     Ok(())

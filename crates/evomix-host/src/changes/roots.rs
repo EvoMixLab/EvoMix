@@ -6,10 +6,14 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use rustix::fs::{Mode, OFlags};
+use rustix::io::Errno;
 use tokio::task::spawn_blocking;
 
 /// In bytes. The files in which Git names another folder hold only its path.
 const LONGEST_LINK: u64 = 8 * 1024;
+
+/// How many links one path may have. Linux takes no more, either.
+const MOST_LINKS: usize = 40;
 
 /// What a snapshot looks at: a repository, or the folder itself if it is in none.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,10 +102,33 @@ fn is_closed(root: &Path, error: &io::Error) -> bool {
     error.kind() == ErrorKind::PermissionDenied && root.join(".git").is_dir()
 }
 
-/// Whether this stands in the folder or anywhere below it, under whatever name.
-pub(super) fn is_inside(place: &Path, folder: &Path) -> io::Result<bool> {
-    let (place, folder) = (fs::canonicalize(place)?, identity(folder));
-    Ok(place.ancestors().any(|around| identity(around) == folder))
+/// Whether the way to this leads through the folder, be it only to a link that stands there.
+pub(super) fn leads_through(place: &Path, folder: &Path) -> io::Result<bool> {
+    let Some(folder) = identity(folder) else {
+        return Ok(false);
+    };
+    let (mut here, mut links) = (PathBuf::new(), 0);
+    let mut ahead = steps(place);
+    while let Some(step) = ahead.pop() {
+        here.push(step);
+        if identity(&here) == Some(folder) {
+            return Ok(true);
+        }
+        if let Ok(link) = fs::read_link(&here) {
+            links += 1;
+            if links > MOST_LINKS {
+                return Err(Errno::LOOP.into());
+            }
+            here.pop();
+            ahead.extend(steps(&link));
+        }
+    }
+    Ok(false)
+}
+
+/// The names in a path, the first one at the end.
+fn steps(path: &Path) -> Vec<PathBuf> {
+    path.iter().rev().map(PathBuf::from).collect()
 }
 
 /// Whether a disk begins here. On macOS many folders belong to another volume than the one around
@@ -145,9 +172,12 @@ fn repository_at(place: &Path, folder: &Path) -> io::Result<Option<GitFolder>> {
     let path = link.strip_prefix(b"gitdir: ");
     let path = path.ok_or_else(|| io::Error::other("it does not name a folder"))?;
     let own = folder.join(OsStr::from_bytes(path));
-    let git = git_folder(&own)?;
-    let nowhere = || io::Error::other(format!("{} is no repository", own.display()));
-    git.ok_or_else(nowhere).map(Some)
+    let name = own.display();
+    match git_folder(&own) {
+        Ok(Some(git)) => Ok(Some(git)),
+        Ok(None) => Err(io::Error::other(format!("{name} is no repository"))),
+        Err(error) => Err(io::Error::new(error.kind(), format!("{name}: {error}"))),
+    }
 }
 
 fn git_folder(own: &Path) -> io::Result<Option<GitFolder>> {

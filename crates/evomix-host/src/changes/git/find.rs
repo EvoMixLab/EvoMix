@@ -8,7 +8,7 @@ use tokio::process::Command;
 use tokio::task::spawn_blocking;
 
 use super::{GitError, failed, run, without_variables};
-use crate::changes::roots::is_inside;
+use crate::changes::roots::leads_through;
 use crate::output::answer_to;
 use crate::program::find_in;
 use crate::{Environment, Version};
@@ -28,7 +28,7 @@ pub(super) async fn path_of(environment: &Environment, root: &Path) -> Result<Pa
     Err(GitError::Missing)
 }
 
-/// Goes on behind a program that stands in `root`, or that is a link to there.
+/// Goes on behind a program to which the way leads through `root`.
 async fn find_outside(
     root: &Path,
     folders: &OsStr,
@@ -39,9 +39,9 @@ async fn find_outside(
             continue;
         };
         let (program, root) = (path.clone(), root.to_owned());
-        let asked = spawn_blocking(move || is_inside(&program, &root)).await;
-        let is_inside = asked.map_err(io::Error::from).flatten();
-        if !is_inside.map_err(|error| no_version(&path, &error))? {
+        let asked = spawn_blocking(move || leads_through(&program, &root)).await;
+        let leads_through = asked.map_err(io::Error::from).flatten();
+        if !leads_through.map_err(|error| no_version(&path, &error))? {
             return Ok(Some(path));
         }
     }

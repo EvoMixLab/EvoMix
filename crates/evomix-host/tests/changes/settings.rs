@@ -227,7 +227,13 @@ async fn a_folder_without_a_repository_is_read_as_after_git_init() -> TestResult
     let lab = Lab::new()?;
     let git = git(&[("HOME", &lab.home)]).await?;
     let of_the_person = lab.home.join(".gitconfig");
+    // On a disk that tells capitals apart, these are two files.
+    let both = lab.place.join("Both");
+    fs::create_dir(&both)?;
+    fs::write(both.join("notes"), "")?;
+    fs::write(both.join("NOTES"), "")?;
     for (name, settings) in [
+        ("Both", ""),
         ("Notes", ""),
         ("Notes/2026/12", ""),
         (

@@ -293,3 +293,41 @@ async fn nothing_of_a_repository_is_started() -> TestResult {
     assert!(started.exists());
     Ok(())
 }
+
+/// Two states of stored files. The second one says that all of them are binary, and so do the index and the
+/// last commit of the store.
+const STORED: &str = r#"
+git() {
+    command git --git-dir=store -c user.name=Me -c user.email=me@example.com "$@"
+}
+add() {
+    content=$(printf "$2" | git hash-object -w --stdin)
+    printf "100644 $content\t$1\n" | git update-index --index-info
+}
+command git init --quiet --bare store
+add cart.ts 'one\ntwo\n'
+git tag before $(git write-tree)
+add cart.ts 'one\nthree\n'
+add .gitattributes '* binary\n'
+git tag after $(git write-tree)
+commit=$(git commit-tree -m after after)
+echo $commit > store/HEAD
+"#;
+
+/// Otherwise an agent could hide with one line what it has changed.
+#[tokio::test]
+async fn attributes_among_stored_files_do_not_count() -> TestResult {
+    let lab = tempfile::tempdir()?;
+    shell(lab.path(), STORED)?;
+    let path = env::var_os("PATH").unwrap_or_default();
+    let environment = [("PATH", path)].into_iter().collect();
+    let git = Git::find(environment, lab.path()).await?;
+
+    let mut command = git.command(&lab.path().join("store"), None);
+    command.args(["diff-tree", "-r", "--numstat", "before", "after"]);
+    let output = run("diff-tree", command, Vec::new()).await?.output;
+
+    let lines = "1\t0\t.gitattributes\n1\t1\tcart.ts\n";
+    assert_eq!(String::from_utf8(output)?, lines);
+    Ok(())
+}

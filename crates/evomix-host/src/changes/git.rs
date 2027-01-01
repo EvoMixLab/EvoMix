@@ -28,7 +28,8 @@ const VARIABLES: [(&str, &str); 9] = [
 
 /// How Git notices that a file has changed, and that it starts no program for it.
 const OPTIONS: [&str; 9] = [
-    "core.bare=false",
+    // Otherwise 2.43 to 2.45 take the attributes of the last commit in a bare store.
+    "attr.tree=",
     "core.fileMode=true",
     "core.trustctime=true",
     "core.checkStat=default",
@@ -72,8 +73,9 @@ impl Git {
     }
 
     /// With the store as its repository, and with nothing of the settings of the person and the
-    /// repository. Without `root` it works on stored contents alone, and of all attributes only those in
-    /// `info/attributes` of the store count.
+    /// repository. Without `root` it works on stored contents alone. Of all attributes, only those in
+    /// `info/attributes` of the store count then, if the store was made with `git init --bare`. In another
+    /// one, a stored `.gitattributes` would hide from people what an agent has changed.
     ///
     /// Submodules have settings of their own, which can name a program. So `status`, `diff`, `diff-files` and
     /// `diff-index` need `--ignore-submodules=all`, and no setting replaces it. Nothing keeps `add` out.
@@ -198,7 +200,9 @@ impl GitError {
 impl fmt::Display for GitError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Missing => formatter.write_str("git is not in the PATH"),
+            Self::Missing => {
+                formatter.write_str("git is not in the PATH, or only in the folder of the session")
+            }
             Self::TooOld { path, found } => write!(
                 formatter,
                 "{} is version {found}, and EvoMix needs {LOWEST} or later",

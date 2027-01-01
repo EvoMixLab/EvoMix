@@ -249,6 +249,7 @@ async fn what_cannot_be_read_is_an_error() -> TestResult {
     let source = shop.join("src");
     fs::create_dir(&source)?;
     let around = root(&work, whole(&work.join(".git")));
+    let closed_repository = format!("{}: {CLOSED}", shop.join("all").display());
     for (change, back, reason, goes_on) in [
         ("chmod 0 .git", "chmod 755 .git", CLOSED, true),
         ("chmod 0 .git/HEAD", "chmod 644 .git/HEAD", CLOSED, true),
@@ -262,6 +263,12 @@ async fn what_cannot_be_read_is_an_error() -> TestResult {
             "mv .git all; echo 'gitdir: all' > .git; chmod 0 .git",
             "rm -f .git; mv all .git",
             CLOSED,
+            false,
+        ),
+        (
+            "mv .git all; echo 'gitdir: all' > .git; chmod 0 all",
+            "chmod 755 all; rm .git; mv all .git",
+            &closed_repository,
             false,
         ),
     ] {
