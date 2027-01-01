@@ -3,10 +3,10 @@
 use evomix_protocol::{Action, Approval, Detail, Grant};
 use serde_json::Value;
 
-use super::fields::{Fields, Unclear};
 use super::form::{FILES, RIGHTS, TOOL};
 use super::{edits, rights, tool};
 use crate::codex::calls::Calls;
+use crate::fields::{Fields, Unclear};
 
 /// What changes nothing about what the person allows. The last ones would write into the files of
 /// Codex, which EvoMix never offers.

@@ -1,10 +1,15 @@
-use evomix_protocol::Detail;
+//! The fields of what an agent asks a person, and why nobody can be asked.
+
+use evomix_protocol::{AgentKind, Detail, Request};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-/// The fields of a request, in the order of Codex. Whoever understands one takes it out. What is left
-/// becomes details, so that the person sees everything that they allow.
+/// The most bytes that a request can have in its stored form.
+const LARGEST: usize = 32 << 20;
+
+/// The fields of a request, in the order of the agent. Whoever understands one takes it out. What is
+/// left becomes details, so that the person sees everything that they allow.
 #[derive(Default, Deserialize)]
 pub struct Fields(Map<String, Value>);
 
@@ -15,7 +20,7 @@ pub enum Unclear {
     /// What is missing, or cannot be read.
     Incomplete(String),
     TooBig,
-    /// Codex waits for another request with the same name.
+    /// The agent waits for another request with the same name.
     Double,
 }
 
@@ -71,27 +76,32 @@ impl Unclear {
         Self::Incomplete(format!("EvoMix cannot read its `{name}`."))
     }
 
+    /// Fails if the request is too big for anybody to look at.
+    pub fn check_size(request: &Request) -> Result<(), Self> {
+        let form = serde_json::to_string(request).unwrap_or_default();
+        if form.len() > LARGEST {
+            return Err(Self::TooBig);
+        }
+        Ok(())
+    }
+
     /// What the conversation says about the request.
-    pub fn explain(self) -> String {
+    pub fn explain(self, agent: AgentKind) -> String {
+        let agent = agent.name();
         match self {
-            Self::Unknown(name) => {
-                format!(
-                    "Codex asked for something that EvoMix cannot show.\nEvoMix refused it.\n{name}"
-                )
-            }
-            Self::Incomplete(missing) => {
-                format!(
-                    "Codex asked without saying what it wants to do.\nEvoMix refused it.\n{missing}"
-                )
-            }
+            Self::Unknown(name) => format!(
+                "{agent} asked for something that EvoMix cannot show.\nEvoMix refused it.\n{name}"
+            ),
+            Self::Incomplete(missing) => format!(
+                "{agent} asked without saying what it wants to do.\nEvoMix refused it.\n{missing}"
+            ),
             Self::TooBig => {
-                "Codex asked for something that is too big to show.\nEvoMix refused it.".to_owned()
+                format!("{agent} asked for something that is too big to show.\nEvoMix refused it.")
             }
-            Self::Double => {
-                "Codex used one name for two requests, so an answer could reach the wrong one.\n\
+            Self::Double => format!(
+                "{agent} used one name for two requests, so an answer could reach the wrong one.\n\
                  EvoMix refused both."
-                    .to_owned()
-            }
+            ),
         }
     }
 }

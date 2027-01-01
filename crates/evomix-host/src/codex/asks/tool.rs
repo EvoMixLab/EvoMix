@@ -4,8 +4,8 @@ use evomix_protocol::{Action, Grant};
 use serde_json::{Value, json};
 
 use super::approval::{Wanted, approval, others};
-use super::fields::{Fields, Unclear};
 use crate::codex::calls::Calls;
+use crate::fields::{Fields, Unclear};
 
 pub fn read(mut fields: Fields, thread: &str, calls: &Calls) -> Result<Wanted, Unclear> {
     let server: String = fields.need("serverName")?;

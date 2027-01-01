@@ -2,7 +2,6 @@
 
 mod approval;
 mod edits;
-mod fields;
 mod form;
 mod names;
 mod rights;
@@ -13,19 +12,16 @@ use std::collections::{HashMap, HashSet};
 use evomix_protocol::{About, Answer, Approval, Refusals, Request, Why};
 use serde_json::{Value, json};
 
-use self::fields::{Fields, Unclear};
 pub use self::form::Form;
 use self::form::Name;
 use self::names::Names;
 use super::calls::Calls;
 use super::message::{self, Message};
-use crate::{Event, Step};
+use crate::fields::{Fields, Unclear};
+use crate::{AgentKind, Event, Step};
 
 /// How EvoMix calls its own request to end a turn. The identifier of the turn follows.
 pub const INTERRUPT: &str = "interrupt:";
-
-/// The most bytes that a request can have in its stored form.
-const LARGEST: usize = 32 << 20;
 
 #[derive(Default)]
 pub struct Asks {
@@ -77,7 +73,7 @@ impl Asks {
                 self.tell(own)
             }
             Err(unclear) => {
-                events.push(Event::Failed(unclear.explain()));
+                events.push(Event::Failed(unclear.explain(AgentKind::Codex)));
                 Step {
                     lines: vec![result(&id, &form.refusal())],
                     events,
@@ -115,10 +111,7 @@ impl Asks {
                 ..wanted.approval
             }),
         };
-        let form = serde_json::to_string(&request).unwrap_or_default();
-        if form.len() > LARGEST {
-            return Err(Unclear::TooBig);
-        }
+        Unclear::check_size(&request)?;
         Ok((thread, turn, request))
     }
 
