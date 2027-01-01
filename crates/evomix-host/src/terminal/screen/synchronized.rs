@@ -43,7 +43,7 @@ impl Screen {
         self.note_first_line();
         Ok(Said {
             answers,
-            reports: Vec::new(),
+            ..Said::default()
         })
     }
 

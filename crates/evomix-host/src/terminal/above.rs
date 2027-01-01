@@ -18,8 +18,6 @@ pub(super) struct Above {
     end: u64,
     /// The address of the newest line above the screen, as of the last read.
     newest: usize,
-    /// The second screen was resized, so the numbers are new once the first screen is back.
-    wrapped: bool,
 }
 
 impl Above {
@@ -29,17 +27,27 @@ impl Above {
             start: 0,
             end: 0,
             newest: 0,
-            wrapped: false,
         }
+    }
+
+    /// The next line gets this number. There are none yet.
+    pub(super) fn begin_with(&mut self, number: u64) {
+        self.start = number;
+        self.end = number;
     }
 
     pub(super) fn range(&self) -> Range<u64> {
         self.start..self.end
     }
 
+    /// Whether an old line goes for each new one.
+    pub(super) fn is_full(&self) -> bool {
+        self.end - self.start >= self.keep as u64
+    }
+
     /// After a read on the first screen.
     pub(super) fn after_read(&mut self, grid: &mut Grid<Cell>) {
-        if std::mem::take(&mut self.wrapped) || self.start == self.end {
+        if self.start == self.end {
             return self.renumber(grid);
         }
         let size = grid.history_size();
@@ -60,13 +68,9 @@ impl Above {
         }
     }
 
-    /// After a new size. On the second screen the numbers wait until the first one is back.
-    pub(super) fn resized(&mut self, grid: &mut Grid<Cell>, second_screen: bool) {
-        if second_screen {
-            self.wrapped = true;
-        } else {
-            self.renumber(grid);
-        }
+    /// After a new size of the first screen.
+    pub(super) fn resized(&mut self, grid: &mut Grid<Cell>) {
+        self.renumber(grid);
     }
 
     /// Scrolls the view one line up, so that the emulator counts the lines that go out from here,

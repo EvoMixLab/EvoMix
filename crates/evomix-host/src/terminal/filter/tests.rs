@@ -256,7 +256,9 @@ fn the_question_about_reports_is_answered_in_both_forms() {
         b"\x1b]7501;?\x07".as_slice(),
         b"\x1b]7501;?\x1b\\".as_slice(),
     ] {
-        assert!(Filter::default().read(query).answers == REPORTS.as_bytes());
+        let passed = Filter::default().read(query);
+        assert!(passed.answers == REPORTS.as_bytes());
+        assert!(passed.was_asked, "somebody wants to know");
     }
 }
 
@@ -265,6 +267,7 @@ fn the_question_about_reports_gets_no_answer_after_idle() {
     let mut filter = Filter::default();
     let passed = filter.read(b"\x1b]7501;state=idle:app=claude-code\x07");
     assert_eq!(passed.reports, [ReportedState::Idle]);
+    assert!(!passed.was_asked, "a report is no question");
     assert!(filter.read(b"\x1b]7501;?\x07").answers.is_empty());
 }
 

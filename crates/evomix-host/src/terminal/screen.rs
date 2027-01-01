@@ -6,8 +6,7 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::Dimensions;
-use alacritty_terminal::index::{Column, Line as GridLine};
-use alacritty_terminal::term::cell::Flags;
+use alacritty_terminal::index::Line as GridLine;
 use alacritty_terminal::term::{Config, Osc52, Term, TermMode};
 use alacritty_terminal::vte::ansi::Processor;
 use evomix_protocol::terminal::{Cell, Line, Style};
@@ -22,17 +21,20 @@ use synchronized::advance;
 mod answers;
 mod damage;
 mod modes;
+mod resize;
 mod synchronized;
 
 /// The emulator has crashed, and what it kept cannot be read any more.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Crashed;
 
-/// What one read gives back: the answers for the program, and the reports about its state.
+/// What one read gives back: the answers for the program, and what it says about its state.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(super) struct Said {
     pub answers: Vec<u8>,
     pub reports: Vec<ReportedState>,
+    /// The program wants to know whether somebody understands its reports.
+    pub was_asked: bool,
 }
 
 /// The emulator of one terminal, with the numbers of the lines above its screen. A view only reads
@@ -43,6 +45,10 @@ pub struct Screen {
     events: Receiver<Event>,
     parser: Processor,
     above: Above,
+    /// The size has changed since the program has left the first screen for the second one.
+    first_was_resized: bool,
+    /// Since a new size, the emulator makes 1,000 rows if a single one is missing.
+    has_spare_rows: bool,
     columns: u16,
     rows: u16,
     title: String,
@@ -119,6 +125,8 @@ impl Screen {
             events,
             parser: Processor::new(),
             above: Above::new(lines_above),
+            first_was_resized: false,
+            has_spare_rows: false,
             columns,
             rows,
             title: String::new(),
@@ -129,6 +137,12 @@ impl Screen {
             dark: false,
             crashed: false,
         }
+    }
+
+    /// The lines that go out above this new screen get their numbers from here on.
+    pub(super) fn numbered_from(mut self, number: u64) -> Self {
+        self.above.begin_with(number);
+        self
     }
 
     /// Reads what the program wrote. Its answers come first from the filter, then from the
@@ -146,36 +160,8 @@ impl Screen {
         Ok(Said {
             answers,
             reports: passed.reports,
+            was_asked: passed.was_asked,
         })
-    }
-
-    /// Needs at least two columns: with one, the emulator looks for room for a wide letter forever.
-    pub(super) fn resize(&mut self, columns: u16, rows: u16) -> Result<(), Crashed> {
-        self.alive()?;
-        if (columns, rows) == (self.columns, self.rows) {
-            return Ok(());
-        }
-        self.emulate(|_, term| term.resize(Size::new(columns, rows)))?;
-        self.columns = columns;
-        self.rows = rows;
-        let second_screen = self.is_full_screen();
-        if second_screen {
-            self.clear_halves_at_the_edge();
-        }
-        self.above.resized(self.term.grid_mut(), second_screen);
-        Ok(())
-    }
-
-    /// A second screen that gets narrower can cut a wide letter in half. The next letter in that
-    /// place would make the emulator delete the one before it.
-    fn clear_halves_at_the_edge(&mut self) {
-        let edge = Column(usize::from(self.columns) - 1);
-        for row in 0..i32::from(self.rows) {
-            let cell = &mut self.term.grid_mut()[GridLine(row)][edge];
-            if cell.flags.contains(Flags::WIDE_CHAR) {
-                cell.clear_wide();
-            }
-        }
     }
 
     pub(super) fn set_dark(&mut self, dark: bool) {
@@ -291,8 +277,18 @@ impl Screen {
 
     /// Gives the lines that went out their numbers. The second screen has none.
     fn number_lines(&mut self) {
-        if !self.is_full_screen() {
+        if self.is_full_screen() {
+            return;
+        }
+        if std::mem::take(&mut self.first_was_resized) {
+            self.above.resized(self.term.grid_mut());
+        } else {
             self.above.after_read(self.term.grid_mut());
+        }
+        // From here on, no row is missing any more.
+        if self.has_spare_rows && self.above.is_full() {
+            self.term.grid_mut().truncate();
+            self.has_spare_rows = false;
         }
     }
 
@@ -302,18 +298,12 @@ impl Screen {
         if self.first_line.is_some() || self.is_full_screen() {
             return;
         }
-        let first = self
-            .kept_rows()
-            .find(|&row| !self.line(row).runs.is_empty());
-        if let Some(row) = first.filter(|&row| i32::from(self.cursor().row) > row) {
-            let text: String = self
-                .line(row)
-                .runs
-                .iter()
-                .map(|run| run.text.as_str())
-                .collect();
-            self.first_line = Some(text);
-        }
+        let mut above_cursor = self.kept_rows().start..i32::from(self.cursor().row);
+        self.first_line = above_cursor.find_map(|row| {
+            let runs = self.line(row).runs;
+            let text: String = runs.iter().map(|run| run.text.as_str()).collect();
+            (!text.is_empty()).then_some(text)
+        });
     }
 }
 

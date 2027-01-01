@@ -31,6 +31,14 @@ fn the_beginning_of_a_marked_screen_alone_counts_as_unfinished() {
 }
 
 #[test]
+fn a_new_screen_can_go_on_with_the_numbers_of_another_one() {
+    let mut screen = Screen::new(20, 4, 1000).numbered_from(500);
+    assert_eq!(screen.above(), 500..500);
+    read(&mut screen, "x\r\n".repeat(13).as_bytes());
+    assert_eq!(screen.above(), 500..510);
+}
+
+#[test]
 fn the_same_size_changes_no_number() {
     let mut screen = Screen::new(20, 4, 1000);
     read(&mut screen, "x\r\n".repeat(50).as_bytes());

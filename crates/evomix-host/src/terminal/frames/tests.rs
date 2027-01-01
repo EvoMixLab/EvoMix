@@ -30,8 +30,8 @@ fn numbers(frame: &Frame) -> Vec<u16> {
     frame.changed.iter().map(|(row, _)| *row).collect()
 }
 
-/// What a view does when it asks (section 7): the host takes what is new, and the view puts
-/// what is newer on top of its copy.
+/// What a view does when it asks: the host takes what is new, and the view puts what is newer on
+/// top of its copy.
 fn ask(frames: &mut Frames, screen: &mut Screen, view: &mut View, text_waits: bool) {
     frames.take(screen, text_waits);
     let since = view.as_ref().map_or(0, |frame| frame.revision);
@@ -77,6 +77,7 @@ fn every_view_ends_up_with_the_screen_of_the_host() -> Result<(), String> {
             ask(&mut frames, &mut screen, view, false);
         }
         let whole = frame_of(&frames, 0)?;
+        assert!(whole.above == screen.above(), "seed {seed}");
         for view in &views {
             let frame = view
                 .as_ref()
@@ -227,7 +228,7 @@ fn after_the_end_nothing_waits_and_nothing_is_wanted() -> Result<(), String> {
 
 #[test]
 fn after_a_crash_the_last_whole_screen_stays() -> Result<(), String> {
-    for (columns, rows) in [(20, 6), (10, 3)] {
+    for (columns, rows) in [(20, 6), (10, 3), (20, 2)] {
         let mut screen = Screen::with_kitty_keyboard(20, 3, 0);
         let mut frames = Frames::new(20, 3);
         read(&mut screen, b"one\r\ntwenty letters stand");

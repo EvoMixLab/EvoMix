@@ -1,32 +1,20 @@
-//! The terminal of an agent: its emulator, the limits on what a program may do, and the screen that
-//! views draw.
+//! The terminal of an agent: its emulator, the limits on what a program may do, the screen that
+//! views draw, and what people type.
 
 mod above;
+mod error;
 mod filter;
 mod frames;
 pub(crate) mod input;
 mod lines;
 #[cfg(test)]
 mod made_up;
+mod queue;
+mod reports;
 mod screen;
+mod size;
 mod waiting;
 
+pub use error::{Ended, InputError};
+pub use reports::{BlockedBy, Reported, ReportedState};
 pub use screen::Screen;
-
-/// What the program has reported about its state (OSC 7501).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReportedState {
-    Idle,
-    Working,
-    Done,
-    Error,
-    Blocked(Option<BlockedBy>),
-}
-
-/// What a blocked program waits for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum BlockedBy {
-    Permission,
-    Question,
-    SignIn,
-}

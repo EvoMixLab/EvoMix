@@ -42,19 +42,18 @@ impl Pty {
             Mode::empty(),
         )?;
         // macOS refuses the size on the master until the slave is open.
-        let size = Winsize {
-            ws_row: rows,
-            ws_col: cols,
-            ws_xpixel: 0,
-            ws_ypixel: 0,
-        };
-        tcsetwinsize(&master, size)?;
+        tcsetwinsize(&master, size(rows, cols))?;
         fcntl_setfl(&master, fcntl_getfl(&master)? | OFlags::NONBLOCK)?;
         // tokio 1.55 deprecates `new` in favour of the unsafe `register`, which `new` calls with
         // the promise that the owned descriptor stays open and the same for the AsyncFd's lifetime.
         #[allow(deprecated)]
         let master = AsyncFd::new(master)?;
         Ok((Self { master }, slave))
+    }
+
+    /// Gives the terminal another size. The program hears about it, unless it is the one it has.
+    pub fn resize(&self, rows: u16, cols: u16) -> io::Result<()> {
+        Ok(tcsetwinsize(self.master.get_ref(), size(rows, cols))?)
     }
 
     /// Whether the terminal is still in line mode (`ICANON`), where a write longer than a line is
@@ -121,6 +120,15 @@ impl Pty {
                 Err(_would_block) => continue,
             }
         }
+    }
+}
+
+fn size(rows: u16, cols: u16) -> Winsize {
+    Winsize {
+        ws_row: rows,
+        ws_col: cols,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
     }
 }
 
