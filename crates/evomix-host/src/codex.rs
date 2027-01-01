@@ -1,5 +1,7 @@
 //! Codex through `codex app-server`, which exchanges one JSON message per line.
 
+mod asks;
+mod changes;
 mod given;
 mod hook;
 mod input;
@@ -12,12 +14,13 @@ mod request;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use evomix_protocol::Answer;
 use serde_json::{Value, json};
 
+use self::asks::Asks;
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
-use crate::agent::answers_unsupported;
 use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
 /// Codex, with the settings of one session.
@@ -33,6 +36,7 @@ pub struct Codex {
     thread: Option<String>,
     last_id: u64,
     turns: Turns,
+    asks: Asks,
 }
 
 /// What a person chose for one session. What is left out, Codex takes from its own configuration.
@@ -43,8 +47,8 @@ pub struct CodexSettings {
     pub approval: Option<ApprovalMode>,
 }
 
-/// The three approval modes that Codex offers. EvoMix cannot ask yet, so what needs approval is
-/// declined.
+/// The three approval modes that Codex offers. EvoMix cannot show every request yet, and declines the
+/// others.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ApprovalMode {
     /// Codex reads, and asks before it changes anything or leaves its sandbox.
@@ -69,22 +73,38 @@ impl Codex {
             thread: None,
             last_id: OPEN,
             turns: Turns::default(),
+            asks: Asks::default(),
         }
     }
 
     fn read(&mut self, line: &str) -> Step {
-        let Ok(message) = serde_json::from_str::<Message>(line) else {
+        let Ok(mut message) = serde_json::from_str::<Message>(line) else {
             return message::unreadable(line);
         };
         let request = message.id.as_ref().and_then(Value::as_u64);
-        match (&message.method, request) {
-            (Some(method), _) if message.id.is_some() => request::refuse(method, &message),
+        match (message.method.take(), request) {
+            (Some(method), _) if message.id.is_some() => self.asked(&method, message),
             (Some(method), _) => {
+                let over = self.asks.notice(&method, &message.params);
                 let thread = self.thread.as_deref();
-                self.turns.notice(method, message.params, thread)
+                let mut step = self.turns.notice(&method, message.params, thread);
+                // These come first, because nothing may be open when Codex waits.
+                step.events.splice(0..0, over);
+                step
             }
             (None, Some(request)) => self.response(request, message),
-            (None, None) => message::unreadable(line),
+            (None, None) => {
+                let name = self.asks.named(&message, self.thread.as_deref());
+                name.unwrap_or_else(|| message::unreadable(line))
+            }
+        }
+    }
+
+    fn asked(&mut self, method: &str, message: Message) -> Step {
+        if asks::can_be_shown(method, &message.params) {
+            self.asks.asked(method, message, self.thread.as_deref())
+        } else {
+            request::refuse(method, &message)
         }
     }
 
@@ -204,12 +224,13 @@ impl Agent for Codex {
         }
     }
 
-    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
-        answers_unsupported(Self::KIND)
+    fn answer(&mut self, request: &str, answer: &Answer) -> Step {
+        self.asks.answer(request, answer)
     }
 
     fn receive(&mut self, line: &str) -> Step {
         let step = self.read(line);
+        self.asks.told(&step);
         self.turns.answer.end_at(&step);
         step
     }

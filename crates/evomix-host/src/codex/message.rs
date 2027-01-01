@@ -24,10 +24,15 @@ pub fn request(id: u64, method: &str, params: &Value) -> String {
     json!({ "id": id, "method": method, "params": params }).to_string()
 }
 
-/// What Codex learns about EvoMix with `initialize`.
+/// What Codex learns about EvoMix with `initialize`. Without the first capability, Codex leaves out
+/// the additional rights of a command. Without the second one, it refuses what a company wants to
+/// decide on, and nobody is asked.
 pub fn introduction() -> Value {
     let version = env!("CARGO_PKG_VERSION");
-    json!({ "clientInfo": { "name": "evomix", "title": "EvoMix", "version": version } })
+    json!({
+        "clientInfo": { "name": "evomix", "title": "EvoMix", "version": version },
+        "capabilities": { "experimentalApi": true, "requiredHumanApproval": true },
+    })
 }
 
 pub fn not_a_message(line: &str) -> String {

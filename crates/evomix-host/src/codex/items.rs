@@ -1,10 +1,9 @@
 //! The steps of a turn, such as commands and file changes.
 
-use std::path::PathBuf;
-
 use serde::Deserialize;
 use serde_json::Value;
 
+use super::changes::{Change, ChangeKind};
 use super::message::ResponseError;
 use crate::Event;
 
@@ -51,21 +50,6 @@ pub enum Item {
     /// Reasoning, plans and the like are not reported.
     #[serde(other)]
     Other,
-}
-
-#[derive(Deserialize)]
-pub struct Change {
-    path: PathBuf,
-    kind: ChangeKind,
-    diff: String,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
-enum ChangeKind {
-    Add,
-    Delete,
-    Update { move_path: Option<PathBuf> },
 }
 
 #[derive(Deserialize)]
@@ -150,20 +134,8 @@ fn file_changes(id: String, changes: Vec<Change>, status: &str) -> Vec<Event> {
 }
 
 fn describe(changes: &[Change]) -> String {
-    let describe = |change: &Change| {
-        let path = change.path.display();
-        let (verb, target) = match &change.kind {
-            ChangeKind::Add => ("add", String::new()),
-            ChangeKind::Delete => ("delete", String::new()),
-            ChangeKind::Update { move_path } => {
-                let target = move_path.as_ref();
-                let target = target.map(|target| format!(" -> {}", target.display()));
-                ("update", target.unwrap_or_default())
-            }
-        };
-        format!("{verb} {path}{target}\n{}", change.diff)
-    };
-    changes.iter().map(describe).collect::<Vec<_>>().join("\n")
+    let changes = changes.iter().map(Change::describe);
+    changes.collect::<Vec<_>>().join("\n")
 }
 
 impl McpResult {

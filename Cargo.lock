@@ -596,6 +596,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "shlex",
  "sqlx",
  "tempfile",
  "tokio",
