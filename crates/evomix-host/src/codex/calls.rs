@@ -27,6 +27,11 @@ impl Calls {
         }
     }
 
+    /// A turn of this thread was ended. Codex does not say then that its changes are done.
+    pub fn forget(&mut self, thread: &str) {
+        self.0.retain(|(own, _), _| own != thread);
+    }
+
     /// Null if Codex has not reported this call.
     pub fn item(&self, thread: &str, item: &str) -> Value {
         let call = (thread.to_owned(), item.to_owned());

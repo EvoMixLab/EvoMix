@@ -1,7 +1,10 @@
 use evomix_protocol::{Action, Detail, EditKind, FileEdit, Grant, Request};
 use serde_json::{Value, json};
 
-use super::{FILES, approval, ask, asked, decisions, is_refused, line_for, only_approval, request};
+use super::withdrawn::interrupted;
+use super::{
+    END, FILES, approval, ask, asked, decisions, is_refused, line_for, only_approval, request,
+};
 use crate::TestResult;
 use crate::replay::Talk;
 use crate::thread::{end_turn, item, ready, start_turn};
@@ -262,4 +265,20 @@ fn a_change_stays_known_until_it_is_done() -> TestResult {
         assert_eq!(line_for(&mut talk, &super::ONCE)?, expected);
     }
     Ok(())
+}
+
+/// Codex does not say that such a change is done, and it can be large.
+#[test]
+fn a_change_is_forgotten_with_the_turn_that_its_refusal_ends() -> TestResult {
+    let mut talk = ready()?;
+    start_turn(&mut talk, "turn-1");
+    begin(&mut talk, &new_file("one\n"));
+    ask(&mut talk, 1, FILES, json!({}));
+    talk.answer("1", &END);
+    interrupted(&mut talk, "turn-1");
+    talk.take_events();
+    talk.take_lines()?;
+
+    ask(&mut talk, 0, FILES, json!({}));
+    is_refused(&mut talk, NOT_SAID)
 }
