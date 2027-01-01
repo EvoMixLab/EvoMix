@@ -196,6 +196,19 @@ describe("an answer", () => {
     expect(given).toEqual([[2, allowed()], [2, allowed()]]);
   });
 
+  test("with a reason that is too long for the agent says so", async () => {
+    const tooLong = problem("tooLong", null, "the answer does not fit");
+    const { app } = await openPanel({ 2: command() }, { takes: () => tooLong });
+
+    await writeReason(app);
+    await app.type(FIELD, "We use pnpm here");
+    await app.press(GO_ON);
+    await app.waitUntil(() => shows(app, "This message is too long for Codex."));
+
+    expect(shows(app, "the answer does not fit")).toBe(false);
+    expect(app.value(FIELD)).toBe("We use pnpm here");
+  });
+
   test("that came too late closes the panel and keeps what was written", async () => {
     const { app } = await openPanel({ 2: command() }, { takes: () => problem("settled", null) });
 

@@ -1,6 +1,6 @@
 import { View } from "nsh";
 import { t } from "nsh/i18n";
-import type { AgentKind } from "evomix-native";
+import type { AgentKind, Problem } from "evomix-native";
 import { Unreadable } from "../components/Unreadable";
 import type { Asked } from "../store/requests";
 import { Notice } from "../ui/notice";
@@ -24,6 +24,10 @@ export function RequestFoot(props: RequestFootProps) {
   const { asked, answers } = props;
   // Once a part of it is there, only the whole can be missing.
   const readAgain = () => void asked.read(asked.content() !== undefined);
+  const why = ({ code, reason }: Problem) =>
+    code === "tooLong"
+      ? t("refusal.tooLong", { agent: t(`agents.${props.agent}`) })
+      : (reason ?? undefined);
   return (
     <>
       <If when={asked.gap()}>
@@ -36,11 +40,7 @@ export function RequestFoot(props: RequestFootProps) {
       <If when={asked.failure()}>
         {(problem) => (
           <View class="shrink-0 px-4 pb-3">
-            <Notice
-              tone="destructive"
-              title={t("panel.notSent")}
-              text={problem().reason ?? undefined}
-            />
+            <Notice tone="destructive" title={t("panel.notSent")} text={why(problem())} />
           </View>
         )}
       </If>
