@@ -12,11 +12,10 @@ export function Line(props: { children: JSX.Element }) {
   return <Text class="max-w-full text-sm text-muted-foreground">{props.children}</Text>;
 }
 
-/** With several lines they get a bar, so that none of them looks like one of EvoMix. */
-export function Words(props: { text: Exact; children: JSX.Element }) {
-  const bar = () => (props.text.lines > 1 ? "border-l-2 border-border pl-2.5" : "");
+/** What the agent has said has a bar, so that no line of it looks like one of EvoMix. */
+export function Words(props: { children: JSX.Element }) {
   return (
-    <View class={bar()} testID="agent-words">
+    <View class="border-l-2 border-border pl-2.5" testID="agent-words">
       <Line>{props.children}</Line>
     </View>
   );
@@ -26,8 +25,10 @@ export function Words(props: { text: Exact; children: JSX.Element }) {
 export const says = (who: string, words: Exact) => t("panel.says", { who, words: plain(words) });
 
 /** What is left out of a text that is too long to show at once. */
-export const gapOf = ({ missing, end }: Exact, onShowAll: () => void): ExactGap | null =>
-  missing > 0 ? { message: t("tool.missing", { size: size(missing) }), end, onShowAll } : null;
+export function gapOf({ missing, end, hasMarks }: Exact, onShowAll: () => void): ExactGap | null {
+  if (missing === 0) return null;
+  return { message: t("tool.missing", { size: size(missing) }), end, hasMarks, onShowAll };
+}
 
 export interface ShownProps {
   /** Names it for screen readers, such as "Command". */

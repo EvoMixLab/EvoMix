@@ -42,7 +42,7 @@ function Rules(props: { offer: Offer }) {
   return (
     <ExactBox
       label={t("offer.ruleTexts")}
-      pieces={props.offer.texts.flatMap(({ pieces }) => pieces)}
+      hasMarks={props.offer.texts.some(({ hasMarks }) => hasMarks)}
     >
       <Each of={props.offer.texts} key="index">
         {(rule) => <MarkedText pieces={rule().pieces} />}

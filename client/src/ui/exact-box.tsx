@@ -15,14 +15,13 @@ export interface ExactBoxProps {
   label: string;
   /** What Copy copies. Without it there is no button. */
   original?: string | null;
-  /** Everything in it, so that a warning can say that something of it is hidden. */
-  pieces: readonly ExactPiece[];
+  /** Whether something in it is marked, also in a part that does not show yet. */
+  hasMarks: boolean;
   children: JSX.Element;
 }
 
 /** Frames what an agent wants to run or send. */
 export function ExactBox(props: ExactBoxProps) {
-  const hasHidden = () => props.pieces.some(({ kind }) => kind === "character");
   return (
     <View
       role="group"
@@ -31,7 +30,7 @@ export function ExactBox(props: ExactBoxProps) {
     >
       <View class="flex-1 gap-2 px-3 py-2">
         {props.children}
-        <If when={hasHidden()}>
+        <If when={props.hasMarks}>
           <Warning message={t("ui.hasHidden")} />
         </If>
       </View>

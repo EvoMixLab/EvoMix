@@ -20,6 +20,8 @@ export class Asked {
   readonly checked = signal<readonly number[]>([]);
   /** What the agent should do instead. Null while nobody wants to write that. */
   readonly reason = signal<string | null>(null);
+  /** What was in the field for the reason before somebody went back from it. */
+  #written = "";
   readonly #session: string;
 
   constructor(session: string, number: number) {
@@ -36,6 +38,15 @@ export class Asked {
       if (request) this.content.set(request);
       this.gap.set(problem);
     });
+  }
+
+  writeReason() {
+    this.reason.set(this.#written);
+  }
+
+  leaveReason() {
+    this.#written = untracked(this.reason) ?? "";
+    this.reason.set(null);
   }
 
   check(place: number, isChecked: boolean) {

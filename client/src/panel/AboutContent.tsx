@@ -69,7 +69,7 @@ function Tool(props: { request: OpenRequest; onShowAll: () => void }) {
   return (
     <>
       <If when={props.request.about}>
-        {(about) => <Words text={about()}>{says(owner(), about())}</Words>}
+        {(about) => <Words>{says(owner(), about())}</Words>}
       </If>
       <If when={props.request.input.length > 0}>
         <ExactFields label={t("panel.fields")} fields={fields()} />

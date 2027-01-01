@@ -11,6 +11,8 @@ export interface ExactGap {
   message: string;
   /** What follows it. */
   end: readonly ExactPiece[];
+  /** Whether something in it gets a mark once it shows. */
+  hasMarks?: boolean;
   onShowAll: () => void;
 }
 
@@ -38,11 +40,7 @@ export type ExactTextProps = WholeText | GappedText;
 /** What an agent wants to run or send, so that nothing in it stays unseen. */
 export function ExactText(props: ExactTextProps) {
   return (
-    <ExactBox
-      label={props.label}
-      original={props.original}
-      pieces={[...props.pieces, ...(props.gap?.end ?? [])]}
-    >
+    <ExactBox label={props.label} original={props.original} hasMarks={isMarked(props)}>
       <GappedPieces pieces={props.pieces} gap={props.gap} />
     </ExactBox>
   );
@@ -53,6 +51,11 @@ export interface GappedPiecesProps {
   /** What is left out after the pieces. */
   gap?: ExactGap | null;
 }
+
+/** Whether a text has characters that nobody would see without their marks, also in its gap. */
+export const isMarked = ({ pieces, gap }: GappedPiecesProps) =>
+  Boolean(gap?.hasMarks) ||
+  [...pieces, ...(gap?.end ?? [])].some(({ kind }) => kind === "character");
 
 /** A text that can have a gap, with the button that closes it. */
 export function GappedPieces(props: GappedPiecesProps) {

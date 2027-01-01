@@ -66,7 +66,7 @@ function Answer(props: RequestFootProps) {
   let hasJustOpened = false;
   const writeReason = () => {
     hasJustOpened = true;
-    asked.reason.set("");
+    asked.writeReason();
   };
   return (
     <If

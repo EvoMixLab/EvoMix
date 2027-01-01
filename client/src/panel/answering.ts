@@ -52,7 +52,7 @@ export function useAnswers({ asked, requests, session, passFocus, focusComposer 
     return asked.checked().length > 0 ? t("panel.allowSession") : t("panel.allowOnce");
   };
   const sendLabel = () => (topic() === "plan" ? t("ui.send") : t("panel.goOn"));
-  const goBack = () => asked.reason.set(null);
+  const goBack = () => asked.leaveReason();
 
   const offer = offerDecision(() => {
     // Stopping does more than refusing, and has a key of its own.

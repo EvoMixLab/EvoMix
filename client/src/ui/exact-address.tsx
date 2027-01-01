@@ -2,6 +2,7 @@ import { Text } from "nsh";
 import { ExactBox, marked } from "./exact-box";
 import { spokenText } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
+import { isMarked } from "./exact-text";
 
 export interface ExactAddressProps {
   /** Names it for screen readers, such as "Address". */
@@ -20,7 +21,11 @@ export interface ExactAddressProps {
 export function ExactAddress(props: ExactAddressProps) {
   const pieces = () => [...props.start, ...props.host, ...props.end];
   return (
-    <ExactBox label={props.label} original={props.original} pieces={pieces()}>
+    <ExactBox
+      label={props.label}
+      original={props.original}
+      hasMarks={isMarked({ pieces: pieces() })}
+    >
       <Text
         class="select-none font-mono text-sm text-muted-foreground"
         style={{ writingDirection: "ltr" }}

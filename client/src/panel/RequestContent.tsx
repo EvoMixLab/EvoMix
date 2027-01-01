@@ -29,9 +29,7 @@ export function RequestContent(props: RequestContentProps) {
   return (
     <View class="gap-2.5">
       <If when={props.request.reason}>
-        {(reason) => (
-          <Words text={reason()}>{says(asker(props.request, agent()), reason())}</Words>
-        )}
+        {(reason) => <Words>{says(asker(props.request, agent()), reason())}</Words>}
       </If>
       <AboutContent {...props} />
       <Each of={props.request.files} key="index">
@@ -52,7 +50,7 @@ export function RequestContent(props: RequestContentProps) {
       <Each of={props.request.details} key="index">
         {(detail) => (
           <If when={detailText(detail())}>
-            {(words) => <Words text={detail().value}>{words()}</Words>}
+            {(words) => <Words>{words()}</Words>}
           </If>
         )}
       </Each>

@@ -1,7 +1,6 @@
 import { Text, View } from "nsh";
 import { ExactBox } from "./exact-box";
-import type { ExactPiece } from "./exact-runs";
-import { GappedPieces } from "./exact-text";
+import { GappedPieces, isMarked } from "./exact-text";
 import type { GappedPiecesProps } from "./exact-text";
 
 export interface ExactField extends GappedPiecesProps {
@@ -16,10 +15,8 @@ export interface ExactFieldsProps {
 
 /** The fields that a tool gets, each with its name. */
 export function ExactFields(props: ExactFieldsProps) {
-  const pieces = (): ExactPiece[] =>
-    props.fields.flatMap(({ pieces, gap }) => [...pieces, ...(gap?.end ?? [])]);
   return (
-    <ExactBox label={props.label} pieces={pieces()}>
+    <ExactBox label={props.label} hasMarks={props.fields.some(isMarked)}>
       <Each of={props.fields} key="index">
         {(field) => (
           <View class="flex-row gap-3">
