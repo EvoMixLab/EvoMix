@@ -1,8 +1,9 @@
 //! Short names for events and for what a conversation shows.
 
 use evomix_protocol::{
-    About, Action, Answer, Approval, Content, Event, Mark, MessageId, News, Outcome, Refusals,
-    Request, RequestLine, Row, SessionEvent, ToolStatus, Topic, Transcript, Why,
+    About, Action, Answer, Approval, Choice, Content, Event, Input, Limits, Mark, MessageId, News,
+    Outcome, Question, Refusals, Request, RequestLine, Row, SessionEvent, ToolStatus, Topic,
+    Transcript, Value, Why,
 };
 
 pub const WAITING: Option<Mark> = Some(Mark::Waiting);
@@ -67,6 +68,28 @@ pub enum Asker {
     McpTool,
 }
 
+/// The one question of the forms here, with one choice.
+fn form_questions() -> Vec<Question> {
+    let option = Choice {
+        label: "One".to_owned(),
+        about: None,
+        preview: None,
+    };
+    let input = Input::Choice {
+        options: vec![option],
+        several: false,
+        own_text: false,
+        limits: Limits::default(),
+        preset: Vec::new(),
+    };
+    vec![Question {
+        title: None,
+        text: "Which?".to_owned(),
+        is_needed: false,
+        input,
+    }]
+}
+
 /// A request for this tool call, or for none.
 pub fn asked(id: &str, call: Option<&str>, asker: Asker) -> Event {
     let about = match asker {
@@ -78,7 +101,7 @@ pub fn asked(id: &str, call: Option<&str>, asker: Asker) -> Event {
         Asker::Form => About::Questions {
             server: Some("github".to_owned()),
             message: None,
-            questions: Vec::new(),
+            questions: form_questions(),
         },
         Asker::McpTool => About::Approval(Approval {
             action: Action::Tool {
@@ -114,6 +137,15 @@ fn answered(id: &str, answer: Answer) -> Event {
 pub fn allowed(id: &str) -> Event {
     let grants = Vec::new();
     answered(id, Answer::Allow { grants })
+}
+
+/// Answers the one question of a form with its first choice.
+pub fn replied(id: &str) -> Event {
+    let value = Value::Choice {
+        places: vec![0],
+        own: None,
+    };
+    answered(id, Answer::Reply(vec![Some(value)]))
 }
 
 pub fn refused(id: &str) -> Event {

@@ -9,8 +9,8 @@ use evomix_protocol::{Content, Event, Row, SessionEvent, Transcript};
 use fastrand::Rng;
 
 use crate::support::{
-    Asker, allowed, asked, blocked, ended, failed, finished, message, numbered, refused, show,
-    started, text, withdrawn,
+    Asker, allowed, asked, blocked, ended, failed, finished, message, numbered, refused, replied,
+    show, started, text, withdrawn,
 };
 
 /// A session in which an agent does what agents can do.
@@ -156,6 +156,7 @@ impl MadeUp {
             Asker::Subagent,
             Asker::Server,
             Asker::Form,
+            Asker::McpTool,
         ];
         let asker = askers[self.random.usize(..askers.len())];
         self.events.push(asked(id, call.map(String::as_str), asker));
@@ -172,6 +173,7 @@ impl MadeUp {
         self.events.push(match kind {
             0 => withdrawn(id),
             1 | 2 => refused(id),
+            3 if asker == Asker::Form => replied(id),
             _ => allowed(id),
         });
         // One of these refusals ends the turn.
@@ -248,9 +250,10 @@ fn the_order_of_reading_does_not_matter() {
             ends_of_requests.extend(ends.map(|end| (is_row, end)));
         }
     }
+    // Each outcome, and an open request, for a row and for a tool call.
     assert_eq!(
         (kinds.len(), states_of_tools.len(), ends_of_requests.len()),
-        (8, 6, 2 * 5),
+        (8, 6, 2 * 6),
         "some case is missing"
     );
 }
