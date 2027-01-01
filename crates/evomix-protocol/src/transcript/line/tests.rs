@@ -224,6 +224,16 @@ fn a_line_says_what_was_allowed_or_refused() {
 }
 
 #[test]
+fn an_empty_reason_is_no_reason() {
+    // Like an empty own text, an empty reason would show a colon with nothing after it.
+    let refused = Answer::Refuse {
+        reason: Some(String::new()),
+        goes_on: true,
+    };
+    assert_eq!(outcome(offer(Vec::new()), refused), Outcome::Refused { reason: None });
+}
+
+#[test]
 fn a_line_has_each_question_with_its_answer() {
     let option = |label| Choice {
         label: owned(label),
