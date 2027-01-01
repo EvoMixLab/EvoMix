@@ -16,8 +16,10 @@ use crate::{
 /// What runs the agent of a session: a program of its own, or a server in this process.
 pub(crate) enum Start {
     Program(Command),
-    /// Only the tests start a server here until the host starts Claude Code on it.
-    #[allow(dead_code)]
+    #[expect(
+        dead_code,
+        reason = "only tests start a server here until the host starts Claude Code on it"
+    )]
     Server(Serve),
 }
 
