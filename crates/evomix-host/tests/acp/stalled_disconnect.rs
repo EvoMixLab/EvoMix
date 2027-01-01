@@ -80,7 +80,8 @@ async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() ->
 /// not for the whole close deadline. The client reads one update and then stops, so the rest of the turn's output
 /// is still queued on the server when the input ends.
 #[tokio::test]
-async fn a_client_that_closes_its_input_and_reads_nothing_ends_the_connection_in_time() -> TestResult {
+async fn a_client_that_closes_its_input_and_reads_nothing_ends_the_connection_in_time() -> TestResult
+{
     let config = AcpServerConfig {
         update_queue_capacity: UPDATE_QUEUE,
         close_deadline: LONG_CLOSE_DEADLINE,
@@ -91,8 +92,12 @@ async fn a_client_that_closes_its_input_and_reads_nothing_ends_the_connection_in
         mut lines,
         mut client_write,
         ..
-    } = StalledClient::with_prompt_config(driver_sending_early_updates(), json!({}), config).await?;
-    let first = lines.next_line().await?.ok_or("the server sent no update")?;
+    } = StalledClient::with_prompt_config(driver_sending_early_updates(), json!({}), config)
+        .await?;
+    let first = lines
+        .next_line()
+        .await?
+        .ok_or("the server sent no update")?;
     assert!(first.contains("session/update"), "{first}");
     client_write.shutdown().await?;
     let served = tokio::time::timeout(CONNECTION_END_WINDOW, serving)
