@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
+use evomix_protocol::Misfit;
+
 use crate::{StoreError, Unsendable};
 
 /// Why a session has not begun. Nothing of it is stored.
@@ -50,6 +52,16 @@ pub struct NotTrusted {
 #[derive(Debug)]
 pub enum TrustError {
     Folder { path: PathBuf, reason: io::Error },
+    Store(StoreError),
+}
+
+/// Why an answer was not taken. It is not stored.
+#[derive(Debug)]
+pub enum AnswerError {
+    /// The request is not open any more. A number that names no request of the session is one too.
+    Settled,
+    /// The answer does not fit the request. The misfits say which parts do not.
+    Unfit(Vec<Misfit>),
     Store(StoreError),
 }
 
@@ -147,3 +159,15 @@ impl fmt::Display for TrustError {
 }
 
 impl std::error::Error for TrustError {}
+
+impl fmt::Display for AnswerError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Settled => formatter.write_str("the request is not open any more"),
+            Self::Unfit(_) => formatter.write_str("the answer does not fit the request"),
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for AnswerError {}

@@ -19,6 +19,7 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = LONGEST;
+    const TAKES_REASONS: bool = false;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -37,6 +38,15 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
         };
         Step {
             lines: input.iter().map(line).collect(),
+            ..Step::default()
+        }
+    }
+
+    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+        Step {
+            events: vec![crate::Event::Failed(
+                "the small agent takes no answers".to_owned(),
+            )],
             ..Step::default()
         }
     }

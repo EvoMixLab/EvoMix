@@ -18,6 +18,7 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::{Session, Start, Unread};
+use crate::agent::answers_unsupported;
 use crate::attachments::Files;
 use crate::message::Message;
 use crate::store::Journal;
@@ -38,6 +39,7 @@ impl Agent for Lines {
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = false;
     const LONGEST_TEXT: usize = 2 << 20;
+    const TAKES_REASONS: bool = false;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -61,6 +63,10 @@ impl Agent for Lines {
             lines: vec![pieces.join("\n")],
             ..Step::default()
         }
+    }
+
+    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+        answers_unsupported(Self::KIND)
     }
 
     fn receive(&mut self, line: &str) -> Step {

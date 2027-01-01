@@ -14,7 +14,7 @@ pub use health::{Health, HealthError};
 pub use identifiers::{MessageId, SessionId};
 pub use request::{
     About, Action, Answer, Approval, Choice, Detail, EditKind, FileEdit, Grant, Input, Limits,
-    NotCompared, Place, Question, Refusals, Request, Right, Value, Why,
+    Misfit, NotCompared, Place, Question, Refusals, Request, Right, Value, What, Why,
 };
 pub use session::{AgentKind, SessionState, SessionSummary};
 pub use transcript::{
