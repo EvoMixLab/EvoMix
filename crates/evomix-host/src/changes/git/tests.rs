@@ -31,7 +31,6 @@ fn stand_in(script: &str) -> io::Result<(TempDir, Git)> {
     ];
     let git = Git {
         path,
-        version: LOWEST,
         environment: environment.into_iter().collect(),
     };
     Ok((folder, git))

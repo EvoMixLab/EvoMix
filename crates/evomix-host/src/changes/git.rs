@@ -47,7 +47,6 @@ const OPTIONS: [&str; 9] = [
 #[derive(Debug, Clone)]
 pub struct Git {
     path: PathBuf,
-    version: Version,
     environment: Environment,
 }
 
@@ -62,11 +61,7 @@ impl Git {
                 found: version,
             });
         }
-        Ok(Self {
-            path,
-            version,
-            environment,
-        })
+        Ok(Self { path, environment })
     }
 
     pub fn path(&self) -> &Path {
@@ -80,6 +75,10 @@ impl Git {
 
     /// With the store as its repository, and with nothing of the settings of the person and the
     /// repository. Without `root` it works on stored contents alone, so no `.gitattributes` counts.
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "the snapshots of issue #15 come next")
+    )]
     pub(super) fn command(&self, store: &Path, root: Option<&Path>) -> Command {
         let mut command = without_variables(&self.path, &self.environment);
         command.envs(VARIABLES);
