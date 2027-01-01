@@ -70,11 +70,15 @@ fn file(tool: &str, input: &mut Fields) -> Result<FileEdit, Unclear> {
         let text: String = input.need("content")?;
         (EditKind::Create, whole(&text, '+'))
     } else {
-        let old: String = input.need("old_string")?;
+        let mut old: String = input.need("old_string")?;
         let new: String = input.need("new_string")?;
         if old.is_empty() {
             (EditKind::Create, whole(&new, '+'))
         } else {
+            // Then Claude Code removes the line break behind the old text too, if there is one.
+            if new.is_empty() && !old.ends_with('\n') {
+                old.push('\n');
+            }
             (EditKind::Change, replaced(&old, &new))
         }
     };

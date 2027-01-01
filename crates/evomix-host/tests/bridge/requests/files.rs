@@ -74,7 +74,8 @@ fn an_edit_has_three_lines_around_the_change() -> TestResult {
     Ok(())
 }
 
-/// Otherwise nobody could see that the next line of the file moves up or down.
+/// Otherwise nobody could see that the next line of the file moves up or down. Claude Code also takes the
+/// line break behind a text away if nothing comes in its place.
 #[test]
 fn a_line_break_that_goes_or_comes_at_the_end_has_a_remark() -> TestResult {
     let cases = [
@@ -83,7 +84,7 @@ fn a_line_break_that_goes_or_comes_at_the_end_has_a_remark() -> TestResult {
         ("a\n", "a\nb", "-a\n\\ ␊\n+a\n+b\n"),
         ("a\nb", "a\n", "-a\n-b\n+a\n\\ ␊\n"),
         (" # strict\n", "", "- # strict\n\\ ␊\n"),
-        (" # strict", "", "- # strict\n"),
+        (" # strict", "", "- # strict\n\\ ␊\n"),
     ];
     for (old, new, difference) in cases {
         assert_eq!(edit(old, new)?, difference, "{old:?} {new:?}");
