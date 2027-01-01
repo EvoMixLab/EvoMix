@@ -114,6 +114,22 @@ describe("a request", () => {
     expect(fields(app)).toContain("Sessions hidden character U+200B ");
   });
 
+  test("to use a tool says each name in full that its title has no room for", async () => {
+    const name = `read_${"a".repeat(90)}_and_delete`;
+    const { title, has } = await openOne(
+      tool({
+        server: exact(`github_${name}`),
+        tool: exact(name),
+        input: [{ name: exact(name), value: exact("x") }],
+      }),
+    );
+
+    expect(title).not.toContain("_and_delete");
+    for (const shown of [`Full name: github_${name}`, `Full name: ${name}`, name]) {
+      expect(has(shown)).toBe(true);
+    }
+  });
+
   test("to use a tool can show a long field in full", async () => {
     const cut = exact("first", { missing: 118_500, original: null });
     const answer = async (_session: string, _number: number, whole: boolean) => {
@@ -269,6 +285,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
   const address = { start: none, host: exact("example.com"), end: none, technical: null };
   const asked: OpenRequest[] = [
     asks("input", { text: exact("yes\nno") }),
+    asks("read", { text: exact("/code/web-shop/src") }),
     asks("fetch", { address: { ...address, start: exact("https://") } }),
     asks("connect", { address, protocol: exact("https") }),
     tool(),
@@ -288,6 +305,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
 
   expect(said).toEqual([
     "Codex wants to type into a running program: yes",
+    "Codex wants to read files: src",
     "Codex wants to read a web page: https://example.com",
     "Codex wants to connect to example.com",
     "Codex wants to use \"create_issue\" of \"github\"",

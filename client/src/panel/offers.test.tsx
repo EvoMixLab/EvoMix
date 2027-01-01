@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode } from "nsh/test";
 import type { Offer, OpenRequest } from "evomix-native";
+import type { ExactPiece } from "../ui/exact-runs";
 import {
   allowed,
   asks,
@@ -44,6 +45,19 @@ describe("what can count for the session", () => {
     ]);
   });
 
+  test("names what there is of an address whose host is not clear", async () => {
+    for (const [technical, name] of [
+      [null, "example.com/docs"],
+      ["example.com", "example.com"],
+    ] as const) {
+      const unclear = { start: exact("example.com/docs"), host: none, end: none, technical };
+      const fetch = asks("fetch", { address: unclear });
+      const [[label] = []] = (await offersOf(fetch, offer("sameAddress"))).shown;
+
+      expect(label).toBe(`Allow ${name} for this session`);
+    }
+  });
+
   test("names a tool, with its server if it has one", async () => {
     expect((await offersOf(tool(), offer("sameTool"))).shown).toEqual([
       ["Allow \"create_issue\" of \"github\" for this session", `With any input. ${UNTIL}`],
@@ -79,11 +93,12 @@ describe("what can count for the session", () => {
 
   test("covers all changes to files, and reading in a folder", async () => {
     const changes = {
-      ...offer("fileChanges", "/code/web-shop"),
+      ...offer("fileChanges", "/code/web-shop", "/old/web-shop"),
       commands: ["mkdir", "rm", "sed"].map((name) => exact(name)),
     };
     const folder = offer("folders", "/notes");
-    const allFiles = "Allow all changes to files in web-shop for this session";
+    const allFiles =
+      "Allow all changes to files in web-shop and /old/web-shop for this session";
     const reading = "Let Codex read everything in /notes for this session";
     const both = await offersOf(asks("change"), changes, folder);
 
@@ -103,5 +118,19 @@ describe("what can count for the session", () => {
     await both.app.press(`role:checkbox[${reading}]`);
     await both.app.press("role:button[Allow for This Session]");
     expect(both.given).toEqual([[2, allowed(1)]]);
+  });
+
+  test("says that the name of a folder has characters that nobody would see", async () => {
+    const pieces: ExactPiece[] = [
+      { kind: "text", text: "/notes", count: 1 },
+      { kind: "character", text: "U+200B", count: 1 },
+    ];
+    const folder = { ...offer("folders"), texts: [exact("", { pieces, hasMarks: true })] };
+    const { app, shown } = await offersOf(asks("read"), folder);
+
+    expect(shown[0]?.[0]).toContain("/notes⟨U+200B⟩");
+    expect(
+      shows(app, "This has characters that you would not see. They are marked."),
+    ).toBe(true);
   });
 });
