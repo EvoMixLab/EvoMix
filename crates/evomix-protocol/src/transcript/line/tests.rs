@@ -340,6 +340,26 @@ fn a_text_for_a_secret_question_does_not_fit_the_request() {
 }
 
 #[test]
+fn a_number_or_own_words_for_a_secret_question_do_not_fit_either() {
+    // Only the mark that a secret was given may be stored, so any other answer would show it.
+    let secret = || Input::Text {
+        secret: true,
+        form: None,
+        limits: Limits::default(),
+        preset: None,
+    };
+    let number = Answer::Reply(vec![Some(Value::Number(Number::from(42)))]);
+    let own_words = Answer::Reply(vec![Some(Value::Choice {
+        places: Vec::new(),
+        own: Some(owned("hunter2")),
+    })]);
+    let asked = offer(vec![question("Password?", secret())]);
+    assert_eq!(outcome(asked, number), Outcome::Misfit);
+    let asked = offer(vec![question("Password?", secret())]);
+    assert_eq!(outcome(asked, own_words), Outcome::Misfit);
+}
+
+#[test]
 fn an_empty_own_text_adds_no_word() {
     let option = Choice {
         label: owned("One"),
