@@ -1,4 +1,6 @@
-//! Prompts that Claude Code would not take as a message, refused before they reach the terminal.
+//! What Claude Code does with a prompt: which prompts it refuses, and which paths it reads.
+
+use std::borrow::Cow;
 
 /// The reason a prompt is refused, or `None` when Claude Code takes it as an ordinary message.
 pub(crate) fn refusal(text: &str) -> Option<&'static str> {
@@ -46,6 +48,28 @@ pub(crate) fn is_direction_mark(character: char) -> bool {
         '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
     )
 }
+
+/// The text that Claude Code reads for a path: a blank before an `@` makes it read the file that the
+/// `@` names, so such a path goes as a `file://` address with `%` and `@` encoded.
+pub(crate) fn plain_or_address(path: &str) -> Cow<'_, str> {
+    if !has_mention(path) {
+        return Cow::Borrowed(path);
+    }
+    let encoded = path.replace('%', "%25").replace('@', "%40");
+    Cow::Owned(format!("{FILE_SCHEME}{encoded}"))
+}
+
+/// Whether an `@` stands at the start or right behind white space, or behind characters that Claude Code removes.
+pub(crate) fn has_mention(text: &str) -> bool {
+    let mut can_start = true;
+    text.chars().any(|character| {
+        let starts = can_start && character == '@';
+        can_start = character.is_whitespace() || is_invisible(character);
+        starts
+    })
+}
+
+pub(crate) const FILE_SCHEME: &str = "file://";
 
 fn is_command_character(character: char) -> bool {
     character.is_ascii_alphanumeric() || matches!(character, ':' | '_' | '-')

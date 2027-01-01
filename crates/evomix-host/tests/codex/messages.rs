@@ -1,5 +1,6 @@
 //! When Codex has taken a message into its conversation, and when it has to be started again.
 
+use evomix_host::Part::{File, Picture, Text};
 use evomix_host::{Codex, CodexSettings, Event};
 use serde_json::{Value, json};
 
@@ -27,6 +28,54 @@ fn a_text_is_named_by_its_last_message() -> TestResult {
 
     assert_eq!(talk.take_events(), [Event::Waiting]);
     assert_eq!((talk.taken, talk.start_again), (2, false));
+    Ok(())
+}
+
+#[test]
+fn pictures_are_items_and_files_stand_in_the_text() -> TestResult {
+    let text = |text: &str| json!({ "type": "text", "text": text });
+    let picture = |path: &str| json!({ "type": "localImage", "path": path });
+    let owned = str::to_owned;
+    for (parts, items) in [
+        (vec![Text(owned("a"))], vec![text("a")]),
+        (vec![Text(owned(""))], vec![text("")]),
+        (
+            vec![
+                Picture(owned("/1.png")),
+                File(owned("/2")),
+                File(owned("/3/")),
+                Text(owned("a\nb")),
+            ],
+            vec![picture("/1.png"), text("/2\n/3/\na\nb")],
+        ),
+        (vec![Picture(owned("/1.png"))], vec![picture("/1.png")]),
+        (vec![File(owned("/2"))], vec![text("/2")]),
+        // Several messages. The files of the second one are below the text of the first one.
+        (
+            vec![Text(owned("a")), File(owned("/2")), Text(owned("b"))],
+            vec![text("a\n\n/2\nb")],
+        ),
+        (
+            vec![
+                File(owned("/2")),
+                Text(owned("a")),
+                Picture(owned("/1.png")),
+                Picture(owned("/4.png")),
+                Text(owned("b")),
+            ],
+            vec![
+                text("/2\na"),
+                picture("/1.png"),
+                picture("/4.png"),
+                text("b"),
+            ],
+        ),
+    ] {
+        let mut talk = ready()?;
+        talk.send_parts(&parts);
+        let sent = &talk.take_lines()?[0]["params"]["input"];
+        assert_eq!(*sent, Value::from(items), "{parts:?}");
+    }
     Ok(())
 }
 

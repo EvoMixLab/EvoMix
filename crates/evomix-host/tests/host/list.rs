@@ -254,6 +254,9 @@ async fn a_database_from_before_the_list_opens() -> TestResult {
         std::slice::from_ref(&expected)
     );
     assert_eq!(stored(&store, &expected.id).await?.len(), 1);
+    // The table of attachments comes with the migrations that the store runs when it opens.
+    let attachment = "INSERT INTO attachment (id, session, sent, body) VALUES ('a', 's', 0, '{}');";
+    run_sql(&path, attachment).await?;
     Ok(())
 }
 

@@ -52,6 +52,13 @@ fn the_joiners_of_scripts_and_emoji_stay() {
 }
 
 #[test]
+fn text_is_cleaned_as_in_the_terminal() {
+    for (index, &(raw, expected)) in crate::terminal::input::CLEANED.iter().enumerate() {
+        assert!(cleaned(raw).as_deref() == Some(expected), "text {index}");
+    }
+}
+
+#[test]
 fn a_message_with_nothing_to_see_is_refused() {
     for raw in [
         "",

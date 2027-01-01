@@ -3,6 +3,7 @@ use std::path::Path;
 
 use evomix_host::{
     EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError, TrustError,
+    Unsendable,
 };
 use nsh_core::prelude::*;
 
@@ -110,6 +111,7 @@ impl From<StartError> for Problem {
             StartError::NotTrusted(asked) => asked.into(),
             StartError::TooLong => Self::new(ProblemCode::TooLong, None, None),
             StartError::Reused => Self::new(ProblemCode::Reused, None, Some(error.to_string())),
+            StartError::Attachments(reason) => reason.into(),
             StartError::Store(failure) => failure.into(),
         }
     }
@@ -120,11 +122,19 @@ impl From<SendError> for Problem {
         match error {
             SendError::NotTrusted(asked) => asked.into(),
             SendError::TooLong => Self::new(ProblemCode::TooLong, None, None),
+            SendError::Attachments(reason) => reason.into(),
             SendError::Reused { .. } => {
                 Self::new(ProblemCode::Reused, None, Some(error.to_string()))
             }
             SendError::Store(failure) => failure.into(),
         }
+    }
+}
+
+impl From<Unsendable> for Problem {
+    /// The screens attach nothing yet.
+    fn from(reason: Unsendable) -> Self {
+        Self::new(ProblemCode::Database, None, Some(reason.to_string()))
     }
 }
 

@@ -93,6 +93,7 @@ impl Computer {
             model: Some("gpt-small".to_owned()),
             message: MessageId(id.to_owned()),
             text: text.to_owned(),
+            attachments: Vec::new(),
         }
     }
 
@@ -121,6 +122,12 @@ impl Computer {
             Ok((method, text(&opened["threadId"]), model))
         };
         self.lines("opened")?.iter().map(opened).collect()
+    }
+
+    /// What the stand-in got for each text.
+    pub fn inputs(&self) -> TestResult<Vec<Value>> {
+        let input = |line: &String| Ok(serde_json::from_str(line)?);
+        self.lines("inputs")?.iter().map(input).collect()
     }
 
     /// The texts that a conversation of the stand-in has.
@@ -183,7 +190,17 @@ pub async fn send(
     id: &str,
     text: &str,
 ) -> TestResult<Result<u64, SendError>> {
-    in_time(host.send(session, MessageId(id.to_owned()), text)).await
+    send_with(host, session, id, text, &[]).await
+}
+
+pub async fn send_with(
+    host: &Host,
+    session: &SessionId,
+    id: &str,
+    text: &str,
+    attachments: &[String],
+) -> TestResult<Result<u64, SendError>> {
+    in_time(host.send(session, MessageId(id.to_owned()), text, attachments)).await
 }
 
 /// Every event of a session until it is in this state, with or without its agent. Messages are

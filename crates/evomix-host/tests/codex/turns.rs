@@ -1,6 +1,7 @@
 //! How the turns of Codex follow each other, and when it waits.
 
 use evomix_host::Event;
+use evomix_host::Part::{File, Text};
 use serde_json::json;
 
 use crate::TestResult;
@@ -155,5 +156,31 @@ fn an_error_is_reported_once_although_the_next_turn_has_begun() -> TestResult {
         assert_eq!(talk.take_events(), [first, second, Event::Waiting]);
         assert_eq!((talk.taken, talk.start_again), (2, false));
     }
+    Ok(())
+}
+
+/// Equal messages are told apart by their numbers, so each of them is taken on its own.
+#[test]
+fn equal_messages_are_each_taken_by_their_number() -> TestResult {
+    let mut talk = ready()?;
+    let parts = [Text("a".to_owned()), File("/f".to_owned())];
+    talk.send_parts(&parts);
+    talk.send_parts(&parts);
+    let names: Vec<_> = talk
+        .take_lines()?
+        .iter()
+        .map(|line| line["params"]["clientUserMessageId"].clone())
+        .collect();
+    assert_eq!(names, [json!("1"), json!("2")]);
+
+    accept(&mut talk, 3, "turn-1");
+    accept(&mut talk, 4, "turn-1");
+    start_turn(&mut talk, "turn-1");
+    note(&mut talk, 1, "turn-1");
+    note(&mut talk, 2, "turn-1");
+    end_turn(&mut talk, "turn-1");
+
+    assert_eq!(talk.take_events(), [Event::Waiting]);
+    assert_eq!((talk.taken, talk.start_again), (2, false));
     Ok(())
 }

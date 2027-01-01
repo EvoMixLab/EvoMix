@@ -57,6 +57,7 @@ export function Conversation(props: ConversationProps) {
         conversation={conversation}
         agent={agent()}
         isBusy={isAtWork(props.session.state) || isStopping(id)}
+        canSend={!box.isSending()}
         onSendAgain={(text) => void send(box.sendAgain(text, deliver))}
         listRef={(node) => (list = node)}
       />

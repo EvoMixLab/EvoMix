@@ -6,10 +6,10 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 
 use fastrand::Rng;
 
-use crate::{Agent, AgentKind, Event, Setup, Step, Version};
+use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
-/// The numbers of the messages in a text, and the text.
-pub type Given = (RangeInclusive<u64>, String);
+/// The numbers of the messages in a text, and what the agent got.
+pub type Given = (RangeInclusive<u64>, Vec<Part>);
 
 /// Hands everything on to a program that the test plays.
 pub struct Adapter<const WHILE_WORKING: bool> {
@@ -31,7 +31,7 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     const PROGRAM: &'static str = "made-up";
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
-    const LONGEST_TEXT: usize = 30;
+    const LONGEST_TEXT: usize = 40;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -41,8 +41,8 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         Step::default()
     }
 
-    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
-        let _ = self.texts.send((messages, text.to_owned()));
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
+        let _ = self.texts.send((messages, input.to_vec()));
         Step::default()
     }
 
@@ -83,6 +83,8 @@ pub struct Program {
     unreported: Option<u64>,
     has_dropped: bool,
     has_written: bool,
+    /// It works although nobody has asked it to.
+    is_busy_by_itself: bool,
 }
 
 /// What an agent finds on the computer, and what it leaves there.
@@ -174,8 +176,22 @@ impl<const WHILE_WORKING: bool> Computer<WHILE_WORKING> {
         } else if !program.turn.is_empty() {
             self.go_on(program, host_dies)
         } else {
-            Step::default()
+            self.work_by_itself(program)
         }
+    }
+
+    /// An agent does that when a command in the background has ended, for example.
+    fn work_by_itself(&mut self, program: &mut Program) -> Step {
+        if program.is_busy_by_itself {
+            program.is_busy_by_itself = false;
+            return says([Event::Waiting]);
+        }
+        let works = program.is_signed_in && program.is_configured;
+        program.is_busy_by_itself = works && !self.is_calm && self.chance(30);
+        if program.is_busy_by_itself {
+            return says([Event::Text("piece".to_owned())]);
+        }
+        Step::default()
     }
 
     fn block(&mut self, program: &Program, text: Vec<u64>, host_dies: bool) -> Step {

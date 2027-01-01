@@ -44,6 +44,8 @@ pub enum RowKind {
     Answer,
     /// A tool that the agent uses.
     Tool,
+    /// A request that belongs to no tool.
+    Request,
     /// Something went wrong, and the session goes on.
     Problem,
     /// Somebody has stopped the agent.
@@ -68,10 +70,14 @@ pub enum Mark {
 pub enum ToolStatus {
     /// It is not done yet.
     Running,
+    /// Somebody has to answer one of its requests.
+    Waiting,
     /// It has done its work.
     Done,
     /// It has failed.
     Failed,
+    /// Somebody has refused one of its requests.
+    Refused,
     /// Its agent has gone before it was done.
     Stopped,
 }
@@ -156,7 +162,8 @@ impl From<protocol::Row> for Row {
             exit: None,
         };
         match content {
-            Content::Message { id, text, mark } => Self {
+            // The screens attach nothing yet.
+            Content::Message { id, text, mark, .. } => Self {
                 message: Some(id.0),
                 mark: mark.map(Mark::from),
                 ..row(RowKind::Message, text)
@@ -167,12 +174,14 @@ impl From<protocol::Row> for Row {
                 summary,
                 status,
                 output,
+                ..
             } => Self {
                 tool: Some(tool),
                 status: Some(status.into()),
                 output: output.map(|event| event as f64),
                 ..row(RowKind::Tool, summary)
             },
+            Content::Request(_) => row(RowKind::Request, String::new()),
             Content::Problem(text) => row(RowKind::Problem, text),
             Content::Stopped => row(RowKind::Stopped, String::new()),
             Content::Ended { status, errors } => Self {
@@ -197,8 +206,10 @@ impl From<protocol::ToolStatus> for ToolStatus {
     fn from(status: protocol::ToolStatus) -> Self {
         match status {
             protocol::ToolStatus::Running => Self::Running,
+            protocol::ToolStatus::Waiting => Self::Waiting,
             protocol::ToolStatus::Done => Self::Done,
             protocol::ToolStatus::Failed => Self::Failed,
+            protocol::ToolStatus::Refused => Self::Refused,
             protocol::ToolStatus::Stopped => Self::Stopped,
         }
     }

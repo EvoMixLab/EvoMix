@@ -190,7 +190,7 @@ fn clean(raw: &str) -> String {
                 }
                 text.push('\n');
             }
-            '\u{85}' => text.push('\n'),
+            '\x0b' | '\x0c' | '\u{85}' => text.push('\n'),
             '\n' | '\t' => text.push(character),
             other if other.is_control() || is_direction_mark(other) => {}
             other => text.push(other),
@@ -202,7 +202,7 @@ fn clean(raw: &str) -> String {
 /// Characters that cannot be seen: those of the category `Cf` and those with the property
 /// `Default_Ignorable_Code_Point`. Claude Code removes them itself, so they do not count in front
 /// of a command nor in the comparison of a sent message.
-fn is_ignorable(character: char) -> bool {
+pub(crate) fn is_ignorable(character: char) -> bool {
     CodePointMapData::<GeneralCategory>::new().get(character) == GeneralCategory::Format
         || CodePointSetData::new::<DefaultIgnorableCodePoint>().contains(character)
 }

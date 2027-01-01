@@ -2,11 +2,11 @@
 
 use std::path::PathBuf;
 
-use evomix_protocol::{Content, Event, ToolStatus, Transcript};
+use evomix_protocol::{Attachment, AttachmentKind, Content, Event, ToolStatus, Transcript};
 
 use crate::support::{
-    BLOCKED, WAITING, answer, blocked, ended, failed, finished, has_ended, message, numbered,
-    problem, rows, said, started, text, tool,
+    BLOCKED, WAITING, answer, blocked, ended, failed, finished, has_ended, message, message_with,
+    numbered, problem, rows, said, said_with, started, text, tool,
 };
 
 #[test]
@@ -45,6 +45,24 @@ fn a_message_in_between_stands_below_the_whole_answer() {
     assert_eq!(
         shown,
         [said("a", WAITING), answer("12"), said("b", WAITING)]
+    );
+}
+
+#[test]
+fn a_message_shows_what_was_attached() {
+    let design = Attachment {
+        id: "7c9f".to_owned(),
+        kind: AttachmentKind::Folder,
+        name: "design".to_owned(),
+        path: Some("/work/design".to_owned()),
+        size: None,
+        modified: None,
+        copy: None,
+    };
+    let shown = rows(&[message_with("", vec![design.clone()]), message("a")]);
+    assert_eq!(
+        shown,
+        [said_with("", vec![design], WAITING), said("a", WAITING)]
     );
 }
 

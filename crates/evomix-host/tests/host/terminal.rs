@@ -17,7 +17,7 @@ use crate::cleanup::{assert_gone, is_running};
 use crate::support::in_time;
 
 /// An order that runs a shell script as an agent on a terminal.
-fn agent(script: &str) -> Command {
+pub fn agent(script: &str) -> Command {
     let mut command = Command::new("/bin/sh");
     command.args(["-c", script]).env("PATH", "/usr/bin:/bin");
     command

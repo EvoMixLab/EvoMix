@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{fmt, io};
 
-use crate::StoreError;
+use crate::{StoreError, Unsendable};
 
 /// Why a session has not begun. Nothing of it is stored.
 #[derive(Debug)]
@@ -15,6 +15,7 @@ pub enum StartError {
     NotTrusted(NotTrusted),
     /// The agent does not take that many characters.
     TooLong,
+    Attachments(Unsendable),
     /// There is another session with this identifier.
     Reused,
     Store(StoreError),
@@ -28,6 +29,7 @@ pub enum SendError {
     NotTrusted(NotTrusted),
     /// The agent does not take that many characters.
     TooLong,
+    Attachments(Unsendable),
     /// The identifier already names another message, which has this number.
     Reused {
         number: u64,
@@ -79,6 +81,7 @@ impl fmt::Display for StartError {
             Self::Folder { path, reason } => cannot_open(formatter, path, reason),
             Self::NotTrusted(asked) => asked.fmt(formatter),
             Self::TooLong => formatter.write_str("the message is too long for the agent"),
+            Self::Attachments(reason) => reason.fmt(formatter),
             Self::Reused => formatter.write_str("another session has this identifier"),
             Self::Store(failure) => failure.fmt(formatter),
         }
@@ -93,11 +96,25 @@ impl From<StoreError> for StartError {
     }
 }
 
+/// The first message of a session can be refused like any other.
+impl From<SendError> for StartError {
+    fn from(error: SendError) -> Self {
+        match error {
+            SendError::NotTrusted(asked) => Self::NotTrusted(asked),
+            SendError::TooLong => Self::TooLong,
+            SendError::Attachments(reason) => Self::Attachments(reason),
+            SendError::Reused { .. } => Self::Reused,
+            SendError::Store(failure) => Self::Store(failure),
+        }
+    }
+}
+
 impl fmt::Display for SendError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NotTrusted(asked) => asked.fmt(formatter),
             Self::TooLong => formatter.write_str("the message is too long for the agent"),
+            Self::Attachments(reason) => reason.fmt(formatter),
             Self::Reused { number } => {
                 write!(formatter, "message {number} already has this identifier")
             }
@@ -111,6 +128,12 @@ impl std::error::Error for SendError {}
 impl From<StoreError> for SendError {
     fn from(failure: StoreError) -> Self {
         Self::Store(failure)
+    }
+}
+
+impl From<Unsendable> for SendError {
+    fn from(reason: Unsendable) -> Self {
+        Self::Attachments(reason)
     }
 }
 

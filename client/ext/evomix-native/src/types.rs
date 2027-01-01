@@ -179,6 +179,7 @@ impl From<NewSession> for host::NewSession {
             model: new.model,
             message: MessageId(new.message),
             text: new.text,
+            attachments: Vec::new(),
         }
     }
 }

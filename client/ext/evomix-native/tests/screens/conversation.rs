@@ -25,8 +25,12 @@ fn open(world: &World, text: &str) -> TestResult<Headless> {
     Ok(app)
 }
 
+/// Waits for the button, which stays disabled until the host has answered the last send.
 fn send(app: &mut Headless, text: &str) -> TestResult {
     app.type_text(COMPOSER, text)?;
+    app.wait_until("a way to send", PATIENCE, |screen| {
+        screen.enabled(SEND) == Ok(true)
+    })?;
     app.press(SEND)?;
     Ok(())
 }

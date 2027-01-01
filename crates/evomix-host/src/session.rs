@@ -5,7 +5,9 @@ use std::path::PathBuf;
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, watch};
 
+use crate::attachments::Files;
 use crate::conversation::{Conversation, Request};
+use crate::message::Message;
 use crate::server::Serve;
 use crate::store::{Journal, Progress};
 use crate::{
@@ -30,6 +32,14 @@ pub struct NewSession {
     /// The identifier of the message.
     pub message: MessageId,
     pub text: String,
+    /// The identifiers of what was attached to it.
+    pub attachments: Vec<String>,
+}
+
+/// The messages that an agent does not know, the oldest first, and where their files are.
+pub(crate) struct Unread {
+    pub messages: Vec<(u64, Message)>,
+    pub files: Files,
 }
 
 /// One run of an agent. It ends when somebody stops it, when the agent cannot go on, or when nobody
@@ -45,13 +55,13 @@ pub struct Session {
 impl Session {
     /// Runs an agent for a session that is stored already, and returns at once. `start` finds what
     /// runs the agent, and its error is for people to read. The agent does not know the messages in
-    /// `waiting`, the oldest first.
+    /// `unread`, the oldest first.
     pub(crate) fn run<A: Agent>(
         agent: A,
         setup: &Setup,
         start: impl Future<Output = Result<Start, String>> + Send + 'static,
         journal: Journal,
-        waiting: Vec<(u64, String)>,
+        unread: Unread,
     ) -> Self {
         let (requests, queue) = mpsc::unbounded_channel();
         let run = Self {
@@ -60,21 +70,21 @@ impl Session {
             requests,
             progress: journal.progress(),
         };
-        let conversation = Conversation::new(agent, setup, journal, waiting);
+        let conversation = Conversation::new(agent, setup, journal, unread);
         tokio::spawn(conversation.run(start, queue));
         run
     }
 
     /// Stores a new session, and runs an agent in it. With `resume`, the agent goes on with an earlier
-    /// session of its own. This is for tests with agents of their own. `Host` also asks whether the
-    /// agent may work in the folder.
+    /// session of its own. This is for tests with agents of their own, and takes no attachments. `Host`
+    /// also asks whether the agent may work in the folder.
     pub async fn start<A: Agent>(
         agent: A,
         program: &Program,
         new: &NewSession,
         resume: Option<&str>,
         store: &Store,
-    ) -> Result<Self, StoreError> {
+    ) -> Result<Self, SendError> {
         let setup = Setup {
             folder: new.folder.clone(),
             resume: resume.map(ToOwned::to_owned),
@@ -84,10 +94,18 @@ impl Session {
         command
             .args(agent.arguments(&setup))
             .current_dir(&setup.folder);
-        let journal = Journal::create(store, new).await?;
-        let first = (journal.number(), new.text.clone());
+        let journal = Journal::create(store, new, Vec::new()).await?;
+        let first = Message {
+            id: new.message.clone(),
+            text: new.text.clone(),
+            attachments: Vec::new(),
+        };
+        let unread = Unread {
+            messages: vec![(journal.number(), first)],
+            files: Files::new(setup.folder.as_path().into(), [].into()),
+        };
         let start = ready(Ok(Start::Program(command)));
-        Ok(Self::run(agent, &setup, start, journal, vec![first]))
+        Ok(Self::run(agent, &setup, start, journal, unread))
     }
 
     /// The name of this session in the store.
@@ -102,10 +120,20 @@ impl Session {
     /// Sending an identifier again returns the same number, and the agent does not get the message
     /// again.
     pub async fn send(&self, id: MessageId, text: &str) -> Result<Option<u64>, SendError> {
+        let (text, attachments) = (text.to_owned(), Vec::new());
+        self.deliver(Message {
+            id,
+            text,
+            attachments,
+        })
+        .await
+    }
+
+    /// Like [`Self::send`], for a message with attachments.
+    pub(crate) async fn deliver(&self, message: Message) -> Result<Option<u64>, SendError> {
         let (answer, number) = oneshot::channel();
         let request = Request::Send {
-            id: id.clone(),
-            text: text.to_owned(),
+            message: message.clone(),
             answer,
         };
         if self.requests.send(request).is_ok()
@@ -114,8 +142,9 @@ impl Session {
             return number.map(Some);
         }
         // The run is over, but the session still knows what it has accepted.
-        let stored = self.store.message(&self.id, &id).await?;
-        stored.map(|stored| number_of(stored, text)).transpose()
+        let stored = self.store.message(&self.id, &message.id).await?;
+        let number = |stored| number_of(stored, &message.text, &message.names());
+        stored.map(number).transpose()
     }
 
     /// Returns after the last event.
@@ -148,10 +177,18 @@ impl Session {
     }
 }
 
-/// The number of a stored message, if it is the one that is being sent.
-pub(crate) fn number_of(stored: SessionEvent, text: &str) -> Result<u64, SendError> {
+/// The number of a stored message, if it is the one that is being sent with these attachments.
+pub(crate) fn number_of(
+    stored: SessionEvent,
+    text: &str,
+    attachments: &[String],
+) -> Result<u64, SendError> {
     match stored.event {
-        Event::Message { text: known, .. } if known == text => Ok(stored.number),
+        Event::Message {
+            text: known,
+            attachments: attached,
+            ..
+        } if known == text && attached.iter().map(|it| &it.id).eq(attachments) => Ok(stored.number),
         _ => Err(SendError::Reused {
             number: stored.number,
         }),

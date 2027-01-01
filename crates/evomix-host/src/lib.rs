@@ -14,6 +14,7 @@ mod codex;
 mod conversation;
 mod environment;
 mod host;
+mod message;
 mod output;
 mod process;
 mod program;
@@ -22,15 +23,11 @@ mod running;
 mod server;
 mod session;
 mod store;
-#[expect(
-    dead_code,
-    reason = "the agents do not use the terminal yet (issue #60)"
-)]
 pub mod terminal;
 mod watcher;
 
-pub use agent::{Agent, Setup, Step};
-pub use attachments::{AttachError, Source};
+pub use agent::{Agent, Part, Setup, Step};
+pub use attachments::{AttachError, Source, Unsendable};
 pub use bridge::ClaudeCode;
 pub use claude_code::ClaudeCode as ClaudeCodeDriver;
 pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};

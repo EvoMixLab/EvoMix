@@ -1439,6 +1439,7 @@ dependencies = [
  "tokio-util",
  "tracing",
  "unicode-normalization",
+ "unicode-segmentation",
  "unicode-width",
 ]
 

@@ -10,7 +10,7 @@ use crate::support::{
 };
 
 /// What a conversation shows when each part begins at one of these events. The first one comes last.
-fn in_parts(events: &[Event], beginnings: &[usize]) -> Vec<Content> {
+pub fn in_parts(events: &[Event], beginnings: &[usize]) -> Vec<Content> {
     let mut transcript = Transcript::default();
     let mut shown = Vec::new();
     let mut end = events.len();
@@ -160,7 +160,7 @@ fn row(number: u64, content: Content) -> Row {
 }
 
 /// What the later events change, after the others have been read at once.
-fn news(known: &[Event], later: &[Event]) -> News {
+pub fn news(known: &[Event], later: &[Event]) -> News {
     let mut transcript = Transcript::default();
     transcript.earlier(numbered(1, known));
     transcript.later(numbered(known.len() as u64 + 1, later))

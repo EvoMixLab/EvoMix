@@ -2,12 +2,14 @@
 
 mod calls;
 mod fold;
+mod line;
 mod part;
 mod summary;
 
 use self::fold::Fold;
+pub use self::line::{Outcome, Reply, RequestLine, Topic};
 use self::part::beginning;
-use crate::{MessageId, SessionEvent};
+use crate::{Attachment, MessageId, SessionEvent};
 
 /// One row of a conversation.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -23,6 +25,7 @@ pub enum Content {
     Message {
         id: MessageId,
         text: String,
+        attachments: Vec<Attachment>,
         mark: Option<Mark>,
     },
     Answer(String),
@@ -32,7 +35,10 @@ pub enum Content {
         summary: String,
         status: ToolStatus,
         output: Option<u64>,
+        requests: Vec<RequestLine>,
     },
+    /// A request that belongs to no tool call.
+    Request(RequestLine),
     Problem(String),
     Stopped,
     Ended {
@@ -53,8 +59,11 @@ pub enum Mark {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolStatus {
     Running,
+    /// Somebody has to answer one of its requests.
+    Waiting,
     Done,
     Failed,
+    Refused,
     /// Its agent has gone before it was done.
     Stopped,
 }
@@ -68,8 +77,11 @@ pub struct News {
     pub taken: Option<u64>,
     /// The first and the last of the messages that a hook has blocked together.
     pub blocked: Vec<(u64, u64)>,
-    /// Tool calls that have ended: their row, how they ended, and the event with the output.
+    /// Tool calls that have changed: their row, their status, and the event with the output. Of
+    /// several about the same row, the last one counts.
     pub tools: Vec<(u64, ToolStatus, Option<u64>)>,
+    /// Lines for the rows with these numbers, each in place of an earlier one about its request.
+    pub requests: Vec<(u64, RequestLine)>,
     /// New rows at the end.
     pub rows: Vec<Row>,
 }
@@ -107,11 +119,7 @@ impl Transcript {
         part.into_iter().for_each(|event| fold.add(event));
         let mut news = self.news(&mut fold);
         match &mut self.known {
-            Some(known) => {
-                for (row, status, output) in known.calls.join(fold.calls) {
-                    news.end_call(row, status, output);
-                }
-            }
+            Some(known) => known.calls.join(fold.calls, &mut news),
             None => self.known = Some(fold),
         }
         news.rows
@@ -156,14 +164,30 @@ impl Transcript {
 }
 
 impl News {
-    /// A tool call has ended. Its row is one of the new ones, or it is shown already.
-    fn end_call(&mut self, number: u64, end: ToolStatus, event: Option<u64>) {
-        let Ok(index) = self.rows.binary_search_by_key(&number, |row| row.number) else {
-            self.tools.push((number, end, event));
-            return;
-        };
-        if let Content::Tool { status, output, .. } = &mut self.rows[index].content {
-            (*status, *output) = (end, event);
+    /// What the new row with this number shows. Without one, the row is shown already.
+    fn new_row(&mut self, number: u64) -> Option<&mut Content> {
+        let place = self.rows.binary_search_by_key(&number, |row| row.number);
+        Some(&mut self.rows[place.ok()?].content)
+    }
+
+    fn change_call(&mut self, row: u64, now: ToolStatus, event: Option<u64>) {
+        match self.new_row(row) {
+            Some(Content::Tool { status, output, .. }) => (*status, *output) = (now, event),
+            _ => self.tools.push((row, now, event)),
+        }
+    }
+
+    fn change_line(&mut self, row: u64, line: RequestLine) {
+        match self.new_row(row) {
+            Some(Content::Request(shown)) => *shown = line,
+            Some(Content::Tool { requests, .. }) => {
+                let mut shown = requests.iter_mut();
+                match shown.find(|shown| shown.number == line.number) {
+                    Some(shown) => *shown = line,
+                    None => requests.push(line),
+                }
+            }
+            _ => self.requests.push((row, line)),
         }
     }
 }

@@ -19,14 +19,16 @@ use crate::TestResult;
 use crate::support::in_time;
 
 /// Starts a shell on the slave, with the terminal in raw mode so that bytes pass through as sent.
-async fn spawn_on(slave: OwnedFd, script: &str) -> io::Result<Child> {
+/// Dropping the child kills it.
+pub async fn spawn_on(slave: OwnedFd, script: &str) -> io::Result<Child> {
     let command = format!("stty raw -echo; {script}");
     let mut process = Command::new("/bin/sh");
     process
         .args(["-c", &command])
         .stdin(slave.try_clone()?)
         .stdout(slave.try_clone()?)
-        .stderr(slave);
+        .stderr(slave)
+        .kill_on_drop(true);
     process.spawn()
 }
 
@@ -55,6 +57,15 @@ async fn the_terminal_has_the_size_it_was_opened_with() -> TestResult {
     let mut child = spawn_on(slave, "stty size").await?;
     assert_eq!(read_until(&pty, b"50 200\n").await?, b"50 200\n");
     assert!(child.wait().await?.success());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_size_reaches_the_program() -> TestResult {
+    let (pty, slave) = Pty::open(50, 200)?;
+    pty.resize(40, 120)?;
+    let size = tcgetwinsize(&slave)?;
+    assert_eq!((size.ws_row, size.ws_col), (40, 120));
     Ok(())
 }
 
