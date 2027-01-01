@@ -12,7 +12,8 @@ use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::support::{
-    Computer, Values, events_until, in_time, said, say, send, taken, text, until, until_event,
+    Computer, Values, events_until, in_time, run_sql, said, say, send, taken, text, until,
+    until_event,
 };
 
 fn choices(mode: Mode, model: &str, effort: &str) -> Choices {
@@ -308,6 +309,37 @@ async fn a_mode_that_the_agent_changes_itself_starts_nothing_again() -> TestResu
     assert_eq!(computer.values()?[2], value(1, "gpt-small", "low"));
     let listed = summary(&host).await?;
     assert_eq!(listed.uses, uses(Mode::Auto, "gpt-small", "low"));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_choice_that_cannot_be_stored_changes_nothing() -> TestResult {
+    let before = choices(Mode::Auto, "gpt-small", "low");
+    let other = choices(Mode::Auto, "gpt-large", "high");
+    let (computer, host, id) = answered("say one", before).await?;
+    let listed = summary(&host).await?;
+    let full = "CREATE TRIGGER full BEFORE UPDATE OF effort ON session \
+                BEGIN SELECT RAISE(FAIL, 'the disk is full'); END";
+    run_sql(&computer, full).await?;
+
+    for runs in [true, false] {
+        if !runs {
+            host.stop(&id).await;
+        }
+        let refused = choose(&host, &id, &other).await?;
+        assert!(matches!(refused, Err(ChooseError::Store(_))), "{refused:?}");
+        let now = summary(&host).await?;
+        assert_eq!((&now.choices, &now.uses), (&listed.choices, &listed.uses));
+        assert!(!now.choice_waits, "runs: {runs}");
+    }
+
+    run_sql(&computer, "DROP TRIGGER full").await?;
+    ask(&host, &id, "say two").await?;
+    choose(&host, &id, &other).await??;
+    ask(&host, &id, "say three").await?;
+    let values = computer.values()?;
+    assert_eq!(values[1], value(1, "gpt-small", "low"));
+    assert_eq!(values[2], value(1, "gpt-large", "high"));
     Ok(())
 }
 

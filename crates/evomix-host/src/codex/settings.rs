@@ -1,5 +1,7 @@
 //! What a person chose for Codex, and what Codex says that it works with.
 
+use std::mem;
+
 use serde_json::Value;
 
 use super::notice::is_about_another;
@@ -33,6 +35,8 @@ pub struct Settings {
     /// The model that gives this answer in place of the one that the thread has.
     other_model: Option<String>,
     told: Uses,
+    /// The next text comes with another choice, and the list forgets then what was told.
+    is_forgotten: bool,
 }
 
 impl Settings {
@@ -56,10 +60,11 @@ impl Settings {
         self.chosen.clone_from(choices);
         let Uses { model, effort, .. } = &self.uses;
         let mut pairs = [(&choices.model, model), (&choices.effort, effort)].into_iter();
-        if pairs.all(|(chosen, used)| chosen.is_none() || chosen == used) {
-            Counts::Already
-        } else {
+        self.is_forgotten = !pairs.all(|(chosen, used)| chosen.is_none() || chosen == used);
+        if self.is_forgotten {
             Counts::WithNextText
+        } else {
+            Counts::Already
         }
     }
 
@@ -79,6 +84,9 @@ impl Settings {
         let Choices { model, effort, .. } = &self.chosen;
         self.uses.model = model.clone().or(self.uses.model.take());
         self.uses.effort = effort.clone().or(self.uses.effort.take());
+        if mem::take(&mut self.is_forgotten) {
+            self.told = Uses::default();
+        }
         self.news()
     }
 
@@ -132,12 +140,14 @@ pub fn policies(mode: Mode) -> Option<(&'static str, &'static str)> {
 
 /// Which mode these settings of Codex are.
 fn used_mode(settings: &Value, sandbox: &Value) -> Option<UsedMode> {
-    let (asks, asked) = (&settings["approvalPolicy"], &settings["approvalsReviewer"]);
+    let asks = &settings["approvalPolicy"];
     if asks.is_null() {
         return None;
     }
-    // Versions that do not name anybody always ask the person.
-    if !(asked.is_null() || asked == PERSON) {
+    // With a permission profile of the person, the sandbox is only the one that comes closest.
+    let profile = settings["activePermissionProfile"]["id"].as_str();
+    let is_own = profile.is_some_and(|name| !name.starts_with(':'));
+    if is_own || settings["approvalsReviewer"] != PERSON {
         return Some(UsedMode::Own);
     }
     let mut modes = MODES.into_iter();

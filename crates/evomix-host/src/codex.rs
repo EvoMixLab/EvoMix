@@ -23,8 +23,9 @@ use crate::{Agent, AgentKind, Choices, Counts, Event, Mode, Part, Setup, Step, V
 
 /// Codex, for one session.
 ///
-/// Supported: Codex 0.160.0 and later, tested with 0.160.0, 0.170.0, 0.179.0 and 0.180.0. Release
-/// 0.150.0 does not work, because it cannot resume a session without its whole history.
+/// Supported: Codex 0.160.0 and later, tested with 0.160.0, 0.170.0, 0.179.0 and 0.180.0. What people
+/// choose was only tested with 0.179.0. Release 0.150.0 does not work, because it cannot resume a session
+/// without its whole history.
 #[derive(Default)]
 pub struct Codex {
     settings: Settings,

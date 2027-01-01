@@ -19,13 +19,10 @@ impl Host {
         if has_less(&choices, &stored.choices) {
             return Err(ChooseError::NoDefault);
         }
-        if let Some(run) = &*run {
-            if let Some(chosen) = run.choose(choices.clone()).await {
-                return chosen;
-            }
-            // Until its last events are stored, they could say that the next message has gone out. If they
-            // cannot be stored, the next message tells why.
-            let _ = run.ended().await;
+        if let Some(run) = &*run
+            && let Some(chosen) = run.choose(choices.clone()).await
+        {
+            return chosen;
         }
         self.store.choose(session, &choices).await?;
         self.store.show_choices(session, choices, true);

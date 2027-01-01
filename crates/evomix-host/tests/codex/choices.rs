@@ -141,8 +141,8 @@ const MODES: [(&str, &str, &str, UsedMode); 13] = [
     ("on-request", "readOnly", "user", Known(Mode::ReadOnly)),
     ("on-request", "workspaceWrite", "user", Known(Mode::Auto)),
     ("never", "dangerFullAccess", "user", Known(Mode::FullAccess)),
-    // Older versions name nobody, and always ask the person.
-    ("on-request", "workspaceWrite", "", Known(Mode::Auto)),
+    // Nobody can say who decides then.
+    ("on-request", "workspaceWrite", "", Own),
     // Another agent of Codex decides.
     ("on-request", "readOnly", "auto_review", Own),
     ("on-request", "workspaceWrite", "auto_review", Own),
@@ -185,6 +185,56 @@ fn three_combinations_of_settings_are_modes() -> TestResult {
         notify(&mut talk, "thread/settings/updated", params);
         assert_eq!(talk.uses, [told], "{case}");
     }
+    Ok(())
+}
+
+/// Codex then names the sandbox that comes closest, which allows something else. Its own profiles begin with
+/// a colon.
+#[test]
+fn a_permission_profile_of_the_person_is_no_mode() -> TestResult {
+    let own = json!({"id": "mine", "extends": ":workspace"});
+    let built_in = json!({"id": ":workspace", "extends": null});
+    for (profile, mode) in [
+        (own, Own),
+        (built_in, Known(Mode::Auto)),
+        (Value::Null, Known(Mode::Auto)),
+    ] {
+        let settings = json!({"approvalPolicy": "on-request", "approvalsReviewer": "user",
+            "sandboxPolicy": {"type": "workspaceWrite"}, "activePermissionProfile": profile});
+        let mut talk = ready()?;
+        let params = json!({"threadId": "mine", "threadSettings": settings});
+        notify(&mut talk, "thread/settings/updated", params);
+
+        let told = Uses {
+            mode: Some(mode),
+            ..Uses::default()
+        };
+        assert_eq!(talk.uses, [told], "{profile}");
+    }
+    Ok(())
+}
+
+/// The list forgets what was told as soon as a message goes out after a choice.
+#[test]
+fn everything_is_told_again_after_a_choice() -> TestResult {
+    let mut talk = ready()?;
+    let settings = json!({"model": "small", "effort": "low", "approvalPolicy": "on-request",
+        "approvalsReviewer": "user", "sandboxPolicy": {"type": "workspaceWrite"}});
+    let params = json!({"threadId": "mine", "threadSettings": settings});
+    notify(&mut talk, "thread/settings/updated", params);
+    let params = json!({"threadId": "mine", "fromModel": "small", "toModel": "other"});
+    notify(&mut talk, "model/rerouted", params);
+    let told = uses(Mode::Auto, "other", Some("low"));
+    assert_eq!(talk.uses.last(), Some(&told));
+    talk.uses.clear();
+
+    // It is the one that answers already.
+    let chosen = choices(Mode::Auto, "other", "low");
+    assert_eq!(talk.choose(&chosen), Counts::WithNextText);
+    talk.send("one");
+    accept(&mut talk, 3, "turn-1");
+
+    assert_eq!(talk.uses, [told]);
     Ok(())
 }
 
