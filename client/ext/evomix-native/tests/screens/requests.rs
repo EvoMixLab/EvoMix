@@ -66,10 +66,9 @@ fn a_command_can_be_allowed_for_the_session() -> TestResult {
     let world = World::new(&[])?;
     let mut app = asked(&world, "ask to run: touch done.txt")?;
 
-    press(
-        &mut app,
-        "role:checkbox[Allow exactly this command for this session]",
-    )?;
+    // The check box counts from the same moment on.
+    until_on(&mut app, ALLOW)?;
+    app.press("role:checkbox[Allow exactly this command for this session]")?;
     app.press("role:button[Allow for This Session]")?;
     app.expect("text:I go on.")?;
     let again = "ask to run: touch done.txt\nask to run: ls";
@@ -146,7 +145,10 @@ fn after_a_restart_nobody_is_asked_any_more() -> TestResult {
     drop(app);
 
     let mut app = open(&later, "say hello")?;
-    app.expect("text:/Not answered/")?;
+    let call = "role:button[/^shell, .*touch done.txt.*, Stopped$/]";
+    app.expect(call)?;
+    app.press(call)?;
+    app.expect("text:Not answered")?;
 
     assert_eq!(app.screen().count(PANEL)?, 0);
     Ok(())

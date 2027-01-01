@@ -16,7 +16,7 @@ export interface OffersProps {
 /** What the person can allow for the rest of the session. Nothing is checked at first. */
 export function Offers(props: OffersProps) {
   return (
-    <View class="gap-2">
+    <View class={props.isOn ? "gap-2" : "gap-2 opacity-60"}>
       <Each of={props.request.offers} key="index">
         {(offer, place) => (
           <Checkbox

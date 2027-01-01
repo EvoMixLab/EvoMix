@@ -153,7 +153,7 @@ sub ask {
     my ($word, $what) = $_[0] =~ /^to (run|change): (.*)/ or return say_text("I cannot ask $_[0].");
     my $path = getcwd() . "/$what";
     my $item = $word eq 'run'
-        ? {type => 'commandExecution', command => "/bin/zsh -lc '$what'", cwd => getcwd()}
+        ? {type => 'commandExecution', command => in_shell($what), cwd => getcwd()}
         : {type => 'fileChange', changes => [{path => $path, kind => {type => 'add'}, diff => "one\ntwo\n"}]};
     $item->{id} = 'item-' . ++$items;
     notify('item/started', turnId => $turn, item => {%$item, status => 'inProgress'});
@@ -168,6 +168,12 @@ sub ask {
     @params{qw(kind command cwd)} = ('command', @$item{qw(command cwd)}) if $word eq 'run';
     my $kind = $word eq 'run' ? 'commandExecution' : 'fileChange';
     send_line({id => $id + 0, method => "item/$kind/requestApproval", params => \%params});
+}
+
+# Codex puts only a command of several words into quotation marks.
+sub in_shell {
+    my ($command) = @_;
+    return '/bin/zsh -lc ' . ($command =~ m{\A[\w+./:\@-]+\z}a ? $command : "'$command'");
 }
 
 # Like Codex, it forgets what it has not read when a turn is interrupted.

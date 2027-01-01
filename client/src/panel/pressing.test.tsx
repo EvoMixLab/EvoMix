@@ -27,10 +27,12 @@ describe("a press", () => {
     for (const keys of [ALLOW_KEYS, REFUSE_KEYS]) await app.keyboard.press(keys);
     expect(given).toEqual([]);
     expect(app.accessibility(ALLOW)?.busy).toBe(true);
-    expect(app.viewStyle(ALLOW)?.opacity).toBeLessThan(0.7);
+    for (const part of [ALLOW, BOX]) {
+      expect(app.viewStyle(part)?.effectiveOpacity).toBeLessThan(0.7);
+    }
     await app.clock!.runFor(150);
     expect(app.accessibility(ALLOW)?.busy).toBe(false);
-    expect(app.viewStyle(ALLOW)?.opacity).toBe(1);
+    for (const part of [ALLOW, BOX]) expect(app.viewStyle(part)?.effectiveOpacity).toBe(1);
     await app.press(ALLOW);
 
     // So the check box has not taken its press either.
