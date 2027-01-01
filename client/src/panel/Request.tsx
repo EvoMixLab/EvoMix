@@ -132,8 +132,10 @@ function tellOnce(holds: () => boolean, words: () => string) {
 }
 
 /** What stands there until the request has been read. */
-function Pending({ asked }: { asked: Asked }) {
-  const isSlow = takesLong(() => asked.content() !== undefined || asked.gap() !== null);
+function Pending(props: { asked: Asked }) {
+  const isSlow = takesLong(
+    () => props.asked.content() !== undefined || props.asked.gap() !== null,
+  );
   return (
     <If when={isSlow()}>
       <Text class="text-sm text-muted-foreground">{t("session.loading")}</Text>
