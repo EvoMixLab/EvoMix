@@ -102,6 +102,19 @@ impl OutboundBudget {
         std::future::poll_fn(|cx| self.poll_room(cx)).await
     }
 
+    /// Resolves once the budget has closed, which happens when the client connection ends.
+    pub(crate) async fn closed(&self) {
+        std::future::poll_fn(|cx| {
+            let mut state = self.lock();
+            if state.closed {
+                return Poll::Ready(());
+            }
+            state.register(cx.waker());
+            Poll::Pending
+        })
+        .await
+    }
+
     /// Ready with `true` when a producer may queue, `false` once closed; pending while the queue is full.
     fn poll_room(&self, cx: &mut Context<'_>) -> Poll<bool> {
         let mut state = self.lock();

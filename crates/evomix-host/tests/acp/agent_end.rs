@@ -3,14 +3,18 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use evomix_host::acp::{AcpServerConfig, DriverError, TurnOutcome};
+use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+
+use evomix_host::acp::{AcpServerConfig, DriverError, DriverErrorKind, TurnOutcome};
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::TestResult;
 use crate::cancel::driver_ignoring_cancel;
+use crate::http_client::post_url;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
+use crate::mock_session::lock;
 use crate::wire_frames::{error_code, has_method, response_index, written_frames};
 use crate::wire_harness::{WireClient, fast_config};
 use crate::wire_session::{WireSession, asking_session, open_session, text_prompt};
@@ -353,6 +357,100 @@ async fn a_driver_that_ignores_cancel_refuses_later_prompts_for_a_client_that_di
             .all(|frame| !has_method(frame, "_evomix/problem")),
         "a client that did not ask gets no notice"
     );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// A driver whose prompt ends with Claude Code's own end detail as soon as it is cancelled.
+fn driver_ending_with_own_detail() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, _index, _blocks| {
+        let mut cancel_rx = ctx.cancel_rx.clone();
+        Box::pin(async move {
+            let _ = cancel_rx.changed().await;
+            Err(DriverError::new(
+                DriverErrorKind::General,
+                "the terminal closed",
+                String::new(),
+                Some("agent_ended".to_owned()),
+            ))
+        })
+    })
+}
+
+#[tokio::test]
+async fn an_unsettled_cancel_keeps_the_drivers_own_end_detail_in_the_notice() -> TestResult {
+    let session = asking_session(driver_ending_with_own_detail(), short_cancel_fallback()).await?;
+    *lock(&session.record.cancel_delay) = Duration::from_secs(5);
+    let pending = session.start_prompt("go", 1).await?;
+    session.cancel().await?;
+    let answer = pending.wait_within(Duration::from_secs(5)).await?;
+    assert_eq!(
+        answer["result"]["stopReason"],
+        json!("cancelled"),
+        "{answer}"
+    );
+
+    let frames = written_frames(&session.client)?;
+    let notice = frames
+        .iter()
+        .find(|frame| has_method(frame, "_evomix/problem"))
+        .ok_or("no agent_ended notice was written")?;
+    assert_eq!(notice["params"]["kind"], json!("agent_ended"), "{frames:?}");
+    assert_eq!(
+        notice["params"]["detail"],
+        json!("the terminal closed"),
+        "the notice names the driver's own end, not the ignored cancel: {frames:?}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_session_the_server_ended_stops_its_forwarder() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let url = session.record.hook_url("PreToolUse")?;
+    let pre = json!({
+        "session_id": "s-ended", "tool_name": "Bash", "tool_input": {"command": "sleep 1"},
+        "tool_use_id": "toolu_open", "hook_event_name": "PreToolUse",
+    });
+    assert_eq!(post_url(&url, &pre).await?.status, 200);
+    eventually(|| {
+        session
+            .client
+            .session_updates(&session.id)
+            .iter()
+            .any(|update| {
+                update["sessionUpdate"] == "tool_call" && update["toolCallId"] == "toolu_open"
+            })
+    })
+    .await?;
+    session.record.agent_end.ended("it has crashed");
+    eventually(|| session.record.close_count() == 1).await?;
+    eventually(|| {
+        session
+            .client
+            .session_updates(&session.id)
+            .iter()
+            .any(|update| {
+                update["sessionUpdate"] == "tool_call_update"
+                    && update["toolCallId"] == "toolu_open"
+                    && update["status"] == "failed"
+            })
+    })
+    .await?;
+    let update = SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(
+        TextContent::new("late update"),
+    )));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        if session.record.updates.send(update.clone()).await.is_err() {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            return Err("the forwarder of the ended session kept running".into());
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
     session.client.shutdown_and_join().await??;
     Ok(())
 }

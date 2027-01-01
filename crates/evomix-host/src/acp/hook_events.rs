@@ -24,6 +24,8 @@ pub struct HookEventSender {
     pub(crate) fault_tx: watch::Sender<Option<String>>,
     pub(crate) overflow: HookOverflow,
     pub(crate) budget: Arc<Semaphore>,
+    /// Turns to `true` when the session ends, so its stream gives no more events to the driver.
+    pub(crate) closed: watch::Sender<bool>,
 }
 
 impl HookEventSender {
@@ -40,6 +42,12 @@ impl HookEventSender {
         Arc::clone(&self.budget)
             .try_acquire_many_owned(cost)
             .map_err(|_| BUDGET_FULL)
+    }
+
+    /// Ends the stream of this session: events that waited are dropped, and the driver gets no more of them.
+    pub(crate) fn end_stream(&self) {
+        self.closed.send_replace(true);
+        self.overflow.clear();
     }
 
     /// Records an ingress fault once so the owning driver can abort the affected session.
@@ -134,15 +142,28 @@ impl HookEvent {
 pub struct HookEventStream {
     pub(crate) receiver: mpsc::Receiver<Delivery>,
     pub(crate) fault_rx: watch::Receiver<Option<String>>,
+    pub(crate) closed: watch::Receiver<bool>,
 }
 
 impl HookEventStream {
+    /// `None` once the session has ended, even when events still wait in the queue.
     pub async fn recv(&mut self) -> Option<HookEvent> {
-        // The budget permit is released as the event leaves the stream.
-        self.receiver.recv().await.map(|(event, _budget)| event)
+        if *self.closed.borrow() {
+            return None;
+        }
+        let mut closed = self.closed.clone();
+        tokio::select! {
+            biased;
+            _ = closed.wait_for(|ended| *ended) => None,
+            // The budget permit is released as the event leaves the stream.
+            delivery = self.receiver.recv() => delivery.map(|(event, _budget)| event),
+        }
     }
 
     pub fn try_recv(&mut self) -> Result<HookEvent, mpsc::error::TryRecvError> {
+        if *self.closed.borrow() {
+            return Err(mpsc::error::TryRecvError::Disconnected);
+        }
         self.receiver.try_recv().map(|(event, _budget)| event)
     }
 
@@ -168,14 +189,20 @@ pub(crate) fn hook_event_channel_with_budget(
 ) -> (HookEventSender, HookEventStream) {
     let (sender, receiver) = mpsc::channel(capacity.max(1));
     let (fault_tx, fault_rx) = watch::channel(None);
+    let (closed_tx, closed_rx) = watch::channel(false);
     (
         HookEventSender {
             sender,
             fault_tx,
             overflow: HookOverflow::default(),
             budget: Arc::new(Semaphore::new(budget_bytes)),
+            closed: closed_tx,
         },
-        HookEventStream { receiver, fault_rx },
+        HookEventStream {
+            receiver,
+            fault_rx,
+            closed: closed_rx,
+        },
     )
 }
 
@@ -189,6 +216,21 @@ mod tests {
             session_id: session.to_owned(),
             ..StopHook::default()
         })
+    }
+
+    #[tokio::test]
+    async fn an_ended_stream_gives_no_event_that_waited() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let (sender, mut stream) = hook_event_channel_with_budget(8, 4096);
+        sender.try_send(stop("first"), 1000)?;
+        sender.try_send(stop("second"), 1000)?;
+        sender.end_stream();
+        assert!(
+            stream.recv().await.is_none(),
+            "the driver gets no waiting event"
+        );
+        assert!(stream.try_recv().is_err());
+        Ok(())
     }
 
     #[tokio::test]

@@ -56,6 +56,7 @@ pub struct MockSessionRecord {
     pub close_calls: AtomicUsize,
     pub close_gate: Mutex<Option<watch::Receiver<bool>>>,
     pub close_error: Mutex<Option<DriverError>>,
+    pub close_panic: AtomicBool,
     pub cancel_delay: Mutex<Duration>,
     pub cancel_watch: watch::Sender<u64>,
     pub close_watch: watch::Sender<u64>,
@@ -106,6 +107,7 @@ impl MockSessionRecord {
             close_calls: AtomicUsize::new(0),
             close_gate: Mutex::new(None),
             close_error: Mutex::new(None),
+            close_panic: AtomicBool::new(false),
             cancel_delay: Mutex::new(Duration::ZERO),
             cancel_watch,
             close_watch,
@@ -153,6 +155,11 @@ impl MockSessionRecord {
     /// Makes the next close report `error` once it has finished, as a driver that failed to stop would.
     pub fn fail_close(&self, error: DriverError) {
         *lock(&self.close_error) = Some(error);
+    }
+
+    /// Makes the next close panic inside the driver.
+    pub fn panic_close(&self) {
+        self.close_panic.store(true, Ordering::SeqCst);
     }
 
     pub fn close_count(&self) -> usize {
@@ -229,6 +236,9 @@ impl DriverSession for MockDriverSession {
                 .cancel_watch
                 .send_modify(|value| *value = value.wrapping_add(1));
             crate::mock_driver::pass_gate(gate).await;
+            if record.close_panic.load(Ordering::SeqCst) {
+                panic!("the driver panicked while closing");
+            }
             match failure {
                 Some(error) => Err(error),
                 None => Ok(()),

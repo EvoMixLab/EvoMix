@@ -116,3 +116,61 @@ fn large_update() -> SessionUpdate {
     let text = TextContent::new("x".repeat(PAYLOAD_BYTES));
     SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(text)))
 }
+
+/// A driver that sends its updates and then ignores the cancel of a lost event, so the server closes it.
+fn driver_ignoring_cancel(sent: Arc<AtomicUsize>) -> Arc<MockDriver> {
+    MockDriver::with_prompt(move |mut ctx, _index, _blocks| {
+        let sent = sent.clone();
+        Box::pin(async move {
+            for _ in 0..UPDATES {
+                ctx.record.updates.send(large_update()).await?;
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = ctx.cancel_rx.changed().await;
+            std::future::pending().await
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_prompt_whose_session_is_started_again_keeps_its_own_error() -> TestResult {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let config = AcpServerConfig {
+        update_queue_capacity: UPDATES,
+        cancel_fallback: Duration::from_millis(200),
+        ..fast_config()
+    };
+    let driver = driver_ignoring_cancel(sent.clone());
+    let session = asking_session(driver.clone(), config).await?;
+    session.client.set_reading(false);
+    let pending = session.start_prompt("go", 1).await?;
+    eventually_within(PATIENCE, || sent.load(Ordering::SeqCst) == UPDATES).await?;
+    let url = session.record.hook_url("PostToolUse")?;
+    assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
+    eventually_within(PATIENCE, || session.record.close_count() == 1).await?;
+
+    // The client starts the same session again while the last updates of the prompt still go out.
+    // The response cannot be written until the client reads again, so the call is not awaited yet.
+    let resumed = session
+        .client
+        .start_call(
+            "session/resume",
+            json!({"sessionId": session.id, "cwd": "/tmp", "mcpServers": []}),
+        )
+        .await?;
+    eventually_within(PATIENCE, || driver.count() == 2).await?;
+    // The server publishes the new session without waiting, and then its start waits for room.
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    session.client.set_reading(true);
+    let resumed = resumed.wait_within(PATIENCE).await?;
+    assert!(resumed.get("result").is_some(), "{resumed}");
+
+    let answer = pending.wait_within(PATIENCE).await?;
+    assert_eq!(
+        answer["error"]["data"]["kind"],
+        json!("hook_fault"),
+        "the prompt keeps the error of its own turn: {answer}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}

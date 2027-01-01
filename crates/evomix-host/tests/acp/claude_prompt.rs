@@ -192,6 +192,36 @@ async fn a_tool_only_in_the_transcript_is_shown() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_call_refused_before_it_runs_is_pending_then_failed_once() -> TestResult {
+    let session = open().await?;
+
+    session.prompt("refuse a tool").await?;
+
+    let calls: Vec<Value> = session
+        .updates()
+        .into_iter()
+        .filter(|update| update["sessionUpdate"] == "tool_call")
+        .collect();
+    assert_eq!(calls.len(), 1, "{calls:?}");
+    assert_eq!(calls[0]["toolCallId"], "toolu_refused");
+    assert_eq!(calls[0]["status"], "pending");
+    let updates: Vec<Value> = session
+        .updates()
+        .into_iter()
+        .filter(|update| update["sessionUpdate"] == "tool_call_update")
+        .collect();
+    assert_eq!(updates.len(), 1, "{updates:?}");
+    assert_eq!(updates[0]["toolCallId"], "toolu_refused");
+    assert_eq!(updates[0]["status"], "failed");
+    assert_eq!(
+        updates[0]["content"][0]["content"]["text"],
+        "Permission rule denied Bash"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_rate_limit_failure_is_reported_and_the_session_goes_on() -> TestResult {
     let session = open().await?;
 

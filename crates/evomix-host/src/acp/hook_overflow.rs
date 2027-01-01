@@ -54,6 +54,11 @@ impl HookOverflow {
         }
     }
 
+    /// Drops every event that waits, because the session has ended.
+    pub(crate) fn clear(&self) {
+        lock(&self.shared).waiting.clear();
+    }
+
     fn enqueue(
         &self,
         state: &mut OverflowState,

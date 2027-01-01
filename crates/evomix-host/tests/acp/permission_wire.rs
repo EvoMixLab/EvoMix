@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use evomix_host::acp::permissions::EXPIRED_MESSAGE;
+use evomix_host::acp::permissions::{CONNECTION_LOST_MESSAGE, EXPIRED_MESSAGE};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -103,6 +103,23 @@ async fn approval_expiry_denies_http_sends_cancel_request_and_ignores_late_reply
         "$/cancel_request is sent once for the request"
     );
     session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_client_that_disconnects_during_a_question_denies_with_what_to_do() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let hook = session.post_permission("Bash", json!({"command": "pwd"}), json!([]))?;
+    let _permission = session.client.next_permission_request().await?;
+
+    session.client.close_write().await?;
+    let decision = hook.decision().await?;
+    assert_eq!(decision, denied(CONNECTION_LOST_MESSAGE), "{decision}");
+    assert!(
+        CONNECTION_LOST_MESSAGE.contains("Reconnect"),
+        "{CONNECTION_LOST_MESSAGE}"
+    );
+    session.client.join_server().await??;
     Ok(())
 }
 

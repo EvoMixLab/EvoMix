@@ -271,7 +271,12 @@ async fn a_connection_that_closes_during_a_start_leaves_its_queue_ended() -> Tes
     client.shutdown_and_join().await??;
     release.send_replace(true);
 
-    eventually(|| record.close_count() == 1).await?;
+    eventually(|| record.session_dropped()).await?;
+    assert_eq!(
+        record.close_count(),
+        0,
+        "the start stopped before the driver answered, so there was no session to close"
+    );
     assert!(
         record.updates.flush().await.is_err(),
         "the queue of a start whose connection closed has ended"

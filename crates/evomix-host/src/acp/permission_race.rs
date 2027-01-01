@@ -1,8 +1,9 @@
 use std::time::Duration;
 
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
 use crate::acp::driver::BoxFuture;
+use crate::acp::tools::CallEnd;
 
 pub(crate) enum RaceResult<R> {
     Response(R),
@@ -24,7 +25,7 @@ pub(crate) async fn race_request<T>(
     expiry: Duration,
     response: &mut BoxFuture<'static, Result<T, agent_client_protocol::Error>>,
     cancel_rx: &mut watch::Receiver<u64>,
-    ended: &mut oneshot::Receiver<()>,
+    ended: &mut CallEnd,
 ) -> RaceResult<Result<T, agent_client_protocol::Error>> {
     let timer = expiry_future(expiry);
     tokio::pin!(timer);
@@ -46,6 +47,7 @@ mod tests {
 
     use super::{RaceResult, race_request};
     use crate::acp::driver::BoxFuture;
+    use crate::acp::tools::CallEnd;
 
     // The senders stay bound to the test, because dropping one ends the wait that it belongs to.
     #[tokio::test(start_paused = true)]
@@ -53,7 +55,8 @@ mod tests {
         let mut response: BoxFuture<'static, Result<(), agent_client_protocol::Error>> =
             Box::pin(std::future::pending());
         let (_cancel_sender, mut cancel_rx) = watch::channel(0_u64);
-        let (_ended_sender, mut ended) = oneshot::channel::<()>();
+        let (_ended_sender, receiver) = oneshot::channel::<()>();
+        let mut ended = CallEnd::watched(receiver);
         let race = race_request(Duration::ZERO, &mut response, &mut cancel_rx, &mut ended);
         let a_year = Duration::from_secs(365 * 24 * 60 * 60);
         assert!(
@@ -67,7 +70,8 @@ mod tests {
         let mut response: BoxFuture<'static, Result<(), agent_client_protocol::Error>> =
             Box::pin(std::future::pending());
         let (_cancel_sender, mut cancel_rx) = watch::channel(0_u64);
-        let (_ended_sender, mut ended) = oneshot::channel::<()>();
+        let (_ended_sender, receiver) = oneshot::channel::<()>();
+        let mut ended = CallEnd::watched(receiver);
         let race = race_request(
             Duration::from_secs(60),
             &mut response,
@@ -85,8 +89,9 @@ mod tests {
                 Box::pin(std::future::ready(Ok(())));
             let (cancel_sender, mut cancel_rx) = watch::channel(0_u64);
             cancel_sender.send_replace(1);
-            let (ended_sender, mut ended) = oneshot::channel::<()>();
+            let (ended_sender, receiver) = oneshot::channel::<()>();
             drop(ended_sender);
+            let mut ended = CallEnd::watched(receiver);
             let race = race_request(
                 Duration::from_nanos(1),
                 &mut response,

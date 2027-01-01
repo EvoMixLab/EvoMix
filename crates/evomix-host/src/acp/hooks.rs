@@ -21,6 +21,9 @@ use crate::acp::settings::{DEFAULT_APPROVAL_EXPIRY_SECS, TempSettings};
 use crate::acp::token;
 use crate::acp::tools::ToolHandle;
 
+mod limits;
+use limits::BoundedListener;
+
 /// Configuration for one session's loopback hook HTTP receiver.
 #[derive(Debug, Clone)]
 pub struct HookReceiverConfig {
@@ -50,6 +53,7 @@ struct Inner {
     server_task: Mutex<Option<JoinHandle<()>>>,
     tool_task: Mutex<Option<JoinHandle<()>>>,
     tool_actions: tokio::sync::mpsc::Sender<QueuedAction>,
+    hook_events: HookEventSender,
 }
 
 impl Inner {
@@ -58,6 +62,8 @@ impl Inner {
             self.flow.closed.store(true, Ordering::SeqCst);
             self.flow.cancel_all_pending();
         }
+        // Events that waited before the close never reach the driver.
+        self.hook_events.end_stream();
         if let Some(sender) = lock(&self.shutdown_tx).take() {
             let _ = sender.send(());
         }
@@ -127,7 +133,7 @@ impl HookReceiver {
             token,
             closed: closed.clone(),
             flow: flow.clone(),
-            hook_events,
+            hook_events: hook_events.clone(),
             tool_actions: tool_action_tx.clone(),
         });
         let (shutdown_tx, server_task) = serve_hooks(listener, route_state);
@@ -144,6 +150,7 @@ impl HookReceiver {
                 server_task: Mutex::new(Some(server_task)),
                 tool_task: Mutex::new(Some(tool_task)),
                 tool_actions: tool_action_tx,
+                hook_events,
             }),
         })
     }
@@ -224,6 +231,7 @@ fn serve_hooks(
         .with_state(route_state);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {
+        let listener = BoundedListener::new(listener);
         let server = axum::serve(listener, app).with_graceful_shutdown(async move {
             let _ = shutdown_rx.await;
         });

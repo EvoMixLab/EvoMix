@@ -8,7 +8,8 @@ use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCallStatus
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 
-use super::{ToolHandle, lock_states};
+use super::waits::SUBAGENT_WAIT_CAPACITY;
+use super::{CallEnd, ToolHandle, lock_states};
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
@@ -410,4 +411,36 @@ async fn a_turn_end_waits_for_a_failed_status_that_is_still_being_queued() {
         saw_failure,
         "the turn end passed the failed status before it was queued"
     );
+}
+
+#[tokio::test]
+async fn a_subagent_wait_ends_with_its_call_and_the_list_is_bounded()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-waits"), updates, Duration::ZERO);
+    let mut first = handle.watch_subagent_call_end("agent-1", "toolu_first");
+    handle.end_subagent_call("agent-1", "toolu_first");
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), &mut first)
+            .await
+            .is_ok(),
+        "the call's end ends its wait"
+    );
+    assert!(lock_states(&handle.inner).subagent_waits.is_empty());
+
+    for number in 0..SUBAGENT_WAIT_CAPACITY {
+        drop(handle.watch_subagent_call_end("agent-1", &format!("toolu_{number}")));
+    }
+    let beyond = handle.watch_subagent_call_end("agent-1", "toolu_beyond");
+    assert!(
+        matches!(beyond, CallEnd::Unwatched),
+        "a wait past the capacity is not kept"
+    );
+    assert_eq!(
+        lock_states(&handle.inner).subagent_waits.len(),
+        SUBAGENT_WAIT_CAPACITY
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
 }

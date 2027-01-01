@@ -22,7 +22,7 @@ use crate::acp::session::ConnectionState;
 use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::{StartAnswer, start_session};
-use crate::acp::turn::{format_prompt_text, has_control_character};
+use crate::acp::turn::{foreign_resource_host, format_prompt_text, has_control_character};
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
 pub(crate) fn respond(
@@ -59,6 +59,9 @@ where
         match task.await {
             Ok(answer) => {
                 respond(&outbound, responder, Ok(answer.response));
+                if let Some(ready) = answer.mark_ready {
+                    ready.send_replace(true);
+                }
                 if let Some(release) = answer.release {
                     release.open();
                 }
@@ -190,6 +193,12 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
         let reason = "Only non-empty text and resource_link prompt blocks are supported";
         return Some(reason.to_owned());
     }
+    if let Some(host) = foreign_resource_host(blocks) {
+        let reason = format!(
+            "the linked file is on another computer ({host}); only files on this computer can be linked"
+        );
+        return Some(format!("prompt refused: {reason}"));
+    }
     let reason = if has_control_character(blocks) {
         "the path of a linked file has a line break or another control character"
     } else {
@@ -225,6 +234,33 @@ fn handle_prompt_request(
     let Some(entry) = state.get_session(&session_key) else {
         return respond_error(&state.outbound, responder, session_not_found(&session_key));
     };
+    if entry.is_ready() {
+        return start_prompt_turn(state, entry, session_key, request.prompt, responder);
+    }
+    // A load that still sends its history: the prompt waits for the answer of the load.
+    let state = state.clone();
+    tokio::spawn(async move {
+        let cancellation = responder.cancellation();
+        tokio::select! {
+            biased;
+            () = cancellation.cancelled() => {
+                respond_error(&state.outbound, responder, AcpError::request_cancelled());
+            }
+            () = entry.wait_ready() => {
+                start_prompt_turn(&state, entry, session_key, request.prompt, responder);
+            }
+        }
+    });
+}
+
+/// Starts the turn of a prompt on a session that takes prompts, or answers why it cannot.
+fn start_prompt_turn(
+    state: &Arc<ConnectionState>,
+    entry: Arc<SessionEntry>,
+    session_key: String,
+    blocks: Vec<ContentBlock>,
+    responder: Responder<Value>,
+) {
     match entry.start_turn() {
         Some((slot, cancel_rx)) => {
             let cancellation = responder.cancellation();
@@ -233,7 +269,7 @@ fn handle_prompt_request(
                 slot,
                 cancel_rx,
                 cancellation,
-                blocks: request.prompt,
+                blocks,
             };
             spawn_prompt(job, responder, state.config.clone(), state.outbound.clone());
         }

@@ -1,3 +1,4 @@
+use std::ffi::OsStr;
 use std::io::{self, Write};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -70,15 +71,20 @@ fn is_executable_file(path: &Path) -> bool {
             .unwrap_or(false)
 }
 
-/// Resolves an absolute `curl` executable path (macOS `/usr/bin/curl`, else `PATH` / `/bin/curl`).
+/// Resolves an absolute `curl` executable path: the system one on macOS, else the first usable one on `PATH`.
 pub fn resolve_curl_path() -> io::Result<PathBuf> {
     let system_curl = PathBuf::from("/usr/bin/curl");
     if cfg!(target_os = "macos") && is_executable_file(&system_curl) {
         return Ok(system_curl);
     }
-    if let Some(path_var) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&path_var) {
-            if !dir.is_absolute() {
+    search_curl(std::env::var_os("PATH").as_deref())
+}
+
+/// The first executable `curl` in the absolute folders of `path_var` whose names are valid UTF-8, then in the system folders.
+fn search_curl(path_var: Option<&OsStr>) -> io::Result<PathBuf> {
+    if let Some(path_var) = path_var {
+        for dir in std::env::split_paths(path_var) {
+            if !dir.is_absolute() || dir.to_str().is_none() {
                 continue;
             }
             let candidate = dir.join("curl");
@@ -87,7 +93,7 @@ pub fn resolve_curl_path() -> io::Result<PathBuf> {
             }
         }
     }
-    for candidate in [system_curl, PathBuf::from("/bin/curl")] {
+    for candidate in [PathBuf::from("/usr/bin/curl"), PathBuf::from("/bin/curl")] {
         if is_executable_file(&candidate) {
             return Ok(candidate);
         }
@@ -100,10 +106,8 @@ pub fn resolve_curl_path() -> io::Result<PathBuf> {
 
 fn quote_shell_path(path: &Path) -> io::Result<String> {
     let text = path.to_str().ok_or_else(|| {
-        let message = format!(
-            "The SessionStart hook cannot use the path {}, because it is not valid UTF-8. TMPDIR and PATH decide which path it is.",
-            path.display()
-        );
+        let message = "The SessionStart hook cannot use its temporary folder, because the path of TMPDIR is not valid UTF-8. \
+             Set TMPDIR to a folder whose path is valid UTF-8, then start the session again.";
         io::Error::new(io::ErrorKind::InvalidInput, message)
     })?;
     let safe_unquoted = text
@@ -240,3 +244,6 @@ impl TempSettings {
         self.dir.path()
     }
 }
+
+#[cfg(test)]
+mod tests;

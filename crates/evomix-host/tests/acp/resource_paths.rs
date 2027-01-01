@@ -52,7 +52,11 @@ fn a_path_that_would_mention_another_file_becomes_an_address() {
         "file:///Users/ada/100%25 %40a%40b",
         "an address needs its % encoded, too"
     );
-    assert_eq!(link_text("file://@home/a.txt"), "file://%40home/a.txt");
+    assert_eq!(
+        link_text("file://@home/a.txt"),
+        "file://@home/a.txt",
+        "a non-empty authority names another computer, so it is no path"
+    );
     assert_eq!(link_text("notes @~/secret.txt"), "notes %40~/secret.txt");
 }
 
@@ -79,4 +83,24 @@ fn an_at_sign_behind_a_visible_character_stays_in_the_path() {
     ] {
         assert_eq!(link_text(&format!("file://{path}")), path);
     }
+}
+
+#[test]
+fn other_spellings_of_file_uris_work_like_file_urls() {
+    assert_eq!(link_text("file:/tmp/my%20notes.md"), "/tmp/my notes.md");
+    assert_eq!(link_text("FILE:///tmp/my%20notes.md"), "/tmp/my notes.md");
+    assert_eq!(link_text("File:/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(link_text("file://LOCALHOST/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(
+        link_text("FILE:///tmp/x%20@~/secret.txt"),
+        "file:///tmp/x %40~/secret.txt"
+    );
+    assert_eq!(
+        link_text("file:/tmp/x%20@~/secret.txt"),
+        "file:///tmp/x %40~/secret.txt"
+    );
+    assert_eq!(
+        link_text("file://otherhost/tmp/a.md"),
+        "file://otherhost/tmp/a.md"
+    );
 }

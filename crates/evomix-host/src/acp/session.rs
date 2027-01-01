@@ -14,7 +14,8 @@ use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::permission_channel::AcpPermissionChannel;
 use crate::acp::permissions::PermissionChannel;
 use crate::acp::router::AcpServerConfig;
-use crate::acp::session_entry::{SessionEntry, close_and_log, close_driver_entry, lock};
+use crate::acp::session_close::{close_and_log, close_driver_entry};
+use crate::acp::session_entry::{SessionEntry, lock};
 
 /// Open and starting sessions one connection may hold, since each open session keeps its driver running.
 const MAX_OPEN_SESSIONS: usize = 32;
@@ -268,6 +269,8 @@ impl ConnectionState {
             starting: &self.starting,
             session_id: session_id.to_owned(),
         };
+        // The client closes the session, so its running prompt stops as by a cancel from the client.
+        entry.cancel_if_turn_active();
         let outcome = close_driver_entry(&entry, self.config.close_deadline).await;
         match outcome {
             // The driver has stopped, so the entry is gone before its id is released.
@@ -300,41 +303,39 @@ impl ConnectionState {
         }
     }
 
-    /// Synchronously closes every session's hooks, forwarders and turn cancels; spawns bounded driver closes.
+    /// Stops every session's turn as a client cancel does and spawns bounded driver closes;
+    /// without a runtime it closes them synchronously.
     pub fn shutdown_sync(&self) {
-        let drained = self.drain_and_close_sync();
+        self.closed.store(true, Ordering::SeqCst);
+        self.outbound.close();
+        let drained = self.drain_sessions();
         if tokio::runtime::Handle::try_current().is_err() {
+            for entry in &drained {
+                entry.close_sync();
+            }
             return;
         }
         for entry in drained {
+            entry.hooks.close();
+            entry.cancel_if_turn_active();
             let deadline = self.config.close_deadline;
             tokio::spawn(async move { close_and_log(&entry, deadline).await });
         }
     }
 
-    fn drain_and_close_sync(&self) -> Vec<Arc<SessionEntry>> {
-        self.closed.store(true, Ordering::SeqCst);
-        self.outbound.close();
-        let drained: Vec<Arc<SessionEntry>> = {
-            let mut map = lock(&self.sessions);
-            map.drain().map(|(_, entry)| entry).collect()
-        };
-        for entry in &drained {
-            entry.close_sync();
-        }
-        drained
+    fn drain_sessions(&self) -> Vec<Arc<SessionEntry>> {
+        let mut map = lock(&self.sessions);
+        map.drain().map(|(_, entry)| entry).collect()
     }
 
     pub async fn shutdown_async(&self) {
         self.closed.store(true, Ordering::SeqCst);
         self.outbound.close();
-        let drained: Vec<Arc<SessionEntry>> = {
-            let mut map = lock(&self.sessions);
-            map.drain().map(|(_, entry)| entry).collect()
-        };
+        let drained = self.drain_sessions();
         let mut set = JoinSet::new();
         for entry in drained {
-            entry.close_sync();
+            // The connection ends, so each running turn stops as by a cancel from the client.
+            entry.cancel_if_turn_active();
             let deadline = self.config.close_deadline;
             set.spawn(async move { close_and_log(&entry, deadline).await });
         }

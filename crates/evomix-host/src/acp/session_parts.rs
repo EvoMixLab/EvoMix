@@ -84,13 +84,25 @@ pub(crate) fn meta_optional_string(
 
 fn stdio_servers(servers: Vec<McpServer>) -> Result<Vec<McpServerStdio>, AcpError> {
     let mut out = Vec::with_capacity(servers.len());
-    for server in servers {
+    for (index, server) in servers.into_iter().enumerate() {
         match server {
             McpServer::Stdio(stdio) => out.push(stdio),
-            _ => return Err(invalid_params("Only stdio mcpServers are supported")),
+            McpServer::Http(_) => return Err(unsupported_mcp_type(index, "http")),
+            McpServer::Sse(_) => return Err(unsupported_mcp_type(index, "sse")),
+            _ => {
+                return Err(invalid_params(&format!(
+                    "mcpServers[{index}] is not a stdio server; only mcpServers with type \"stdio\" are supported"
+                )));
+            }
         }
     }
     Ok(out)
+}
+
+fn unsupported_mcp_type(index: usize, kind: &str) -> AcpError {
+    invalid_params(&format!(
+        "mcpServers[{index}].type is \"{kind}\"; only mcpServers with type \"stdio\" are supported"
+    ))
 }
 
 /// Without a chosen mode no flag is passed, so Claude Code starts in the person's own mode; `default` means `manual`.

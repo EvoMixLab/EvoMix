@@ -1,11 +1,13 @@
 //! `session/load` and `session/resume`.
 
 use std::sync::atomic::Ordering;
+use std::time::Duration;
 
 use agent_client_protocol::v1::schema::SessionUpdate;
 use serde_json::{Value, json};
 
 use crate::TestResult;
+use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
 use crate::mock_session::lock;
 use crate::startup_settings::{assert_removed, last_attempted};
@@ -192,6 +194,71 @@ async fn load_and_resume_missing_session_error_carry_message_and_data_session_id
     for path in lock(&driver.attempted_settings).iter() {
         assert_removed(path, "load/resume");
     }
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult {
+    let driver = MockDriver::new();
+    // More than the server queues for a client that takes nothing, so the history cannot go out yet.
+    let history: Vec<SessionUpdate> = (0..500)
+        .map(|_| {
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "x".repeat(20 * 1024)}
+            })
+        })
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()?;
+    *lock(&driver.load_history) = history;
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+
+    client.set_reading(false);
+    let load = client
+        .start_call("session/load", existing_session(LOADED))
+        .await?;
+    let load_id = load.id();
+    eventually(|| driver.count() == 1).await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let prompt = client
+        .start_call("session/prompt", text_prompt(LOADED, "go"))
+        .await?;
+    let prompt_id = prompt.id();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        driver.record(0)?.prompt_count(),
+        0,
+        "the prompt waits for the answer to the load"
+    );
+    client.set_reading(true);
+
+    let load_reply = load.wait().await?;
+    assert!(load_reply.get("result").is_some(), "{load_reply}");
+    let prompt_reply = prompt.wait().await?;
+    assert_eq!(
+        prompt_reply["result"]["stopReason"],
+        json!("end_turn"),
+        "{prompt_reply}"
+    );
+    assert_eq!(driver.record(0)?.prompt_count(), 1);
+
+    let frames = written_frames(&client)?;
+    let load_at = response_index(&frames, &load_id).ok_or("load response missing")?;
+    let prompt_at = response_index(&frames, &prompt_id).ok_or("prompt response missing")?;
+    let history_at = frames
+        .iter()
+        .position(|frame| {
+            has_method(frame, "session/update")
+                && frame.pointer("/params/update/sessionUpdate")
+                    == Some(&json!("agent_message_chunk"))
+        })
+        .ok_or("history updates missing")?;
+    assert!(
+        history_at < load_at && load_at < prompt_at,
+        "history, then the load answer, then the prompt: {history_at} {load_at} {prompt_at}"
+    );
     client.shutdown_and_join().await??;
     Ok(())
 }

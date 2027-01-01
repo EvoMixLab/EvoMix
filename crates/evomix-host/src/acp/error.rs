@@ -67,9 +67,16 @@ fn kind_and_expected(rest: &str) -> Option<String> {
     Some(format!("{}{wanted}", &found[..value_starts]))
 }
 
+/// What a client can do when it names a session that is not open: open one, or load the conversation.
+const OPEN_SESSION_ADVICE: &str =
+    "Open a session with session/new, or load an existing one with session/load or session/resume.";
+
 pub fn session_not_found(session_id: &str) -> AcpError {
-    AcpError::new(ErrorCode::RESOURCE_NOT_FOUND, "Session not found")
-        .data(Some(json!({"sessionId": session_id})))
+    AcpError::new(
+        ErrorCode::RESOURCE_NOT_FOUND,
+        format!("Session not found. {OPEN_SESSION_ADVICE}"),
+    )
+    .data(Some(json!({"sessionId": session_id})))
 }
 
 pub fn session_already_open(session_id: &str) -> AcpError {
@@ -137,11 +144,24 @@ pub(crate) fn hook_fault_text(reason: &str) -> String {
 
 /// The session is closed in EvoMix even when this error is returned, so a repeated close answers success.
 pub(crate) fn close_failed(error: &DriverError) -> AcpError {
+    let detail = non_empty_message(&error.message, "the driver gave no reason");
     AcpError::new(
         ErrorCode::new(MODEL_FAILURE_CODE),
-        non_empty_message(&error.message, "Closing the session failed"),
+        format!(
+            "Closing the session failed: {detail}. Send session/close again to free its identifier, and check that no Claude Code process of this session is still running before you open it again."
+        ),
     )
     .data(Some(model_data("close_failed", error)))
+}
+
+/// Joins what happened with what to do, with one full stop between them.
+fn sentence_with_advice(said: &str, advice: &str) -> String {
+    let said = said.trim_end();
+    if said.ends_with('.') {
+        format!("{said} {advice}")
+    } else {
+        format!("{said}. {advice}")
+    }
 }
 
 fn first_non_empty(values: [&str; 2]) -> String {
@@ -228,8 +248,11 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
             } else {
                 redact_hook_urls(&format!("{base}: {}", error.detail.trim()))
             };
-            AcpError::new(ErrorCode::RESOURCE_NOT_FOUND, message)
-                .data(Some(json!({"sessionId": session_id})))
+            AcpError::new(
+                ErrorCode::RESOURCE_NOT_FOUND,
+                sentence_with_advice(&message, OPEN_SESSION_ADVICE),
+            )
+            .data(Some(json!({"sessionId": session_id})))
         }
         DriverErrorKind::RateLimit => AcpError::new(
             ErrorCode::new(RATE_LIMIT_CODE),
@@ -305,6 +328,53 @@ mod tests {
         assert_eq!(
             wrong_value.as_deref(),
             Some("invalid type: string, expected a boolean")
+        );
+    }
+
+    #[test]
+    fn errors_that_name_a_session_or_a_failed_close_say_what_to_do() {
+        let missing = session_not_found("session-1");
+        assert!(
+            missing.message.contains("Session not found"),
+            "{}",
+            missing.message
+        );
+        assert!(
+            missing.message.contains("session/new"),
+            "{}",
+            missing.message
+        );
+
+        let failed = close_failed(&DriverError::general("claude did not stop in time"));
+        assert!(
+            failed.message.contains("claude did not stop in time"),
+            "{}",
+            failed.message
+        );
+        assert!(
+            failed.message.contains("session/close again"),
+            "{}",
+            failed.message
+        );
+
+        let from_driver = from_driver_error(
+            &DriverError::session_not_found("Claude Code has no conversation with session ID x."),
+            "session-2",
+        );
+        assert!(
+            from_driver.message.contains("no conversation"),
+            "{}",
+            from_driver.message
+        );
+        assert!(
+            from_driver.message.contains("session/new"),
+            "{}",
+            from_driver.message
+        );
+        assert!(
+            !from_driver.message.contains(".."),
+            "one full stop: {}",
+            from_driver.message
         );
     }
 

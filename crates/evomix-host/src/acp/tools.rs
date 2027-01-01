@@ -16,6 +16,7 @@ use crate::acp::pairing::PairingPool;
 pub use crate::acp::pairing::canonical_json;
 use crate::acp::tool_format::{text_content_blocks, tool_locations};
 pub use crate::acp::tool_format::{tool_kind_and_title, tool_response_text};
+pub(crate) use waits::CallEnd;
 
 mod binding;
 mod refusal;

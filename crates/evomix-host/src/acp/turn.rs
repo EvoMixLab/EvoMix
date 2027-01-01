@@ -152,11 +152,15 @@ pub fn format_prompt_text(blocks: &[ContentBlock]) -> String {
 ///
 /// Claude Code reads the file behind an `@` that follows white space, and it asks nobody.
 fn resource_line(uri: &str) -> String {
-    let path = resource_path(uri);
+    let (path, is_file) = match parse_resource_uri(uri) {
+        ResourceUri::Local(path) => (path, true),
+        ResourceUri::Other(text) => (text, false),
+        ResourceUri::Foreign(_) => return uri.to_owned(),
+    };
     if !has_mention(&path) {
         return path;
     }
-    if uri.starts_with(FILE_SCHEME) {
+    if is_file {
         let encoded = path.replace('%', "%25").replace('@', "%40");
         format!("{FILE_SCHEME}{encoded}")
     } else {
@@ -182,22 +186,59 @@ pub(crate) fn has_control_character(blocks: &[ContentBlock]) -> bool {
     })
 }
 
+/// The address of the first linked resource that names another computer, if there is one.
+pub(crate) fn foreign_resource_host(blocks: &[ContentBlock]) -> Option<String> {
+    blocks.iter().find_map(|block| match block {
+        ContentBlock::ResourceLink(link) => match parse_resource_uri(&link.uri) {
+            ResourceUri::Foreign(host) => Some(host),
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
 const FILE_SCHEME: &str = "file://";
 
-/// Turns a `file://` URI into a plain path; other strings pass through unchanged.
+/// What a `resource_link` names: a file on this computer, a file on another computer, or text.
+enum ResourceUri {
+    Local(String),
+    Foreign(String),
+    Other(String),
+}
+
+/// Parses a file URI with any spelling of `file:` and an optional `localhost` authority.
 ///
 /// Query and fragment are dropped, because a literal `?` or `#` in a file URI is always percent-encoded.
+fn parse_resource_uri(uri: &str) -> ResourceUri {
+    let Some(scheme) = uri.get(..5) else {
+        return ResourceUri::Other(uri.to_owned());
+    };
+    if !scheme.eq_ignore_ascii_case("file:") {
+        return ResourceUri::Other(uri.to_owned());
+    }
+    let rest = &uri[5..];
+    let (authority, path) = match rest.strip_prefix("//") {
+        Some(after) => match after.find('/') {
+            Some(slash) => (&after[..slash], &after[slash..]),
+            None => (after, ""),
+        },
+        None => ("", rest),
+    };
+    if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+        return ResourceUri::Foreign(authority.to_owned());
+    }
+    if !path.is_empty() && !path.starts_with('/') {
+        return ResourceUri::Other(uri.to_owned());
+    }
+    let path_end = path.find(['?', '#']).unwrap_or(path.len());
+    ResourceUri::Local(percent_decode(&path[..path_end]))
+}
+
+/// Turns a `file://` URI into a plain path; other strings pass through unchanged.
 fn resource_path(uri: &str) -> String {
-    match uri.strip_prefix(FILE_SCHEME) {
-        Some(rest) => {
-            let rest = rest
-                .strip_prefix("localhost")
-                .filter(|path| path.starts_with('/'))
-                .unwrap_or(rest);
-            let path_end = rest.find(['?', '#']).unwrap_or(rest.len());
-            percent_decode(&rest[..path_end])
-        }
-        None => uri.to_owned(),
+    match parse_resource_uri(uri) {
+        ResourceUri::Local(path) => path,
+        ResourceUri::Other(text) | ResourceUri::Foreign(text) => text,
     }
 }
 

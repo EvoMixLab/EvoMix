@@ -133,6 +133,8 @@ async fn build_entry_with(
         end: Arc::new(EndState::new(Handle::current(), Duration::ZERO)),
         notice: Arc::new(FaultNotice::new(hook_stream.fault_watch())),
         closing: watch::channel(false).0,
+        ready: watch::channel(true).0,
+        turn_ended: watch::channel(0).0,
     }))
 }
 

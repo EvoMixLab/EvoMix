@@ -1,18 +1,20 @@
 //! One session's pairing ids: queued pre-tool ids, orphans, aliases, ended calls and retired calls.
 
+use std::collections::hash_map::RandomState;
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use serde_json::Value;
 
 use super::changed_input::closest;
+use super::digest::InputDigest;
 use super::subagent_calls::SubagentCalls;
 use crate::acp::late_orphans::LateOrphans;
 use crate::acp::retired::RetiredIds;
 
 #[derive(Debug, Default)]
 pub(super) struct PoolState {
-    /// The calls whose `PreToolUse` has come and that no permission request has taken yet.
-    pub(super) pre_tools: HashMap<String, VecDeque<String>>,
+    /// The calls whose `PreToolUse` has come and that no permission request has taken yet, by input digest.
+    pub(super) pre_tools: HashMap<String, PendingCalls>,
     pub(super) known_ids: HashSet<String>,
     pub(super) orphans: HashMap<String, VecDeque<String>>,
     pub(super) aliases: HashMap<String, String>,
@@ -22,11 +24,18 @@ pub(super) struct PoolState {
     pub(super) subagents: SubagentCalls,
 }
 
+/// The queued calls of one input, in arrival order, with the digest that tells their input apart.
+#[derive(Debug)]
+pub(super) struct PendingCalls {
+    pub(super) input: InputDigest,
+    pub(super) ids: VecDeque<String>,
+}
+
 impl PoolState {
     /// Takes the oldest unfinished call with exactly this input.
     pub(super) fn take_unfinished(&mut self, key: &str) -> Option<String> {
-        let queue = self.pre_tools.get(key)?;
-        let position = queue.iter().position(|id| !self.ended.contains(id))?;
+        let bucket = self.pre_tools.get(key)?;
+        let position = bucket.ids.iter().position(|id| !self.ended.contains(id))?;
         self.take_at(key, position)
     }
 
@@ -37,6 +46,7 @@ impl PoolState {
     /// an allow comes too late, so the hook gets a denial.
     pub(super) fn take_without_exact(
         &mut self,
+        hasher: &RandomState,
         scope: &str,
         key: &str,
         input: &Value,
@@ -44,23 +54,23 @@ impl PoolState {
         let mut open = self
             .pre_tools
             .iter()
-            .filter_map(|(queued_key, queue)| {
-                let queued_input = queued_key.strip_prefix(scope)?;
-                let is_open = queue.iter().any(|id| !self.ended.contains(id));
-                is_open.then_some((queued_key, queued_input))
+            .filter_map(|(queued_key, bucket)| {
+                queued_key.strip_prefix(scope)?;
+                let is_open = bucket.ids.iter().any(|id| !self.ended.contains(id));
+                is_open.then_some((queued_key, &bucket.input))
             })
             .peekable();
         if open.peek().is_none() {
             return self.take_at(key, 0);
         }
-        let closest = closest(input, open)?.clone();
+        let closest = closest(hasher, input, open)?.clone();
         self.take_unfinished(&closest)
     }
 
     fn take_at(&mut self, key: &str, position: usize) -> Option<String> {
-        let queue = self.pre_tools.get_mut(key)?;
-        let id = queue.remove(position);
-        if queue.is_empty() {
+        let bucket = self.pre_tools.get_mut(key)?;
+        let id = bucket.ids.remove(position);
+        if bucket.ids.is_empty() {
             self.pre_tools.remove(key);
         }
         id
@@ -85,9 +95,9 @@ impl PoolState {
             !ids.contains(raw.as_str()) && !ids.contains(canonical.as_str())
         });
         self.ended.retain(|id| !ids.contains(id.as_str()));
-        self.pre_tools.retain(|_, queue| {
-            queue.retain(|id| !ids.contains(id.as_str()));
-            !queue.is_empty()
+        self.pre_tools.retain(|_, bucket| {
+            bucket.ids.retain(|id| !ids.contains(id.as_str()));
+            !bucket.ids.is_empty()
         });
     }
 
@@ -103,13 +113,17 @@ impl PoolState {
         live
     }
 
-    pub(super) fn insert_id(&mut self, key: &str, tool_use_id: &str) -> bool {
+    pub(super) fn insert_id(&mut self, key: String, input: InputDigest, tool_use_id: &str) -> bool {
         if self.retired.contains(tool_use_id) || !self.known_ids.insert(tool_use_id.to_owned()) {
             return false;
         }
         self.pre_tools
-            .entry(key.to_owned())
-            .or_default()
+            .entry(key)
+            .or_insert_with(|| PendingCalls {
+                input,
+                ids: VecDeque::new(),
+            })
+            .ids
             .push_back(tool_use_id.to_owned());
         true
     }

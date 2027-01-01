@@ -1,3 +1,4 @@
+use std::collections::hash_map::RandomState;
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -8,9 +9,11 @@ use tokio::sync::watch;
 use crate::acp::token;
 
 mod changed_input;
+mod digest;
 mod state;
 mod subagent_calls;
 
+use digest::InputDigest;
 use state::PoolState;
 
 /// Serializes JSON with object keys sorted recursively at every depth.
@@ -39,12 +42,17 @@ fn tool_scope(session_id: &str, tool_name: &str) -> String {
     format!("{session_id}\u{0}{tool_name}\u{0}")
 }
 
-fn pool_key(session_id: &str, tool_name: &str, input: &Value) -> String {
-    tool_scope(session_id, tool_name) + &canonical_json(input)
+/// The key of an input's queued calls; the digest keeps the input text out of the map.
+fn pool_key(session_id: &str, tool_name: &str, input: &InputDigest) -> String {
+    format!(
+        "{}{:016x}",
+        tool_scope(session_id, tool_name),
+        input.whole()
+    )
 }
 
-fn orphan_key(tool_name: &str, input: &Value) -> String {
-    format!("{tool_name}\u{0}{}", canonical_json(input))
+fn orphan_key(tool_name: &str, input: &InputDigest) -> String {
+    format!("{tool_name}\u{0}{:016x}", input.whole())
 }
 
 fn lock_unpoison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -68,6 +76,8 @@ pub struct PairMatch {
 pub struct PairingPool {
     state: Arc<Mutex<PoolState>>,
     changed: watch::Sender<u64>,
+    /// The keyed hash that turns inputs into digests, so no input text stays in memory.
+    hasher: RandomState,
 }
 
 #[cfg(test)]
@@ -88,7 +98,11 @@ impl PairingPool {
         let state = lock_unpoison(&self.state);
         PoolCounts {
             known: state.known_ids.len(),
-            queued: state.pre_tools.values().map(|queue| queue.len()).sum(),
+            queued: state
+                .pre_tools
+                .values()
+                .map(|bucket| bucket.ids.len())
+                .sum(),
             orphans: state.orphans.values().map(|queue| queue.len()).sum(),
             aliases: state.aliases.len(),
             retired: state.retired.len(),
@@ -102,6 +116,7 @@ impl PairingPool {
         Self {
             state: Arc::new(Mutex::new(PoolState::default())),
             changed,
+            hasher: RandomState::new(),
         }
     }
 
@@ -136,10 +151,11 @@ impl PairingPool {
         if tool_use_id.is_empty() {
             return false;
         }
-        let key = pool_key(session_id, tool_name, input);
+        let digest = InputDigest::of(&self.hasher, input);
+        let key = pool_key(session_id, tool_name, &digest);
         let inserted = {
             let mut state = lock_unpoison(&self.state);
-            state.insert_id(&key, tool_use_id)
+            state.insert_id(key, digest, tool_use_id)
         };
         if inserted {
             self.changed
@@ -155,7 +171,9 @@ impl PairingPool {
         input: &Value,
         wait: Duration,
     ) -> io::Result<PairMatch> {
-        let key = pool_key(session_id, tool_name, input);
+        let digest = InputDigest::of(&self.hasher, input);
+        let key = pool_key(session_id, tool_name, &digest);
+        let scope = tool_scope(session_id, tool_name);
         let mut receiver = self.changed.subscribe();
         let deadline = tokio::time::Instant::now() + wait;
         loop {
@@ -164,10 +182,7 @@ impl PairingPool {
             let paired = {
                 let mut state = lock_unpoison(&self.state);
                 match state.take_unfinished(&key) {
-                    None if waited => {
-                        let scope = tool_scope(session_id, tool_name);
-                        state.take_without_exact(&scope, &key, input)
-                    }
+                    None if waited => state.take_without_exact(&self.hasher, &scope, &key, input),
                     exact => exact,
                 }
             };
@@ -185,7 +200,7 @@ impl PairingPool {
                 () = tokio::time::sleep_until(deadline) => {}
             }
         }
-        let synthetic = self.add_synthetic(&orphan_key(tool_name, input))?;
+        let synthetic = self.add_synthetic(&orphan_key(tool_name, &digest))?;
         Ok(PairMatch {
             tool_call_id: synthetic,
             paired_pre_tool: false,
@@ -209,7 +224,8 @@ impl PairingPool {
         if real_id.is_empty() {
             return None;
         }
-        let key = orphan_key(tool_name, input);
+        let digest = InputDigest::of(&self.hasher, input);
+        let key = orphan_key(tool_name, &digest);
         let mut state = lock_unpoison(&self.state);
         if let Some(existing) = state.aliases.get(real_id) {
             return Some(existing.clone());

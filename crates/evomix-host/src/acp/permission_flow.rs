@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
 use serde_json::Value;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
 use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::permission_race::{RaceResult, race_request};
@@ -13,7 +13,7 @@ use crate::acp::permissions::{
     PermissionTicket, TicketOutcome, deny_decision, is_unsupported_ask_user,
     multi_question_deny_reply, permission_hook_reply, permission_options, withdrawn_reply,
 };
-use crate::acp::tools::ToolHandle;
+use crate::acp::tools::{CallEnd, ToolHandle};
 
 mod subagent;
 pub(crate) mod terminal;
@@ -232,7 +232,7 @@ async fn run_standard_permission(
     request: RequestPermissionRequest,
     cancel_rx: &mut watch::Receiver<u64>,
     guard: &TicketGuard,
-    mut ended: oneshot::Receiver<()>,
+    mut ended: CallEnd,
 ) -> TicketOutcome {
     if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();
