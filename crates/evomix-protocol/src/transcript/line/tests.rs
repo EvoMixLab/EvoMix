@@ -268,7 +268,7 @@ fn a_line_has_each_question_with_its_answer() {
 }
 
 #[test]
-fn an_answer_without_words_is_none() {
+fn an_answer_without_words_is_nothing() {
     let choice = Input::Choice {
         options: Vec::new(),
         several: true,
