@@ -1,6 +1,6 @@
 import { Check } from "lucide";
 import type { IconNode } from "lucide";
-import { Text } from "nsh";
+import { effect, signal, Text } from "nsh";
 import type { JSX } from "nsh";
 import {
   Menu as BaseMenu,
@@ -23,13 +23,20 @@ export interface MenuProps {
 }
 
 export function Menu(props: MenuProps) {
+  const isOpen = signal(false);
+  // It stays closed after the pause, so it takes no keys from somebody who writes elsewhere.
+  effect(() => {
+    if (props.paused) isOpen.set(false);
+  });
   return (
     <BaseMenu
       trigger={props.trigger}
-      open={props.paused ? false : null}
+      open={isOpen() && !props.paused}
       // Its `onOpen` does not come when somebody opens the menu again while it fades out.
       onOpenChange={({ open }) => {
-        if (open && !props.paused) props.onOpen?.();
+        const opens = open && !props.paused;
+        isOpen.set(opens);
+        if (opens) props.onOpen?.();
       }}
       offset={4}
       popupClass={POPUP}

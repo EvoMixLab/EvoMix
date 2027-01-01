@@ -18,7 +18,10 @@ import { RequestFoot } from "./RequestFoot";
 const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
 const LEAST = 280;
-/** So much of what is asked stays in view, except while somebody writes a reason. */
+/**
+ * So much of what is asked stays in view, or a third of the room if that is less, except while
+ * somebody writes a reason.
+ */
 const LEAST_CONTENT = 96;
 /** The check boxes give away room only when the content has no more to give. */
 const FIRST = 10_000;
@@ -93,7 +96,7 @@ export function Request(props: RequestProps) {
           />
           <Scrolled
             shrink={FIRST}
-            least={asked.reason() === null ? LEAST_CONTENT : 0}
+            least={asked.reason() === null ? Math.min(LEAST_CONTENT, props.room / 3) : 0}
             contentClass="px-4 pb-3"
             turnRef={(way) => (turn = way)}
           >

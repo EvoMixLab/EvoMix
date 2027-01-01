@@ -55,6 +55,11 @@ export function Conversation(props: ConversationProps) {
     const hasArrived = conversation.rows.has(sent.message);
     queueMicrotask(() => box.settle(hasArrived));
   });
+  // After a refusal the agent goes on with a message that has waited for it.
+  effect(() => {
+    const hasMessage = conversation.rows.isMessageWaiting();
+    if (requests.isToldToWait() && hasMessage) requests.isToldToWait.set(false);
+  });
   cleanup(() => {
     conversation.close();
     void storeDrafts();

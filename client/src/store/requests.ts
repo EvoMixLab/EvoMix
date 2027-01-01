@@ -93,6 +93,7 @@ export class OpenRequests {
     this.isSending.set(true);
     asked.failure.set(null);
     const { number } = asked;
+    const chosen = untracked(this.#chosen);
     const problem = await Host.answer(this.#session, number, answer).catch(mistake);
     const isOver = problem === null || problem.code === "settled";
     batch(() => {
@@ -102,7 +103,8 @@ export class OpenRequests {
         asked.reason.set(null);
         if (answer.kind === "refuse" && !answer.goesOn) this.isToldToWait.set(true);
       }
-      this.#chosen.set(number);
+      // Somebody who has gone to another one meanwhile stays there.
+      if (untracked(this.#chosen) === chosen) this.#chosen.set(number);
       this.#over.update((numbers) => [...numbers, number]);
     });
     return isOver;

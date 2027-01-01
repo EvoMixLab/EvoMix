@@ -100,7 +100,8 @@ export function MarkedText(props: { pieces: readonly ExactPiece[] }) {
   return (
     <Text
       // Not selectable: a selection would copy the marks with the text, so only Copy copies it.
-      class="select-none font-mono text-sm text-foreground"
+      // Without a greatest width, a long line in a row would go on out of sight.
+      class="max-w-full select-none font-mono text-sm text-foreground"
       // Otherwise a line that begins with Hebrew or Arabic would go from right to left.
       style={{ writingDirection: "ltr" }}
       accessibilityLabel={spokenText(props.pieces)}
