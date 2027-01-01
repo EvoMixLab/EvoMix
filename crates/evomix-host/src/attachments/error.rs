@@ -10,7 +10,7 @@ pub enum AttachError {
     Missing,
     /// It cannot be opened or read.
     Access(io::Error),
-    /// Its disk has not answered within 30 seconds.
+    /// Its disk has not answered within 30 seconds while adding, or within 2 seconds while sending.
     Slow,
     /// It is neither a file nor a folder, or it is the whole disk.
     Kind,
