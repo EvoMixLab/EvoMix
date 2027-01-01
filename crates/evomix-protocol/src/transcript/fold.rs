@@ -1,9 +1,10 @@
 use std::mem;
 
-use super::calls::Calls;
+use super::calls::{Calls, Step};
+use super::line::line;
 use super::summary::summary;
 use super::{Content, News, Row, ToolStatus};
-use crate::{Event, SessionEvent};
+use crate::{About, Action, Approval, Event, Request, SessionEvent};
 
 /// Goes through events in their order, and collects what they change.
 #[derive(Default)]
@@ -29,18 +30,27 @@ enum NextText {
 
 /// Whether a text after this event begins a new answer, instead of going on with the last one.
 pub fn ends_answer(event: &Event) -> bool {
-    !matches!(
-        event,
-        Event::Text(_)
-            | Event::Message { .. }
-            | Event::Ready { .. }
-            | Event::ToolFinished { .. }
-            | Event::FileChanged { .. }
-            | Event::Usage { .. }
-            | Event::Asked { .. }
-            | Event::Answered { .. }
-            | Event::Withdrawn { .. }
-    )
+    match event {
+        Event::Asked { request, .. } => is_row_of_the_agent(request),
+        Event::Text(_) | Event::Message { .. } | Event::Ready { .. } => false,
+        Event::ToolFinished { .. } | Event::FileChanged { .. } | Event::Usage { .. } => false,
+        Event::Answered { .. } | Event::Withdrawn { .. } => false,
+        _ => true,
+    }
+}
+
+/// A subagent and a server can ask in the middle of an answer, which goes on below that.
+fn is_row_of_the_agent(request: &Request) -> bool {
+    let is_of_a_server = match &request.about {
+        About::Approval(Approval {
+            action: Action::Tool { server, .. },
+            ..
+        }) => server.is_some(),
+        About::Questions { server, .. } => server.is_some(),
+        About::Page { .. } => true,
+        About::Approval(_) | About::Terminal => false,
+    };
+    request.call.is_none() && request.subagent.is_none() && !is_of_a_server
 }
 
 impl Fold {
@@ -63,10 +73,20 @@ impl Fold {
                     summary: summary(&input),
                     status: ToolStatus::Running,
                     output: None,
+                    requests: Vec::new(),
                 };
                 self.push(number, content);
             }
-            Event::ToolFinished { id, failed, .. } => self.result(number, id, failed),
+            Event::ToolFinished { id, failed, .. } => {
+                self.step(Step::Finished {
+                    id,
+                    failed,
+                    event: number,
+                });
+            }
+            Event::Asked { id, request } => self.ask(number, id, *request),
+            Event::Answered { id, answer } => self.step(Step::Answered { id, answer }),
+            Event::Withdrawn { id, why } => self.step(Step::Withdrawn { id, why }),
             Event::Failed(reason) => self.problem(number, reason),
             Event::Waiting => self.is_at_work = false,
             Event::Taken { through } => self.news.taken = self.news.taken.max(Some(through)),
@@ -87,7 +107,6 @@ impl Fold {
                 self.gone(number, Some(Content::Ended { status, errors }));
             }
             Event::Ready { .. } | Event::FileChanged { .. } | Event::Usage { .. } => {}
-            Event::Asked { .. } | Event::Answered { .. } | Event::Withdrawn { .. } => {}
         }
     }
 
@@ -122,23 +141,30 @@ impl Fold {
         }
     }
 
-    fn result(&mut self, number: u64, id: String, failed: bool) {
-        let status = if failed {
-            ToolStatus::Failed
+    fn step(&mut self, step: Step) {
+        self.calls.add(step, &mut self.news);
+    }
+
+    fn ask(&mut self, number: u64, id: String, mut request: Request) {
+        let call = request.call.take();
+        let (line, asked) = line(number, request);
+        if let Some(call) = call {
+            self.step(Step::Asked {
+                id,
+                call,
+                line,
+                asked,
+            });
         } else {
-            ToolStatus::Done
-        };
-        if let Some(row) = self.calls.finish(id, status, number) {
-            self.news.end_call(row, status, Some(number));
+            self.push(number, Content::Request(line.clone()));
+            self.calls.ask(id, line, asked);
         }
     }
 
     /// The agent has gone. That is a row only if somebody can miss it.
     fn gone(&mut self, number: u64, content: Option<Content>) {
         self.is_at_work = false;
-        for row in self.calls.stop() {
-            self.news.end_call(row, ToolStatus::Stopped, None);
-        }
+        self.calls.stop(&mut self.news);
         if let Some(content) = content {
             self.push(number, content);
         }

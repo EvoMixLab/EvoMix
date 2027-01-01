@@ -27,6 +27,11 @@ pub fn summary(input: &str) -> String {
             .map_or_else(|| Cow::Owned(object.to_string()), Cow::Borrowed),
         None => Cow::Borrowed(input),
     };
+    first_line(&text)
+}
+
+/// The first line that says something, cut to a length that fits into a row.
+pub fn first_line(text: &str) -> String {
     let mut lines = text.lines().map(str::trim);
     let line = lines.find(|line| !line.is_empty()).unwrap_or_default();
     line.chars().take(LONGEST).collect()
