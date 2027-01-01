@@ -103,3 +103,37 @@ fn a_failed_write_or_another_tool_reports_no_file() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn a_call_that_carries_its_own_end_is_finished_right_after_it_starts() -> TestResult {
+    let mut talk = ready()?;
+    let refused = json!({"sessionUpdate": "tool_call", "toolCallId": "refused-permission-0",
+        "title": "Permission request refused", "status": "failed",
+        "content": [text_content("Permission request refused")]});
+    talk.update(refused);
+    let mut done = tool_call("t2", "Write", json!({"file_path": "/work/a.txt"}));
+    done["status"] = json!("completed");
+    talk.update(done);
+    let changed = Event::FileChanged {
+        path: PathBuf::from("/work/a.txt"),
+    };
+    assert_eq!(
+        talk.take_events(),
+        [
+            started("refused-permission-0", "Permission request refused", ""),
+            finished("refused-permission-0", "Permission request refused", true),
+            started("t2", "Write", r#"{"file_path":"/work/a.txt"}"#),
+            finished("t2", "", false),
+            changed,
+        ]
+    );
+    talk.update(tool_update("t2", "failed", json!([]), json!("late")));
+    talk.update(tool_update(
+        "refused-permission-0",
+        "failed",
+        json!([]),
+        Value::Null,
+    ));
+    assert!(talk.take_events().is_empty());
+    Ok(())
+}

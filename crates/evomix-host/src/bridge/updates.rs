@@ -65,13 +65,29 @@ impl ClaudeCode {
             .name
             .filter(|name| !name.is_empty())
             .unwrap_or(call.title);
-        self.calls.insert(id.clone(), file);
+        let mut events = vec![Event::ToolStarted {
+            id: id.clone(),
+            tool,
+            input: input.unwrap_or_default(),
+        }];
+        match call.status {
+            // The call may carry its end already; no update with a terminal status follows it then.
+            ToolCallStatus::Completed | ToolCallStatus::Failed => {
+                let failed = call.status == ToolCallStatus::Failed;
+                events.extend(ended(
+                    id,
+                    file,
+                    failed,
+                    &call.content,
+                    call.raw_output.as_ref(),
+                ));
+            }
+            _ => {
+                self.calls.insert(id, file);
+            }
+        }
         Step {
-            events: vec![Event::ToolStarted {
-                id,
-                tool,
-                input: input.unwrap_or_default(),
-            }],
+            events,
             ..Step::default()
         }
     }
@@ -92,16 +108,27 @@ impl ClaudeCode {
             return Step::default();
         };
         let content = call.fields.content.unwrap_or_default();
-        let output = output_text(&content, call.fields.raw_output.as_ref());
-        let mut events = vec![Event::ToolFinished { id, output, failed }];
-        if let Some(path) = file.filter(|_| !failed) {
-            events.push(Event::FileChanged { path });
-        }
         Step {
-            events,
+            events: ended(id, file, failed, &content, call.fields.raw_output.as_ref()),
             ..Step::default()
         }
     }
+}
+
+/// The events that end a call: its output, and the file it changed when it completed.
+fn ended(
+    id: String,
+    file: Option<PathBuf>,
+    failed: bool,
+    content: &[ToolCallContent],
+    raw: Option<&Value>,
+) -> Vec<Event> {
+    let output = output_text(content, raw);
+    let mut events = vec![Event::ToolFinished { id, output, failed }];
+    if let Some(path) = file.filter(|_| !failed) {
+        events.push(Event::FileChanged { path });
+    }
+    events
 }
 
 /// Reads an update, or else a failure that says what cannot be read.
