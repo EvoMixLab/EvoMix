@@ -199,6 +199,7 @@ fn build_entry(
         tools: env.tools,
         updates: env.updates,
         own_work: env.own_work,
+        own_work_cancels: std::sync::Mutex::new(Vec::new()),
         driver_session,
         forwarder_task: std::sync::Mutex::new(Some(env.forwarder_handle)),
         turn: std::sync::Mutex::new(None),

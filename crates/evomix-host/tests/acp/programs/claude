@@ -231,6 +231,24 @@ sub stray_prompt_hook {
         hook_event_name => "UserPromptSubmit",
     });}
 
+# Work that Claude Code started itself begins and ends while the message is still in the box.
+sub own_work_display_on_drop {
+    hook("UserPromptSubmit", {
+        session_id => $session, transcript_path => $transcript, cwd => $cwd,
+        prompt_id => "prompt-own", prompt => "A background task has finished.",
+        hook_event_name => "UserPromptSubmit",
+    });
+    message_display("prompt-own", "turn-own", "display-ownsend-1", 0, "Own shown.", 1);
+    transcript({ type => "user", uuid => "row-own-user", promptId => "prompt-own",
+        origin => { kind => "task-notification" },
+        message => { role => "user", content => "A background task has finished." } });
+    transcript(assistant_row("row-own-1", "msg_own_1", [{ type => "text", text => "Own shown." }]));
+    stop("prompt-own", "Own shown.");
+    transcript({ type => "system", subtype => "turn_duration", uuid => "row-own-duration",
+        durationMs => 5, isMeta => JSON::PP::false() });
+    record({ event => "own-work-display-on-drop" });
+}
+
 # Sends SessionStart the way Claude Code does: through the command hook in the session's settings.
 sub session_start {
     my ($start) = @_;
@@ -397,6 +415,10 @@ sub answer {
         $pending_done = 0;
     }
     print "\x1b]7501;state=working:app=claude-code\x07" unless $late_ms;
+    if ($ENV{FAKE_CLAUDE_DISPLAY_BEFORE_ROW}) {
+        # An update of the turn reaches EvoMix before the transcript holds the message's user row.
+        message_display($prompt_id, $turn_id, "display-beforerow-1", 0, "Before the row.", 1);
+    }
     if ($late_row) {
         # A row of the stopped turn stands before the next message's user row.
         transcript($late_row);

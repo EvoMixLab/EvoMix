@@ -65,6 +65,8 @@ pub(crate) struct SessionEntry {
     pub updates: UpdateSender,
     /// Whether work that Claude Code started itself runs, as the driver reports it.
     pub own_work: Arc<OwnWorkState>,
+    /// The tasks that stop work Claude Code started itself; a prompt waits for them before it runs.
+    pub own_work_cancels: Mutex<Vec<JoinHandle<()>>>,
     pub driver_session: Arc<dyn DriverSession>,
     pub forwarder_task: Mutex<Option<JoinHandle<()>>>,
     pub turn: Mutex<Option<Arc<TurnControl>>>,
@@ -236,11 +238,29 @@ impl SessionEntry {
             return;
         };
         let session = self.driver_session.clone();
-        runtime.spawn(async move {
+        let handle = runtime.spawn(async move {
             if let Err(error) = session.cancel().await {
                 tracing::warn!(%error, "driver did not accept cancel of its own work");
             }
         });
+        lock(&self.own_work_cancels).push(handle);
+    }
+
+    /// Waits until the cancels of work Claude Code started itself have ended, so a cancel cannot
+    /// reach the prompt that follows it; false when one is too slow.
+    pub(crate) async fn settle_own_work_cancels(&self, cancel_fallback: Duration) -> bool {
+        let handles: Vec<_> = std::mem::take(&mut *lock(&self.own_work_cancels));
+        if handles.is_empty() {
+            return true;
+        }
+        let all = async {
+            for handle in handles {
+                if let Err(error) = handle.await {
+                    tracing::warn!(%error, "own work cancel task failed");
+                }
+            }
+        };
+        tokio::time::timeout(cancel_fallback, all).await.is_ok()
     }
 
     /// Closes a session that no client awaits, keeping a failure for the next close to report.

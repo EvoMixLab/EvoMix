@@ -215,6 +215,8 @@ impl ClaudeSession {
     async fn finish(&self, end: TurnEnd) -> Result<TurnOutcome, DriverError> {
         self.shared.clear_prompt();
         let own = self.shared.own_outcome(&end);
+        let own_ends = self.shared.own_work_ends_with(&end);
+        self.shared.remember_prompt_ended(end.prompt_id());
         let result = match end {
             TurnEnd::Fault(fault) => {
                 self.shared.finish_turn(false).await;
@@ -251,7 +253,9 @@ impl ClaudeSession {
             }
         };
         // Work that Claude Code started itself also ends when the prompt's turn ends for good.
-        self.shared.tell_own_work_ended(own).await;
+        if own_ends {
+            self.shared.tell_own_work_ended(own).await;
+        }
         result
     }
 }

@@ -120,6 +120,7 @@ async fn build_entry_with(
         tools,
         updates,
         own_work: Arc::new(OwnWorkState::default()),
+        own_work_cancels: Mutex::new(Vec::new()),
         driver_session,
         forwarder_task: Mutex::new(None),
         turn: Mutex::new(None),

@@ -45,6 +45,7 @@ impl Shared {
                 self.problem("transcript_unreadable", missing_lines_detail(unreadable));
             }
         }
+        self.remember_prompt_ended(end.prompt_id());
         let outcome = self.own_outcome(end);
         self.tell_own_work_ended(outcome).await;
     }
@@ -60,6 +61,7 @@ impl Shared {
             }
         );
         let outcome = self.own_outcome(&end);
+        self.remember_prompt_ended(end.prompt_id());
         if let Some(prompt_id) = self.end_prompt_id(&end) {
             self.end_display(&prompt_id).await;
         }
@@ -119,13 +121,20 @@ impl Shared {
 
     /// Shows one `MessageDisplay` batch: sends the text that is now in order.
     pub(crate) async fn on_display(&self, batch: Batch) {
+        let prompt_id = batch.prompt_id.clone();
         let chunks = lock(&self.display).push(batch);
+        if !chunks.is_empty() {
+            self.taken_before_update(&prompt_id).await;
+        }
         self.show(chunks).await;
     }
 
     /// Ends the display of the turn of `prompt_id`: gives out what still waits as incomplete.
     pub(crate) async fn end_display(&self, prompt_id: &str) {
         let chunks = lock(&self.display).flush(prompt_id);
+        if !chunks.is_empty() {
+            self.taken_before_update(prompt_id).await;
+        }
         self.show(chunks).await;
     }
 

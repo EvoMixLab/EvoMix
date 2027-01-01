@@ -398,6 +398,32 @@ my %SCENARIOS = (
             durationMs => 5, isMeta => $FALSE });
         main::record({ event => "own-work-done" });
     },
+    "own work with late display" => sub {
+        my ($c) = @_;
+        main::message_display($c->{prompt_id}, $c->{turn_id}, "display-ownlate-1", 0, "First answer.", 1);
+        main::stop($c->{prompt_id}, "First answer.");
+        main::write_rows(assistant_row("row-ownlate-1", "msg_ownlate_1", [{ type => "text", text => "First answer." }]), turn_duration_row());
+        main::done_report();
+        select(undef, undef, undef, 0.2);
+        main::hook("UserPromptSubmit", {
+            session_id => $c->{session}, transcript_path => $c->{transcript}, cwd => $c->{cwd},
+            prompt_id => "prompt-own", prompt => "A background task has finished.",
+            hook_event_name => "UserPromptSubmit",
+        });
+        main::transcript({ type => "user", uuid => "row-ownlate-user", promptId => "prompt-own",
+            origin => { kind => "task-notification" },
+            message => { role => "user", content => "A background task has finished." } });
+        main::message_display("prompt-own", "turn-own", "display-ownlate-2", 0, "Own answer.", 1);
+        main::transcript(assistant_row("row-ownlate-2", "msg_ownlate_2", [{ type => "text", text => "Own answer." }]));
+        main::stop("prompt-own", "Own answer.");
+        main::write_rows({ type => "system", subtype => "turn_duration", uuid => "row-ownlate-duration",
+            durationMs => 5, isMeta => $FALSE });
+        main::record({ event => "own-work-late-done" });
+        main::wait_release();
+        # A late display batch of the own turn that has ended begins nothing.
+        main::message_display("prompt-own", "turn-own", "display-ownlate-3", 0, "Late.", 1);
+        main::record({ event => "late-display-sent" });
+    },
     "own work fails" => sub {
         my ($c) = @_;
         main::message_display($c->{prompt_id}, $c->{turn_id}, "display-ownfail-1", 0, "First answer.", 1);

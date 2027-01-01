@@ -294,3 +294,83 @@ async fn a_client_that_did_not_ask_sees_the_updates_but_no_notice() -> TestResul
     client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_late_display_of_own_work_that_ended_begins_no_own_work() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let (client, id) = open_asking(&fake, asking_for_own_work()).await?;
+
+    let reply = prompt(&client, &id, "own work with late display").await?;
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    let ended = wait_for(&client, OWN_WORK, 2).await?;
+    assert_eq!(
+        ended[1]["params"],
+        json!({"sessionId": id, "state": "ended", "stopReason": "end_turn"}),
+        "{ended:?}"
+    );
+    fake.wait_recorded("own-work-late-done").await?;
+    fake.release()?;
+    fake.wait_recorded("late-display-sent").await?;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        notices(&client, OWN_WORK).len(),
+        2,
+        "the late display begins no work: {:?}",
+        notices(&client, OWN_WORK)
+    );
+    let spoken: String = client
+        .session_updates(&id)
+        .iter()
+        .filter(|update| update["sessionUpdate"] == "agent_message_chunk")
+        .filter_map(|update| update["content"]["text"].as_str())
+        .collect();
+    assert_eq!(spoken, "First answer.Own answer.");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn own_work_that_begins_while_a_message_is_sent_starts_before_its_updates() -> TestResult {
+    let fake = FakeClaude::new()?;
+    let client = WireClient::start_with(
+        fake.driver_with(&[
+            ("FAKE_CLAUDE_DROP_KEYS", "1"),
+            ("FAKE_CLAUDE_OWN_WORK_DISPLAY_ON_DROP", "1"),
+        ]),
+        config(),
+    );
+    client
+        .initialize_with(json!(1), asking_for_own_work())
+        .await?;
+    let reply = call(&client, "session/new", new_session(fake.cwd()?)).await?;
+    let id = reply["result"]["sessionId"]
+        .as_str()
+        .ok_or("sessionId missing")?
+        .to_owned();
+
+    let reply = prompt(&client, &id, "hello").await?;
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    let ended = wait_for(&client, OWN_WORK, 2).await?;
+    assert_eq!(ended[0]["params"]["state"], "started", "{ended:?}");
+    assert_eq!(ended[1]["params"]["state"], "ended", "{ended:?}");
+    let order = wire_order(&client);
+    let started = order.iter().position(|entry| entry == OWN_WORK);
+    let own = order
+        .iter()
+        .position(|entry| entry == "session/update Own shown.");
+    let ended = order
+        .iter()
+        .enumerate()
+        .filter(|(_, entry)| entry.as_str() == OWN_WORK)
+        .map(|(index, _)| index)
+        .nth(1);
+    let (Some(started), Some(own), Some(ended)) = (started, own, ended) else {
+        return Err(format!("the notices and the own text are not all there: {order:?}").into());
+    };
+    assert!(
+        started < own && own < ended,
+        "the work stands between its two notices: {order:?}"
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}

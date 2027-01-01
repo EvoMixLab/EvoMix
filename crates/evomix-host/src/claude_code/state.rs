@@ -1,5 +1,6 @@
 //! What the tasks of one Claude Code session share: updates, tools, shown text and turns.
 
+use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -60,7 +61,12 @@ pub(crate) struct Shared {
     /// Work that Claude Code started itself: whether its start was told to the client, and the
     /// prompt id that its first hook named.
     own: Mutex<OwnWork>,
+    /// The prompt ids of turns that have ended, the oldest first: a late hook of them begins nothing.
+    ended_prompts: Mutex<VecDeque<String>>,
 }
+
+/// The most ended prompt ids that are remembered; late hooks came seconds after their turn.
+const KEPT_ENDED_PROMPTS: usize = 256;
 
 /// What is known of the work that Claude Code started itself.
 #[derive(Default)]
@@ -74,6 +80,8 @@ struct Pending {
     text: CleanedText,
     /// A `user` row of the person was read from the transcript: Claude Code took the message.
     taken: bool,
+    /// The client has heard that Claude Code took the message.
+    told: bool,
 }
 
 impl Shared {
@@ -110,6 +118,7 @@ impl Shared {
             interrupts: AtomicU64::new(0),
             our_prompt: Mutex::new(None),
             own: Mutex::new(OwnWork::default()),
+            ended_prompts: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -118,6 +127,7 @@ impl Shared {
         *lock(&self.pending) = Some(Pending {
             text: text.clone(),
             taken: false,
+            told: false,
         });
     }
 
@@ -149,24 +159,64 @@ impl Shared {
         self.turns().holds_slot() || lock(&self.pending).is_some()
     }
 
-    /// Work that Claude Code started itself begins with no prompt of EvoMix in flight: its turn
-    /// starts, and the client is told before any update of it goes out. `prompt_id` is the one
-    /// that its first hook named. A late hook of the message that Claude Code already answered
-    /// begins nothing.
+    /// Work that Claude Code started itself begins: the client is told before any update of it
+    /// goes out. `prompt_id` is the one that its first hook named. A late hook of a turn that has
+    /// ended, or of the message that Claude Code answered for EvoMix, begins nothing.
     pub(crate) async fn own_work_begins(&self, prompt_id: Option<String>) {
-        if self.prompt_in_flight() {
-            return;
-        }
         if let Some(id) = prompt_id.as_deref()
-            && lock(&self.our_prompt).as_deref() == Some(id)
+            && (lock(&self.our_prompt).as_deref() == Some(id) || self.prompt_ended(id))
         {
             return;
         }
         let mut turn = self.turn.lock().await;
+        if self.prompt_in_flight() {
+            // Work that runs beside a message that is still being sent has no turn of its own yet.
+            if prompt_id.is_some() {
+                self.tell_own_work_started(prompt_id).await;
+            }
+            return;
+        }
         if !turn.begin_own() {
             return;
         }
         self.tell_own_work_started(prompt_id).await;
+    }
+
+    /// Whether the turn with `prompt_id` has ended, so a late hook of it begins nothing.
+    fn prompt_ended(&self, prompt_id: &str) -> bool {
+        lock(&self.ended_prompts)
+            .iter()
+            .any(|ended| ended == prompt_id)
+    }
+
+    /// Remembers the prompt ids of the turn that ended, so a late hook of it begins nothing.
+    pub(crate) fn remember_prompt_ended(&self, prompt_id: Option<&str>) {
+        self.remember_ended(prompt_id);
+        self.remember_ended(self.own_prompt_id().as_deref());
+        self.remember_ended(lock(&self.our_prompt).as_deref());
+    }
+
+    fn remember_ended(&self, prompt_id: Option<&str>) {
+        let Some(prompt_id) = prompt_id.filter(|id| !id.is_empty()) else {
+            return;
+        };
+        let mut ended = lock(&self.ended_prompts);
+        if ended.iter().any(|known| known == prompt_id) {
+            return;
+        }
+        if ended.len() == KEPT_ENDED_PROMPTS {
+            ended.pop_front();
+        }
+        ended.push_back(prompt_id.to_owned());
+    }
+
+    /// Whether work that Claude Code started itself belongs to the turn that `end` ends; work that
+    /// began after that turn ended has a prompt id of its own.
+    pub(crate) fn own_work_ends_with(&self, end: &TurnEnd) -> bool {
+        match (end.prompt_id(), self.own_prompt_id()) {
+            (Some(id), Some(own)) => id == own,
+            _ => true,
+        }
     }
 
     /// Tells the client that work which Claude Code started itself has begun, unless it was told
@@ -354,11 +404,30 @@ impl Shared {
         }
     }
 
-    /// Tells the client that Claude Code has the message in its transcript.
+    /// Tells the client that Claude Code has the message in its transcript, once.
     pub(super) async fn taken(&self) {
+        {
+            let mut pending = lock(&self.pending);
+            let Some(pending) = pending.as_mut() else {
+                return;
+            };
+            if pending.told {
+                return;
+            }
+            pending.told = true;
+        }
         if let Err(error) = self.updates.message_taken().await {
             self.undelivered("a notice", error);
         }
+    }
+
+    /// A message of EvoMix is being answered before its transcript row was read: the client hears
+    /// that Claude Code has taken it before the first update of its answer goes out.
+    pub(super) async fn taken_before_update(&self, prompt_id: &str) {
+        if lock(&self.our_prompt).as_deref() != Some(prompt_id) {
+            return;
+        }
+        self.taken().await;
     }
 
     /// An update or a notice the server does not pass on is never dropped; it counts as a lost event.

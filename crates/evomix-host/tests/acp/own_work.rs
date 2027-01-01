@@ -1,16 +1,18 @@
 //! `_evomix/own_work`: the work that Claude Code starts itself, and a cancel that stops it.
 
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::StopReason;
-use evomix_host::acp::DriverError;
 use evomix_host::acp::outgoing::OwnWorkEnd;
+use evomix_host::acp::{DriverError, TurnOutcome};
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
+use crate::mock_session::lock;
 use crate::notices::message_chunk;
 use crate::wire_frames::{error_code, has_method, written_frames};
 use crate::wire_harness::WireClient;
@@ -205,6 +207,42 @@ async fn a_cancel_while_a_prompt_runs_does_not_stop_own_work_too() -> TestResult
         session.record.cancel_count(),
         1,
         "the cancel stopped the prompt, not the work beside it"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_prompt_after_a_cancel_of_own_work_waits_for_that_cancel_to_end() -> TestResult {
+    let cancelled = Arc::new(AtomicUsize::new(0));
+    let seen = cancelled.clone();
+    let driver = MockDriver::with_prompt(move |ctx, _index, _blocks| {
+        seen.store(
+            ctx.record.cancel_finished.load(Ordering::SeqCst),
+            Ordering::SeqCst,
+        );
+        Box::pin(async { Ok(TurnOutcome::end_turn()) })
+    });
+    let client = WireClient::start(driver.clone());
+    client
+        .initialize_with(json!(1), asking_for_own_work())
+        .await?;
+    let session = WireSession::open_first(client, &driver).await?;
+    *lock(&session.record.cancel_delay) = Duration::from_millis(300);
+    session.record.updates.own_work_started().await?;
+
+    session
+        .client
+        .send_notification("session/cancel", json!({"sessionId": session.id}))
+        .await?;
+    let reply = session.prompt("hello").await?;
+
+    assert_eq!(reply["result"]["stopReason"], "end_turn", "{reply}");
+    assert_eq!(session.record.cancel_count(), 1);
+    assert_eq!(
+        cancelled.load(Ordering::SeqCst),
+        1,
+        "the prompt reached the driver only after the cancel of own work ended"
     );
     session.client.shutdown_and_join().await??;
     Ok(())
