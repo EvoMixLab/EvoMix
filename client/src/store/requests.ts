@@ -156,7 +156,7 @@ export interface Decision {
 
 const offered = signal<{ next: () => Decision | null } | null>(null);
 
-/** Null while no request is on the screen, or while only its agent can be stopped. */
+/** Null while no request is in view, or while only its agent can be stopped. */
 export const decision: Accessor<Decision | null> = computed(() => offered()?.next() ?? null);
 
 /**

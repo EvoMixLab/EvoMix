@@ -1,6 +1,7 @@
 //! The Rust code that the screens can call.
 
 mod address;
+mod attachment;
 mod background;
 mod conversation;
 mod exact;

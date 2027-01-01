@@ -1,4 +1,6 @@
 import { describe, expect, test } from "nsh/test";
+import type { Attachment } from "evomix-native";
+import { LOGIN } from "../gallery/pictures";
 import {
   ALLOW,
   allowed,
@@ -13,11 +15,21 @@ import {
   refused,
   sameCommand,
 } from "../requests-for-tests";
+import { sent } from "../rows-for-tests";
 
 const ALLOW_KEYS = "mod+alt+enter";
 const REFUSE_KEYS = "mod+alt+backspace";
 const BOX = "role:checkbox[Allow exactly this command for this session]";
 const WITH_REASON = "role:menuitem[Refuse with a Reason…]";
+const LARGE = "role:dialog[login.png]";
+const login: Attachment = {
+  id: "7c9e",
+  kind: "picture",
+  name: "login.png",
+  path: null,
+  size: 1_500_000,
+  copy: LOGIN,
+};
 
 describe("a press", () => {
   test("does nothing until somebody can have seen the request", async () => {
@@ -77,6 +89,24 @@ describe("a press", () => {
     await calm(app);
     await app.quitRequest();
     await app.press("role:button[Cancel]");
+    await app.press(ALLOW);
+    expect(given).toEqual([]);
+    await calm(app);
+    await app.press(ALLOW);
+
+    expect(given).toEqual([[2, allowed()]]);
+  });
+
+  test("does nothing until a large picture in front of the request has gone for a while", async () => {
+    const rows = [sent(1, "Look", [login])];
+    const { app, given } = await openPanel({ 2: command() }, { rows });
+
+    await calm(app);
+    await app.press("role:button[Picture login.png]");
+    await app.waitFor(LARGE);
+    for (const keys of [ALLOW_KEYS, REFUSE_KEYS]) await app.keyboard.press(keys);
+    await app.press(`${LARGE} >> role:button[Close]`);
+    await app.waitFor(LARGE, { state: "gone" });
     await app.press(ALLOW);
     expect(given).toEqual([]);
     await calm(app);

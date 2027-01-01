@@ -4,10 +4,11 @@ import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { SessionSummary } from "evomix-native";
 import { ConversationList } from "../components/ConversationList";
-import { RequestPanel } from "../panel/RequestPanel";
+import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
 import { SessionHeader } from "../components/SessionHeader";
 import { troubleTitle } from "../components/Trouble";
+import { RequestPanel } from "../panel/RequestPanel";
 import { takesLong } from "../patience";
 import { OpenConversation } from "../store/conversation";
 import type { Source } from "../store/conversation";
@@ -87,6 +88,7 @@ export function Conversation(props: ConversationProps) {
             rows={conversation.rows}
             box={box}
             room={room()}
+            isBehindPicture={conversation.hasLarge()}
           />
         </View>
         <If when={isSlow()}>
@@ -107,6 +109,7 @@ export function Conversation(props: ConversationProps) {
           onStop={() => void stopAgent(id)}
           onPage={(to) => void turnPage(list, to)}
         />
+        <LargePicture conversation={conversation} />
       </View>
     </FocusHome.Provider>
   );
