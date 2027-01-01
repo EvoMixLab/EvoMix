@@ -37,7 +37,7 @@ const LARGEST: usize = 32 << 20;
 pub struct Asks {
     /// What Codex waits for, in the order in which it has asked.
     open: Vec<Open>,
-    /// The turn of each thread that has begun last.
+    /// The turn of each thread that has begun last, as long as it runs.
     turns: HashMap<String, String>,
     /// The tool calls that the conversation shows.
     shown: HashSet<String>,
@@ -50,49 +50,62 @@ struct Open {
     id: Value,
     thread: String,
     turn: String,
-    /// How Codex finds it when the answer comes. Of two with the same name, it would take the answer to
-    /// the first one for the last one.
-    name: String,
+    name: Option<Name>,
     /// Until somebody hears of it, which takes the name of the one that asks.
     untold: Option<Request>,
 }
+
+/// The thread and the identifier by which Codex finds the request when the answer comes. Of two with the
+/// same name it only knows the last one, and that one need not arrive last.
+type Name = (String, String);
 
 impl Asks {
     /// Codex wants something that a person has to allow. `own` is the thread of the session, and all
     /// others belong to subagents. What the person could not see in full is refused.
     pub fn asked(&mut self, method: &str, message: Message, own: Option<&str>) -> Step {
         let id = message.id.unwrap_or_default();
-        match self.read(method, id.clone(), message.params, own) {
-            Ok(open) => {
-                let is_lost =
-                    |other: &Open| (&other.thread, &other.name) == (&open.thread, &open.name);
-                let lost = self.withdraw(is_lost);
-                self.open.push(open);
-                let mut step = self.tell(own);
-                step.events.splice(0..0, lost);
-                step
+        let name = name(&message.params);
+        let is_same = |open: &Open| open.name == name;
+        let is_double = self.open.iter().any(is_same);
+        let mut events = self.withdraw(is_same);
+        let wanted = if is_double {
+            Err(Unclear::Double)
+        } else {
+            self.read(method, message.params, own)
+        };
+        match wanted {
+            Ok((thread, turn, request)) => {
+                self.open.push(Open {
+                    id,
+                    thread,
+                    turn,
+                    name,
+                    untold: Some(request),
+                });
+                self.tell(own)
             }
-            Err(unclear) => Step {
-                lines: vec![decision(&id, "decline")],
-                events: vec![Event::Failed(unclear.explain())],
-                ..Step::default()
-            },
+            Err(unclear) => {
+                events.push(Event::Failed(unclear.explain()));
+                Step {
+                    lines: vec![decision(&id, "decline")],
+                    events,
+                    ..Step::default()
+                }
+            }
         }
     }
 
+    /// The thread, the turn and the request.
     fn read(
         &self,
         method: &str,
-        id: Value,
         params: Value,
         own: Option<&str>,
-    ) -> Result<Open, Unclear> {
+    ) -> Result<(String, String, Request), Unclear> {
         let mut fields: Fields = serde_json::from_value(params).unwrap_or_default();
         let thread: String = fields.need("threadId")?;
         let turn: String = fields.need("turnId")?;
         let item: String = fields.need("itemId")?;
-        let name: Option<String> = fields.take("approvalId")?;
-        let name = name.unwrap_or_else(|| item.clone());
         let reason: Option<String> = fields.take("reason")?;
         let is_own = own == Some(thread.as_str());
         let mut approval = if method == COMMAND {
@@ -118,13 +131,7 @@ impl Asks {
         if form.len() > LARGEST {
             return Err(Unclear::TooBig);
         }
-        Ok(Open {
-            id,
-            thread,
-            turn,
-            name,
-            untold: Some(request),
-        })
+        Ok((thread, turn, request))
     }
 
     /// Reports the requests that nobody has heard of yet, if it is known who asks.
@@ -201,7 +208,7 @@ impl Asks {
             }
             // It can begin a turn while it still finishes the one before.
             "turn/completed" if self.turns.get(thread).is_none_or(|last| last == turn) => {
-                self.calls.end_all(thread);
+                self.turns.remove(thread);
                 return self.withdraw(|open| open.thread == thread);
             }
             _ => {}
@@ -227,6 +234,13 @@ impl Asks {
         })
         .collect()
     }
+}
+
+fn name(params: &Value) -> Option<Name> {
+    let id = params["approvalId"]
+        .as_str()
+        .or(params["itemId"].as_str())?;
+    Some((params["threadId"].as_str()?.to_owned(), id.to_owned()))
 }
 
 fn decision(id: &Value, word: &str) -> String {

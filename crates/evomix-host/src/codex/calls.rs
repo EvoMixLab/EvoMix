@@ -27,11 +27,6 @@ impl Calls {
         }
     }
 
-    /// No turn of this thread runs any more. Codex does not say of every call that it is done.
-    pub fn end_all(&mut self, thread: &str) {
-        self.0.retain(|(own, _), _| own != thread);
-    }
-
     /// Null if Codex has not reported this call.
     pub fn item(&self, thread: &str, item: &str) -> Value {
         let call = (thread.to_owned(), item.to_owned());
