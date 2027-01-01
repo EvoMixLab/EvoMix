@@ -2,6 +2,7 @@ use std::collections::BTreeSet;
 use std::fs::{self, File, Permissions};
 use std::future::{Future, poll_fn};
 use std::os::unix::fs::{PermissionsExt, symlink};
+use std::path::Path;
 use std::pin::pin;
 use std::task::Poll;
 use std::time::{Duration, UNIX_EPOCH};
@@ -64,6 +65,29 @@ async fn a_picture_is_copied_byte_by_byte() -> TestResult {
     assert_eq!(mode(&computer.attachments())?, 0o700);
     assert_eq!(computer.kept()?, added);
     assert_eq!(computer.records().await?, added);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_host_says_where_its_copy_is() -> TestResult {
+    let computer = Computer::new()?;
+    let host = computer.host().await?;
+    let login = computer.file("login.png", &png(3, 2))?;
+    let pasted = Source::Data {
+        name: "Pasted text.txt".to_owned(),
+        bytes: b"hello".to_vec(),
+    };
+
+    let picture = host.attach(Source::Path(login.clone())).await?;
+    let pasted = host.attach(pasted).await?;
+    let folder = host.attach(Source::Path(computer.path(""))).await?;
+
+    let copy = host.copy_of(&picture).ok_or("there is no copy")?;
+    assert_ne!(login, Path::new(&copy));
+    assert_eq!(fs::read(copy)?, png(3, 2));
+    let copy = host.copy_of(&pasted).ok_or("there is no copy")?;
+    assert_eq!(fs::read(copy)?, b"hello");
+    assert_eq!(host.copy_of(&folder), None);
     Ok(())
 }
 
