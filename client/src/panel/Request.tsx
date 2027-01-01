@@ -37,6 +37,8 @@ export interface RequestProps {
   hasMessage: boolean;
   /** The height between the header and the composer. */
   room: number;
+  /** Whether a large picture stands in front of it. */
+  isBehindPicture: boolean;
   /** Gets the title, which can have the keyboard focus. */
   titleRef: (title: ViewRef) => void;
   /** Gives the focus to the next request, or to the composer if there is none. */
@@ -52,7 +54,15 @@ export function Request(props: RequestProps) {
   let turn: TurnPage | undefined;
   const session = () => props.session;
   const focusComposer = FocusHome();
-  const answers = useAnswers({ asked, requests, session, passFocus, focusComposer });
+  const isBehindPicture = () => props.isBehindPicture;
+  const answers = useAnswers({
+    asked,
+    requests,
+    session,
+    isBehindPicture,
+    passFocus,
+    focusComposer,
+  });
   const name = () => {
     const content = asked.content();
     if (content) return title(content, agent());

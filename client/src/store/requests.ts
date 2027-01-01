@@ -143,16 +143,16 @@ export interface Decision {
   onRefuse: () => void;
 }
 
-const offered = signal<{ next: () => Decision } | null>(null);
+const offered = signal<{ next: () => Decision | null } | null>(null);
 
-/** Null while no request is on the screen. */
+/** Null while no request is in view. */
 export const decision: Accessor<Decision | null> = computed(() => offered()?.next() ?? null);
 
 /**
  * Gives back what tells the menus that a request is on the screen now. They forget it when its
  * component goes away.
  */
-export function offerDecision(next: () => Decision) {
+export function offerDecision(next: () => Decision | null) {
   const offer = { next };
   // Another request can have taken its place by then.
   cleanup(() => offered.update((current) => (current === offer ? null : current)));
