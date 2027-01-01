@@ -23,6 +23,7 @@ describe("a row of its own says who asks and what for", () => {
       { topic: "change", summary: "/a, /b, /c", count: 3 },
       "Codex wants to change 3 files: /a, /b, /c",
     ],
+    [CODEX, { topic: "change", summary: "/a", count: 1234 }, "Codex wants to change 1,234 files: /a"],
     [CODEX, { topic: "delete", summary: "/a" }, "Codex wants to delete a file: /a"],
     [CODEX, { topic: "move", summary: "/a" }, "Codex wants to move a file: /a"],
     [CLAUDE, { topic: "read", summary: "/a" }, "Claude Code wants to read files: /a"],
