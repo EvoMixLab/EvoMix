@@ -57,8 +57,8 @@ export function Conversation(props: ConversationProps) {
   });
   // After a refusal the agent goes on with a message that has waited for it.
   effect(() => {
-    const hasMessage = conversation.rows.isMessageWaiting();
-    if (requests.isToldToWait() && hasMessage) requests.isToldToWait.set(false);
+    if (!requests.isToldToWait() || !conversation.rows.isMessageWaiting()) return;
+    queueMicrotask(() => requests.isToldToWait.set(false));
   });
   cleanup(() => {
     conversation.close();
@@ -99,7 +99,7 @@ export function Conversation(props: ConversationProps) {
           agent={props.session.agent}
           state={props.session.state}
           isStopping={isStopping(id)}
-          isToldToWait={requests.isToldToWait() && !conversation.rows.isMessageWaiting()}
+          isToldToWait={requests.isToldToWait()}
           hasRequest={requests.numbers().length > 0}
           autoFocus={props.hasJustBegun}
           inputRef={(node) => (field = node)}
