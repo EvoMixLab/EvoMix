@@ -1,9 +1,10 @@
-use evomix_protocol::{Action, Detail, EditKind, FileEdit, Grant, Request};
+use evomix_protocol::{Action, EditKind, FileEdit, Grant, Request};
 use serde_json::{Value, json};
 
 use super::withdrawn::interrupted;
 use super::{
-    END, FILES, approval, ask, asked, decisions, is_refused, line_for, only_approval, request,
+    END, FILES, approval, ask, asked, begin_program, decisions, detail, is_refused, line_for,
+    only_approval, request,
 };
 use crate::TestResult;
 use crate::replay::Talk;
@@ -75,21 +76,24 @@ fn every_answer_to_a_change_has_its_line() -> TestResult {
     })
 }
 
-/// Codex forgets the permission if it gives a reason.
+/// Codex forgets the permission if it gives a reason. With a folder, it would be for all of it.
 #[test]
-fn a_change_with_a_reason_has_no_grant() -> TestResult {
-    let mut talk = ready()?;
-    begin(&mut talk, &new_file("one\n"));
-    talk.take_events();
-    let params = json!({"reason": "It is outside", "grantRoot": "/other"});
-    ask(&mut talk, 0, FILES, params);
-    let approval = only_approval(&mut talk)?;
-    assert_eq!(approval.grants, []);
-    let root = Detail {
-        name: "grantRoot".to_owned(),
-        value: "/other".to_owned(),
-    };
-    assert_eq!(approval.details, [root]);
+fn a_change_with_a_reason_or_for_a_folder_has_no_grant() -> TestResult {
+    let outside = json!({"reason": "It is outside"});
+    for (params, details) in [
+        (outside, Vec::new()),
+        (
+            json!({"grantRoot": "/other"}),
+            vec![detail("grantRoot", "/other")],
+        ),
+    ] {
+        let mut talk = ready()?;
+        begin(&mut talk, &new_file("one\n"));
+        talk.take_events();
+        ask(&mut talk, 0, FILES, params);
+        let approval = only_approval(&mut talk)?;
+        assert_eq!((approval.grants, approval.details), (Vec::new(), details));
+    }
     Ok(())
 }
 
@@ -150,7 +154,7 @@ fn several_changes_keep_their_order_and_their_differences() -> TestResult {
 #[test]
 fn a_line_that_ends_with_a_carriage_return_has_a_line_of_its_own() -> TestResult {
     let hunk = "@@ -1,2 +1,3 @@\n-// off\r+// off\r\n+evil();\r main();\r\n";
-    let separated = "@@ -1,2 +1,3 @@\n-// off␍\n+// off\r\n+evil();␍\n main();\r\n";
+    let separated = "@@ -1,2 +1,3 @@\n-// off\r␍\n+// off\r\n+evil();\r␍\n main();\r\n";
     let moved = format!("{hunk}\n\nMoved to: /work/b.txt");
     let to = EditKind::Move {
         to: "/work/b.txt".to_owned(),
@@ -177,10 +181,6 @@ fn what_evomix_does_not_know_about_a_change_is_a_detail() -> TestResult {
     item(&mut talk, "item/started", call);
     talk.take_events();
     ask(&mut talk, 0, FILES, json!({}));
-    let detail = |name: &str, value: &str| Detail {
-        name: name.to_owned(),
-        value: value.to_owned(),
-    };
     let expected = [
         detail("environmentId", "cloud-7"),
         detail("overwrites", "true"),
@@ -228,6 +228,11 @@ fn a_change_that_codex_has_not_reported_is_refused() -> TestResult {
             begin(talk, &new_file("one\n"));
             change(talk, "item/completed", &new_file("one\n"), "completed");
         },
+        // The request could mean either of them.
+        |talk| {
+            begin(talk, &new_file("one\n"));
+            begin(talk, &new_file("two\n"));
+        },
     ];
     for before in before {
         let mut talk = ready()?;
@@ -255,6 +260,7 @@ fn a_change_stays_known_until_it_is_done() -> TestResult {
     let mut talk = ready()?;
     start_turn(&mut talk, "turn-1");
     begin(&mut talk, &new_file("one\n"));
+    begin_program(&mut talk, "another call with the same name");
     // A script can go on in the next turn.
     end_turn(&mut talk, "turn-1");
     start_turn(&mut talk, "turn-2");

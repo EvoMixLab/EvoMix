@@ -1,10 +1,10 @@
 use evomix_host::Event;
-use evomix_protocol::{Action, Detail, Grant, Request};
+use evomix_protocol::{Action, Grant, Request};
 use serde_json::json;
 
 use super::{
-    COMMAND, approval, ask, asked, begin_command, command, decisions, is_refused, only_approval,
-    request, with,
+    COMMAND, approval, ask, asked, begin_command, command, decisions, detail, is_refused,
+    only_approval, request, with,
 };
 use crate::TestResult;
 use crate::answers::say;
@@ -127,10 +127,6 @@ fn what_evomix_does_not_know_is_a_detail() -> TestResult {
     params["isBlocking"] = json!(true);
     params["empty"] = json!(null);
     ask(&mut talk, 0, COMMAND, params);
-    let detail = |name: &str, value: &str| Detail {
-        name: name.to_owned(),
-        value: value.to_owned(),
-    };
     let expected = [
         detail("environmentId", "cloud-7"),
         detail("asRoot", "true"),
