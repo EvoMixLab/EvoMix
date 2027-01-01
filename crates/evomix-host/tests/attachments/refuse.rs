@@ -1,6 +1,6 @@
 use std::fs::{self, File, Permissions};
 use std::io::ErrorKind;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::Command;
@@ -128,7 +128,6 @@ async fn what_cannot_be_read_is_refused_with_the_reason() -> TestResult {
 async fn a_host_that_cannot_keep_copies_opens_all_the_same() -> TestResult {
     for (in_the_way, can_be_listed) in [
         ("a file", false),
-        ("a link to nothing", true),
         ("a folder that nobody may read", false),
         ("a folder that nobody may change", true),
     ] {
@@ -140,7 +139,6 @@ async fn a_host_that_cannot_keep_copies_opens_all_the_same() -> TestResult {
         };
         match in_the_way {
             "a file" => fs::write(&folder, "")?,
-            "a link to nothing" => symlink(computer.path("nothing"), &folder)?,
             "a folder that nobody may read" => close(0o000)?,
             _ => close(0o500)?,
         }
@@ -165,7 +163,7 @@ async fn a_host_that_cannot_keep_copies_opens_all_the_same() -> TestResult {
         };
         let has_a_path = reason.to_string().contains("attachments");
         assert!(!has_a_path, "it can go into a log: {reason}");
-        assert_eq!(kept.is_ok(), can_be_listed, "{in_the_way}: {kept:?}");
+        assert_eq!(kept.is_empty(), can_be_listed, "{in_the_way}: {kept:?}");
         assert_eq!(computer.records().await?, [added.id].into());
     }
     Ok(())

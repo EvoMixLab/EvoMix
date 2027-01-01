@@ -63,6 +63,7 @@ mod tests {
     use super::super::{AttachError, Attachments, Unsendable};
     use super::*;
     use crate::Store;
+    use crate::attachments::tests::wait_until;
 
     type Tried = Result<(), Box<dyn std::error::Error>>;
 
@@ -87,9 +88,10 @@ mod tests {
             let (disk, answer) = mpsc::channel();
             hanging.push(disk);
             let asked = ask(answer);
-            while begun.load(Ordering::Relaxed) < count {
-                yield_now().await;
-            }
+            wait_until("the disk has begun", || {
+                begun.load(Ordering::Relaxed) >= count
+            })
+            .await;
             advance(PATIENCE + Duration::from_millis(1)).await;
             assert_eq!(asked.await?, None);
         }

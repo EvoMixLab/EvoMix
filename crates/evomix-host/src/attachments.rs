@@ -29,6 +29,7 @@ use disks::Disks;
 pub use error::{AttachError, Unsendable};
 pub(crate) use files::Files;
 use remove::Leftovers;
+pub use remove::Uncleaned;
 use take::{Taken, take};
 
 /// How many files are read at a time.
@@ -59,11 +60,17 @@ pub(crate) struct Attachments {
     disks: Disks,
     readers: Arc<Semaphore>,
     converters: Arc<Semaphore>,
+    patience: Duration,
 }
 
 impl Attachments {
     /// Neither creates nor removes anything. What earlier hosts have left stays for now.
     pub async fn open(store: &Store) -> Result<Self, StoreError> {
+        Self::open_with(store, PATIENCE).await
+    }
+
+    /// Like open, with this much time for reading and removing. Tests give less.
+    async fn open_with(store: &Store, patience: Duration) -> Result<Self, StoreError> {
         // The database can be opened through a symbolic link, and the copies have to be the same.
         let database = canonicalize(store.path())
             .await
@@ -78,6 +85,7 @@ impl Attachments {
             disks,
             readers: Arc::new(Semaphore::new(READERS)),
             converters: Arc::new(Semaphore::new(CONVERTERS)),
+            patience,
         })
     }
 
@@ -126,7 +134,7 @@ impl Attachments {
         &self,
         work: impl FnOnce() -> Result<T, AttachError> + Send + 'static,
     ) -> Result<T, AttachError> {
-        let deadline = Instant::now() + PATIENCE;
+        let deadline = Instant::now() + self.patience;
         let place = timeout_at(deadline, self.readers.acquire())
             .await
             .map_err(|_| AttachError::Slow)?;

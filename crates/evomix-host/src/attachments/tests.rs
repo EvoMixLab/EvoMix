@@ -9,6 +9,30 @@ use tokio::time::{advance, pause, sleep};
 use super::convert::Foreign;
 use super::*;
 
+/// The longest that a test waits for the code under test, so that a wrong program fails the test.
+pub(super) const WAIT: Duration = Duration::from_secs(10);
+
+/// Waits for something that the code under test must do, and fails the test if it does not happen.
+pub(super) async fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
+    let limit = std::time::Instant::now() + WAIT;
+    while !holds() {
+        assert!(
+            std::time::Instant::now() < limit,
+            "{what} did not happen within {WAIT:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+        yield_now().await;
+    }
+}
+
+/// Sleeps while `holds` is true, for `WAIT` at most, so that a blocked disk cannot outlive a failed test.
+pub(super) fn sleep_while(holds: impl Fn() -> bool) {
+    let limit = std::time::Instant::now() + WAIT;
+    while holds() && std::time::Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
 #[tokio::test]
 async fn a_read_that_waits_for_a_place_gives_up_after_thirty_seconds()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -45,9 +69,10 @@ async fn a_read_that_waits_for_a_place_gives_up_after_thirty_seconds()
             attachments.read(work).await
         })
     };
-    while fs::read_dir(&attachments.folder)?.count() < 4 {
-        yield_now().await;
-    }
+    wait_until("four copies are made", || {
+        fs::read_dir(&attachments.folder).map_or(0, |entries| entries.count()) >= 4
+    })
+    .await;
 
     advance(Duration::from_secs(29)).await;
     // Whatever can go on does so in this time, which is not that of the clock.
@@ -71,9 +96,10 @@ async fn a_read_that_waits_for_a_place_gives_up_after_thirty_seconds()
     // The disks answer after all, and nobody waits for the copies any more.
     drop(disks);
     drop(release_next);
-    while fs::read_dir(&attachments.folder)?.count() > 0 {
-        yield_now().await;
-    }
+    wait_until("the copies are removed", || {
+        fs::read_dir(&attachments.folder).is_ok_and(|mut entries| entries.next().is_none())
+    })
+    .await;
     Ok(())
 }
 
@@ -134,10 +160,10 @@ async fn a_late_place_keeps_the_time_of_its_call() -> Result<(), Box<dyn std::er
             attachments.read(work).await
         }));
     }
-    while begun.load(Ordering::SeqCst) < 4 {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until("four reads have begun", || {
+        begun.load(Ordering::SeqCst) >= 4
+    })
+    .await;
 
     // The late read is called now, so its thirty seconds start now.
     let (hold, held) = mpsc::channel::<()>();
@@ -155,20 +181,18 @@ async fn a_late_place_keeps_the_time_of_its_call() -> Result<(), Box<dyn std::er
             attachments.read(work).await
         })
     };
-    while !called.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until("the late read is called", || called.load(Ordering::SeqCst)).await;
 
     advance(Duration::from_secs(29)).await;
     for release in releases {
         let _ = release.send(());
     }
     // The late read gets its place after only one of the four returns, so wait for all four.
-    while !started.load(Ordering::SeqCst) || !first_four.iter().all(|read| read.is_finished()) {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until(
+        "the late read has its place and the first four are over",
+        || started.load(Ordering::SeqCst) && first_four.iter().all(|read| read.is_finished()),
+    )
+    .await;
 
     // The thirty seconds count from the call, not from the place.
     advance(Duration::from_millis(1_500)).await;
@@ -214,10 +238,10 @@ async fn three_hung_disks_leave_the_fourth_file_its_place() -> Result<(), Box<dy
             attachments.read(work).await
         }));
     }
-    while begun.load(Ordering::SeqCst) < 3 {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until("three reads have begun", || {
+        begun.load(Ordering::SeqCst) >= 3
+    })
+    .await;
 
     let next = {
         let attachments = attachments.clone();
