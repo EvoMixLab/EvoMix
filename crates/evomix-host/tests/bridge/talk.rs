@@ -48,6 +48,12 @@ impl Talk {
             .send(first..=self.sent, &[Part::Text(texts.join("\n\n"))]);
         self.apply(step);
     }
+    /// Sends one message made of these parts, such as files with the text.
+    pub fn send_parts(&mut self, parts: &[Part]) {
+        self.sent += 1;
+        let step = self.bridge.send(self.sent..=self.sent, parts);
+        self.apply(step);
+    }
     pub fn receive(&mut self, line: impl ToString) {
         let step = self.bridge.receive(&line.to_string());
         self.apply(step);
