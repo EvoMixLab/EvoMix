@@ -4,7 +4,7 @@ use super::calls::{Calls, Step};
 use super::line::line;
 use super::summary::summary;
 use super::{Content, News, Row, ToolStatus};
-use crate::{About, Event, Request, SessionEvent};
+use crate::{About, Action, Approval, Event, Request, SessionEvent};
 
 /// Goes through events in their order, and collects what they change.
 #[derive(Default)]
@@ -41,14 +41,15 @@ pub fn ends_answer(event: &Event) -> bool {
 
 /// A subagent and a server can ask in the middle of an answer, which goes on below that.
 fn is_row_of_the_agent(request: &Request) -> bool {
-    let is_of_a_server = matches!(
-        request.about,
-        About::Page { .. }
-            | About::Questions {
-                server: Some(_),
-                ..
-            }
-    );
+    let is_of_a_server = match &request.about {
+        About::Approval(Approval {
+            action: Action::Tool { server, .. },
+            ..
+        }) => server.is_some(),
+        About::Questions { server, .. } => server.is_some(),
+        About::Page { .. } => true,
+        About::Approval(_) | About::Terminal => false,
+    };
     request.call.is_none() && request.subagent.is_none() && !is_of_a_server
 }
 

@@ -130,6 +130,8 @@ fn only_a_row_of_the_agent_itself_ends_an_answer() {
         (Asker::Server, Some("t"), &["12"]),
         (Asker::Form, None, &["12"]),
         (Asker::Form, Some("t"), &["12"]),
+        (Asker::McpTool, None, &["12"]),
+        (Asker::McpTool, Some("t"), &["12"]),
     ] {
         let events = [
             started("t", "ls"),

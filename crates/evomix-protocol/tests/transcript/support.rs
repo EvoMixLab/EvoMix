@@ -1,8 +1,8 @@
 //! Short names for events and for what a conversation shows.
 
 use evomix_protocol::{
-    About, Answer, Content, Event, Mark, MessageId, News, Outcome, Refusals, Request, RequestLine,
-    Row, SessionEvent, ToolStatus, Topic, Transcript, Why,
+    About, Action, Answer, Approval, Content, Event, Mark, MessageId, News, Outcome, Refusals,
+    Request, RequestLine, Row, SessionEvent, ToolStatus, Topic, Transcript, Why,
 };
 
 pub const WAITING: Option<Mark> = Some(Mark::Waiting);
@@ -63,6 +63,8 @@ pub enum Asker {
     Server,
     /// An MCP server that asks with a form.
     Form,
+    /// An approval to run a tool of an MCP server.
+    McpTool,
 }
 
 /// A request for this tool call, or for none.
@@ -78,6 +80,17 @@ pub fn asked(id: &str, call: Option<&str>, asker: Asker) -> Event {
             message: None,
             questions: Vec::new(),
         },
+        Asker::McpTool => About::Approval(Approval {
+            action: Action::Tool {
+                server: Some("github".to_owned()),
+                name: "create_issue".to_owned(),
+                about: None,
+                input: Vec::new(),
+            },
+            details: Vec::new(),
+            grants: Vec::new(),
+            only_subagent: false,
+        }),
         Asker::Agent | Asker::Subagent => About::Terminal,
     };
     let request = Request {
