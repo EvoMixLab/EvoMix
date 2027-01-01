@@ -8,11 +8,11 @@ on:
 permissions:
   contents: read
 
-# A push to main has no pull request number, so each of its runs is a group of its own and nothing cancels it.
+# Nothing cancels a run on main, because it may save the cache, and GitHub keeps only the newest one that waits for it.
 concurrency:
-  group: checks-${{ github.event.pull_request.number || github.run_id }}
+  group: checks-${{ github.event.pull_request.number || github.ref }}
   # Checks that somebody runs again can belong to an older commit, so they wait for the newer ones.
-  cancel-in-progress: ${{ github.run_attempt == 1 }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == 1 }}
 
 env:
   RUSTUP_TOOLCHAIN: 1.101.0
