@@ -11,10 +11,13 @@ use tokio::time::{Instant, timeout_at};
 /// the 512 threads of tokio.
 const HANGING: usize = 64;
 
+/// What a disk that does not answer by the deadline means for a path.
+pub(super) const LATE: &str = "it did not answer in time";
+
 /// Does work that looks at files. Clones share the threads.
 #[derive(Clone)]
 pub(super) struct Disks {
-    threads: Arc<Semaphore>,
+    pub(super) threads: Arc<Semaphore>,
 }
 
 impl Disks {

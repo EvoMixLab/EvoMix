@@ -11,15 +11,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_protocol::{Attachment, AttachmentKind};
-use tokio::fs::canonicalize;
 use tokio::time::Instant;
 
-use super::disks::Disks;
+use super::disks::{Disks, LATE};
 use super::path::arrives;
 use super::take::{closed, modified};
 use super::{AttachError, Unsendable};
-use crate::Part;
 use crate::acp::prompt_rules::plain_or_address;
+use crate::{Part, StoreError};
 
 /// How long a message waits for the disks of its files.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -38,8 +37,13 @@ pub(crate) struct Files {
 }
 
 impl Files {
-    /// With the folders for temporary files of this computer.
-    pub(super) async fn open(copies: Arc<Path>, disks: Disks) -> Self {
+    /// With the folders for temporary files of this computer. Each one is read by the deadline, and one
+    /// that does not answer stops the open, as the records do.
+    pub(super) async fn open(
+        copies: Arc<Path>,
+        disks: Disks,
+        deadline: Instant,
+    ) -> Result<Self, StoreError> {
         let mut temporary = Vec::new();
         for folder in [
             temp_dir(),
@@ -47,13 +51,18 @@ impl Files {
             "/var/tmp".into(),
             "/var/folders".into(),
         ] {
-            // The path of an attachment has no symbolic links, and not every system has all of these.
-            temporary.extend(canonicalize(folder).await);
+            let path = folder.clone();
+            match disks.ask(deadline, move || fs::canonicalize(path)).await {
+                Some(Ok(canonical)) => temporary.push(canonical),
+                // The path of an attachment has no symbolic links, and not every system has all of these.
+                Some(Err(_)) => {}
+                None => return Err(StoreError::failed(&folder, LATE)),
+            }
         }
-        Self {
+        Ok(Self {
             disks,
             ..Self::new(copies, temporary.into())
-        }
+        })
     }
 
     pub fn new(copies: Arc<Path>, temporary: Arc<[PathBuf]>) -> Self {

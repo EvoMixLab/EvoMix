@@ -8,7 +8,9 @@ use tempfile::TempDir;
 use tokio::sync::mpsc as queue;
 use tokio::time::{Instant, sleep, timeout};
 
+use super::{Leftovers, Removal, settle};
 use crate::attachments::Attachments;
+use crate::attachments::disks::Disks;
 use crate::attachments::tests::WAIT;
 use crate::{Store, StoreError};
 
@@ -147,5 +149,55 @@ async fn removals_that_get_no_disk_in_time_do_not_begin() -> Tried {
         .map_err(|_| "the next start kept waiting for a disk")?;
     assert!(left.is_empty(), "{left:?}");
     assert!(fs::read_dir(&next.folder)?.next().is_none());
+    Ok(())
+}
+
+/// A removal that never ends, as a disk that never answers would make it.
+fn never_ends() -> Removal {
+    Box::pin(std::future::pending::<Result<(), StoreError>>())
+}
+
+/// A removal that ends at once, after a moment.
+fn ends_soon() -> Removal {
+    Box::pin(async {
+        sleep(Duration::from_millis(1)).await;
+        Ok::<(), StoreError>(())
+    })
+}
+
+#[tokio::test]
+async fn a_removal_that_does_not_end_does_not_hold_up_the_others() -> Tried {
+    let folder = tempfile::tempdir()?;
+    let (hanging, quick) = (identifier(1), identifier(2));
+    let removals = vec![(hanging.clone(), never_ends()), (quick, ends_soon())];
+
+    let deadline = Instant::now() + PATIENCE;
+    let uncleaned = timeout(WAIT, settle(folder.path(), deadline, removals)).await?;
+
+    let named: Vec<_> = uncleaned
+        .iter()
+        .map(|left| left.attachment.clone())
+        .collect();
+    assert_eq!(named, [Some(hanging)], "{uncleaned:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_folder_that_does_not_answer_is_reported_in_time() -> Tried {
+    let folder = tempfile::tempdir()?;
+    let store = Store::open(&folder.path().join("sessions.db")).await?;
+    let copies = folder.path().join("attachments");
+    fs::create_dir_all(&copies)?;
+    let disks = Disks::new();
+    // All 64 places for disks are taken, as if 64 disks did not answer.
+    let _all = disks.threads.clone().acquire_many_owned(64).await?;
+
+    let deadline = Instant::now() + PATIENCE;
+    let found = timeout(WAIT, Leftovers::find(&store, &copies, &disks, deadline)).await??;
+
+    assert!(
+        found.copies.is_err(),
+        "the copies were listed without a place for their disk"
+    );
     Ok(())
 }
