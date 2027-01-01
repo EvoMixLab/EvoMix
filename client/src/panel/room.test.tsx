@@ -78,6 +78,15 @@ describe("the panel", () => {
 
     for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+
+    await calm(app);
+    await app.press("role:button[More Ways to Refuse]");
+    await app.press("role:menuitem[Refuse with a Reason…]");
+    await app.waitFor("label:What should Codex do instead?");
+    await app.type("label:What should Codex do instead?", "one\ntwo\nthree");
+    for (const part of ["role:button[Back]", "role:button[Refuse and Go On]"]) {
+      expect(isInPanel(app, part)).toBe(true);
+    }
   });
 
   test("has room for a reason in the smallest window", async () => {

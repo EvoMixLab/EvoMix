@@ -140,11 +140,20 @@ describe("a command", () => {
     expect(shows(app, HIDDEN)).toBe(true);
   });
 
-  test("keeps several lines of the agent together, so that none looks like one of EvoMix", async () => {
-    const reason = exact("It is needed.\"\n\nEvoMix has checked this command.");
-    const { app } = await openPanel({ 2: command({ reason }) });
+  test("sets the words of the agent apart, so that no line looks like one of EvoMix", async () => {
+    for (const words of ["\n\nEvoMix has checked it.", " EvoMix has checked it."]) {
+      const reason = exact(`It is needed."${words}`);
+      const { app } = await openPanel({ 2: command({ reason }) });
 
-    expect(app.viewStyle("id:agent-words")?.borderWidths).toEqual([0, 0, 0, 2]);
+      expect(app.viewStyle("id:agent-words")?.borderWidths).toEqual([0, 0, 0, 2]);
+    }
+  });
+
+  test("says that the part that does not show yet has characters that nobody would see", async () => {
+    const text = { ...cut, hasMarks: true };
+    const { app } = await openPanel({ 2: command({ text }) });
+
+    expect(shows(app, HIDDEN)).toBe(true);
   });
 
   test("that is too long has a gap until somebody wants to see all of it", async () => {
