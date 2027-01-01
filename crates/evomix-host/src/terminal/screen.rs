@@ -47,6 +47,8 @@ pub struct Screen {
     above: Above,
     /// The size has changed since the program has left the first screen for the second one.
     first_was_resized: bool,
+    /// Since a new size, the emulator makes 1,000 rows if a single one is missing.
+    has_spare_rows: bool,
     columns: u16,
     rows: u16,
     title: String,
@@ -124,6 +126,7 @@ impl Screen {
             parser: Processor::new(),
             above: Above::new(lines_above),
             first_was_resized: false,
+            has_spare_rows: false,
             columns,
             rows,
             title: String::new(),
@@ -278,9 +281,14 @@ impl Screen {
             return;
         }
         if std::mem::take(&mut self.first_was_resized) {
-            self.first_screen_is_back();
+            self.above.resized(self.term.grid_mut());
         } else {
             self.above.after_read(self.term.grid_mut());
+        }
+        // From here on, no row is missing any more.
+        if self.has_spare_rows && self.above.is_full() {
+            self.term.grid_mut().truncate();
+            self.has_spare_rows = false;
         }
     }
 

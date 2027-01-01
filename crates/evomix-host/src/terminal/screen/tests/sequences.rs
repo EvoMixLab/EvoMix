@@ -4,7 +4,7 @@
 use fastrand::Rng;
 
 use super::{NAME, REPORTS, read, rows};
-use crate::terminal::{Screen, made_up};
+use crate::terminal::{ReportedState, Screen, made_up};
 
 #[test]
 fn a_crash_of_the_emulator_is_reported() {
@@ -125,6 +125,15 @@ fn nothing_else_is_answered_and_nothing_else_happens() {
     // Here the emulator has an answer, but not one of those that may pass.
     let mut screen = Screen::with_kitty_keyboard(200, 50, 0);
     assert!(read(&mut screen, b"\x1b[?u").answers.is_empty());
+}
+
+#[test]
+fn a_report_and_the_question_whether_they_are_understood_are_handed_on() {
+    let mut screen = Screen::new(200, 50, 0);
+    let asked = read(&mut screen, b"\x1b]7501;?\x07");
+    assert!(asked.was_asked && asked.reports.is_empty());
+    let idle = read(&mut screen, b"\x1b]7501;state=idle:app=claude-code\x07");
+    assert!(!idle.was_asked && idle.reports == [ReportedState::Idle]);
 }
 
 #[test]

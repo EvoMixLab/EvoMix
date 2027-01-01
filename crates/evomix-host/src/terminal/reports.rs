@@ -66,7 +66,7 @@ mod tests {
         assert!(reported.was_asked && reported.last.is_none());
 
         use ReportedState::{Done, Idle, Working};
-        for reports in [vec![Idle, Working, Done], vec![Working]] {
+        for reports in [vec![Idle, Working, Done, Working, Done], vec![Working]] {
             let said = Said {
                 reports,
                 ..Said::default()
@@ -74,7 +74,7 @@ mod tests {
             assert!(reported.add(&said));
         }
         assert!(reported.was_asked && reported.was_idle);
-        assert_eq!((reported.working, reported.done), (2, 1));
+        assert_eq!((reported.working, reported.done), (3, 2));
         assert!(reported.last.is_some_and(|(last, _)| last == Working));
     }
 }

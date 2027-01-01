@@ -2,8 +2,8 @@
 
 use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line};
+use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Cell, Flags};
-use alacritty_terminal::term::{Term, TermMode};
 
 use super::{Crashed, Listener, Screen, Size};
 
@@ -16,11 +16,10 @@ impl Screen {
         }
         self.emulate(|_, term| {
             term.resize(Size::new(columns, rows));
-            mark_as_used(term.grid_mut());
-            if !term.mode().contains(TermMode::ALT_SCREEN) {
-                mark_second_screen(term);
-            }
+            clean_up(term.grid_mut());
+            clean_up_other_screen(term);
         })?;
+        self.has_spare_rows = true;
         self.columns = columns;
         self.rows = rows;
         if self.is_full_screen() {
@@ -30,12 +29,6 @@ impl Screen {
             self.above.resized(self.term.grid_mut());
         }
         Ok(())
-    }
-
-    /// The first screen is back after a new size that it got while nobody could reach it.
-    pub(super) fn first_screen_is_back(&mut self) {
-        mark_as_used(self.term.grid_mut());
-        self.above.resized(self.term.grid_mut());
     }
 
     /// A second screen that gets narrower can cut a wide letter in half. The next letter in that
@@ -51,21 +44,24 @@ impl Screen {
     }
 }
 
-/// The emulator clears the second screen when a program enters it, so its rows have to be marked
-/// before that. On the way there it forgets the position that is saved on the first one.
-fn mark_second_screen(term: &mut Term<Listener>) {
-    let saved = term.grid().saved_cursor.clone();
-    term.swap_alt();
-    mark_as_used(term.grid_mut());
-    term.swap_alt();
-    term.grid_mut().saved_cursor = saved;
-}
-
-/// Makes the emulator clear whole rows. After a wider window it takes too few of their cells for
-/// used, and the others would keep an old color for good.
-fn mark_as_used(grid: &mut Grid<Cell>) {
+/// Removes the spare rows, and makes the emulator clear whole rows from now on. After a wider
+/// window it takes too few of their cells for used, and the others would keep an old color for
+/// good.
+fn clean_up(grid: &mut Grid<Cell>) {
+    grid.truncate();
     for line in grid.topmost_line().0..=grid.bottommost_line().0 {
         // Whoever takes a cell to change it marks the row up to that cell.
         let _ = grid[Line(line)].last_mut();
     }
+}
+
+/// The same for the screen that is not shown. The emulator only gives access to it by changing over
+/// to it, which clears the second screen and forgets the position that is saved on the first one.
+/// So the screen that is shown is put aside for that time.
+fn clean_up_other_screen(term: &mut Term<Listener>) {
+    let shown = std::mem::replace(term.grid_mut(), Grid::new(1, 1, 0));
+    term.swap_alt();
+    clean_up(term.grid_mut());
+    term.swap_alt();
+    *term.grid_mut() = shown;
 }

@@ -153,7 +153,8 @@ impl Frames {
     }
 }
 
-/// The time since 1970. Numbers that begin with it are higher than all from before.
+/// The time since 1970. Numbers that begin with it are higher than all from before, as long as those
+/// have not been used up faster than one in a microsecond.
 pub(super) fn microseconds() -> u64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.unwrap_or_default().as_micros() as u64

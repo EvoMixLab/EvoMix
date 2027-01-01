@@ -40,6 +40,11 @@ impl Above {
         self.start..self.end
     }
 
+    /// Whether an old line goes for each new one.
+    pub(super) fn is_full(&self) -> bool {
+        self.end - self.start >= self.keep as u64
+    }
+
     /// After a read on the first screen.
     pub(super) fn after_read(&mut self, grid: &mut Grid<Cell>) {
         if self.start == self.end {
