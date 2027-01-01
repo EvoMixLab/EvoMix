@@ -136,10 +136,10 @@ describe("every decision has its text", () => {
     const replies = [{ question: "Which branch?", kind: "words" as const, words: "main" }];
     const replied = line(1, { topic: "questions", outcome: "replied", replies });
     expect(decision(replied, CODEX)).toBeUndefined();
-    expect(saysMore(replied)).toBe(true);
+    expect(saysMore(replied)).toBe(false);
   });
 
-  test("a reason, a session permission, answers and a misfit say more than a state", () => {
+  test("a reason, a session permission and a misfit say more than a state", () => {
     for (const change of [
       { outcome: "refused" as const, reason },
       allowedFor(same),

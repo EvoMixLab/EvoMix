@@ -9,6 +9,11 @@ export interface Entry {
   row: Signal<Row>;
 }
 
+/** Rows that an agent's writing goes on across, so an answer goes on above them. */
+export function isBelow({ kind }: Entry): boolean {
+  return kind === "message" || kind === "request";
+}
+
 /** What a conversation shows. New text changes one row, and only new rows change the list. */
 export class Rows {
   /** The oldest first. */
