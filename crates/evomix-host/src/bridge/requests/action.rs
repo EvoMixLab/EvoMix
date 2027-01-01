@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use evomix_protocol::{Action, Detail, EditKind, FileEdit};
+use serde_json::Value;
 
 use super::change::replaced;
 use crate::difference::whole;
@@ -15,12 +16,17 @@ const FLAGS: [&str; 3] = [
     "dangerouslyDisableSandbox",
 ];
 
-/// `folder` is where Claude Code works at the moment. What it says besides the action becomes details.
+/// `folder` is where Claude Code works at the moment, and `server` has what it says about the MCP server
+/// of the tool. What it says besides the action becomes details.
 pub fn read(
     tool: &str,
     mut input: Fields,
     folder: Option<&str>,
+    server: Option<Fields>,
 ) -> Result<(Action, Vec<Detail>), Unclear> {
+    if let Some(server) = server {
+        return of_server(tool, input, server);
+    }
     let folder = folder.ok_or_else(|| Unclear::missing("cwd"));
     let action = match tool {
         "Bash" => Action::Command {
@@ -31,6 +37,7 @@ pub fn read(
         },
         "Write" | "Edit" => Action::Files(vec![file(tool, &mut input)?]),
         "Read" => Action::Read(input.need("file_path")?),
+        "Glob" if says_where(input.get("pattern")) => Action::Read(input.need("pattern")?),
         "Glob" | "Grep" => Action::Read(place(input.take("path")?, folder?)),
         "WebFetch" => Action::Fetch {
             address: input.need("url")?,
@@ -39,7 +46,14 @@ pub fn read(
             text: input.need("plan")?,
             file: input.take("planFilePath")?,
         },
-        _ => return Ok((other(tool, input), Vec::new())),
+        // Nobody knows here whether the folder matters to it.
+        _ => {
+            let folder = Detail {
+                name: "cwd".to_owned(),
+                value: folder?.to_owned(),
+            };
+            return Ok((other(None, tool, input), vec![folder]));
+        }
     };
     for flag in FLAGS {
         if *input.get(flag) == false {
@@ -83,14 +97,31 @@ fn place(path: Option<String>, folder: &str) -> String {
     }
 }
 
-/// A tool of an MCP server is called `mcp__<server>__<tool>`.
-fn other(tool: &str, input: Fields) -> Action {
-    let parts = tool.strip_prefix("mcp__");
-    let parts = parts.and_then(|parts| parts.split_once("__"));
-    let parts = parts.filter(|(server, name)| !server.is_empty() && !name.is_empty());
-    let (server, name) = parts.map_or((None, tool), |(server, name)| (Some(server), name));
+/// Whether the pattern itself says where to look, whatever the folder is.
+fn says_where(pattern: &Value) -> bool {
+    let pattern = pattern.as_str();
+    pattern.is_some_and(|pattern| pattern.starts_with(['/', '~']))
+}
+
+/// The tool is called `mcp__<server>__<tool>`, with `_` in place of some letters of the server.
+fn of_server(
+    tool: &str,
+    input: Fields,
+    mut server: Fields,
+) -> Result<(Action, Vec<Detail>), Unclear> {
+    let name: String = server.need("name")?;
+    let stays = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
+    let prefix = format!("mcp__{}__", name.replace(|letter| !stays(letter), "_"));
+    let own_name = tool.strip_prefix(&prefix).unwrap_or(tool);
+    Ok((
+        other(Some(name), own_name, input),
+        server.details().collect(),
+    ))
+}
+
+fn other(server: Option<String>, name: &str, input: Fields) -> Action {
     Action::Tool {
-        server: server.map(ToOwned::to_owned),
+        server,
         name: name.to_owned(),
         about: None,
         input: input.all(),

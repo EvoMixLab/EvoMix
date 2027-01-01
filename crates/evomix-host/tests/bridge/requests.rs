@@ -226,11 +226,14 @@ fn a_request_without_what_it_is_about_is_declined() -> TestResult {
 /// Otherwise the person would see the wrong folder.
 #[test]
 fn a_command_without_its_folder_is_declined() -> TestResult {
-    let mut request = bash("rm -rf build");
-    request["params"]["_meta"] = json!({"evomix/tool": "Bash"});
     let said = "Claude Code asked without saying what it wants to do.\nEvoMix refused it.\n\
         The request has no `cwd`.";
-    assert_declined(request, NOT_SHOWN, said)
+    for tool in ["Bash", "Monitor"] {
+        let mut request = permission(tool, json!({"command": "rm -rf build"}));
+        request["params"]["_meta"] = json!({ "evomix/tool": tool });
+        assert_declined(request, NOT_SHOWN, said)?;
+    }
+    Ok(())
 }
 
 #[test]

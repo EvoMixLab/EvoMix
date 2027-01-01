@@ -8,11 +8,12 @@ use JSON::PP qw(decode_json encode_json);
 # Waits in its hook until somebody has decided, as Claude Code does, and runs the command after a yes.
 sub ask_to_run {
     my ($command, $url, $turn) = @_;
-    my $input = { command => $command };
+    my ($number, $input) = ($FakeClaude::PROMPTS, { command => $command });
+    my $id = "toolu_ask_$number";
     my %asked = (%$turn, permission_mode => "default", tool_name => "Bash", tool_input => $input);
-    my %call = (%asked, tool_use_id => "toolu_ask");
-    transcript(assistant_row("row-ask-1", "msg_ask_1",
-        [{ type => "tool_use", id => "toolu_ask", name => "Bash", input => $input }]));
+    my %call = (%asked, tool_use_id => $id);
+    transcript(assistant_row("row-ask-$number", "msg_ask_$number",
+        [{ type => "tool_use", id => $id, name => "Bash", input => $input }]));
     hook("PreToolUse", { %call, hook_event_name => "PreToolUse" });
     my $decision = decision_on($url, {
         %asked, hook_event_name => "PermissionRequest", permission_suggestions => [],
@@ -25,7 +26,7 @@ sub ask_to_run {
             %call, hook_event_name => "PostToolUse", tool_response => { stdout => $output },
         });
     }
-    transcript(user_result_row("row-ask-2", "toolu_ask", !$is_allowed, $output));
+    transcript(user_result_row("row-asked-$number", $id, !$is_allowed, $output));
     stop($turn->{prompt_id}, undef);
     write_rows(turn_duration_row());
     done_report();

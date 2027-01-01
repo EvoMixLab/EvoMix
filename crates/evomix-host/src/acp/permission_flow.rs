@@ -175,6 +175,7 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
 fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
     PermissionContext {
         cwd: hook.cwd.clone(),
+        mcp_server: hook.extra.get("mcp_server").cloned(),
         tool_name: hook.tool_name.clone(),
         tool_input: hook.tool_input.clone(),
         suggestions: hook.permission_suggestions.clone(),

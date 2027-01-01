@@ -90,14 +90,14 @@ fn folder_of(content: &str) -> Option<String> {
     (!folder.is_empty() && !folder.contains(SIGNS)).then(|| format!("/{folder}"))
 }
 
-/// Only for plain addresses, because programs do not agree on the host of the others.
+/// Only for plain addresses. The rule covers every port, and programs do not agree on the host of other
+/// addresses.
 fn is_host_of(host: &str, address: &str) -> bool {
     let schemes = ["https://", "http://"];
     let rest = schemes
         .iter()
         .find_map(|scheme| address.strip_prefix(scheme));
-    let place = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
-    let named = place.map(|place| place.split_once(':').map_or(place, |(named, _)| named));
+    let named = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
     let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '.';
     !host.is_empty()
         && host.chars().all(is_plain)

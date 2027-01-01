@@ -20,7 +20,7 @@ use crate::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON,
 };
 use crate::acp::settings::DEFAULT_APPROVAL_EXPIRY_SECS;
-use crate::fields::Unclear;
+use crate::fields::{Fields, Unclear};
 use crate::{AgentKind, Event, Step};
 
 const NOT_YET: &str = "EvoMix cannot ask the person yet, so it declined this.";
@@ -53,6 +53,8 @@ struct Marks {
     tool: Option<String>,
     #[serde(rename = "evomix/cwd")]
     folder: Option<String>,
+    #[serde(rename = "evomix/mcpServer")]
+    server: Option<Fields>,
     #[serde(rename = "evomix/subagent")]
     subagent: Option<Subagent>,
     #[serde(rename = "evomix/terminalQuestion")]
@@ -131,7 +133,7 @@ impl ClaudeCode {
         let call = &asked.tool_call;
         let input = call.fields.raw_input.clone().unwrap_or_default();
         let input = serde_json::from_value(input).map_err(|_| Unclear::unreadable("rawInput"))?;
-        let (action, details) = action::read(&tool, input, marks.folder.as_deref())?;
+        let (action, details) = action::read(&tool, input, marks.folder.as_deref(), marks.server)?;
         let session = asked
             .options
             .iter()

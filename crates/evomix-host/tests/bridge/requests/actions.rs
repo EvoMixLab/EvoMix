@@ -89,6 +89,12 @@ fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
             "/work/client",
             vec![detail("pattern", "*.ts")],
         ),
+        (
+            "Glob",
+            json!({"pattern": "/etc/**/*.pem", "path": "src"}),
+            "/etc/**/*.pem",
+            vec![detail("path", "src")],
+        ),
     ];
     for (tool, input, place, details) in cases {
         let seen = shown_approval(permission(tool, input))?;
@@ -138,41 +144,57 @@ fn tool(server: Option<&str>, name: &str, input: &[(&str, &str)]) -> Action {
 }
 
 #[test]
-fn any_other_tool_has_its_server_its_name_and_every_field() -> TestResult {
+fn any_other_tool_has_its_folder_and_every_field() -> TestResult {
     let cases = [
         (
-            "mcp__github__create_issue",
-            json!({"title": "Bug", "labels": ["a"], "draft": false, "body": null}),
-            tool(
-                Some("github"),
-                "create_issue",
-                &[
-                    ("title", "Bug"),
-                    ("labels", r#"["a"]"#),
-                    ("draft", "false"),
-                    ("body", "null"),
-                ],
-            ),
-        ),
-        (
             "WebSearch",
-            json!({"query": "rust"}),
-            tool(None, "WebSearch", &[("query", "rust")]),
+            json!({"query": "rust", "blocked_domains": null, "new_flag": false}),
+            vec![
+                ("query", "rust"),
+                ("blocked_domains", "null"),
+                ("new_flag", "false"),
+            ],
         ),
         (
             "NotebookEdit",
             json!({"notebook_path": "/work/a.ipynb", "new_source": "x"}),
-            tool(
-                None,
-                "NotebookEdit",
-                &[("notebook_path", "/work/a.ipynb"), ("new_source", "x")],
-            ),
+            vec![("notebook_path", "/work/a.ipynb"), ("new_source", "x")],
         ),
-        ("mcp__", json!({}), tool(None, "mcp__", &[])),
+        (
+            "Monitor",
+            json!({"command": "rm -rf build"}),
+            vec![("command", "rm -rf build")],
+        ),
+        ("mcp__github__create_issue", json!({}), vec![]),
     ];
-    for (name, input, action) in cases {
+    for (name, input, fields) in cases {
         let seen = shown_approval(permission(name, input))?;
-        assert_eq!(seen, approval(action, Vec::new()), "{name}");
+        let folder = vec![detail("cwd", "/work/client")];
+        assert_eq!(seen, approval(tool(None, name, &fields), folder), "{name}");
+    }
+    Ok(())
+}
+
+/// The name of a tool does not say where that of its server ends, so Claude Code names the server.
+#[test]
+fn a_tool_of_a_server_has_this_server() -> TestResult {
+    for (server, name, own_name) in [
+        ("github", "mcp__github__create_issue", "create_issue"),
+        ("reports__v2", "mcp__reports__v2__create", "create"),
+        (
+            "Acme Inc. Reports",
+            "mcp__Acme_Inc__Reports__create",
+            "create",
+        ),
+        ("mail", "mcp__my_mail__send", "mcp__my_mail__send"),
+    ] {
+        let mut wanted = permission(name, json!({"title": "Bug", "body": null}));
+        let meta = &mut wanted["params"]["_meta"];
+        meta["evomix/mcpServer"] = json!({"name": server, "source": "project"});
+        let fields = [("title", "Bug"), ("body", "null")];
+        let action = tool(Some(server), own_name, &fields);
+        let expected = approval(action, vec![detail("source", "project")]);
+        assert_eq!(shown_approval(wanted)?, expected);
     }
     Ok(())
 }

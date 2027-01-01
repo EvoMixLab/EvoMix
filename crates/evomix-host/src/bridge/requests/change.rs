@@ -13,7 +13,7 @@ pub fn replaced(old: &str, new: &str) -> String {
     let [old_lines, new_lines] =
         [old, new].map(|text| text.split_inclusive('\n').collect::<Vec<_>>());
     // Then the next line of the file moves up or down, even if the last lines look the same.
-    let moves = !new.is_empty() && old.ends_with('\n') != new.ends_with('\n');
+    let moves = old.ends_with('\n') != new.ends_with('\n');
     let most = old_lines.len().min(new_lines.len());
     let most = most.saturating_sub(usize::from(moves));
     let is_same = |(old, new): &(&&str, &&str)| old == new;

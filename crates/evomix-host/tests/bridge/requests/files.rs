@@ -57,7 +57,6 @@ fn an_edit_has_the_old_text_and_the_new_one() -> TestResult {
         ("old", "new", "-old\n+new\n"),
         ("a\nb\nc\n", "a\nB\nc\n", " a\n-b\n+B\n c\n"),
         ("a\nb", "a\nb\nc", " a\n-b\n+b\n+c\n"),
-        ("gone\n", "", "-gone\n"),
         ("a\na\n", "a\n", " a\n-a\n"),
     ];
     for (old, new, difference) in cases {
@@ -83,6 +82,8 @@ fn a_line_break_that_goes_or_comes_at_the_end_has_a_remark() -> TestResult {
         ("x\na", "x\na\n", " x\n-a\n+a\n\\ ␊\n"),
         ("a\n", "a\nb", "-a\n\\ ␊\n+a\n+b\n"),
         ("a\nb", "a\n", "-a\n-b\n+a\n\\ ␊\n"),
+        (" # strict\n", "", "- # strict\n\\ ␊\n"),
+        (" # strict", "", "- # strict\n"),
     ];
     for (old, new, difference) in cases {
         assert_eq!(edit(old, new)?, difference, "{old:?} {new:?}");

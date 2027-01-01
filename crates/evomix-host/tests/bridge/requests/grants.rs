@@ -121,13 +121,9 @@ fn a_folder_to_read_is_put_into_words() -> TestResult {
 
 #[test]
 fn a_web_site_is_put_into_words_if_the_address_belongs_to_it() -> TestResult {
-    let same = [
-        ("https://example.com/a?b#c", "domain:example.com"),
-        ("http://Example.com:8080", "domain:example.com"),
-    ];
-    for (address, content) in same {
+    for address in ["https://example.com/a?b#c", "http://Example.com"] {
         let input = json!({"url": address, "prompt": "x"});
-        let suggested = json!([rule("WebFetch", content)]);
+        let suggested = json!([rule("WebFetch", "domain:example.com")]);
         let seen = grants("WebFetch", &input, suggested)?;
         assert_eq!(seen, [Grant::SameAddress], "{address}");
     }
@@ -137,7 +133,9 @@ fn a_web_site_is_put_into_words_if_the_address_belongs_to_it() -> TestResult {
         ("https://example.com/", "domain:*"),
         ("https://example.com/", "domain:example.org"),
         ("https://example.com/", "example.com"),
+        ("http://example.com:8080/", "domain:example.com"),
         ("https://example.com@example.org/", "domain:example.com"),
+        ("https://example.com:x@example.org/", "domain:example.com"),
         ("https://example.com\\@example.org/", "domain:example.com"),
         ("https://[::1]/", "domain:[::1]"),
         ("ftp://example.com/", "domain:example.com"),

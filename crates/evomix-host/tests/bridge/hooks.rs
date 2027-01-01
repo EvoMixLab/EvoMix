@@ -223,8 +223,10 @@ async fn every_tool_is_asked_for_and_every_answer_has_its_reply() -> TestResult 
     for (tool, input, suggestion, action, grants) in
         commands_and_files().into_iter().chain(reading_and_others())
     {
+        let server = json!({"name": "github", "source": "user"});
+        let server = tool.starts_with("mcp__").then_some(server);
         let hook = json!({"cwd": "/work/client", "tool_name": tool, "tool_input": input,
-            "permission_suggestions": suggestion});
+            "permission_suggestions": suggestion, "mcp_server": server});
         for (answer, expected) in answers(&input, &suggestion, !grants.is_empty()) {
             let (id, request, before) = session.ask(&hook).await?;
             let Some(Event::ToolStarted { id: call, .. }) = before.last() else {
