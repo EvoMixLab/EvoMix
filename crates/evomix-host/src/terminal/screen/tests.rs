@@ -6,6 +6,7 @@ use tokio::time::Instant;
 use super::{Said, Screen};
 
 mod edges;
+mod modes;
 mod sequences;
 
 const NAME: &str = concat!("\x1bP>|EvoMix ", env!("CARGO_PKG_VERSION"), "\x1b\\");

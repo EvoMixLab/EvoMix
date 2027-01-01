@@ -3,10 +3,13 @@
 
 mod above;
 mod filter;
+mod frames;
+pub(crate) mod input;
 mod lines;
 #[cfg(test)]
 mod made_up;
 mod screen;
+mod waiting;
 
 pub use screen::Screen;
 

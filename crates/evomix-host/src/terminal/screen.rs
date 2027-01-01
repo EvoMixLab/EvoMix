@@ -21,6 +21,7 @@ use synchronized::advance;
 
 mod answers;
 mod damage;
+mod modes;
 mod synchronized;
 
 /// The emulator has crashed, and what it kept cannot be read any more.
@@ -237,8 +238,8 @@ impl Screen {
         &self.title
     }
 
-    /// The first line that this program has written, or the oldest one that is kept if the first
-    /// read had more. What it shows on the second screen does not count.
+    /// The first line that this program has written, or the oldest one that is kept if a single
+    /// read has pushed it out. What it shows on the second screen does not count.
     pub fn first_line(&self) -> &str {
         self.first_line.as_deref().unwrap_or_default()
     }
@@ -257,6 +258,10 @@ impl Screen {
     /// their text.
     pub fn last_input(&self) -> Option<Instant> {
         self.last_input
+    }
+
+    pub(super) fn has_crashed(&self) -> bool {
+        self.crashed
     }
 
     fn alive(&self) -> Result<(), Crashed> {
