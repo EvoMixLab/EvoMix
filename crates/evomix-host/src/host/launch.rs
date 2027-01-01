@@ -9,7 +9,7 @@ use rustix::io::Errno;
 use super::Host;
 use crate::conversation::does_not_start;
 use crate::store::Journal;
-use crate::{Agent, AgentKind, Codex, CodexSettings, Program, ProgramError, Session, Setup, Start};
+use crate::{Agent, AgentKind, Codex, CodexSettings, Program, ProgramError, Session, Setup};
 
 /// A session whose agent has to start.
 pub(super) struct Launch {
@@ -48,13 +48,13 @@ impl Host {
         };
         let arguments = agent.arguments(&setup);
         let host = self.clone();
-        let start = async move {
+        let command = async move {
             let folder = launch.folder?;
             let mut command = host.find::<A>().await?.command();
             command.args(arguments).current_dir(folder);
-            Ok(Start::Program(command))
+            Ok(command)
         };
-        Session::run(agent, &setup, start, launch.journal, launch.waiting)
+        Session::run(agent, &setup, command, launch.journal, launch.waiting)
     }
 
     /// Finds the program of an agent with the variables that are known.

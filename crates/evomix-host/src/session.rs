@@ -6,20 +6,11 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::conversation::{Conversation, Request};
-use crate::server::Serve;
 use crate::store::{Journal, Progress};
 use crate::{
     Agent, AgentKind, Event, MessageId, Program, SendError, SessionEvent, SessionId, Setup, Store,
     StoreError,
 };
-
-/// What runs the agent of a session: a program of its own, or a server in this process.
-pub(crate) enum Start {
-    Program(Command),
-    /// Only the tests start a server here until the host starts Claude Code on it.
-    #[allow(dead_code)]
-    Server(Serve),
-}
 
 /// A session that is about to begin, with its first message.
 #[derive(Clone)]
@@ -45,13 +36,13 @@ pub struct Session {
 }
 
 impl Session {
-    /// Runs an agent for a session that is stored already, and returns at once. `start` finds what
-    /// runs the agent, and its error is for people to read. The agent does not know the messages in
+    /// Runs an agent for a session that is stored already, and returns at once. `command` finds the
+    /// program, and its error is for people to read. The agent does not know the messages in
     /// `waiting`, the oldest first.
     pub(crate) fn run<A: Agent>(
         agent: A,
         setup: &Setup,
-        start: impl Future<Output = Result<Start, String>> + Send + 'static,
+        command: impl Future<Output = Result<Command, String>> + Send + 'static,
         journal: Journal,
         waiting: Vec<(u64, String)>,
     ) -> Self {
@@ -63,7 +54,7 @@ impl Session {
             progress: journal.progress(),
         };
         let conversation = Conversation::new(agent, setup, journal, waiting);
-        tokio::spawn(conversation.run(start, queue));
+        tokio::spawn(conversation.run(command, queue));
         run
     }
 
@@ -88,8 +79,8 @@ impl Session {
             .current_dir(&setup.folder);
         let journal = Journal::create(store, new).await?;
         let first = (journal.number(), new.text.clone());
-        let start = ready(Ok(Start::Program(command)));
-        Ok(Self::run(agent, &setup, start, journal, vec![first]))
+        let command = ready(Ok(command));
+        Ok(Self::run(agent, &setup, command, journal, vec![first]))
     }
 
     /// The name of this session in the store.
@@ -168,6 +159,3 @@ impl fmt::Debug for Session {
         session.field("events", &events).finish_non_exhaustive()
     }
 }
-
-#[cfg(test)]
-mod tests;
