@@ -2,12 +2,13 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf, absolute};
 use std::sync::Arc;
 
+use evomix_protocol::Answer;
 use tokio::sync::Mutex;
 use tokio::task::JoinSet;
 
 use super::launch::{Launch, cannot_open, longest_text};
 use super::trust::real_folder;
-use super::{Host, SendError, StartError};
+use super::{AnswerError, Host, SendError, StartError};
 use crate::message::{Draft, Load, Message};
 use crate::session::number_of;
 use crate::store::Journal;
@@ -155,6 +156,36 @@ impl Host {
         match self.question(&real).await? {
             Some(asked) => Err(SendError::NotTrusted(asked)),
             None => Ok(Ok(real)),
+        }
+    }
+
+    /// Answers a request of a session, and returns once the answer is stored. Like a message, the answer
+    /// goes on a task of its own, so that it is stored even when the caller stops waiting.
+    pub async fn answer(
+        &self,
+        session: &SessionId,
+        request: u64,
+        answer: Answer,
+    ) -> Result<(), AnswerError> {
+        let (host, session) = (self.clone(), session.clone());
+        let work = async move { host.answer_now(&session, request, answer).await };
+        self.store
+            .on_own_task(work)
+            .await
+            .map_err(AnswerError::Store)?
+    }
+
+    async fn answer_now(
+        &self,
+        session: &SessionId,
+        request: u64,
+        answer: Answer,
+    ) -> Result<(), AnswerError> {
+        let run = self.runs.of(session).await;
+        let run = run.lock().await;
+        match &*run {
+            Some(run) => run.answer(request, answer).await,
+            None => Err(AnswerError::Settled),
         }
     }
 

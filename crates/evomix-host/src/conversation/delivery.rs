@@ -1,3 +1,4 @@
+mod answers;
 #[cfg(test)]
 mod claude_code;
 #[cfg(test)]
@@ -33,6 +34,8 @@ pub struct Delivery<A> {
     /// Whether an error came after the last message, and nothing that the agent has written or done
     /// came after the error.
     error_is_last: bool,
+    /// Whether a refusal ends the turn, so that new messages wait until the agent waits.
+    refused: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
 }
@@ -62,6 +65,7 @@ impl<A: Agent> Delivery<A> {
             has_answered: false,
             has_failed: false,
             error_is_last: false,
+            refused: false,
             is_over: false,
         }
     }
@@ -181,6 +185,7 @@ impl<A: Agent> Delivery<A> {
         }
         self.is_working = false;
         self.has_failed = false;
+        self.refused = false;
         if self.is_over && misses_messages && !self.error_is_last {
             // Otherwise the session would be finished, and nobody would look after the messages.
             reaction.events.push(misses(A::KIND));
@@ -225,7 +230,7 @@ impl<A: Agent> Delivery<A> {
     /// An agent whose turn fails is about to wait, or to go.
     fn takes_messages(&self) -> bool {
         let while_working = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
-        self.is_ready && !self.is_over && (while_working || !self.is_working)
+        self.is_ready && !self.refused && !self.is_over && (while_working || !self.is_working)
     }
 
     /// How many of the messages that wait fit into one text, and the attachments of each different

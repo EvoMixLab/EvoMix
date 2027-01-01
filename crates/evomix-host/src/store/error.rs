@@ -14,6 +14,8 @@ pub enum StoreError {
     Damaged { path: PathBuf, reason: String },
     /// Anything else, such as a full disk or a missing permission.
     Failed { path: PathBuf, reason: String },
+    /// The session has no request with this number, because no event with it asks anything.
+    NoRequest { number: u64 },
     /// What an agent did could not be stored, and so the host has stopped it. Only those who wait for
     /// its events get this, with the reason.
     Unsaved(Box<StoreError>),
@@ -68,6 +70,9 @@ impl fmt::Display for StoreError {
             }
             Self::Failed { path, reason } => {
                 write!(formatter, "cannot use {}: {reason}", path.display())
+            }
+            Self::NoRequest { number } => {
+                write!(formatter, "there is no request with number {number}")
             }
             Self::Unsaved(reason) => reason.fmt(formatter),
         }

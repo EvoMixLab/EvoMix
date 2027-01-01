@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use evomix_protocol::{About, Refusals, Request};
+
 use super::*;
 use crate::{AttachmentKind, MessageId, Version};
 
@@ -42,11 +44,9 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
         }
     }
 
-    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+    fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
         Step {
-            events: vec![crate::Event::Failed(
-                "the small agent takes no answers".to_owned(),
-            )],
+            lines: vec![format!("answer {request} {answer:?}")],
             ..Step::default()
         }
     }
@@ -65,7 +65,10 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
                     all.start_again = true;
                     continue;
                 }
-                piece => text(piece),
+                piece => match piece.strip_prefix("ask ") {
+                    Some(id) => asked_event(id),
+                    None => text(piece),
+                },
             });
         }
         all
@@ -144,6 +147,26 @@ pub fn failed() -> Event {
 
 pub fn text(piece: &str) -> Event {
     Event::Text(piece.to_owned())
+}
+
+/// A question that the agent asks, and that offers every way of refusing.
+pub fn asked_event(id: &str) -> Event {
+    let refusals = Refusals {
+        ends_turn: true,
+        goes_on: true,
+        with_reason: true,
+    };
+    let request = Request {
+        subagent: None,
+        call: None,
+        reason: None,
+        refusals,
+        about: About::Terminal,
+    };
+    Event::Asked {
+        id: id.to_owned(),
+        request: Box::new(request),
+    }
 }
 
 pub fn taken(through: u64) -> Event {
