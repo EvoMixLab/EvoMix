@@ -103,7 +103,8 @@ describe("exact texts", () => {
   test("the host of an address stands out, with its technical form below", async () => {
     const app = await openGallery();
 
-    const weight = (part: string) => app.spanStyle(`text:${part}`).fontWeight;
+    const weight = (part: string) =>
+      app.spanStyle(`label:Address >> text:${part}`).fontWeight;
 
     expect(weight("аpple.com")).toBeGreaterThan(weight("https://"));
     expect(app.texts("label:Address")[0]).toMatch(/cookies.*xn--pple-43d\.com/s);
