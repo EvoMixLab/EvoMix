@@ -244,17 +244,59 @@ describe("what goes wrong in a session", () => {
     expect(asked.length).toBe(2);
   });
 
+  test("can be answered once the host has answered for the message before", async () => {
+    const answers: ((refusal: null) => void)[] = [];
+    const send = () => new Promise<null>((resolve) => answers.push(resolve));
+    const { app, report } = await openSession(part([answer(1, "Hello")]), {
+      answers: { "Host.send": send },
+    });
+
+    await app.type(COMPOSER, "Go");
+    await app.press("role:button[Send]");
+    // An agent that fails at once can be faster than that answer.
+    await report("s1", { rows: [message(2, "Go"), failure(3, "x")] });
+    expect(app.count(SEND_AGAIN)).toBe(0);
+    answers[0]!(null);
+    await app.waitUntil(() => app.count(SEND_AGAIN) === 1);
+    await app.press(SEND_AGAIN);
+
+    expect(answers.length).toBe(2);
+  });
+
+  test("keeps the focus on Send Again when the session is reported again", async () => {
+    const sent: string[] = [];
+    const send = async (_session: string, _message: string, text: string) => {
+      sent.push(text);
+      return null;
+    };
+    const { app, tell } = await openSession(part([message(1, "Go"), failure(2, "x")]), {
+      answers: { "Host.send": send },
+    });
+
+    // After the list of sessions come Server, More and Send Again.
+    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("tab");
+    await tell([session({ running: false })]);
+    await app.keyboard.press("enter");
+
+    expect(sent).toEqual(["Go"]);
+  });
+
   test("is answered with one message at a time", async () => {
+    const sent: string[][] = [];
     const answers: (() => void)[] = [];
-    const send = () => new Promise<void>((resolve) => answers.push(resolve));
+    const send = (...message: string[]) => {
+      sent.push(message);
+      return new Promise<void>((resolve) => answers.push(resolve));
+    };
     const { app } = await openSession(part([message(1, "Go"), failure(2, "x")]), {
       answers: { "Host.send": send },
     });
 
     await app.press(SEND_AGAIN);
-    await app.press(SEND_AGAIN);
 
+    expect(app.count(SEND_AGAIN)).toBe(0);
     expect(answers.length).toBe(1);
+    expect(sent.map(([, , text]) => text)).toEqual(["Go"]);
   });
 
   test("can be answered by sending the last message once more", async () => {

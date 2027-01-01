@@ -1,7 +1,8 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import type { NewSession, Problem } from "evomix-native";
-import { openScreens, problem, session } from "../open-screens";
+import { openScreens, problem, session, waitUntil } from "../open-screens";
+import { draftOf } from "./drafts";
 
 const COMPOSER = "label:What should the agent do?";
 const SEND = "role:button[Send]";
@@ -259,5 +260,38 @@ describe("storage without room", () => {
 
     expect(app.count(notice)).toBe(0);
     expect(stored(app).text).toBe("");
+  });
+});
+
+/** Sends one text that its host never answers, and returns once the host has it. */
+async function setUp(sessionId: string, text: string) {
+  const box = draftOf(sessionId);
+  await waitUntil(() => box.draft() !== undefined);
+  box.change({ text });
+  const given: string[] = [];
+  const stuck = (draft: { text: string }) => (given.push(draft.text), new Promise<never>(() => {}));
+  const taken = async (draft: { text: string }) => (given.push(draft.text), null);
+  void box.send(stuck);
+  await waitUntil(() => given.length > 0);
+  return { box, given, taken };
+}
+
+describe("a text while another is on its way", () => {
+  test("send is refused, and the text stays in the composer", async () => {
+    const { box, given, taken } = await setUp("guard-send", "first");
+    box.change({ text: "second" });
+
+    const refused = await box.send(taken);
+    expect(given).toEqual(["first"]);
+    expect(refused).toBe(false);
+    expect(box.draft()?.text).toBe("second");
+  });
+
+  test("sendAgain is refused, and hands nothing over", async () => {
+    const { box, given, taken } = await setUp("guard-again", "first");
+
+    const refused = await box.sendAgain("earlier", taken);
+    expect(given).toEqual(["first"]);
+    expect(refused).toBe(false);
   });
 });
