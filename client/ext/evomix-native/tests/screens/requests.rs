@@ -137,6 +137,86 @@ fn a_refusal_with_a_reason_lets_the_agent_go_on_with_it() -> TestResult {
     Ok(())
 }
 
+/// What the agent asks, the title and what else shows, and what can be allowed for the session.
+type Kind = (
+    &'static str,
+    &'static str,
+    [&'static str; 2],
+    Option<&'static str>,
+);
+
+const KINDS: [Kind; 4] = [
+    (
+        "type: yes",
+        "Codex wants to type into a running program",
+        ["/^yes/", "Into: npm init"],
+        None,
+    ),
+    (
+        "connect: registry.npmjs.org",
+        "Codex wants to connect to registry.npmjs.org",
+        ["registry.npmjs.org", "Over https"],
+        Some("Allow registry.npmjs.org for this session"),
+    ),
+    (
+        "use: create_issue",
+        "Codex wants to use \"create_issue\" of \"github\"",
+        ["github: \"Creates a new issue\"", "Sessions end"],
+        Some("Allow \"create_issue\" of \"github\" for this session"),
+    ),
+    (
+        "write: /Library/Caches",
+        "Codex asks for more rights",
+        [
+            "Write in /Library/Caches",
+            "Until Codex has finished what it is doing.",
+        ],
+        Some("Allow these rights for the whole session"),
+    ),
+];
+
+#[test]
+fn every_other_kind_shows_what_it_is_about_and_can_be_allowed() -> TestResult {
+    for (asks, title, shown, offer) in KINDS {
+        let world = World::new(&[])?;
+        let mut app = asked(&world, &format!("ask to {asks}"))?;
+        for text in [title].into_iter().chain(shown) {
+            app.expect(&format!("text:{text}"))?;
+        }
+
+        until_on(&mut app, ALLOW)?;
+        if let Some(offer) = offer {
+            app.press(&format!("role:checkbox[{offer}]"))?;
+            app.press("role:button[Allow for This Session]")?;
+        } else {
+            app.press(ALLOW)?;
+        }
+        app.expect("text:I go on.")?;
+
+        let decision = if offer.is_some() {
+            "acceptForSession"
+        } else {
+            "accept"
+        };
+        let heard = format!("{}: {decision}\n", asks.replacen(':', "", 1));
+        assert_eq!(world.answers()?, heard);
+    }
+    Ok(())
+}
+
+#[test]
+fn a_refused_tool_ends_the_turn_too() -> TestResult {
+    let world = World::new(&[])?;
+    let mut app = asked(&world, "ask to use: create_issue")?;
+
+    press(&mut app, "role:button[Refuse]")?;
+    until_answered(&mut app)?;
+    app.expect("text:Tell Codex what to do instead")?;
+
+    assert_eq!(world.answers()?, "use create_issue: interrupted\n");
+    Ok(())
+}
+
 #[test]
 fn after_a_restart_nobody_is_asked_any_more() -> TestResult {
     let world = World::new(&[])?;
