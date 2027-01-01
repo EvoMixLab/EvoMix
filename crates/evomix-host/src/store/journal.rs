@@ -132,7 +132,8 @@ impl Journal {
         self.events.extend(events);
     }
 
-    /// Dropping it half way loses the events it has taken, so it must run to the end.
+    /// Dropping it half way loses the events it has taken, and a repeated number makes the write
+    /// fail and marks the session failed, so it must run to the end.
     pub async fn record(&mut self) -> bool {
         if self.failure.is_some() {
             self.events.clear();

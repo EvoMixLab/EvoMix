@@ -3,6 +3,7 @@ import { computed, effect, List, signal, untracked, View } from "nsh";
 import type { ListRef, ScrollEvent, Size } from "nsh";
 import { t } from "nsh/i18n";
 import type { OpenConversation } from "../store/conversation";
+import { isBelow } from "../store/rows";
 import type { Rows } from "../store/rows";
 import { Button } from "../ui/button";
 import { goToEnd } from "../ui/scroll";
@@ -40,7 +41,7 @@ export function ConversationList(props: ConversationListProps) {
     if (rows.all().length > 0) void fill();
   });
   const growing = computed(() => {
-    const last = props.isBusy ? rows.all().findLast(({ kind }) => kind !== "message") : undefined;
+    const last = props.isBusy ? rows.all().findLast((entry) => !isBelow(entry)) : undefined;
     return last?.kind === "answer" ? last.number : undefined;
   });
   const sendAgain = (number: number) => {

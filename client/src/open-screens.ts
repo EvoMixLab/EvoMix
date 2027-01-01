@@ -41,7 +41,15 @@ export const NO_HOST = {
 };
 
 const NO_ROWS: Part = { rows: [], more: false, problem: null };
-const NO_NEWS: News = { text: "", taken: null, blocked: [], tools: [], rows: [], problem: null };
+const NO_NEWS: News = {
+  text: "",
+  taken: null,
+  blocked: [],
+  tools: [],
+  requests: [],
+  rows: [],
+  problem: null,
+};
 
 /** Opens the app itself, at the page of the server. Paths are from the test file. */
 export async function openServerPage(options: OpenOptions = {}) {
