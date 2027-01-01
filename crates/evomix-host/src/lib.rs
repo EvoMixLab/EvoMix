@@ -18,6 +18,8 @@ mod output;
 mod process;
 mod program;
 mod pty;
+mod running;
+mod server;
 mod session;
 mod store;
 #[expect(
@@ -51,4 +53,5 @@ pub use semver::Version;
 pub use session::NewSession;
 #[doc(hidden)]
 pub use session::Session;
+pub(crate) use session::Start;
 pub use store::{Store, StoreError};
