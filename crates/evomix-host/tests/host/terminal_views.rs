@@ -260,7 +260,13 @@ async fn watch_sees_no_half_screen() -> TestResult {
 async fn a_marked_screen_without_an_end_is_shown() -> TestResult {
     let terminal = Terminal::new(OPTIONS);
     let _program = run(&terminal, r"printf '\033[?2026hhalf'; exec sleep 60").await?;
-    Window::open(&terminal).await.shows("half").await
+    let mut window = Window::open(&terminal).await;
+    window.shows("half").await?;
+    assert!(
+        !window.frame.ended,
+        "the end of the program shows it as well"
+    );
+    Ok(())
 }
 
 #[tokio::test]

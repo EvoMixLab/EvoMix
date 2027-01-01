@@ -4,13 +4,13 @@
 use std::future::{Future, ready};
 use std::os::fd::OwnedFd;
 use std::pin::pin;
-use std::sync::{Arc, Barrier, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use evomix_protocol::terminal::{Frame, Input};
 use rustix::io::write;
-use rustix::termios::tcgetwinsize;
+use rustix::termios::{OptionalActions, tcgetattr, tcgetwinsize, tcsetattr};
 use tokio::process::Command;
 use tokio::select;
 use tokio::task::yield_now;
@@ -20,6 +20,8 @@ use super::frames::microseconds;
 use super::program::{Running, Task};
 use super::{InputError, Options, Screen, Terminal, View};
 use crate::pty::Pty;
+
+mod writing;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -48,9 +50,13 @@ async fn at_once<T>(work: impl Future<Output = T>) -> Option<T> {
     }
 }
 
-/// A program that does nothing. The terminal ends with the other end, which this returns.
+/// A program that does nothing, not even show keys. The terminal ends with the other end, which
+/// this returns.
 fn run(terminal: &Terminal) -> TestResult<OwnedFd> {
     let (pty, slave) = Pty::open(5, 40)?;
+    let mut modes = tcgetattr(&slave)?;
+    modes.make_raw();
+    tcsetattr(&slave, OptionalActions::Now, &modes)?;
     terminal.run(pty);
     Ok(slave)
 }
@@ -160,28 +166,25 @@ async fn a_program_that_prints_without_a_pause_holds_up_nothing_else() -> TestRe
 
 #[tokio::test(start_paused = true)]
 async fn a_marked_screen_that_is_finished_counts_although_its_time_is_up() -> TestResult {
-    let terminal = Terminal::new(OPTIONS);
-    let (task, slave) = task(&terminal)?;
-    let mut reading = pin!(task.read());
-    write(&slave, b"\x1b[?2026hhalf")?;
-    while terminal
-        .shared
-        .state()
-        .running()?
-        .screen
-        .deadline()
-        .is_none()
-    {
-        assert!(at_once(reading.as_mut()).await.is_none(), "it goes on");
-        yield_now().await;
-    }
-    assert!(at_once(reading.as_mut()).await.is_none(), "it waits");
+    // Without an order, it would be left to chance what counts first.
+    for _ in 0..20 {
+        let terminal = Terminal::new(OPTIONS);
+        let (task, slave) = task(&terminal)?;
+        let mut reading = pin!(task.read());
+        write(&slave, b"\x1b[?2026hhalf")?;
+        let begins = |running: &mut Running| running.screen.deadline().is_some();
+        while !terminal.shared.state().running().is_ok_and(begins) {
+            assert!(at_once(reading.as_mut()).await.is_none(), "it goes on");
+            yield_now().await;
+        }
+        assert!(at_once(reading.as_mut()).await.is_none(), "it waits");
 
-    write(&slave, b" and whole\x1b[?2026l")?;
-    task.pty.has_output().await?;
-    advance(Duration::from_secs(1)).await;
-    assert!(at_once(reading.as_mut()).await.is_none(), "it goes on");
-    assert!(rows(&terminal.open().after(0).await)[0] == "half and whole");
+        write(&slave, b" and whole\x1b[?2026l")?;
+        task.pty.has_output().await?;
+        advance(Duration::from_secs(1)).await;
+        assert!(at_once(reading.as_mut()).await.is_none(), "it goes on");
+        assert!(rows(&terminal.open().after(0).await)[0] == "half and whole");
+    }
     Ok(())
 }
 
@@ -190,38 +193,69 @@ async fn an_earlier_program_does_not_take_the_new_size_away() -> TestResult {
     let terminal = Terminal::new(OPTIONS);
     let (_first, _second) = (task(&terminal)?, task(&terminal)?);
     terminal.open().resize(90, 20);
-    assert!(terminal.shared.state().resize(1).is_err());
-    let size = terminal.shared.state().resize(2);
+    assert!(terminal.shared.state().time_has_come(1).is_err());
+    let size = terminal.shared.state().time_has_come(2);
     assert!(size.is_ok_and(|size| size == Some((90, 20))));
     Ok(())
 }
 
-/// Only on another thread can something change between a look at the screen and the wait for more.
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-async fn no_change_is_missed_that_comes_while_a_view_looks() -> TestResult {
-    const ROUNDS: usize = 2000;
-    let terminal = Terminal::new(OPTIONS);
-    let _program = run(&terminal)?;
-    let (printing, both) = (terminal.clone(), Arc::new(Barrier::new(2)));
-    let begin = Arc::clone(&both);
-    let printer = thread::spawn(move || {
-        for _ in 0..ROUNDS {
-            begin.wait();
-            let _ = print(&printing, b"x");
-        }
-    });
-    let mut missed = 0;
-    for _ in 0..ROUNDS {
-        let known = terminal.open().after(0).await.revision;
-        // A view that has shown nothing yet does not wait for the next picture.
-        let view = terminal.open();
-        both.wait();
-        let next = timeout(Duration::from_secs(5), view.after(known)).await;
-        missed += usize::from(next.is_err());
+/// Whether this listens for changes while nobody can look at the screen, because the test holds the
+/// lock. What changed between its look and that moment, it would miss.
+async fn listens_before_it_looks<T>(
+    terminal: &Terminal,
+    work: impl Future<Output = T> + Send + 'static,
+) -> bool
+where
+    T: Send + 'static,
+{
+    let state = terminal.shared.state();
+    let work = tokio::spawn(work);
+    let end = Instant::now() + Duration::from_secs(10);
+    while terminal.shared.listeners() == 0 && Instant::now() < end {
+        thread::sleep(Duration::from_millis(1));
     }
-    printer.join().map_err(|_| "the thread has failed")?;
-    assert_eq!(missed, 0, "of {ROUNDS} changes");
+    let listens = terminal.shared.listeners() > 0;
+    drop(state);
+    work.abort();
+    let _ = work.await;
+    listens
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+async fn nobody_misses_a_change_that_comes_while_they_look() -> TestResult {
+    let terminal = Terminal::new(OPTIONS);
+    // The task of a program could wait for the lock, and the only worker with it.
+    let _not_started = task(&terminal)?;
+    let view = terminal.open();
+    let known = view.after(0).await.revision;
+    let next = async move { view.after(known).await };
+    assert!(listens_before_it_looks(&terminal, next).await, "a view");
+
+    let writing = terminal.take().await;
+    let until = async move { writing.until(|_| false, Duration::MAX).await };
+    assert!(listens_before_it_looks(&terminal, until).await, "`until`");
+    let writing = terminal.take().await;
+    let give_way = async move { writing.give_way(|_| false).await };
+    let listens = listens_before_it_looks(&terminal, give_way).await;
+    assert!(listens, "`give_way`");
     Ok(())
+}
+
+#[test]
+fn a_key_does_not_bring_back_the_size_before_a_new_one() {
+    let terminal = Terminal::new(OPTIONS);
+    let view = terminal.open();
+    for columns in 100..120 {
+        let state = terminal.shared.state();
+        thread::scope(|scope| {
+            scope.spawn(|| view.resize(columns, 30));
+            thread::sleep(Duration::from_millis(5));
+            scope.spawn(|| view.input(Input::Keys("x".to_owned())));
+            thread::sleep(Duration::from_millis(5));
+            drop(state);
+        });
+        assert_eq!(terminal.size(), (columns, 30));
+    }
 }
 
 #[tokio::test]

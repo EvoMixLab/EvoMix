@@ -4,10 +4,12 @@ use std::future::pending;
 use std::sync::Arc;
 
 use tokio::select;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tokio::task::yield_now;
 use tokio::time::{Instant, sleep_until};
 
+use super::input::paste;
+use super::keyboard::Keyboard;
 use super::queue::Queue;
 use super::screen::{Crashed, Said};
 use super::shared::Shared;
@@ -21,6 +23,11 @@ pub(super) struct Running {
     pub number: u64,
     pub screen: Screen,
     pub queue: Queue,
+    pub keyboard: Keyboard,
+    /// Whoever wants to write a message waits for this. It closes when the program ends.
+    pub turn: Arc<Semaphore>,
+    /// The number of the last piece of the queue that is written.
+    pub written: watch::Sender<u64>,
     /// Wakes the task when there is something to write, or a new size. When it is gone, the task
     /// ends.
     bell: watch::Sender<()>,
@@ -32,12 +39,34 @@ impl Running {
             number,
             screen,
             queue: Queue::default(),
+            keyboard: Keyboard::default(),
+            turn: Arc::new(Semaphore::new(1)),
+            written: watch::Sender::default(),
             bell: watch::Sender::default(),
         }
     }
 
     pub(super) fn ring(&self) {
         self.bell.send_replace(());
+    }
+
+    /// Puts something into the queue that the host writes, and gives its number.
+    pub(super) fn write(&mut self, bytes: Vec<u8>) -> u64 {
+        self.queue.add(bytes);
+        self.ring();
+        self.queue.added()
+    }
+
+    /// Gives the keyboard back to people, and puts in what they have typed in the meantime. Gives
+    /// the number of the last piece in the queue.
+    pub(super) fn free_keyboard(&mut self) -> u64 {
+        let text = self.keyboard.free();
+        // Claude Code takes an empty paste for a picture, so there must not be one.
+        if !text.is_empty() {
+            self.screen.set_last_input(Instant::now());
+            return self.write(paste(&text, self.screen.wants().marked_paste));
+        }
+        self.queue.added()
     }
 
     pub(super) fn read(&mut self, output: &[u8]) -> Result<Said, Crashed> {
@@ -55,7 +84,15 @@ impl Running {
             self.queue.add_answers(&said.answers);
             self.ring();
         }
+        // In the same step in which the screen has changed, so that no key can slip in between.
+        self.keyboard.look(&self.screen);
         said
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.turn.close();
     }
 }
 
@@ -90,7 +127,7 @@ impl Task {
         let _: Result<(), Ended> = select! {
             end = self.read() => end,
             end = self.write(self.bell.clone()) => end,
-            end = self.follow_size(self.bell.clone()) => end,
+            end = self.keep_time(self.bell.clone()) => end,
         };
     }
 
@@ -138,25 +175,24 @@ impl Task {
                 // The terminal has ended. The reader says so after the last of what it can read.
                 return pending().await;
             }
-            self.shared
-                .state()
-                .program(self.number)?
-                .queue
-                .written(&piece);
+            let mut state = self.shared.state();
+            let running = state.program(self.number)?;
+            running.written.send_replace(running.queue.finish(&piece));
         }
     }
 
-    async fn follow_size(&self, mut bell: watch::Receiver<()>) -> Result<(), Ended> {
+    /// Gives the program a new size as soon as it counts, and lets the views say that text waits.
+    async fn keep_time(&self, mut bell: watch::Receiver<()>) -> Result<(), Ended> {
         loop {
-            let counts_at = self.shared.state().size.counts_at();
+            let next = self.shared.state().next_time(self.number)?;
             select! {
-                () = reached(counts_at) => {
-                    let size = self.shared.state().resize(self.number)?;
+                () = reached(next) => {
+                    let size = self.shared.state().time_has_come(self.number)?;
                     if let Some((columns, rows)) = size {
                         // This fails only after the end, and the reader sees that as well.
                         let _ = self.pty.resize(rows, columns);
-                        self.shared.changed();
                     }
+                    self.shared.changed();
                 }
                 rung = bell.changed() => rung.map_err(|_| Ended)?,
             }
@@ -177,7 +213,7 @@ impl Drop for Task {
 }
 
 /// Returns at this time. Without one, never.
-async fn reached(time: Option<Instant>) {
+pub(super) async fn reached(time: Option<Instant>) {
     match time {
         Some(time) => sleep_until(time).await,
         None => pending().await,
