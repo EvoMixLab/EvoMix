@@ -119,14 +119,13 @@ async fn an_agent_that_says_nothing_is_given_up() -> TestResult {
 }
 
 #[tokio::test]
-async fn claude_code_offers_nothing_yet() -> TestResult {
+async fn claude_code_offers_no_list_of_models() -> TestResult {
     let computer = Computer::new(&[])?;
 
     let host = computer.host().await?;
-    let error = host.models(AgentKind::ClaudeCode).await.err();
+    let models = host.models(AgentKind::ClaudeCode).await?;
 
-    let reason = error.map(|error| error.reason);
-    assert_eq!(reason.as_deref(), Some("EvoMix cannot run Claude Code yet"));
+    assert!(models.is_empty(), "{models:?}");
     Ok(())
 }
 

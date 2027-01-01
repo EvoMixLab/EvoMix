@@ -27,8 +27,8 @@ impl Host {
                 let ask = || self.ask_codex(&found.environment);
                 found.codex_models.get_or_try_init(ask).await.cloned()
             }
-            // This comes with its adapter in #11.
-            AgentKind::ClaudeCode => Err(ModelsError::new("EvoMix cannot run Claude Code yet")),
+            // Claude Code has no list of models to choose from; it uses its own setting.
+            AgentKind::ClaudeCode => Ok(Vec::new()),
         }
     }
 

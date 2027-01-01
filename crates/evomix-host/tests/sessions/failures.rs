@@ -50,9 +50,8 @@ async fn what_keeps_an_agent_from_starting_is_in_the_conversation() -> TestResul
     Ok(())
 }
 
-/// Until #11 brings its adapter. Nobody can choose it before that.
 #[tokio::test]
-async fn claude_code_does_not_run_yet() -> TestResult {
+async fn claude_code_that_is_not_installed_is_in_the_conversation() -> TestResult {
     let computer = Computer::new(&[])?;
     let host = computer.trusting_host().await?;
     let new = NewSession {
@@ -63,7 +62,8 @@ async fn claude_code_does_not_run_yet() -> TestResult {
     host.start(new.clone()).await?;
 
     let events = events_until(&host, &new.id, SessionState::Failed, false).await?;
-    let reason = "EvoMix cannot run Claude Code yet.";
+    let reason = "Claude Code is not installed.\n\
+        Install Claude Code 2.1.335 or later. Then send the message again.";
     assert_eq!(events, [said("say hi"), failed(reason), Event::Waiting]);
     Ok(())
 }

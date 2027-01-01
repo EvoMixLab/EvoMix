@@ -13,7 +13,7 @@ use crate::{Agent, Environment, Version};
 pub struct Program {
     pub path: PathBuf,
     pub version: Version,
-    environment: Environment,
+    pub(crate) environment: Environment,
 }
 
 impl Program {
