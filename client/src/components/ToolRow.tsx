@@ -22,6 +22,7 @@ export function ToolRow(props: ToolRowProps) {
   const isOpen = () => props.calls.isOpen(props.row);
   /** Whether the output can still come. */
   const isAtWork = () => props.row.status === "running" || props.row.status === "waiting";
+  /** While the call is closed, only the decisions that say more show below it. */
   const decided = () =>
     props.row.requests.filter((line) => line.outcome !== null && (isOpen() || saysMore(line)));
   return (
@@ -34,6 +35,7 @@ export function ToolRow(props: ToolRowProps) {
       notes={
         <Each of={decided()}>{(line) => <Decision line={line()} agent={props.agent} />}</Each>
       }
+      notesSayMore={decided().some(saysMore)}
     >
       <Side label={t("tool.input")} event={props.row.number} calls={props.calls} />
       <Side
