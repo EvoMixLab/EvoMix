@@ -1,6 +1,6 @@
-use std::fs::{self, OpenOptions, Permissions};
+use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -18,6 +18,8 @@ fn whole(folder: &Path) -> Option<GitFolder> {
         common: folder.to_owned(),
     })
 }
+
+const CLOSED: &str = "Permission denied (os error 13)";
 
 fn root(folder: &Path, git: Option<GitFolder>) -> Around {
     let folder = folder.to_owned();
@@ -150,6 +152,35 @@ async fn the_home_folder_has_many_spellings() -> TestResult {
     Ok(())
 }
 
+/// Git stops here, and does not go on to the folders around. A worktree has such a file when its repository
+/// has been moved.
+#[tokio::test]
+async fn a_file_that_leads_to_no_repository_is_an_error() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let inner = shop.join("inner");
+    let source = inner.join("src");
+    fs::create_dir_all(&source)?;
+    let place = inner.join(".git");
+    let nowhere = |path: &str| format!("{}/{path} is no repository", inner.display());
+    for (text, reason) in [
+        ("gitdir: ../gone\n", nowhere("../gone")),
+        ("gitdir: src\n", nowhere("src")),
+        ("gitdir: \n", nowhere("")),
+        ("hello", "it does not name a folder".to_owned()),
+        ("", "it does not name a folder".to_owned()),
+    ] {
+        fs::write(&place, text)?;
+        let words = format!("{}: {reason}", place.display());
+        for folder in [&inner, &source] {
+            assert!(lab.git(folder, &["rev-parse"]).is_err(), "{text:?}");
+            let error = root_around(folder, &lab.home).await.err();
+            assert_eq!(error.ok_or(text)?.to_string(), words);
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_leads_nowhere_is_no_repository() -> TestResult {
     let lab = Lab::new()?;
@@ -157,17 +188,6 @@ async fn what_leads_nowhere_is_no_repository() -> TestResult {
     let inner = shop.join("inner");
     let place = inner.join(".git");
     fs::create_dir(&inner)?;
-    for text in [
-        "gitdir: ../gone\n",
-        "gitdir: ../src\n",
-        "gitdir: \n",
-        "hello",
-        "",
-    ] {
-        fs::write(&place, text)?;
-        assert_eq!(repository_in(&inner).await?, None, "{text:?}");
-    }
-    fs::remove_file(&place)?;
     symlink("gone", &place)?;
     assert_eq!(repository_in(&inner).await?, None);
     fs::remove_file(&place)?;
@@ -219,27 +239,48 @@ async fn a_repository_is_what_git_takes_for_one() -> TestResult {
     Ok(())
 }
 
-/// Git goes on to the folders around, also from the folder itself. There, nobody would know why its
-/// repository does not count.
+/// From a closed one Git goes on to the folders around, also from the folder itself. There, nobody would know
+/// why its repository does not count. At everything else that cannot be read, Git stops.
 #[tokio::test]
-async fn a_closed_repository_is_an_error_in_its_own_folder() -> TestResult {
+async fn what_cannot_be_read_is_an_error() -> TestResult {
     let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
-    let (inner, place) = (shop.join("inner"), shop.join(".git"));
-    fs::create_dir(&inner)?;
-    fs::set_permissions(&place, Permissions::from_mode(0o000))?;
+    let work = lab.repository("work")?;
+    let shop = lab.repository("work/shop")?;
+    let source = shop.join("src");
+    fs::create_dir(&source)?;
+    let around = root(&work, whole(&work.join(".git")));
+    for (change, back, reason, goes_on) in [
+        ("chmod 0 .git", "chmod 755 .git", CLOSED, true),
+        ("chmod 0 .git/HEAD", "chmod 644 .git/HEAD", CLOSED, true),
+        (
+            "mkdir .git/commondir",
+            "rmdir .git/commondir",
+            "Is a directory (os error 21)",
+            false,
+        ),
+        (
+            "mv .git all; echo 'gitdir: all' > .git; chmod 0 .git",
+            "rm -f .git; mv all .git",
+            CLOSED,
+            false,
+        ),
+    ] {
+        Lab::shell(&shop, change)?;
+        let top = lab.git(&source, &["rev-parse", "--show-toplevel"]);
+        let here = root_around(&shop, &lab.home).await;
+        let inside = root_around(&source, &lab.home).await;
+        Lab::shell(&shop, back)?;
 
-    let (here, inside) = (
-        root_around(&shop, &lab.home).await,
-        root_around(&inner, &lab.home).await,
-    );
-
-    fs::set_permissions(&place, Permissions::from_mode(0o755))?;
-    let error = here.err().ok_or("it is closed")?;
-    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
-    let words = format!("{}: Permission denied (os error 13)", place.display());
-    assert_eq!(error.to_string(), words);
-    assert_eq!(inside?, root(&inner, None));
+        let words = format!("{}: {reason}", shop.join(".git").display());
+        assert_eq!(here.err().ok_or(change)?.to_string(), words, "{change}");
+        if goes_on {
+            assert_eq!(Path::new(&top?), work, "{change}");
+            assert_eq!(inside?, around, "{change}");
+        } else {
+            assert!(top.is_err(), "{change}");
+            assert_eq!(inside.err().ok_or(change)?.to_string(), words, "{change}");
+        }
+    }
     Ok(())
 }
 

@@ -1,20 +1,16 @@
 use std::ffi::{OsStr, OsString};
-use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, io};
 
-use tokio::fs;
 use tokio::process::Command;
 
-use crate::output::{Ended, answer_to, output_of};
-use crate::program::find_in;
+use crate::output::{Ended, answer_to};
 use crate::{Environment, Version};
+
+mod find;
 
 /// The first with variables that turn off a person's own settings.
 const LOWEST: Version = Version::new(2, 32, 0);
-
-/// What macOS has in the place of Git until somebody installs the developer tools.
-const PLACEHOLDER: &str = "/usr/bin/git";
 
 /// No settings, no questions, no connections, and names that are only names.
 const VARIABLES: [(&str, &str); 9] = [
@@ -31,7 +27,7 @@ const VARIABLES: [(&str, &str); 9] = [
 ];
 
 /// How Git notices that a file has changed, and that it starts no program for it.
-const OPTIONS: [&str; 10] = [
+const OPTIONS: [&str; 9] = [
     "core.bare=false",
     "core.fileMode=true",
     "core.trustctime=true",
@@ -42,7 +38,6 @@ const OPTIONS: [&str; 10] = [
     "core.hooksPath=/dev/null",
     "core.fsync=none",
     "core.protectHFS=true",
-    "diff.ignoreSubmodules=all",
 ];
 
 /// The person's own `git`.
@@ -53,10 +48,11 @@ pub struct Git {
 }
 
 impl Git {
-    /// The first `git` in the folders of `PATH`, as a shell would find it.
-    pub async fn find(environment: Environment) -> Result<Self, GitError> {
-        let path = path_of(&environment).await.ok_or(GitError::Missing)?;
-        let version = version_of(&path, &environment).await?;
+    /// The first `git` in the folders of `PATH`, as a shell would find it. None from `root` counts, because
+    /// an agent that works there could have written it.
+    pub async fn find(environment: Environment, root: &Path) -> Result<Self, GitError> {
+        let path = find::path_of(&environment, root).await?;
+        let version = find::version_of(&path, &environment).await?;
         if version < LOWEST {
             return Err(GitError::TooOld {
                 path,
@@ -76,8 +72,11 @@ impl Git {
     }
 
     /// With the store as its repository, and with nothing of the settings of the person and the
-    /// repository. Without `root` it works on stored contents alone, so no `.gitattributes` counts. Not for
-    /// `add` and `diff-files`, because they look into submodules, which have settings of their own.
+    /// repository. Without `root` it works on stored contents alone, and of all attributes only those in
+    /// `info/attributes` of the store count.
+    ///
+    /// Submodules have settings of their own, which can name a program. So `status`, `diff`, `diff-files` and
+    /// `diff-index` need `--ignore-submodules=all`, and no setting replaces it. Nothing keeps `add` out.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the snapshots of issue #15 come next")
@@ -97,7 +96,7 @@ impl Git {
     }
 
     /// With the settings of the person, and of the repository with this folder. Only for `config --list`
-    /// and `rev-parse --verify HEAD`, which never start a program.
+    /// and `rev-parse`, which never start a program.
     pub(super) fn reading(&self, repository: Option<&Path>) -> Command {
         let mut command = without_variables(&self.path, &self.environment);
         command.envs([
@@ -140,65 +139,6 @@ fn without_variables(git: &Path, environment: &Environment) -> Command {
 fn absolute(folders: &OsStr) -> OsString {
     let folders = env::split_paths(folders).filter(|folder| folder.is_absolute());
     env::join_paths(folders).unwrap_or_default()
-}
-
-async fn path_of(environment: &Environment) -> Option<PathBuf> {
-    let folders = environment.get("PATH")?;
-    for folder in env::split_paths(folders) {
-        if let Some(path) = find_in(folder.as_os_str(), "git").await
-            && !is_placeholder(&path, folders).await
-        {
-            return Some(path);
-        }
-    }
-    None
-}
-
-/// Whether this only offers to install Git, which opens a dialog.
-async fn is_placeholder(git: &Path, folders: &OsStr) -> bool {
-    if !cfg!(target_os = "macos")
-        || fs::canonicalize(git).await.ok().as_deref() != Some(Path::new(PLACEHOLDER))
-    {
-        return false;
-    }
-    let Some(select) = find_in(folders, "xcode-select").await else {
-        return true;
-    };
-    let mut command = Command::new(select);
-    // With the variables of `Git::command`, because others can lead to other tools.
-    command.env_clear().env("PATH", folders).arg("-p");
-    let Ok(mut tools) = output_of(&mut command).await else {
-        return true;
-    };
-    tools.truncate(tools.trim_ascii_end().len());
-    let tools = fs::metadata(OsString::from_vec(tools)).await;
-    !tools.is_ok_and(|tools| tools.is_dir())
-}
-
-async fn version_of(git: &Path, environment: &Environment) -> Result<Version, GitError> {
-    let named = |reason| failed("--version", format!("{}: {reason}", git.display()));
-    let mut command = without_variables(git, environment);
-    command.arg("--version");
-    let printed = match run("--version", command, Vec::new()).await {
-        Err(GitError::Failed { reason, .. }) => return Err(named(reason)),
-        printed => printed?.output,
-    };
-    let text = String::from_utf8_lossy(&printed);
-    version_in(&text).ok_or_else(|| {
-        let start: String = text.trim().chars().take(200).collect();
-        named(format!("it printed {start:?}"))
-    })
-}
-
-/// The numbers in `git version 2.39.5 (Apple Git-154)`. Some builds have only two of them.
-fn version_in(text: &str) -> Option<Version> {
-    let word = text
-        .strip_prefix("git version ")?
-        .split_whitespace()
-        .next()?;
-    let mut numbers = word.split(|sign: char| !sign.is_ascii_digit());
-    let mut next = || numbers.next().and_then(|number| number.parse().ok());
-    Some(Version::new(next()?, next()?, next().unwrap_or(0)))
 }
 
 fn with_path(option: &str, path: &Path) -> OsString {

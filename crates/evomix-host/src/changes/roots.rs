@@ -1,4 +1,4 @@
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
@@ -53,17 +53,22 @@ fn around(folder: &Path, home: &Path) -> io::Result<Around> {
     let home = fs::canonicalize(home).unwrap_or_else(|_| home.to_owned());
     let mut from_home = home.ancestors().filter_map(identity);
     let (home, above) = (from_home.next(), from_home.collect::<Vec<_>>());
-    if identity(&folder) == home {
+    let here = identity(&folder);
+    if here == home {
         return Ok(Around::Home);
     }
+    let disk = |place: Option<(u64, u64)>| place.map(|(disk, _)| disk);
     for root in folder.ancestors() {
         let this = identity(root);
-        if this == home || this.is_some_and(|this| above.contains(&this)) {
+        // Git, too, stops at the border of a disk.
+        if this == home
+            || this.is_some_and(|this| above.contains(&this))
+            || disk(this) != disk(here)
+        {
             break;
         }
         let git = match repository(root) {
-            // Git, too, goes on if it cannot look into one around the folder.
-            Err(_) if root != folder => None,
+            Err(error) if root != folder && is_closed(root, &error) => None,
             git => git?,
         };
         if git.is_some() {
@@ -74,7 +79,7 @@ fn around(folder: &Path, home: &Path) -> io::Result<Around> {
     if is_disk(&folder)? {
         return Ok(Around::Disk);
     }
-    if identity(&folder).is_some_and(|this| above.contains(&this)) {
+    if here.is_some_and(|this| above.contains(&this)) {
         return Ok(Around::AboveHome);
     }
     Ok(Around::Root(Root { folder, git: None }))
@@ -85,6 +90,18 @@ fn around(folder: &Path, home: &Path) -> io::Result<Around> {
 fn identity(folder: &Path) -> Option<(u64, u64)> {
     let about = fs::metadata(folder).ok()?;
     Some((about.dev(), about.ino()))
+}
+
+/// Whether nobody lets this person into the `.git` here. From such a folder, but not from such a file, Git
+/// goes on to the folders around.
+fn is_closed(root: &Path, error: &io::Error) -> bool {
+    error.kind() == ErrorKind::PermissionDenied && root.join(".git").is_dir()
+}
+
+/// Whether this stands in the folder or anywhere below it, under whatever name.
+pub(super) fn is_inside(place: &Path, folder: &Path) -> io::Result<bool> {
+    let (place, folder) = (fs::canonicalize(place)?, identity(folder));
+    Ok(place.ancestors().any(|around| identity(around) == folder))
 }
 
 /// Whether a disk begins here. On macOS many folders belong to another volume than the one around
@@ -114,22 +131,33 @@ fn repository(folder: &Path) -> io::Result<Option<GitFolder>> {
 }
 
 fn repository_at(place: &Path, folder: &Path) -> io::Result<Option<GitFolder>> {
-    let own = match fs::metadata(place) {
-        Ok(about) if about.is_dir() => place.to_owned(),
-        Ok(about) if about.is_file() => match link_in(place)?.strip_prefix(b"gitdir: ") {
-            Some(path) => folder.join(OsString::from_vec(path.to_vec())),
-            None => return Ok(None),
-        },
-        Ok(_) => return Ok(None),
+    let about = match fs::metadata(place) {
+        Ok(about) => about,
         Err(error) => return if_missing(error, None),
     };
+    if about.is_dir() {
+        return git_folder(place);
+    }
+    if !about.is_file() {
+        return Ok(None);
+    }
+    let link = link_in(place)?;
+    let path = link.strip_prefix(b"gitdir: ");
+    let path = path.ok_or_else(|| io::Error::other("it does not name a folder"))?;
+    let own = folder.join(OsStr::from_bytes(path));
+    let git = git_folder(&own)?;
+    let nowhere = || io::Error::other(format!("{} is no repository", own.display()));
+    git.ok_or_else(nowhere).map(Some)
+}
+
+fn git_folder(own: &Path) -> io::Result<Option<GitFolder>> {
     let common = match link_in(&own.join("commondir")) {
         Ok(path) => own.join(OsString::from_vec(path)),
-        Err(error) => if_missing(error, own.clone())?,
+        Err(error) => if_missing(error, own.to_owned())?,
     };
     // Git also asks for these three before it believes that this is a repository.
     let has = |name| common.join(name).is_dir();
-    if !is_head(&own.join("HEAD")) || !has("objects") || !has("refs") {
+    if !is_head(&own.join("HEAD"))? || !has("objects") || !has("refs") {
         return Ok(None);
     }
     Ok(Some(GitFolder {
@@ -139,19 +167,20 @@ fn repository_at(place: &Path, folder: &Path) -> io::Result<Option<GitFolder>> {
 }
 
 /// Whether this names a branch, or a commit.
-fn is_head(place: &Path) -> bool {
+fn is_head(place: &Path) -> io::Result<bool> {
     if let Ok(branch) = fs::read_link(place) {
-        return branch.as_os_str().as_bytes().starts_with(b"refs/");
+        return Ok(branch.as_os_str().as_bytes().starts_with(b"refs/"));
     }
-    let Ok(head) = link_in(place) else {
-        return false;
+    let head = match link_in(place) {
+        Ok(head) => head,
+        Err(error) => return if_missing(error, false),
     };
-    match head.strip_prefix(b"ref:") {
+    Ok(match head.strip_prefix(b"ref:") {
         Some(branch) => branch.trim_ascii_start().starts_with(b"refs/"),
         None => head
             .first_chunk::<40>()
             .is_some_and(|name| name.iter().all(u8::is_ascii_hexdigit)),
-    }
+    })
 }
 
 /// Only an error that says more than that nothing is there stays one.
@@ -172,7 +201,7 @@ fn link_in(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Does not wait, because somebody can put a pipe in the place of any file.
-pub(super) fn open(path: &Path) -> io::Result<File> {
+fn open(path: &Path) -> io::Result<File> {
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
     Ok(rustix::fs::open(path, flags, Mode::empty())?.into())
 }

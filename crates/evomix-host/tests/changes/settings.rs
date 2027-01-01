@@ -3,11 +3,11 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use evomix_host::Environment;
-use evomix_host::changes::{Git, GitError, Root, Settings, repository_in};
+use evomix_host::changes::{Git, Root, Settings, repository_in};
 use tokio::process::Command;
 
 use crate::TestResult;
-use crate::support::Lab;
+use crate::support::{Lab, program, with_path};
 
 /// The settings that reach a command of Git for this folder.
 async fn passed_on(git: &Git, folder: &Path) -> TestResult<BTreeMap<String, String>> {
@@ -46,7 +46,8 @@ async fn git(variables: &[(&str, &Path)]) -> TestResult<Git> {
         ("GIT_CONFIG_SYSTEM", Path::new("/dev/null")),
     ];
     let variables = variables.iter().copied().chain(others);
-    Ok(Git::find(variables.collect::<Environment>()).await?)
+    let environment: Environment = variables.collect();
+    Ok(Git::find(environment, Path::new("/var/empty")).await?)
 }
 
 fn map(options: &[(&str, &str)]) -> BTreeMap<String, String> {
@@ -133,13 +134,29 @@ async fn passes_on_nothing_else() -> TestResult {
     let git = git(&[]).await?;
 
     assert_eq!(passed_on(&git, &shop).await?, map(&DEFAULTS));
+    Ok(())
+}
 
-    // What the person's own Git leaves out has to be known all the same.
-    let settings = Settings::read(&git, &root(&shop).await?).await?;
-    assert!(!settings.file_mode);
-    lab.git(&shop, &["config", "core.fileMode", "true"])?;
-    let settings = Settings::read(&git, &root(&shop).await?).await?;
-    assert!(settings.file_mode);
+/// What the person's own Git leaves out has to be known all the same.
+#[tokio::test]
+async fn knows_whether_git_sees_that_a_file_is_executable() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let git = git(&[]).await?;
+    for (value, is_on) in [
+        ("false", false),
+        ("No", false),
+        ("off", false),
+        ("0", false),
+        ("", false),
+        ("true", true),
+        ("yes", true),
+        ("1", true),
+    ] {
+        lab.git(&shop, &["config", "core.fileMode", value])?;
+        let settings = Settings::read(&git, &root(&shop).await?).await?;
+        assert_eq!(settings.file_mode, is_on, "{value:?}");
+    }
     Ok(())
 }
 
@@ -177,7 +194,8 @@ async fn finds_the_home_folder_as_git_does() -> TestResult {
     for (value, path) in [
         ("~/mine", format!("{home}/mine")),
         ("~//mine", format!("{home}//mine")),
-        ("~me/mine", "~me/mine".to_owned()),
+        // Git knows where this one is, also without `HOME`.
+        ("~root/mine", "~root/mine".to_owned()),
         ("/mine", "/mine".to_owned()),
         // Since 2.52, Git does not mind if this one is missing. It never does for the names to ignore.
         (":(optional)~/mine", format!("{home}/mine")),
@@ -246,13 +264,36 @@ async fn knows_the_format_of_the_contents() -> TestResult {
         assert_eq!(settings.sha256, sha256);
     }
 
-    // Git goes by the repository alone.
+    // Git goes by what the repository itself says, and not by what this includes.
+    let of_the_person = lab.home.join(".gitconfig");
     fs::write(
-        lab.home.join(".gitconfig"),
-        "[extensions]\nobjectFormat = sha256\n",
+        &of_the_person,
+        "[core]\nbare = true\n[extensions]\nobjectFormat = sha256\n",
     )?;
-    let shop = root(&lab.place.join("sha1")).await?;
-    assert!(!Settings::read(&git, &shop).await?.sha256);
+    let shop = lab.place.join("sha1");
+    let path = of_the_person.display().to_string();
+    lab.git(&shop, &["config", "include.path", &path])?;
+    let settings = Settings::read(&git, &root(&shop).await?).await?;
+    assert!(!settings.sha256);
+    Ok(())
+}
+
+/// One that a later version of Git has, for example.
+#[tokio::test]
+async fn an_unknown_format_is_an_error() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let answers = r#"case "$*" in
+        *--version) echo 'git version 9.0.0' ;;
+        *--show-object-format*) printf 'sha512\nfalse\n' ;;
+    esac"#;
+    program(&lab.home, "git", answers)?;
+    let git = Git::find(with_path([&lab.home])?, &shop).await?;
+
+    let error = Settings::read(&git, &root(&shop).await?).await.err();
+
+    let words = r#"git rev-parse failed: it printed "sha512\nfalse\n""#;
+    assert_eq!(error.ok_or("it is unknown")?.to_string(), words);
     Ok(())
 }
 
@@ -280,7 +321,7 @@ async fn a_repository_without_files_is_an_error() -> TestResult {
         let error = Settings::read(&git, &root(&trees).await?).await.err();
 
         let error = error.ok_or("it has no files")?.to_string();
-        let words = "git config failed: this repository is bare, so it has no files";
+        let words = "git rev-parse failed: this repository is bare, so it has no files";
         assert_eq!(error, words);
         let worktree = passed_on(&git, &trees.join("main")).await?;
         assert_eq!(worktree["core.symlinks"], "true");
@@ -306,19 +347,23 @@ async fn a_repository_that_git_cannot_read_is_an_error() -> TestResult {
         ("[core\n", "bad config line 1"),
     ] {
         fs::write(shop.join(".git/config"), config)?;
-
         let error = Settings::read(&git, &root(&shop).await?).await.err();
-
-        let Some(GitError::Failed { command, reason }) = error else {
-            return Err(format!("{config}: {error:?}").into());
-        };
-        assert_eq!(command, "config");
-        assert!(reason.contains(words), "{reason}");
+        let error = error.ok_or(config)?.to_string();
+        assert!(error.starts_with("git rev-parse failed: "), "{error}");
+        assert!(error.contains(words), "{error}");
     }
 
     // An old one that says nothing about its format is fine.
     fs::write(shop.join(".git/config"), "[core]\nautocrlf = true\n")?;
     let options = passed_on(&git, &shop).await?;
     assert_eq!(options["core.autocrlf"], "true");
+
+    // The list of its settings would lack this one without a word.
+    let root = root(&shop).await?;
+    Lab::shell(&shop, "chmod 0 .git/objects")?;
+    let error = Settings::read(&git, &root).await.err();
+    Lab::shell(&shop, "chmod 755 .git/objects")?;
+    let error = error.ok_or("it is closed")?.to_string();
+    assert!(error.contains("not a git repository"), "{error}");
     Ok(())
 }

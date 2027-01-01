@@ -20,6 +20,19 @@ pub fn program(folder: &Path, name: &str, script: &str) -> TestResult<PathBuf> {
     Ok(path)
 }
 
+/// Starts a program in this folder, without the variables for Git of whoever runs the tests. In a hook or a
+/// rebase, `GIT_DIR` would lead to their own repository.
+pub fn start(program: &str, folder: &Path) -> Command {
+    let mut command = Command::new(program);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(name);
+        }
+    }
+    command.current_dir(folder);
+    command
+}
+
 /// The variables of a person who has these folders in their `PATH`.
 pub fn with_path<Folder: AsRef<OsStr>>(
     folders: impl IntoIterator<Item = Folder>,
@@ -60,14 +73,8 @@ impl Lab {
     }
 
     pub fn git_command(&self, folder: &Path) -> Command {
-        let mut command = Command::new("git");
-        for (name, _) in std::env::vars_os() {
-            if name.to_string_lossy().starts_with("GIT_") {
-                command.env_remove(name);
-            }
-        }
+        let mut command = start("git", folder);
         command
-            .current_dir(folder)
             .env("HOME", &self.home)
             .env_remove("XDG_CONFIG_HOME")
             .env("GIT_CONFIG_NOSYSTEM", "1")
@@ -90,11 +97,8 @@ impl Lab {
 
     /// Changes a folder with the commands of a shell.
     pub fn shell(folder: &Path, script: &str) -> TestResult {
-        let mut shell = Command::new("/bin/sh");
-        let done = shell
-            .args(["-e", "-c", script])
-            .current_dir(folder)
-            .status()?;
+        let mut shell = start("/bin/sh", folder);
+        let done = shell.args(["-e", "-c", script]).status()?;
         assert!(done.success(), "{script}");
         Ok(())
     }

@@ -10,15 +10,18 @@ use super::*;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-/// Runs commands of a shell in a folder, without the settings of this computer.
+/// Runs commands of a shell in a folder, without the settings of this computer. It gets no other variables,
+/// because `GIT_DIR` would lead to the repository of whoever runs the tests in a hook or a rebase.
 fn shell(folder: &Path, script: &str) -> TestResult {
     let mut shell = std::process::Command::new("/bin/sh");
-    let variables = [
+    let path = env::var_os("PATH").unwrap_or_default();
+    shell.env_clear().env("PATH", path).env("HOME", folder);
+    shell.envs([
         ("GIT_CONFIG_NOSYSTEM", "1"),
         ("GIT_CONFIG_GLOBAL", "/dev/null"),
-    ];
-    let done = shell.args(["-e", "-c", script]).envs(variables);
-    let done = done.env("HOME", folder).current_dir(folder).output()?;
+    ]);
+    let done = shell.args(["-e", "-c", script]).current_dir(folder);
+    let done = done.output()?;
     let errors = String::from_utf8_lossy(&done.stderr);
     assert!(done.status.success(), "{errors}");
     Ok(())
@@ -215,8 +218,9 @@ async fn a_program_that_never_ends_takes_too_long() -> TestResult {
     Ok(())
 }
 
-/// A repository that names a program wherever it can, with a submodule that does so, too. In every file,
-/// one letter has changed, so Git has to read them. `programs` also has one with the name `false`.
+/// A repository that names a program as its monitor and as its filter, with a submodule that does so, too,
+/// and that Git is to look into. Every file has changed but not its size, so Git has to read them.
+/// `programs` also has a program with the name `false`.
 const HOSTILE: &str = r#"
 git() {
     command git -c user.name=Me -c user.email=me@example.com -c protocol.file.allow=always "$@"
@@ -236,8 +240,11 @@ for name in library shop; do
     git -C $name commit --quiet --message work
 done
 git -C shop submodule --quiet add "$PWD/library" library
+git -C shop config --file .gitmodules submodule.library.ignore none
+git -C shop add .gitmodules
+git -C shop commit --quiet --message library
 mkdir -p store/refs store/objects/info
-echo 'ref: refs/heads/none' > store/HEAD
+git -C shop rev-parse HEAD > store/HEAD
 echo "$PWD/shop/.git/objects" > store/objects/info/alternates
 cp shop/.git/index store/index
 for name in shop shop/library; do
@@ -255,12 +262,17 @@ async fn nothing_of_a_repository_is_started() -> TestResult {
     let mut folders = place.join("programs").into_os_string();
     folders.push(":");
     folders.push(env::var_os("PATH").unwrap_or_default());
-    let git = Git::find([("PATH", folders)].into_iter().collect()).await?;
+    let environment = [("PATH", folders)].into_iter().collect();
+    let git = Git::find(environment, &place.join("shop")).await?;
     let started = place.join("started");
 
+    // Without this, Git would look into the submodule for the first four.
+    let alone = "--ignore-submodules=all";
     for (arguments, printed) in [
-        (&["diff", "--name-only"][..], "file.txt\n"),
-        (&["status", "--short", "-uno"], "AM file.txt\n"),
+        (&["status", "--short", "-uno", alone][..], " M file.txt\n"),
+        (&["diff", "--name-only", alone], "file.txt\n"),
+        (&["diff-files", "--name-only", alone], "file.txt\n"),
+        (&["diff-index", "--name-only", alone, "HEAD"], "file.txt\n"),
         (&["ls-files", "--modified"], "file.txt\n"),
         (
             &["check-attr", "filter", "file.txt"],
@@ -272,12 +284,7 @@ async fn nothing_of_a_repository_is_started() -> TestResult {
         let mut command = git.command(&place.join("store"), Some(&place.join("shop")));
         command.args(arguments);
         let output = run("test", command, Vec::new()).await?.output;
-        let output = String::from_utf8(output)?;
-        let output: String = output
-            .split_inclusive('\n')
-            .filter(|line| !line.starts_with("A "))
-            .collect();
-        assert_eq!(output, printed, "{arguments:?}");
+        assert_eq!(String::from_utf8(output)?, printed, "{arguments:?}");
         assert!(!started.exists(), "{arguments:?}");
     }
 

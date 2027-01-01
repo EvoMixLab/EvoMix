@@ -1,8 +1,10 @@
 use std::ffi::{OsStr, OsString};
+use std::fs;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use tokio::join;
 use tokio::process::Command;
 use tokio::task::spawn_blocking;
 
@@ -43,20 +45,12 @@ impl Settings {
     pub async fn read(git: &Git, root: &Root) -> Result<Self, GitError> {
         let own = root.git.as_ref().map(|git| git.own.as_path());
         let mut command = git.reading(own);
-        command.args(["config", "--list", "--show-scope", "-z"]);
-        let printed = run("config", command, Vec::new()).await?;
-        let mut known = Known::from(printed.output.as_slice());
-        if let Some(git) = &root.git {
-            // Git only warns if it does not know the format of a repository, and leaves out its settings.
-            if !known.0.iter().any(|setting| setting.is_own) && !printed.errors.is_empty() {
-                return Err(failed("config", printed.last_errors()));
-            }
-            // The worktrees of such a repository have files.
-            if git.own == git.common && known.own("core.bare").is_some_and(is_on) {
-                let reason = "this repository is bare, so it has no files";
-                return Err(failed("config", reason.to_owned()));
-            }
-        } else {
+        command.args(["config", "--list", "-z"]);
+        let (sha256, list) = join!(uses_sha256(git, own), run("config", command, Vec::new()));
+        // First, because without a repository that Git can use, the list would lack its settings.
+        let sha256 = sha256?;
+        let mut known = Known::from(list?.output.as_slice());
+        if own.is_none() {
             let folder = root.folder.clone();
             let asked = spawn_blocking(move || ignores_capitals(&folder)).await;
             let asked = asked.map_err(|error| GitError::from_system("config", &error.into()))?;
@@ -64,7 +58,7 @@ impl Settings {
         }
         Ok(Self {
             options: known.options(git),
-            sha256: known.own("extensions.objectFormat") == Some(b"sha256"),
+            sha256,
             file_mode: known.get("core.fileMode").is_none_or(is_on),
         })
     }
@@ -80,29 +74,38 @@ impl Settings {
     }
 }
 
-struct Setting {
-    /// Whether the repository has it, and not the person or the computer.
-    is_own: bool,
-    name: String,
-    value: Vec<u8>,
+/// Asks Git itself, because it does not take the format, or whether there are files, from every place that
+/// `config --list` lists.
+async fn uses_sha256(git: &Git, repository: Option<&Path>) -> Result<bool, GitError> {
+    if repository.is_none() {
+        return Ok(false);
+    }
+    let mut command = git.reading(repository);
+    command.args(["rev-parse", "--show-object-format", "--is-bare-repository"]);
+    let printed = run("rev-parse", command, Vec::new()).await?.output;
+    let reason = match printed.as_slice() {
+        b"sha1\nfalse\n" => return Ok(false),
+        b"sha256\nfalse\n" => return Ok(true),
+        b"sha1\ntrue\n" | b"sha256\ntrue\n" => {
+            "this repository is bare, so it has no files".to_owned()
+        }
+        other => format!("it printed {:?}", String::from_utf8_lossy(other)),
+    };
+    Err(failed("rev-parse", reason))
 }
 
-/// The last one of a name counts.
-struct Known(Vec<Setting>);
+/// Names and values. The last one of a name counts.
+struct Known(Vec<(String, Vec<u8>)>);
 
 impl From<&[u8]> for Known {
-    /// Reads what `--list --show-scope -z` prints: where a setting comes from, and then its name and value.
+    /// Reads what `config --list -z` prints.
     fn from(list: &[u8]) -> Self {
-        let parts: Vec<&[u8]> = list.split(|byte| *byte == 0).collect();
-        let settings = parts.as_chunks().0.iter().map(|[scope, setting]| {
+        let settings = list.split(|byte| *byte == 0).map(|setting| {
             let mut setting = setting.splitn(2, |byte| *byte == b'\n');
             let name = String::from_utf8_lossy(setting.next().unwrap_or_default());
-            Setting {
-                is_own: matches!(*scope, b"local" | b"worktree"),
-                name: name.into_owned(),
-                // A name without a value means yes.
-                value: setting.next().unwrap_or(b"true").to_vec(),
-            }
+            // A name without a value means yes.
+            let value = setting.next().unwrap_or(b"true");
+            (name.into_owned(), value.to_vec())
         });
         Self(settings.collect())
     }
@@ -110,17 +113,9 @@ impl From<&[u8]> for Known {
 
 impl Known {
     fn get(&self, name: &str) -> Option<&[u8]> {
-        self.last(|setting| setting.name.eq_ignore_ascii_case(name))
-    }
-
-    /// Git takes some settings only from the repository itself.
-    fn own(&self, name: &str) -> Option<&[u8]> {
-        self.last(|setting| setting.is_own && setting.name.eq_ignore_ascii_case(name))
-    }
-
-    fn last(&self, is_right: impl Fn(&Setting) -> bool) -> Option<&[u8]> {
-        let found = self.0.iter().rev().find(|setting| is_right(setting));
-        found.map(|setting| setting.value.as_slice())
+        let mut last_first = self.0.iter().rev();
+        let found = last_first.find(|(known, _)| known.eq_ignore_ascii_case(name));
+        found.map(|(_, value)| value.as_slice())
     }
 
     /// `git init` asks the disk, and writes what it learns into the settings of the repository.
@@ -132,11 +127,7 @@ impl Known {
             (PRECOMPOSE_UNICODE, composes),
         ];
         for (name, _) in learned.into_iter().filter(|(_, is_so)| *is_so) {
-            self.0.push(Setting {
-                is_own: true,
-                name: name.to_owned(),
-                value: b"true".to_vec(),
-            });
+            self.0.push((name.to_owned(), b"true".to_vec()));
         }
     }
 
@@ -179,27 +170,35 @@ fn is_on(value: &[u8]) -> bool {
     !off.iter().any(|off| value.eq_ignore_ascii_case(off))
 }
 
-/// Whether the disk takes `Notes` and `nOTES` for the same name. That of the folder shows it, or else the
-/// name of one around it on the same disk.
+/// Whether the disk takes `Notes` and `nOTES` for the same name. Any name with a letter shows it, in the folder
+/// or in those around it on the same disk. Without one, it is taken for a disk as the system makes them.
 fn ignores_capitals(folder: &Path) -> bool {
-    let number = |place: &Path| {
-        let about = place.symlink_metadata().ok()?;
-        Some((about.dev(), about.ino()))
-    };
-    for place in folder.ancestors() {
-        let (Some(around), Some(name)) = (place.parent(), place.file_name()) else {
-            break;
-        };
-        let (this, parent) = (number(place), number(around));
-        if this.map(|(disk, _)| disk) != parent.map(|(disk, _)| disk) {
-            break;
-        }
-        let turned: Vec<u8> = name.as_bytes().iter().map(turned).collect();
-        if turned != name.as_bytes() {
-            return this == number(&around.join(OsStr::from_bytes(&turned)));
-        }
+    let disk = |place: &Path| number(place).map(|(disk, _)| disk);
+    let around = folder
+        .ancestors()
+        .take_while(|place| disk(place) == disk(folder));
+    around
+        .filter_map(|place| fs::read_dir(place).ok())
+        .flat_map(Iterator::flatten)
+        .find_map(|entry| has_two_names(&entry.path()))
+        .unwrap_or(cfg!(target_os = "macos"))
+}
+
+/// Whether this is also there with other capitals, if its name has a letter.
+fn has_two_names(place: &Path) -> Option<bool> {
+    let name = place.file_name()?.as_bytes();
+    let other: Vec<u8> = name.iter().map(turned).collect();
+    if other == name {
+        return None;
     }
-    false
+    let this = number(place)?;
+    let other = place.with_file_name(OsStr::from_bytes(&other));
+    Some(number(&other) == Some(this))
+}
+
+fn number(place: &Path) -> Option<(u64, u64)> {
+    let about = place.symlink_metadata().ok()?;
+    Some((about.dev(), about.ino()))
 }
 
 fn turned(letter: &u8) -> u8 {

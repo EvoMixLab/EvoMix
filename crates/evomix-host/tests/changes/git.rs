@@ -1,14 +1,29 @@
-use std::env;
+use std::ffi::OsStr;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::{env, fs};
 
 use evomix_host::changes::{Git, GitError};
 
 use crate::TestResult;
+#[cfg(target_os = "macos")]
+use crate::support::Lab;
 use crate::support::{program, with_path};
+
+/// Where an agent works, if that does not matter. None of the programs is there.
+const SESSION: &str = "/var/empty";
 
 /// A program that says that it is this version of Git.
 fn stand_in(folder: &Path, version: &str) -> TestResult<PathBuf> {
     program(folder, "git", &format!("echo 'git version {version}'"))
+}
+
+/// Finds it for somebody with these folders in their `PATH`.
+async fn find<Folder: AsRef<OsStr>>(
+    folders: impl IntoIterator<Item = Folder>,
+    session: impl AsRef<Path>,
+) -> TestResult<Result<Git, GitError>> {
+    Ok(Git::find(with_path(folders)?, session.as_ref()).await)
 }
 
 #[tokio::test]
@@ -26,7 +41,7 @@ async fn finds_the_git_of_the_person() -> TestResult {
         let git = stand_in(folder.path(), version)?;
         let folders = [folder.path(), Path::new("/usr/bin"), Path::new("/bin")];
 
-        let found = Git::find(with_path(folders)?).await;
+        let found = find(folders, SESSION).await?;
 
         let found = found.map_err(|error| format!("{version}: {error}"))?;
         assert_eq!(found.path(), git);
@@ -45,9 +60,8 @@ async fn says_which_git_is_too_old() -> TestResult {
         ("1.9.5 (Apple Git-50.3)", "1.9.5"),
     ] {
         let old = stand_in(folder.path(), text)?;
-        let folders = with_path([folder.path(), &newer])?;
 
-        let Err(error) = Git::find(folders).await else {
+        let Err(error) = find([folder.path(), &newer], SESSION).await? else {
             return Err(format!("{text} is too old").into());
         };
 
@@ -73,7 +87,7 @@ async fn a_program_that_is_no_git_is_named() -> TestResult {
     ] {
         let path = program(folder.path(), "git", script)?;
 
-        let error = Git::find(with_path([folder.path()])?).await.err();
+        let error = find([folder.path()], SESSION).await?.err();
 
         let error = error.ok_or("it has no version")?.to_string();
         let path = path.display();
@@ -91,9 +105,30 @@ async fn a_relative_folder_in_the_path_does_not_count() -> TestResult {
     let relative = Path::new(&up).join(folder.path().strip_prefix("/")?);
     assert!(relative.join("git").is_file());
 
-    let found = Git::find(with_path([Path::new("."), &relative, Path::new("bin")])?).await;
+    let found = find([Path::new("."), &relative, Path::new("bin")], SESSION).await?;
 
     assert!(matches!(found, Err(GitError::Missing)), "{found:?}");
+    Ok(())
+}
+
+/// An agent could have written it.
+#[tokio::test]
+async fn a_git_from_the_folder_of_the_session_does_not_count() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let session = folder.path().join("shop");
+    let (tools, links) = (session.join("tools/bin"), folder.path().join("links"));
+    let inner = stand_in(&tools, "2.40.1")?;
+    fs::create_dir(&links)?;
+    symlink(&inner, links.join("git"))?;
+    let other = folder.path().join("shop and more");
+    let outer = stand_in(&other, "2.41.0")?;
+
+    let found = find([&tools, &links, &other], &session).await??;
+    assert_eq!(found.path(), outer);
+    let found = find([&tools, &links], &session).await?;
+    assert!(matches!(found, Err(GitError::Missing)), "{found:?}");
+    let found = find([&tools, &links, &other], &other).await??;
+    assert_eq!(found.path(), inner);
     Ok(())
 }
 
@@ -109,19 +144,36 @@ async fn the_placeholder_of_macos_is_not_started() -> TestResult {
     for nothing_is_installed in ["exit 2", "echo /nowhere/Developer"] {
         program(folder.path(), "xcode-select", nothing_is_installed)?;
         for placeholder in [Path::new("/usr/bin"), &link] {
-            let found = Git::find(with_path([folder.path(), placeholder])?).await;
+            let found = find([folder.path(), placeholder], SESSION).await?;
             assert!(matches!(found, Err(GitError::Missing)), "{found:?}");
 
-            let found = Git::find(with_path([folder.path(), placeholder, &later])?).await;
-            assert_eq!(found.map_err(|error| error.to_string())?.path(), git);
+            let found = find([folder.path(), placeholder, &later], SESSION).await?;
+            assert_eq!(found?.path(), git);
         }
     }
+    Ok(())
+}
 
-    program(folder.path(), "xcode-select", "echo /usr/bin")?;
-    let folders = [folder.path(), Path::new("/usr/bin"), Path::new("/bin")];
-    let found = Git::find(with_path(folders)?).await;
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn the_git_of_macos_counts_with_its_tools() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let folders = [Path::new(SESSION), folder.path(), Path::new("/usr/bin")];
+    // It gets no variables, because some of them would change its answer.
+    let answers = r#"[ -n "$HOME" ] || echo /usr/bin"#;
+    let select = program(folder.path(), "xcode-select", answers)?;
+    assert_eq!(find(folders, SESSION).await??.path(), "/usr/bin/git");
 
-    let found = found.map_err(|error| error.to_string())?;
+    // An agent could have written this one. That of the system knows the tools that built this test.
+    program(folder.path(), "xcode-select", "exit 2")?;
+    let found = find(folders, folder.path()).await??;
     assert_eq!(found.path(), "/usr/bin/git");
+
+    // Nobody knows whether Git is there if this program does not start.
+    Lab::shell(folder.path(), "echo '#!/nowhere' > xcode-select")?;
+    let error = find(folders, SESSION).await?.err().ok_or("no answer")?;
+    let words = "No such file or directory (os error 2)";
+    let words = format!("git --version failed: {}: {words}", select.display());
+    assert_eq!(error.to_string(), words);
     Ok(())
 }
