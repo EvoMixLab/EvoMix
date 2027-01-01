@@ -115,6 +115,7 @@ fn blanks_at_the_end_stay_only_if_they_can_be_seen() {
     let cases = [
         ("\x1b[7ma  ", "a  "),
         ("\x1b[4ma  ", "a  "),
+        ("\x1b[4:3ma  ", "a  "),
         ("\x1b[9ma  ", "a  "),
         ("\x1b[41ma  ", "a  "),
         ("\x1b]8;;https://a.example\x07a  ", "a  "),
