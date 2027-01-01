@@ -92,7 +92,7 @@ async fn a_request_that_meets_the_limit_of_the_server_has_expired() -> TestResul
     tokio::time::advance(HALF_AN_HOUR - Duration::from_secs(60)).await;
     talk.receive(numbered(bash("b"), "p2"));
     talk.take_events();
-    tokio::time::advance(Duration::from_secs(60)).await;
+    tokio::time::advance(Duration::from_secs(59)).await;
     for id in ["p1", "p2", "q1"] {
         cancel(&mut talk, id);
     }

@@ -80,6 +80,18 @@ fn an_answer_to_a_subagent_has_its_option() -> TestResult {
     Ok(())
 }
 
+/// A subagent goes on after the turn, so its answer ends nothing.
+#[test]
+fn an_answer_to_a_subagent_after_the_turn_goes_only_to_it() -> TestResult {
+    let mut talk = in_a_turn(from_subagent(bash("ls")))?;
+    talk.stop(3, "end_turn");
+    assert_eq!(talk.take_events(), [Event::Waiting], "the request stays");
+    talk.decide(ID, &ONCE);
+    assert_eq!(talk.take_lines()?, [answered("p1", selected("allow-once"))]);
+    assert_eq!(talk.take_events(), []);
+    Ok(())
+}
+
 /// Claude Code ends its turn, and nothing has failed.
 #[test]
 fn a_refusal_that_ends_the_turn_lets_claude_code_wait() -> TestResult {
