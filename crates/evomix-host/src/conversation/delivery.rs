@@ -1,4 +1,5 @@
 mod answers;
+mod calls;
 #[cfg(test)]
 mod claude_code;
 #[cfg(test)]
@@ -6,7 +7,7 @@ mod made_up;
 #[cfg(test)]
 mod tests;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::mem::take;
 use std::ops::RangeInclusive;
 
@@ -38,6 +39,8 @@ pub struct Delivery<A> {
     refused: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
+    /// The calls of tools that the agent has reported since its start. A request may name only these.
+    calls: HashSet<String>,
 }
 
 /// What follows for the program, the database and the run.
@@ -67,10 +70,12 @@ impl<A: Agent> Delivery<A> {
             error_is_last: false,
             refused: false,
             is_over: false,
+            calls: HashSet::new(),
         }
     }
 
     pub fn start(&mut self, setup: &Setup) -> Reaction {
+        self.calls.clear();
         let step = self.agent.start(setup);
         self.react(step)
     }
@@ -114,6 +119,7 @@ impl<A: Agent> Delivery<A> {
         self.is_over |= step.start_again;
         for event in step.events {
             let event = self.checked(event);
+            let event = self.named(event);
             match event {
                 Event::Waiting => {
                     self.end_turn(reaction);
