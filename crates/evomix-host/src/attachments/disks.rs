@@ -11,10 +11,13 @@ use tokio::time::{Instant, timeout_at};
 /// the 512 threads of tokio.
 const HANGING: usize = 64;
 
+/// What a disk that does not answer by the deadline means for a path.
+pub(super) const LATE: &str = "it did not answer in time";
+
 /// Does work that looks at files. Clones share the threads.
 #[derive(Clone)]
 pub(super) struct Disks {
-    threads: Arc<Semaphore>,
+    pub(super) threads: Arc<Semaphore>,
 }
 
 impl Disks {
@@ -63,6 +66,7 @@ mod tests {
     use super::super::{AttachError, Attachments, Unsendable};
     use super::*;
     use crate::Store;
+    use crate::attachments::tests::wait_until;
 
     type Tried = Result<(), Box<dyn std::error::Error>>;
 
@@ -87,9 +91,10 @@ mod tests {
             let (disk, answer) = mpsc::channel();
             hanging.push(disk);
             let asked = ask(answer);
-            while begun.load(Ordering::Relaxed) < count {
-                yield_now().await;
-            }
+            wait_until("the disk has begun", || {
+                begun.load(Ordering::Relaxed) >= count
+            })
+            .await;
             advance(PATIENCE + Duration::from_millis(1)).await;
             assert_eq!(asked.await?, None);
         }

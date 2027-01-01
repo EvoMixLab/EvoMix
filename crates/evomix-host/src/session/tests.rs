@@ -1,6 +1,6 @@
 //! Sessions whose agent runs as a server in this process. The agent of these tests sends each text
 //! to the server as one line, and takes each line that the server writes as a piece of its answer.
-//! The line `end` finishes a turn.
+//! The line `end` finishes a turn, `asked <id>` asks a question, and `secret <id>` asks for a password.
 
 use std::fmt::Display;
 use std::future::{Future, poll_fn, ready};
@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
+use evomix_protocol::{About, Input, Limits, Question, Refusals, Request};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, pipe};
@@ -18,7 +19,6 @@ use tokio::sync::oneshot;
 use tokio::time::timeout;
 
 use super::{Session, Start, Unread};
-use crate::agent::answers_unsupported;
 use crate::attachments::Files;
 use crate::message::Message;
 use crate::store::Journal;
@@ -28,6 +28,7 @@ use crate::{
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
+mod answers;
 /// The agent of these tests.
 mod cases;
 
@@ -65,14 +66,19 @@ impl Agent for Lines {
         }
     }
 
-    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
-        answers_unsupported(Self::KIND)
+    fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
+        Step {
+            lines: vec![format!("answer {request} {answer:?}")],
+            ..Step::default()
+        }
     }
 
     fn receive(&mut self, line: &str) -> Step {
-        let event = match line {
-            "end" => Event::Waiting,
-            piece => Event::Text(piece.to_owned()),
+        let event = match line.split_once(' ') {
+            None if line == "end" => Event::Waiting,
+            Some(("asked", id)) => request_event(id, questions(Vec::new())),
+            Some(("secret", id)) => request_event(id, questions(vec![password()])),
+            _ => Event::Text(line.to_owned()),
         };
         Step {
             events: vec![event],
@@ -213,5 +219,50 @@ fn message(id: &str, text: &str) -> Event {
         id: MessageId(id.to_owned()),
         text: text.to_owned(),
         attachments: Vec::new(),
+    }
+}
+
+/// An `Asked` event that offers every way of refusing, about `about`.
+fn request_event(id: &str, about: About) -> Event {
+    let refusals = Refusals {
+        ends_turn: true,
+        goes_on: true,
+        with_reason: true,
+    };
+    let request = Request {
+        subagent: None,
+        call: None,
+        reason: None,
+        refusals,
+        about,
+    };
+    Event::Asked {
+        id: id.to_owned(),
+        request: Box::new(request),
+    }
+}
+
+/// A form with these questions, which the agent asks in one go.
+fn questions(list: Vec<Question>) -> About {
+    About::Questions {
+        server: None,
+        message: None,
+        questions: list,
+    }
+}
+
+/// A question for a password. The agent gets the answer, and the store does not keep it.
+fn password() -> Question {
+    let input = Input::Text {
+        secret: true,
+        form: None,
+        limits: Limits::default(),
+        preset: None,
+    };
+    Question {
+        title: None,
+        text: "Password?".to_owned(),
+        is_needed: true,
+        input,
     }
 }

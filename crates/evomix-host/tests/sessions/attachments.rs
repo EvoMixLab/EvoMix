@@ -110,7 +110,7 @@ async fn a_message_that_waits_keeps_its_attachments() -> TestResult {
     );
     // What was sent stays, whatever the app says.
     host.detach(&login.id).await?;
-    host.keep_attachments(&[]).await?;
+    assert!(host.keep_attachments(&[]).await.is_empty());
     copy(&computer, &login)?;
     Ok(())
 }

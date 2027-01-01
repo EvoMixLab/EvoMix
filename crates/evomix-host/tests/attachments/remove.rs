@@ -6,35 +6,12 @@ use std::pin::pin;
 use std::task::Poll;
 use std::time::Duration;
 
-use evomix_host::{Host, Source, StoreError};
+use evomix_host::StoreError;
 use tokio::task::yield_now;
 use tokio::time::{sleep, timeout};
 
 use crate::TestResult;
-use crate::support::{Computer, png};
-
-/// Adds a picture with this name, and returns the identifier of the attachment.
-async fn added(computer: &Computer, host: &Host, name: &str) -> TestResult<String> {
-    let path = computer.file(name, &png(3, 2))?;
-    Ok(host.attach(Source::Path(path)).await?.id)
-}
-
-/// Stores a session, as if this attachment had been sent in it.
-async fn sent(computer: &Computer, attachment: &str, session: &str) -> TestResult {
-    let statements = format!(
-        "INSERT INTO session (id, agent, folder, running) VALUES ('{session}', 'codex', x'2f', 0); \
-         UPDATE attachment SET session = '{session}', sent = 1 WHERE id = '{attachment}';"
-    );
-    computer.sql(statements).await
-}
-
-/// Exactly these have a copy and a record.
-async fn assert_left(computer: &Computer, ids: &[&String]) -> TestResult {
-    let ids: BTreeSet<String> = ids.iter().map(ToString::to_string).collect();
-    assert_eq!(computer.kept()?, ids);
-    assert_eq!(computer.records().await?, ids);
-    Ok(())
-}
+use crate::support::{Computer, added, assert_left, png, sent};
 
 #[tokio::test]
 async fn what_is_taken_out_is_gone() -> TestResult {
@@ -65,7 +42,7 @@ async fn what_was_sent_stays() -> TestResult {
     sent(&computer, &id, "s").await?;
 
     host.detach(&id).await?;
-    host.keep_attachments(&[]).await?;
+    assert!(host.keep_attachments(&[]).await.is_empty());
 
     assert_left(&computer, &[&id]).await
 }
@@ -82,8 +59,11 @@ async fn drafts_keep_theirs() -> TestResult {
     let new = added(&computer, &host, "d.png").await?;
     assert_left(&computer, &[&draft, &first, &second, &new]).await?;
 
-    host.keep_attachments(&[draft.clone(), "unknown".to_owned()])
-        .await?;
+    // A valid identifier that no draft has: it is no reason to report anything.
+    let kept = host
+        .keep_attachments(&[draft.clone(), "0".repeat(32)])
+        .await;
+    assert!(kept.is_empty(), "{kept:?}");
 
     assert_left(&computer, &[&draft, &new]).await
 }
@@ -104,11 +84,11 @@ async fn a_deleted_session_takes_its_copies_along() -> TestResult {
         |session: &str| computer.sql(format!("DELETE FROM session WHERE id = '{session}'"));
     deletes("s1").await?;
     assert_left(&computer, &[&first, &second, &third, &draft]).await?;
-    host.clean_attachments().await?;
+    assert!(host.clean_attachments().await.is_empty());
     assert_left(&computer, &[&second, &third, &draft]).await?;
 
     deletes("s2").await?;
-    host.keep_attachments(&[]).await?;
+    assert!(host.keep_attachments(&[]).await.is_empty());
     assert_left(&computer, &[&third, &draft]).await
 }
 
@@ -141,11 +121,16 @@ async fn a_copy_that_cannot_be_removed_holds_nothing_else_up() -> TestResult {
     }
 
     let host = computer.host().await?;
-    let failed = host.keep_attachments(&[]).await;
+    let mut failed = host.keep_attachments(&[]).await;
 
     rights(0o700)?;
+    failed.sort_by(|left, right| left.attachment.cmp(&right.attachment));
+    let attachments: Vec<_> = failed.iter().map(|left| left.attachment.clone()).collect();
+    assert_eq!(attachments, [Some(ids[0].clone()), Some(ids[3].clone())]);
     assert!(
-        matches!(failed, Err(StoreError::Failed { .. })),
+        failed
+            .iter()
+            .all(|left| matches!(left.reason, StoreError::Removal { .. })),
         "{failed:?}"
     );
     assert_eq!(computer.kept()?, stuck.map(Clone::clone).into());
@@ -154,7 +139,7 @@ async fn a_copy_that_cannot_be_removed_holds_nothing_else_up() -> TestResult {
     host.close().await;
 
     let next = computer.host().await?;
-    next.keep_attachments(&[]).await?;
+    assert!(next.keep_attachments(&[]).await.is_empty());
     assert_left(&computer, &[]).await
 }
 
@@ -180,7 +165,7 @@ async fn what_a_crash_has_left_goes_at_the_next_start() -> TestResult {
 
     let host = computer.host().await?;
     assert!(computer.kept()?.contains(crashed));
-    host.keep_attachments(&[]).await?;
+    assert!(host.keep_attachments(&[]).await.is_empty());
 
     let left: BTreeSet<_> = others.into_iter().chain(files).map(str::to_owned).collect();
     assert_eq!(computer.kept()?, left);
@@ -202,7 +187,7 @@ async fn a_record_without_a_copy_can_be_removed() -> TestResult {
     computer.sql("DELETE FROM session".to_owned()).await?;
 
     host.detach(&ids[0]).await?;
-    host.clean_attachments().await?;
+    assert!(host.clean_attachments().await.is_empty());
 
     assert_left(&computer, &[]).await
 }

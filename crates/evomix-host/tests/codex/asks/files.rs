@@ -261,9 +261,12 @@ fn a_change_stays_known_until_it_is_done() -> TestResult {
     start_turn(&mut talk, "turn-1");
     begin(&mut talk, &new_file("one\n"));
     begin_program(&mut talk, "another call with the same name");
-    // A script can go on in the next turn.
+    // A script can go on in the next turn, whatever happens to a subagent.
     end_turn(&mut talk, "turn-1");
     start_turn(&mut talk, "turn-2");
+    let turn = json!({"id": "turn-9", "status": "interrupted", "error": null});
+    let params = json!({"threadId": "other", "turn": turn});
+    crate::thread::notify(&mut talk, "turn/completed", params);
     talk.take_events();
     for decision in ["accept", "accept"] {
         ask(&mut talk, 0, FILES, json!({}));
@@ -279,11 +282,10 @@ fn a_change_is_forgotten_with_the_turn_that_its_refusal_ends() -> TestResult {
     let mut talk = ready()?;
     start_turn(&mut talk, "turn-1");
     begin(&mut talk, &new_file("one\n"));
-    ask(&mut talk, 1, FILES, json!({}));
-    talk.answer("1", &END);
+    ask(&mut talk, 0, FILES, json!({}));
+    assert_eq!(line_for(&mut talk, &END)?["result"]["decision"], "cancel");
     interrupted(&mut talk, "turn-1");
     talk.take_events();
-    talk.take_lines()?;
 
     ask(&mut talk, 0, FILES, json!({}));
     is_refused(&mut talk, NOT_SAID)
