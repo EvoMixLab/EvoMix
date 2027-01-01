@@ -59,6 +59,15 @@ fn question(text: &str, input: Input) -> Question {
     }
 }
 
+/// A request that offers one permission and the questions given.
+fn offer(questions: Vec<Question>) -> Asked {
+    Asked {
+        grants: vec![Grant::SameFiles],
+        only_subagent: false,
+        questions,
+    }
+}
+
 #[test]
 fn a_line_says_what_an_agent_wants_to_do() {
     let command = Action::Command {
@@ -287,12 +296,6 @@ fn an_answer_without_words_is_nothing() {
 
 #[test]
 fn an_answer_that_does_not_fit_the_request_is_a_misfit() {
-    let grants = vec![Grant::SameFiles];
-    let offer = |questions: Vec<Question>| Asked {
-        grants: grants.clone(),
-        only_subagent: false,
-        questions,
-    };
     let yes_no = || question("Why?", Input::YesNo { preset: None });
     // A place that the request does not offer would lose the grant beside it without a word.
     let missing_grant = Answer::Allow { grants: vec![0, 7] };
@@ -320,4 +323,41 @@ fn an_answer_that_does_not_fit_the_request_is_a_misfit() {
     assert_eq!(outcome(asked_choice, unknown), Outcome::Misfit);
     let no_options = Answer::Reply(picked(vec![0]));
     assert_eq!(outcome(offer(vec![yes_no()]), no_options), Outcome::Misfit);
+}
+
+#[test]
+fn a_text_for_a_secret_question_does_not_fit_the_request() {
+    // A secret never reaches the database, so a text for one would show what must stay hidden.
+    let secret = Input::Text {
+        secret: true,
+        form: None,
+        limits: Limits::default(),
+        preset: None,
+    };
+    let text = Answer::Reply(vec![Some(Value::Text(owned("hunter2")))]);
+    let asked = offer(vec![question("Password?", secret)]);
+    assert_eq!(outcome(asked, text), Outcome::Misfit);
+}
+
+#[test]
+fn an_empty_own_text_adds_no_word() {
+    let option = Choice {
+        label: owned("One"),
+        about: None,
+        preview: None,
+    };
+    let choice = Input::Choice {
+        options: vec![option],
+        several: true,
+        own_text: true,
+        limits: Limits::default(),
+        preset: Vec::new(),
+    };
+    let answer = Answer::Reply(vec![Some(Value::Choice {
+        places: vec![0],
+        own: Some(String::new()),
+    })]);
+    let asked = offer(vec![question("Which?", choice)]);
+    let expected = Outcome::Replied(vec![(owned("Which?"), Reply::Words(owned("One")))]);
+    assert_eq!(outcome(asked, answer), expected);
 }
