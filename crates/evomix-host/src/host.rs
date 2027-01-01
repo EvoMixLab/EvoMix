@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use crate::attachments::Attachments;
+use crate::attachments::{Attachments, Uncleaned};
 use crate::{
     AttachError, Attachment, Event, SessionEvent, SessionId, SessionSummary, Source, Store,
     StoreError,
@@ -124,13 +124,13 @@ impl Host {
     }
 
     /// Removes what earlier hosts have left, except these attachments, which are still in drafts.
-    /// What was sent stays with its session.
-    pub async fn keep_attachments(&self, ids: &[String]) -> Result<(), StoreError> {
+    /// What was sent stays with its session. Returns what could not be removed.
+    pub async fn keep_attachments(&self, ids: &[String]) -> Vec<Uncleaned> {
         self.attachments.keep_only(ids).await
     }
 
-    /// Removes the attachments of deleted sessions.
-    pub async fn clean_attachments(&self) -> Result<(), StoreError> {
+    /// Removes the attachments of deleted sessions. Returns what could not be removed.
+    pub async fn clean_attachments(&self) -> Vec<Uncleaned> {
         self.attachments.clean().await
     }
 }

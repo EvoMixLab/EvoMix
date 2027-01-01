@@ -27,7 +27,7 @@ pub mod terminal;
 mod watcher;
 
 pub use agent::{Agent, Part, Setup, Step};
-pub use attachments::{AttachError, Source, Unsendable};
+pub use attachments::{AttachError, Source, Uncleaned, Unsendable};
 pub use bridge::ClaudeCode;
 pub use claude_code::ClaudeCode as ClaudeCodeDriver;
 pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};

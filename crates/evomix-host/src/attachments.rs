@@ -11,24 +11,24 @@ mod path;
 mod remove;
 mod take;
 
+use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_protocol::Attachment;
-use tokio::fs::canonicalize;
 use tokio::process::Command;
 use tokio::sync::Semaphore;
-use tokio::task::spawn_blocking;
 use tokio::time::{Instant, timeout_at};
 
 use crate::{Store, StoreError};
 use convert::{SIPS, convert};
-use disks::Disks;
+use disks::{Disks, LATE};
 pub use error::{AttachError, Unsendable};
 pub(crate) use files::Files;
 use remove::Leftovers;
+pub use remove::Uncleaned;
 use take::{Taken, take};
 
 /// How many files are read at a time.
@@ -59,25 +59,38 @@ pub(crate) struct Attachments {
     disks: Disks,
     readers: Arc<Semaphore>,
     converters: Arc<Semaphore>,
+    patience: Duration,
 }
 
 impl Attachments {
     /// Neither creates nor removes anything. What earlier hosts have left stays for now.
     pub async fn open(store: &Store) -> Result<Self, StoreError> {
-        // The database can be opened through a symbolic link, and the copies have to be the same.
-        let database = canonicalize(store.path())
-            .await
-            .map_err(|error| StoreError::failed(store.path(), error))?;
-        let folder: Arc<Path> = database.with_file_name("attachments").into();
+        Self::open_with(store, PATIENCE).await
+    }
+
+    /// Like open, with this much time for reading and removing. Tests give less.
+    async fn open_with(store: &Store, patience: Duration) -> Result<Self, StoreError> {
+        // What opening reads shares one limit, so that opening takes at most that long.
+        let deadline = Instant::now() + patience;
         let disks = Disks::new();
+        // The database can be opened through a symbolic link, and the copies have to be the same.
+        let path = store.path().to_owned();
+        let database = match disks.ask(deadline, move || fs::canonicalize(path)).await {
+            Some(database) => database.map_err(|error| StoreError::failed(store.path(), error))?,
+            None => return Err(StoreError::failed(store.path(), LATE)),
+        };
+        let folder: Arc<Path> = database.with_file_name("attachments").into();
+        let leftovers = Leftovers::find(store, &folder, &disks, deadline).await?;
+        let files = Files::open(folder.clone(), disks.clone(), deadline).await?;
         Ok(Self {
             store: store.clone(),
-            leftovers: Arc::new(Leftovers::find(store, &folder).await?),
-            files: Files::open(folder.clone(), disks.clone()).await,
+            leftovers: Arc::new(leftovers),
+            files,
             folder,
             disks,
             readers: Arc::new(Semaphore::new(READERS)),
             converters: Arc::new(Semaphore::new(CONVERTERS)),
+            patience,
         })
     }
 
@@ -100,8 +113,7 @@ impl Attachments {
         let folder = self.folder.clone();
         let taken = self.read(move || take(source, &folder)).await?;
         if let Err(error) = self.keep(&taken).await {
-            // Dropping it removes the copy, and a disk can be slow.
-            let _ = spawn_blocking(move || drop(taken)).await;
+            self.discard(taken).await;
             return Err(error);
         }
         if let Some(folder) = taken.folder {
@@ -120,13 +132,26 @@ impl Attachments {
         stored.map_err(AttachError::Store)
     }
 
+    /// Removes the copy of something that is not kept, within the limit and the threads of the other work
+    /// with disks. A copy that stays has no record, so the next sweep finds it.
+    async fn discard(&self, taken: Taken) {
+        let Some(folder) = taken.folder else { return };
+        // Dropping the folder here would remove the copy outside the limit, so only its path goes on.
+        let path = folder.keep();
+        let deadline = Instant::now() + self.patience;
+        let _ = self
+            .disks
+            .ask(deadline, move || fs::remove_dir_all(path))
+            .await;
+    }
+
     /// Does work that reads files. The thirty seconds start with the call, so they include the wait for a
     /// place. If a disk does not answer, the work keeps its thread, but not the place of the next one.
     async fn read<T: Send + 'static>(
         &self,
         work: impl FnOnce() -> Result<T, AttachError> + Send + 'static,
     ) -> Result<T, AttachError> {
-        let deadline = Instant::now() + PATIENCE;
+        let deadline = Instant::now() + self.patience;
         let place = timeout_at(deadline, self.readers.acquire())
             .await
             .map_err(|_| AttachError::Slow)?;

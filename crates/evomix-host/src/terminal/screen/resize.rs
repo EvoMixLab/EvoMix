@@ -1,11 +1,17 @@
 //! A new size, and what the emulator leaves behind when the window gets wider or narrower.
 
+use std::time::Duration;
+
 use alacritty_terminal::grid::{Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::Term;
 use alacritty_terminal::term::cell::{Cell, Flags};
+use tokio::time::Instant;
 
 use super::{Crashed, Listener, Screen, Size};
+
+/// Long enough for a program on a busy computer. Some never draw again by themselves.
+const REDRAW: Duration = Duration::from_secs(1);
 
 impl Screen {
     /// Needs at least two columns: with one, the emulator looks for room for a wide letter forever.
@@ -22,6 +28,7 @@ impl Screen {
         self.has_spare_rows = true;
         self.columns = columns;
         self.rows = rows;
+        self.redraws_until = Some(Instant::now() + REDRAW);
         if self.is_full_screen() {
             self.clear_halves_at_the_edge();
             self.first_was_resized = true;
