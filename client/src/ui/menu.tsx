@@ -1,6 +1,6 @@
 import { Check } from "lucide";
 import type { IconNode } from "lucide";
-import { effect, signal, Text } from "nsh";
+import { computed, linkedSignal, Text } from "nsh";
 import type { JSX } from "nsh";
 import {
   Menu as BaseMenu,
@@ -23,18 +23,19 @@ export interface MenuProps {
 }
 
 export function Menu(props: MenuProps) {
-  const isOpen = signal(false);
-  // It stays closed after the pause, so it takes no keys from somebody who writes elsewhere.
-  effect(() => {
-    if (props.paused) isOpen.set(false);
+  const isPaused = computed(() => Boolean(props.paused));
+  // It stays closed after a pause, so it takes no keys from somebody who writes elsewhere.
+  const isOpen = linkedSignal(() => {
+    isPaused();
+    return false;
   });
   return (
     <BaseMenu
       trigger={props.trigger}
-      open={isOpen() && !props.paused}
+      open={isOpen()}
       // Its `onOpen` does not come when somebody opens the menu again while it fades out.
       onOpenChange={({ open }) => {
-        const opens = open && !props.paused;
+        const opens = open && !isPaused();
         isOpen.set(opens);
         if (opens) props.onOpen?.();
       }}
