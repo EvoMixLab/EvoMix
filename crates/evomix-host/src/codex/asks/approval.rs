@@ -1,9 +1,10 @@
 //! What Codex wants a person to allow.
 
-use evomix_protocol::{Action, Approval, FileEdit, Grant};
+use evomix_protocol::{Action, Approval, Grant};
+use serde_json::Value;
 
 use super::fields::{Fields, Unclear};
-use super::rights;
+use super::{edits, rights};
 
 /// What changes nothing about what the person allows. The last ones would write into the files of
 /// Codex, which EvoMix never offers.
@@ -56,16 +57,16 @@ pub fn command(method: &str, mut fields: Fields) -> Result<Approval, Unclear> {
     })
 }
 
-pub fn files(fields: Fields, files: Vec<FileEdit>, has_reason: bool) -> Result<Approval, Unclear> {
-    if files.is_empty() {
-        let missing = "Codex has not said what it wants to change in which files.";
-        return Err(Unclear::Incomplete(missing.to_owned()));
-    }
+/// Codex only names the call in its request, so `item` is what it has said about this before.
+pub fn files(fields: Fields, item: Value, has_reason: bool) -> Result<Approval, Unclear> {
+    let item: Fields = serde_json::from_value(item).unwrap_or_default();
+    let (files, mut details) = edits::read(item)?;
+    details.extend(others(fields).details());
     // Codex forgets the permission if it has given a reason.
     let same = (!has_reason).then_some(Grant::SameFiles);
     Ok(Approval {
         action: Action::Files(files),
-        details: others(fields).details().collect(),
+        details,
         grants: same.into_iter().collect(),
         only_subagent: false,
     })

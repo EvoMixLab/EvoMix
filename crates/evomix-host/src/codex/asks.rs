@@ -1,23 +1,27 @@
 //! What Codex asks a person, from its request to the line with the answer.
 
 mod approval;
+mod edits;
 mod fields;
 mod names;
 mod rights;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use evomix_protocol::{About, Answer, Refusals, Request, Why};
 use serde_json::{Value, json};
 
 use self::fields::{Fields, Unclear};
 use self::names::Names;
-use super::changes::Changes;
-use super::message::Message;
+use super::calls::Calls;
+use super::message::{self, Message};
 use crate::{Event, Step};
 
 const COMMAND: &str = "item/commandExecution/requestApproval";
 const FILES: &str = "item/fileChange/requestApproval";
+
+/// How EvoMix calls its own request to end a turn. The identifier of the turn follows.
+pub const INTERRUPT: &str = "interrupt:";
 
 /// Whether EvoMix asks a person. It cannot do so yet for an input or a connection, which Codex
 /// requests like a command.
@@ -33,9 +37,11 @@ const LARGEST: usize = 32 << 20;
 pub struct Asks {
     /// What Codex waits for, in the order in which it has asked.
     open: Vec<Open>,
+    /// The turn of each thread that has begun last.
+    turns: HashMap<String, String>,
     /// The tool calls that the conversation shows.
-    calls: HashSet<String>,
-    changes: Changes,
+    shown: HashSet<String>,
+    calls: Calls,
     names: Names,
 }
 
@@ -82,13 +88,13 @@ impl Asks {
         let mut approval = if method == COMMAND {
             approval::command(method, fields)?
         } else {
-            let files = self.changes.of(&thread, &item);
-            approval::files(fields, files, reason.is_some())?
+            let call = self.calls.item(&thread, &item);
+            approval::files(fields, call, reason.is_some())?
         };
         approval.only_subagent = !is_own;
         let request = Request {
             subagent: None,
-            call: (is_own && self.calls.contains(&item)).then_some(item),
+            call: (is_own && self.shown.contains(&item)).then_some(item),
             reason,
             // A reason goes to Codex as a message, and a subagent would not get it.
             refusals: Refusals {
@@ -133,10 +139,9 @@ impl Asks {
         step
     }
 
-    /// Codex says who a subagent is. `None` if this is no answer to what was asked.
-    pub fn named(&mut self, answer: &Message, own: Option<&str>) -> Option<Step> {
-        let thread = answer.id.as_ref()?.as_str()?;
-        let is_wanted = self.names.answered(thread, &answer.result);
+    /// Codex says who a subagent is. `None` if nobody has asked for this thread.
+    pub fn named(&mut self, thread: &str, answer: &Value, own: Option<&str>) -> Option<Step> {
+        let is_wanted = self.names.answered(thread, answer);
         is_wanted.then(|| self.tell(own))
     }
 
@@ -153,9 +158,15 @@ impl Asks {
             Answer::Refuse { goes_on: false, .. } => ("cancel", true),
             Answer::Refuse { .. } | Answer::Reply(_) => ("decline", false),
         };
-        let others = |other: &Open| ends_turn && other.turn == open.turn;
+        // A script can go on in a later turn, and `cancel` would only end its own one.
+        let running = self.turns.get(&open.thread);
+        let line = match running.filter(|running| ends_turn && **running != open.turn) {
+            Some(running) => interrupt(&open.thread, running),
+            None => decision(&open.id, word),
+        };
+        let others = |other: &Open| ends_turn && other.thread == open.thread;
         Step {
-            lines: vec![decision(&open.id, word)],
+            lines: vec![line],
             // Codex forgets them, and says so only when the turn has ended.
             events: self.withdraw(others),
             ..Step::default()
@@ -164,30 +175,34 @@ impl Asks {
 
     /// What a notification says about the open requests. It can come from any thread.
     pub fn notice(&mut self, method: &str, params: &Value) -> Vec<Event> {
+        let thread = params["threadId"].as_str().unwrap_or_default();
+        let turn = params["turn"]["id"].as_str().unwrap_or_default();
         match method {
-            "item/started" if params["item"]["type"] == "fileChange" => {
-                self.changes.begin(params);
-                Vec::new()
+            "item/started" => self.calls.begin(params),
+            "item/completed" => self.calls.end(params),
+            "serverRequest/resolved" => {
+                return self.withdraw(|open| open.id == params["requestId"]);
             }
-            "item/completed" => {
-                self.changes.end(params);
-                Vec::new()
+            // Codex drops all requests of a thread then, whatever turn they name.
+            "turn/started" => {
+                self.turns.insert(thread.to_owned(), turn.to_owned());
+                return self.withdraw(|open| open.thread == thread);
             }
-            "serverRequest/resolved" => self.withdraw(|open| open.id == params["requestId"]),
-            "turn/completed" => {
-                let turn = params["turn"]["id"].as_str().unwrap_or_default();
-                self.changes.end_turn(turn);
-                self.withdraw(|open| open.turn == turn)
+            // It can begin a turn while it still finishes the one before.
+            "turn/completed" if self.turns.get(thread).is_none_or(|last| last == turn) => {
+                self.calls.end_all(thread);
+                return self.withdraw(|open| open.thread == thread);
             }
-            _ => Vec::new(),
+            _ => {}
         }
+        Vec::new()
     }
 
     /// Remembers the tool calls that a request can belong to.
     pub fn told(&mut self, step: &Step) {
         for event in &step.events {
             if let Event::ToolStarted { id, .. } = event {
-                self.calls.insert(id.clone());
+                self.shown.insert(id.clone());
             }
         }
     }
@@ -205,4 +220,9 @@ impl Asks {
 
 fn decision(id: &Value, word: &str) -> String {
     json!({ "id": id, "result": { "decision": word } }).to_string()
+}
+
+fn interrupt(thread: &str, turn: &str) -> String {
+    let params = json!({ "threadId": thread, "turnId": turn });
+    message::request(format!("{INTERRUPT}{turn}"), "turn/interrupt", &params)
 }

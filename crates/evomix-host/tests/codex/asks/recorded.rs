@@ -208,6 +208,31 @@ fn a_subagent_asks_and_goes_on_after_a_refusal() -> TestResult {
     Ok(())
 }
 
+/// The model has let a script go on, and this asks in the next turn. Codex then names the first turn,
+/// and the refusal has to end the one that runs.
+#[test]
+fn a_script_asks_in_a_later_turn() -> TestResult {
+    let mut talk = Talk::start(with_approval(ApprovalMode::ReadOnly), None, None);
+
+    let events = talk.replay(include_str!("../recordings/late.txt"))?;
+
+    let new = ("/work/late.txt", EditKind::Create, "@@ -0,0 +1 @@\n+late\n");
+    let expected = [
+        ready("00000000-0000-7000-8000-000000000050"),
+        Event::Text("Done.".to_owned()),
+        Event::Waiting,
+        started("exec-1", "shell", "/bin/zsh -lc 'echo late'"),
+        asks(0, "exec-1", Some(OUTSIDE), command("echo late", Vec::new())),
+        finished("exec-1", "late\n", false),
+        started("exec-2", "apply_patch", "add /work/late.txt\nlate\n"),
+        asks(1, "exec-2", None, files(&[new])),
+        Event::Waiting,
+    ];
+    assert_eq!(events, expected);
+    assert_eq!((talk.taken, talk.start_again), (2, false));
+    Ok(())
+}
+
 /// The model of this session was a real one.
 #[test]
 fn a_model_reads_that_both_were_refused() -> TestResult {

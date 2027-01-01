@@ -150,11 +150,33 @@ fn a_request_of_a_subagent_ends_with_its_own_turn() -> TestResult {
 
 #[test]
 fn nobody_hears_of_a_request_that_is_over_before_its_name_is_known() -> TestResult {
+    let ends: [fn(&mut Talk); 2] = [
+        |talk| super::withdrawn::resolve(talk, "other", 0),
+        |talk| {
+            let turn = json!({"id": "turn-7", "status": "completed"});
+            let params = json!({"threadId": "other", "turn": turn});
+            notify(talk, "turn/completed", params);
+        },
+    ];
+    for (case, end) in ends.into_iter().enumerate() {
+        let mut talk = ready()?;
+        run(&mut talk, 0);
+        end(&mut talk);
+        says(&mut talk, "other", json!({"agentNickname": "Pauli"}));
+        assert_eq!(talk.take_events(), [], "case {case}");
+    }
+    Ok(())
+}
+
+/// Calls of different threads can have the same identifier.
+#[test]
+fn a_subagent_does_not_ask_for_a_call_of_codex() -> TestResult {
     let mut talk = ready()?;
+    super::begin_command(&mut talk);
+    talk.take_events();
     run(&mut talk, 0);
-    super::withdrawn::resolve(&mut talk, "other", 0);
     says(&mut talk, "other", json!({"agentNickname": "Pauli"}));
-    assert_eq!(talk.take_events(), []);
+    assert_eq!(talk.take_events(), [asked(0, from("Pauli")?)]);
     Ok(())
 }
 

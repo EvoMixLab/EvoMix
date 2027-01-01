@@ -1,6 +1,7 @@
 //! Codex through `codex app-server`, which exchanges one JSON message per line.
 
 mod asks;
+mod calls;
 mod changes;
 mod given;
 mod hook;
@@ -17,7 +18,7 @@ use std::path::PathBuf;
 use evomix_protocol::Answer;
 use serde_json::{Value, json};
 
-use self::asks::Asks;
+use self::asks::{Asks, INTERRUPT};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
@@ -63,6 +64,9 @@ pub enum ApprovalMode {
 const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
 
+const NOT_ENDED: &str =
+    "Codex could not end its turn.\nStop the agent, and then send a message to go on.";
+
 impl Codex {
     pub fn new(settings: CodexSettings) -> Self {
         Self {
@@ -94,8 +98,8 @@ impl Codex {
             }
             (None, Some(request)) => self.response(request, message),
             (None, None) => {
-                let name = self.asks.named(&message, self.thread.as_deref());
-                name.unwrap_or_else(|| message::unreadable(line))
+                let step = self.answered(&message);
+                step.unwrap_or_else(|| message::unreadable(line))
             }
         }
     }
@@ -106,6 +110,21 @@ impl Codex {
         } else {
             request::refuse(method, &message)
         }
+    }
+
+    /// Codex answers a request that is not about a message. `None` if there was none.
+    fn answered(&mut self, message: &Message) -> Option<Step> {
+        let request = message.id.as_ref()?.as_str()?;
+        let Some(turn) = request.strip_prefix(INTERRUPT) else {
+            let thread = self.thread.as_deref();
+            return self.asks.named(request, &message.result, thread);
+        };
+        // The turn can also have ended by itself in the meantime.
+        let error = message.error.as_ref();
+        let error = error.filter(|_| self.turns.is_running(turn));
+        Some(error.map_or_else(Step::default, |error| {
+            message::failed(format!("{NOT_ENDED}\n{}", error.message))
+        }))
     }
 
     fn response(&mut self, request: u64, message: Message) -> Step {

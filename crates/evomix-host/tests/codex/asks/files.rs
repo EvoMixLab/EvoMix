@@ -4,7 +4,7 @@ use serde_json::{Value, json};
 use super::{FILES, approval, ask, asked, decisions, is_refused, line_for, only_approval, request};
 use crate::TestResult;
 use crate::replay::Talk;
-use crate::thread::{end_turn, item, ready};
+use crate::thread::{end_turn, item, ready, start_turn};
 
 const NOT_SAID: &str = "Codex asked without saying what it wants to do.\nEvoMix refused it.\n\
     Codex has not said what it wants to change in which files.";
@@ -142,6 +142,77 @@ fn several_changes_keep_their_order_and_their_differences() -> TestResult {
     Ok(())
 }
 
+/// Codex also ends a line there, and writes the next one right behind it. Its sign would get lost.
+#[test]
+fn a_line_that_ends_with_a_carriage_return_has_a_line_of_its_own() -> TestResult {
+    let hunk = "@@ -1,3 +1,4 @@\n // Start\r+evil();\r-old();\r\n main();\r";
+    let separated = "@@ -1,3 +1,4 @@\n // Start\r\n+evil();\r\n-old();\r\n main();\r\n";
+    let moved = format!("{hunk}\n\nMoved to: /work/b.txt");
+    let to = EditKind::Move {
+        to: "/work/b.txt".to_owned(),
+    };
+    for (diff, target, kind) in [
+        (hunk, None, EditKind::Change),
+        (moved.as_str(), Some("/work/b.txt"), to),
+    ] {
+        let kinds = json!({"type": "update", "move_path": target});
+        let changes = json!([{"path": "/work/a.txt", "kind": kinds, "diff": diff}]);
+        assert_eq!(shown(&changes)?, [edit("/work/a.txt", kind, separated)]);
+    }
+    Ok(())
+}
+
+/// The person has to see what a later version of Codex says about a change.
+#[test]
+fn what_evomix_does_not_know_about_a_change_is_a_detail() -> TestResult {
+    let mut talk = ready()?;
+    let call = json!({"type": "fileChange", "id": "call-1", "status": "inProgress",
+        "startedAtMs": 0, "completedAtMs": null, "environmentId": "cloud-7",
+        "changes": [{"path": "/work/a.txt", "diff": "one\n", "mode": "100755",
+            "kind": {"type": "add", "overwrites": true}}]});
+    item(&mut talk, "item/started", call);
+    talk.take_events();
+    ask(&mut talk, 0, FILES, json!({}));
+    let detail = |name: &str, value: &str| Detail {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    };
+    let expected = [
+        detail("environmentId", "cloud-7"),
+        detail("overwrites", "true"),
+        detail("mode", "100755"),
+    ];
+    assert_eq!(only_approval(&mut talk)?.details, expected);
+    Ok(())
+}
+
+#[test]
+fn a_change_that_cannot_be_read_is_refused() -> TestResult {
+    let says_nothing = "Codex asked without saying what it wants to do.\nEvoMix refused it.";
+    let cannot = "Codex asked for something that EvoMix cannot show.\nEvoMix refused it.";
+    for (change, reason) in [
+        (
+            json!({"kind": {"type": "add"}, "diff": ""}),
+            format!("{says_nothing}\nThe request has no `path`."),
+        ),
+        (
+            json!({"path": "/work/a.txt", "kind": {"type": "add"}}),
+            format!("{says_nothing}\nThe request has no `diff`."),
+        ),
+        (
+            json!({"path": "/work/a.txt", "kind": {"type": "link"}, "diff": "/etc"}),
+            format!("{cannot}\na change of the kind link"),
+        ),
+    ] {
+        let mut talk = ready()?;
+        begin(&mut talk, &json!([change]));
+        talk.take_events();
+        ask(&mut talk, 0, FILES, json!({}));
+        is_refused(&mut talk, &reason)?;
+    }
+    Ok(())
+}
+
 #[test]
 fn a_change_that_codex_has_not_reported_is_refused() -> TestResult {
     let nothing: fn(&mut Talk) = |_| {};
@@ -182,6 +253,8 @@ fn the_changes_of_another_thread_do_not_count() -> TestResult {
 #[test]
 fn a_change_stays_known_until_it_is_done() -> TestResult {
     let mut talk = ready()?;
+    // Codex can begin a turn while it still finishes the one before.
+    start_turn(&mut talk, "turn-1");
     begin(&mut talk, &new_file("one\n"));
     end_turn(&mut talk, "turn-0");
     talk.take_events();

@@ -20,8 +20,8 @@ pub struct ResponseError {
     pub message: String,
 }
 
-pub fn request(id: u64, method: &str, params: &Value) -> String {
-    json!({ "id": id, "method": method, "params": params }).to_string()
+pub fn request(id: impl Into<Value>, method: &str, params: &Value) -> String {
+    json!({ "id": id.into(), "method": method, "params": params }).to_string()
 }
 
 /// What Codex learns about EvoMix with `initialize`. Without the first capability, Codex leaves out

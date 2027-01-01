@@ -142,3 +142,9 @@ fn decisions(ask: impl Fn(&mut Talk)) -> TestResult {
     }
     Ok(())
 }
+
+/// The line with which EvoMix ends a turn that no answer would end.
+fn interrupt(turn: &str) -> Value {
+    json!({"id": format!("interrupt:{turn}"), "method": "turn/interrupt",
+        "params": {"threadId": "mine", "turnId": turn}})
+}

@@ -2,6 +2,8 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 
+use crate::codex::message;
+
 /// How the subagents are called, by their threads. Codex only tells when EvoMix asks.
 #[derive(Default)]
 pub struct Names(HashMap<String, Option<String>>);
@@ -19,8 +21,7 @@ impl Names {
         }
         self.0.insert(thread.to_owned(), None);
         let params = json!({ "threadId": thread, "includeTurns": false });
-        let line = json!({ "id": thread, "method": "thread/read", "params": params });
-        Some(line.to_string())
+        Some(message::request(thread, "thread/read", &params))
     }
 
     /// Reads the answer. `false` if EvoMix has not asked for this.
