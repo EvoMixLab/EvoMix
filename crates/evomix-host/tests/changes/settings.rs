@@ -36,12 +36,16 @@ async fn root(folder: &Path) -> TestResult<Root> {
     })
 }
 
-/// The `git` of somebody with this home folder.
+/// The `git` of somebody with this home folder, without the settings of this computer.
 async fn git(variables: &[(&str, &Path)]) -> TestResult<Git> {
     let path = std::env::var_os("PATH")
         .map(PathBuf::from)
         .unwrap_or_default();
-    let variables = variables.iter().copied().chain([("PATH", path.as_path())]);
+    let others = [
+        ("PATH", path.as_path()),
+        ("GIT_CONFIG_SYSTEM", Path::new("/dev/null")),
+    ];
+    let variables = variables.iter().copied().chain(others);
     Ok(Git::find(variables.collect::<Environment>()).await?)
 }
 
@@ -81,7 +85,7 @@ async fn passes_on_what_decides_how_files_are_read() -> TestResult {
             ignoreCase = false
             precomposeUnicode = true
             symlinks = false
-            sparseCheckout = true
+            sparseCheckout
             sparseCheckoutCone = false
         ",
     )?;
@@ -165,6 +169,27 @@ async fn the_default_file_of_ignored_names_counts() -> TestResult {
 }
 
 #[tokio::test]
+async fn finds_the_home_folder_as_git_does() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let git = git(&[("HOME", &lab.home)]).await?;
+    let home = lab.home.display();
+    for (value, path) in [
+        ("~/mine", format!("{home}/mine")),
+        ("~//mine", format!("{home}//mine")),
+        ("~me/mine", "~me/mine".to_owned()),
+        ("/mine", "/mine".to_owned()),
+        // Since 2.52, Git does not mind if this one is missing. It never does for the names to ignore.
+        (":(optional)~/mine", format!("{home}/mine")),
+    ] {
+        lab.git(&shop, &["config", "core.excludesFile", value])?;
+        let options = passed_on(&git, &shop).await?;
+        assert_eq!(options["core.excludesFile"], path, "{value}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_repository_around_a_folder_has_no_say() -> TestResult {
     let lab = Lab::new()?;
     lab.repository("people/me")?;
@@ -182,20 +207,27 @@ async fn a_repository_around_a_folder_has_no_say() -> TestResult {
 #[tokio::test]
 async fn a_folder_without_a_repository_is_read_as_after_git_init() -> TestResult {
     let lab = Lab::new()?;
-    let notes = lab.place.join("Notes");
-    fs::create_dir(&notes)?;
     let git = git(&[("HOME", &lab.home)]).await?;
-    assert!(
-        passed_on(&git, &notes)
-            .await?
-            .contains_key("core.ignoreCase")
-    );
-    fs::write(notes.join("Read me.txt"), "")?;
-    let before = passed_on(&git, &notes).await?;
+    let of_the_person = lab.home.join(".gitconfig");
+    for (name, settings) in [
+        ("Notes", ""),
+        ("Notes/2026/12", ""),
+        (
+            "Other",
+            "[core]\nignoreCase = false\nprecomposeUnicode = false\n",
+        ),
+    ] {
+        fs::write(&of_the_person, settings)?;
+        let notes = lab.place.join(name);
+        fs::create_dir_all(&notes)?;
+        let before = passed_on(&git, &notes).await?;
 
-    lab.git(&notes, &["init", "--quiet"])?;
+        let mut init = lab.git_command(&notes);
+        init.env("GIT_CONFIG_GLOBAL", &of_the_person);
+        assert!(init.args(["init", "--quiet"]).status()?.success());
 
-    assert_eq!(passed_on(&git, &notes).await?, before);
+        assert_eq!(passed_on(&git, &notes).await?, before, "{name}");
+    }
     Ok(())
 }
 
@@ -213,6 +245,46 @@ async fn knows_the_format_of_the_contents() -> TestResult {
 
         assert_eq!(settings.sha256, sha256);
     }
+
+    // Git goes by the repository alone.
+    fs::write(
+        lab.home.join(".gitconfig"),
+        "[extensions]\nobjectFormat = sha256\n",
+    )?;
+    let shop = root(&lab.place.join("sha1")).await?;
+    assert!(!Settings::read(&git, &shop).await?.sha256);
+    Ok(())
+}
+
+/// Some people keep a repository without files beside its worktrees.
+#[tokio::test]
+async fn a_repository_without_files_is_an_error() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let trees = lab.place.join("trees");
+    let all = trees.join(".all").display().to_string();
+    lab.git(&shop, &["clone", "--quiet", "--bare", ".", &all])?;
+    fs::write(trees.join(".git"), "gitdir: ./.all\n")?;
+    lab.git(&trees, &["worktree", "add", "--quiet", "main"])?;
+    let git = git(&[("HOME", &lab.home)]).await?;
+    let for_this_one_alone: [&[&str]; 3] = [
+        &["config", "extensions.worktreeConfig", "true"],
+        &["config", "--worktree", "core.bare", "true"],
+        &["config", "--local", "--unset", "core.bare"],
+    ];
+    for changes in [&[][..], &for_this_one_alone] {
+        for change in changes {
+            lab.git(&trees, change)?;
+        }
+
+        let error = Settings::read(&git, &root(&trees).await?).await.err();
+
+        let error = error.ok_or("it has no files")?.to_string();
+        let words = "git config failed: this repository is bare, so it has no files";
+        assert_eq!(error, words);
+        let worktree = passed_on(&git, &trees.join("main")).await?;
+        assert_eq!(worktree["core.symlinks"], "true");
+    }
     Ok(())
 }
 
@@ -220,6 +292,10 @@ async fn knows_the_format_of_the_contents() -> TestResult {
 async fn a_repository_that_git_cannot_read_is_an_error() -> TestResult {
     let lab = Lab::new()?;
     let shop = lab.repository("shop")?;
+    fs::write(
+        lab.home.join(".gitconfig"),
+        "[core]\nrepositoryformatversion = 0\n",
+    )?;
     let git = git(&[("HOME", &lab.home)]).await?;
     for (config, words) in [
         ("[core]\nrepositoryformatversion = 99\n", "found 99"),

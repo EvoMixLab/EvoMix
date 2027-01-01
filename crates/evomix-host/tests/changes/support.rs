@@ -1,6 +1,5 @@
 use std::ffi::OsStr;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -9,12 +8,15 @@ use tempfile::TempDir;
 
 use crate::TestResult;
 
-/// Writes a program for the shell into this folder.
+/// Writes a program for the shell into this folder. Another process does it, because nobody can start a
+/// file that is open for writing, and every program that a test starts meanwhile gets the open files.
 pub fn program(folder: &Path, name: &str, script: &str) -> TestResult<PathBuf> {
     fs::create_dir_all(folder)?;
     let path = folder.join(name);
-    fs::write(&path, format!("#!/bin/sh\n{script}\n"))?;
-    fs::set_permissions(&path, Permissions::from_mode(0o755))?;
+    let writes = r#"printf '#!/bin/sh\n%s\n' "$1" > "$0" && chmod 755 "$0""#;
+    let mut shell = Command::new("/bin/sh");
+    let written = shell.args(["-c", writes]).arg(&path).arg(script).status()?;
+    assert!(written.success());
     Ok(path)
 }
 
@@ -84,6 +86,17 @@ impl Lab {
         fs::write(folder.join("file.txt"), "one\n")?;
         self.commit(&folder)?;
         Ok(folder)
+    }
+
+    /// Changes a folder with the commands of a shell.
+    pub fn shell(folder: &Path, script: &str) -> TestResult {
+        let mut shell = Command::new("/bin/sh");
+        let done = shell
+            .args(["-e", "-c", script])
+            .current_dir(folder)
+            .status()?;
+        assert!(done.success(), "{script}");
+        Ok(())
     }
 
     /// Commits everything in this repository.

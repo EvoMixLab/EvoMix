@@ -31,16 +31,18 @@ const VARIABLES: [(&str, &str); 9] = [
 ];
 
 /// How Git notices that a file has changed, and that it starts no program for it.
-const OPTIONS: [&str; 9] = [
+const OPTIONS: [&str; 10] = [
     "core.bare=false",
     "core.fileMode=true",
     "core.trustctime=true",
     "core.checkStat=default",
-    "core.fsmonitor=false",
+    // Before 2.36, even `false` is the name of a program.
+    "core.fsmonitor=",
     "core.untrackedCache=false",
     "core.hooksPath=/dev/null",
     "core.fsync=none",
     "core.protectHFS=true",
+    "diff.ignoreSubmodules=all",
 ];
 
 /// The person's own `git`.
@@ -54,7 +56,7 @@ impl Git {
     /// The first `git` in the folders of `PATH`, as a shell would find it.
     pub async fn find(environment: Environment) -> Result<Self, GitError> {
         let path = path_of(&environment).await.ok_or(GitError::Missing)?;
-        let version = version_of(without_variables(&path, &environment)).await?;
+        let version = version_of(&path, &environment).await?;
         if version < LOWEST {
             return Err(GitError::TooOld {
                 path,
@@ -74,7 +76,8 @@ impl Git {
     }
 
     /// With the store as its repository, and with nothing of the settings of the person and the
-    /// repository. Without `root` it works on stored contents alone, so no `.gitattributes` counts.
+    /// repository. Without `root` it works on stored contents alone, so no `.gitattributes` counts. Not for
+    /// `add` and `diff-files`, because they look into submodules, which have settings of their own.
     #[cfg_attr(
         not(test),
         expect(dead_code, reason = "the snapshots of issue #15 come next")
@@ -125,11 +128,18 @@ impl Git {
 
 fn without_variables(git: &Path, environment: &Environment) -> Command {
     let mut command = Command::new(git);
-    command.env_clear().env("LC_ALL", "C");
+    // The folder in which the host was started can be gone.
+    command.current_dir("/").env_clear().env("LC_ALL", "C");
     if let Some(folders) = environment.get("PATH") {
-        command.env("PATH", folders);
+        command.env("PATH", absolute(folders));
     }
     command
+}
+
+/// Leaves out folders such as `bin`. They would be those of the repository, because Git works there.
+fn absolute(folders: &OsStr) -> OsString {
+    let folders = env::split_paths(folders).filter(|folder| folder.is_absolute());
+    env::join_paths(folders).unwrap_or_default()
 }
 
 async fn path_of(environment: &Environment) -> Option<PathBuf> {
@@ -165,13 +175,18 @@ async fn is_placeholder(git: &Path, folders: &OsStr) -> bool {
     !tools.is_ok_and(|tools| tools.is_dir())
 }
 
-async fn version_of(mut command: Command) -> Result<Version, GitError> {
+async fn version_of(git: &Path, environment: &Environment) -> Result<Version, GitError> {
+    let named = |reason| failed("--version", format!("{}: {reason}", git.display()));
+    let mut command = without_variables(git, environment);
     command.arg("--version");
-    let printed = run("--version", command, Vec::new()).await?.output;
+    let printed = match run("--version", command, Vec::new()).await {
+        Err(GitError::Failed { reason, .. }) => return Err(named(reason)),
+        printed => printed?.output,
+    };
     let text = String::from_utf8_lossy(&printed);
     version_in(&text).ok_or_else(|| {
         let start: String = text.trim().chars().take(200).collect();
-        failed("--version", format!("it printed {start:?}"))
+        named(format!("it printed {start:?}"))
     })
 }
 

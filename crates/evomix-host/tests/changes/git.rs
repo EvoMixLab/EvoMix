@@ -67,13 +67,18 @@ async fn says_which_git_is_too_old() -> TestResult {
 #[tokio::test]
 async fn a_program_that_is_no_git_is_named() -> TestResult {
     let folder = tempfile::tempdir()?;
-    program(folder.path(), "git", "echo hello")?;
-    let path = with_path([folder.path()])?;
+    for (script, reason) in [
+        ("echo hello", r#"it printed "hello""#),
+        ("echo 'no license' >&2; exit 1", "no license"),
+    ] {
+        let path = program(folder.path(), "git", script)?;
 
-    let error = Git::find(path).await.err();
+        let error = Git::find(with_path([folder.path()])?).await.err();
 
-    let error = error.ok_or("it has no version")?.to_string();
-    assert_eq!(error, r#"git --version failed: it printed "hello""#);
+        let error = error.ok_or("it has no version")?.to_string();
+        let path = path.display();
+        assert_eq!(error, format!("git --version failed: {path}: {reason}"));
+    }
     Ok(())
 }
 

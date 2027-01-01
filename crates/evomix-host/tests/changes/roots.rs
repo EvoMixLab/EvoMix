@@ -1,6 +1,6 @@
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::ErrorKind;
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::Path;
 use std::process::Command;
 use std::time::Duration;
@@ -177,15 +177,69 @@ async fn what_leads_nowhere_is_no_repository() -> TestResult {
     fs::remove_file(&place)?;
     fs::create_dir(&place)?;
     assert_eq!(repository_in(&inner).await?, None);
-    fs::write(place.join("HEAD"), "ref: refs/heads/main\n")?;
-    assert_eq!(repository_in(&inner).await?, None);
-    fs::remove_file(place.join("HEAD"))?;
-    fs::create_dir(place.join("objects"))?;
-    assert_eq!(repository_in(&inner).await?, None);
 
     // So the one around it counts.
     let found = root_around(&inner, &lab.home).await?;
     assert_eq!(found, root(&shop, whole(&shop.join(".git"))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repository_is_what_git_takes_for_one() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let inner = shop.join("inner");
+    for (change, is_one) in [
+        (":", true),
+        ("rm -r refs", false),
+        ("rm -r objects", false),
+        ("rm HEAD", false),
+        (": > HEAD", false),
+        ("echo hello > HEAD", false),
+        ("echo 'ref: refs/heads/gone' > HEAD", true),
+        ("echo ref:refs/heads/main > HEAD", true),
+        ("echo 'ref: main' > HEAD", false),
+        ("printf %040d 7 > HEAD", true),
+        ("printf %039d 7 > HEAD", false),
+        ("printf %40s name > HEAD", false),
+        ("rm HEAD; ln -s refs/heads/gone HEAD", true),
+        ("mv HEAD other; ln -s other HEAD", false),
+    ] {
+        lab.git(&shop, &["init", "--quiet", "inner"])?;
+        Lab::shell(&inner.join(".git"), change)?;
+        let top = lab.git(&inner, &["rev-parse", "--show-toplevel"])?;
+        assert_eq!(Path::new(&top) == inner, is_one, "{change}");
+
+        let found = repository_in(&inner).await?;
+
+        let git = whole(&inner.join(".git"));
+        assert_eq!(found, git.filter(|_| is_one), "{change}");
+        fs::remove_dir_all(inner.join(".git"))?;
+    }
+    Ok(())
+}
+
+/// Git goes on to the folders around, also from the folder itself. There, nobody would know why its
+/// repository does not count.
+#[tokio::test]
+async fn a_closed_repository_is_an_error_in_its_own_folder() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let (inner, place) = (shop.join("inner"), shop.join(".git"));
+    fs::create_dir(&inner)?;
+    fs::set_permissions(&place, Permissions::from_mode(0o000))?;
+
+    let (here, inside) = (
+        root_around(&shop, &lab.home).await,
+        root_around(&inner, &lab.home).await,
+    );
+
+    fs::set_permissions(&place, Permissions::from_mode(0o755))?;
+    let error = here.err().ok_or("it is closed")?;
+    assert_eq!(error.kind(), ErrorKind::PermissionDenied);
+    let words = format!("{}: Permission denied (os error 13)", place.display());
+    assert_eq!(error.to_string(), words);
+    assert_eq!(inside?, root(&inner, None));
     Ok(())
 }
 

@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
-use std::fs::{self, Permissions};
-use std::os::unix::fs::PermissionsExt;
+use std::fs;
 use std::time::Duration;
 
 use rustix::process::{Pid, test_kill_process};
@@ -9,16 +8,31 @@ use tokio::time::{pause, sleep, timeout};
 
 use super::*;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
+type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
-/// A `git` that does this for every command, and the folder in which it is.
-fn stand_in(script: &str) -> io::Result<(TempDir, Git)> {
+/// Runs commands of a shell in a folder, without the settings of this computer.
+fn shell(folder: &Path, script: &str) -> TestResult {
+    let mut shell = std::process::Command::new("/bin/sh");
+    let variables = [
+        ("GIT_CONFIG_NOSYSTEM", "1"),
+        ("GIT_CONFIG_GLOBAL", "/dev/null"),
+    ];
+    let done = shell.args(["-e", "-c", script]).envs(variables);
+    let done = done.env("HOME", folder).current_dir(folder).output()?;
+    let errors = String::from_utf8_lossy(&done.stderr);
+    assert!(done.status.success(), "{errors}");
+    Ok(())
+}
+
+/// A `git` that does this for every command, and the folder in which it is. Another process writes it, as
+/// in `tests/changes/support.rs`.
+fn stand_in(script: &str) -> TestResult<(TempDir, Git)> {
     let folder = tempfile::tempdir()?;
     let path = folder.path().join("git");
-    fs::write(&path, format!("#!/bin/sh\n{script}\n"))?;
-    fs::set_permissions(&path, Permissions::from_mode(0o755))?;
+    let writes = format!("cat > git << 'END'\n#!/bin/sh\n{script}\nEND\nchmod 755 git");
+    shell(folder.path(), &writes)?;
     let environment = [
-        ("PATH", "/usr/bin:/bin"),
+        ("PATH", ":.:bin:/usr/bin:/bin"),
         ("HOME", "/home/person"),
         ("XDG_CONFIG_HOME", "/home/person/settings"),
         ("GIT_CONFIG_GLOBAL", "/home/person/git"),
@@ -79,6 +93,8 @@ async fn nothing_of_the_person_reaches_a_command() -> TestResult {
 async fn only_the_places_of_the_settings_reach_reading() -> TestResult {
     let (folder, git) = stand_in("exec /usr/bin/env")?;
 
+    let command = git.reading(None);
+    assert_eq!(command.as_std().get_current_dir(), Some(Path::new("/")));
     assert_eq!(
         variables(git.reading(Some(folder.path()))).await?,
         expected(&[
@@ -129,6 +145,30 @@ async fn a_long_input_and_a_long_output_do_not_wait_for_each_other() -> TestResu
     Ok(())
 }
 
+/// It leaves a program behind that prints into the same file.
+#[tokio::test]
+async fn nobody_else_changes_what_it_has_printed() -> TestResult {
+    let (folder, git) = stand_in("seq 10000; seq 1000000 2000000 & sleep 0.01")?;
+
+    let ended = run("list", git.command(folder.path(), None), Vec::new()).await?;
+
+    let printed: String = (1..=10_000).map(|number| format!("{number}\n")).collect();
+    assert!(ended.output.starts_with(printed.as_bytes()));
+    Ok(())
+}
+
+/// On the disk, this file has only one byte.
+#[tokio::test]
+async fn an_output_without_an_end_does_not_fill_the_memory() -> TestResult {
+    let (folder, git) = stand_in("dd if=/dev/zero bs=1 count=1 seek=300000000 2> /dev/null")?;
+
+    let error = run("config", git.command(folder.path(), None), Vec::new()).await;
+
+    let error = error.err().ok_or("it is too long")?.to_string();
+    assert_eq!(error, "git config failed: it printed more than 300 MB");
+    Ok(())
+}
+
 #[tokio::test]
 async fn it_goes_with_everything_that_it_started() -> TestResult {
     let (folder, git) =
@@ -137,9 +177,12 @@ async fn it_goes_with_everything_that_it_started() -> TestResult {
     let mut command = git.command(folder.path(), None);
     command.current_dir(folder.path());
     let running = tokio::spawn(run("status", command, Vec::new()));
-    while !list.exists() {
-        sleep(Duration::from_millis(10)).await;
-    }
+    let is_there = async {
+        while !list.exists() {
+            sleep(Duration::from_millis(10)).await;
+        }
+    };
+    timeout(Duration::from_secs(10), is_there).await?;
     let started = fs::read_to_string(&list)?;
     let numbers: Vec<i32> = started
         .split_whitespace()
@@ -169,5 +212,77 @@ async fn a_program_that_never_ends_takes_too_long() -> TestResult {
     let error = run("status", command, Vec::new()).await.err();
 
     assert_eq!(error, Some(GitError::TimedOut));
+    Ok(())
+}
+
+/// A repository that names a program wherever it can, with a submodule that does so, too. In every file,
+/// one letter has changed, so Git has to read them. `programs` also has one with the name `false`.
+const HOSTILE: &str = r#"
+git() {
+    command git -c user.name=Me -c user.email=me@example.com -c protocol.file.allow=always "$@"
+}
+mkdir programs
+cat > programs/false << END
+#!/bin/sh
+echo "\$0" >> "$PWD/started"
+exec cat
+END
+chmod 755 programs/false
+for name in library shop; do
+    git init --quiet $name
+    echo '*.txt filter=program' > $name/.gitattributes
+    echo one > $name/file.txt
+    git -C $name add --all
+    git -C $name commit --quiet --message work
+done
+git -C shop submodule --quiet add "$PWD/library" library
+mkdir -p store/refs store/objects/info
+echo 'ref: refs/heads/none' > store/HEAD
+echo "$PWD/shop/.git/objects" > store/objects/info/alternates
+cp shop/.git/index store/index
+for name in shop shop/library; do
+    git -C $name config filter.program.clean "$PWD/programs/false"
+    git -C $name config core.fsmonitor "$PWD/programs/false"
+    echo two > $name/file.txt
+done
+"#;
+
+#[tokio::test]
+async fn nothing_of_a_repository_is_started() -> TestResult {
+    let lab = tempfile::tempdir()?;
+    let place = fs::canonicalize(lab.path())?;
+    shell(&place, HOSTILE)?;
+    let mut folders = place.join("programs").into_os_string();
+    folders.push(":");
+    folders.push(env::var_os("PATH").unwrap_or_default());
+    let git = Git::find([("PATH", folders)].into_iter().collect()).await?;
+    let started = place.join("started");
+
+    for (arguments, printed) in [
+        (&["diff", "--name-only"][..], "file.txt\n"),
+        (&["status", "--short", "-uno"], "AM file.txt\n"),
+        (&["ls-files", "--modified"], "file.txt\n"),
+        (
+            &["check-attr", "filter", "file.txt"],
+            "file.txt: filter: program\n",
+        ),
+        (&["update-index", "file.txt"], ""),
+        (&["cat-file", "blob", ":file.txt"], "two\n"),
+    ] {
+        let mut command = git.command(&place.join("store"), Some(&place.join("shop")));
+        command.args(arguments);
+        let output = run("test", command, Vec::new()).await?.output;
+        let output = String::from_utf8(output)?;
+        let output: String = output
+            .split_inclusive('\n')
+            .filter(|line| !line.starts_with("A "))
+            .collect();
+        assert_eq!(output, printed, "{arguments:?}");
+        assert!(!started.exists(), "{arguments:?}");
+    }
+
+    // Without our options, it would start.
+    shell(&place, "git -C shop status --short")?;
+    assert!(started.exists());
     Ok(())
 }

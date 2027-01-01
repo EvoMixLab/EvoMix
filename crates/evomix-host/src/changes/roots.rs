@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, ErrorKind, Read};
-use std::os::unix::ffi::OsStringExt;
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
@@ -61,8 +61,13 @@ fn around(folder: &Path, home: &Path) -> io::Result<Around> {
         if this == home || this.is_some_and(|this| above.contains(&this)) {
             break;
         }
-        if let Some(git) = repository(root)? {
-            let (folder, git) = (root.to_owned(), Some(git));
+        let git = match repository(root) {
+            // Git, too, goes on if it cannot look into one around the folder.
+            Err(_) if root != folder => None,
+            git => git?,
+        };
+        if git.is_some() {
+            let folder = root.to_owned();
             return Ok(Around::Root(Root { folder, git }));
         }
     }
@@ -86,8 +91,6 @@ fn identity(folder: &Path) -> Option<(u64, u64)> {
 /// them, such as `/usr/local`, and are no disks.
 #[cfg(target_os = "macos")]
 fn is_disk(folder: &Path) -> io::Result<bool> {
-    use std::os::unix::ffi::OsStrExt;
-
     let mounted = rustix::fs::statfs(folder)?.f_mntonname;
     let mounted = mounted.iter().map(|letter| letter.cast_unsigned());
     let name = mounted.take_while(|letter| *letter != 0);
@@ -104,9 +107,16 @@ fn is_disk(folder: &Path) -> io::Result<bool> {
 
 fn repository(folder: &Path) -> io::Result<Option<GitFolder>> {
     let place = folder.join(".git");
-    let own = match fs::metadata(&place) {
-        Ok(about) if about.is_dir() => place,
-        Ok(about) if about.is_file() => match link_in(&place)?.strip_prefix(b"gitdir: ") {
+    repository_at(&place, folder).map_err(|error| {
+        let place = place.display();
+        io::Error::new(error.kind(), format!("{place}: {error}"))
+    })
+}
+
+fn repository_at(place: &Path, folder: &Path) -> io::Result<Option<GitFolder>> {
+    let own = match fs::metadata(place) {
+        Ok(about) if about.is_dir() => place.to_owned(),
+        Ok(about) if about.is_file() => match link_in(place)?.strip_prefix(b"gitdir: ") {
             Some(path) => folder.join(OsString::from_vec(path.to_vec())),
             None => return Ok(None),
         },
@@ -117,14 +127,31 @@ fn repository(folder: &Path) -> io::Result<Option<GitFolder>> {
         Ok(path) => own.join(OsString::from_vec(path)),
         Err(error) => if_missing(error, own.clone())?,
     };
-    // Git also asks for these two before it believes that this is a repository.
-    if own.join("HEAD").symlink_metadata().is_err() || !common.join("objects").is_dir() {
+    // Git also asks for these three before it believes that this is a repository.
+    let has = |name| common.join(name).is_dir();
+    if !is_head(&own.join("HEAD")) || !has("objects") || !has("refs") {
         return Ok(None);
     }
     Ok(Some(GitFolder {
         own: fs::canonicalize(own)?,
         common: fs::canonicalize(common)?,
     }))
+}
+
+/// Whether this names a branch, or a commit.
+fn is_head(place: &Path) -> bool {
+    if let Ok(branch) = fs::read_link(place) {
+        return branch.as_os_str().as_bytes().starts_with(b"refs/");
+    }
+    let Ok(head) = link_in(place) else {
+        return false;
+    };
+    match head.strip_prefix(b"ref:") {
+        Some(branch) => branch.trim_ascii_start().starts_with(b"refs/"),
+        None => head
+            .first_chunk::<40>()
+            .is_some_and(|name| name.iter().all(u8::is_ascii_hexdigit)),
+    }
 }
 
 /// Only an error that says more than that nothing is there stays one.
