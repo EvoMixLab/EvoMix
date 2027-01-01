@@ -177,13 +177,18 @@ mod tests {
         let started = folder.path().join("started");
         let script = format!("echo $$ > '{}'; exec sleep 60", started.display());
         let converting = tokio::spawn(async move { converted(&script, &foreign).await });
-        let program = loop {
-            let program = fs::read_to_string(&started).unwrap_or_default();
-            if let Ok(program) = program.trim().parse() {
-                break Pid::from_raw(program).ok_or("it has no identifier")?;
+        // Ten seconds at most, so that a program that never starts fails the test.
+        let mut number = None;
+        for _ in 0..1_000 {
+            let text = fs::read_to_string(&started).unwrap_or_default();
+            if let Ok(found) = text.trim().parse::<i32>() {
+                number = Some(found);
+                break;
             }
             sleep(Duration::from_millis(10)).await;
-        };
+        }
+        let program = Pid::from_raw(number.ok_or("the program did not start")?)
+            .ok_or("it has no identifier")?;
 
         pause();
         advance(PATIENCE + Duration::from_secs(1)).await;

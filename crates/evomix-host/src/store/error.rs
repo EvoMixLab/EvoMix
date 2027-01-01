@@ -17,6 +17,10 @@ pub enum StoreError {
     /// What an agent did could not be stored, and so the host has stopped it. Only those who wait for
     /// its events get this, with the reason.
     Unsaved(Box<StoreError>),
+    /// A copy that cannot be removed. Its record has gone already, so it is no longer in a message.
+    Removal { path: PathBuf, reason: String },
+    /// What earlier hosts have left could not be looked for, so nothing has been removed.
+    Leftovers(Box<StoreError>),
 }
 
 impl StoreError {
@@ -69,6 +73,10 @@ impl fmt::Display for StoreError {
             Self::Failed { path, reason } => {
                 write!(formatter, "cannot use {}: {reason}", path.display())
             }
+            Self::Removal { path, reason } => {
+                write!(formatter, "cannot remove {}: {reason}", path.display())
+            }
+            Self::Leftovers(reason) => reason.fmt(formatter),
             Self::Unsaved(reason) => reason.fmt(formatter),
         }
     }

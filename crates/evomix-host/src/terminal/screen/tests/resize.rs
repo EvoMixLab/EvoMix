@@ -140,3 +140,29 @@ fn no_spare_rows_stay_behind_after_a_new_size() {
     read_lines(&mut screen, "plain\r\n", 30);
     assert_eq!(rows_made(&screen), 1013, "back on the first screen");
 }
+
+#[test]
+fn after_a_new_size_a_screen_is_not_finished_until_the_program_has_drawn_it_again() {
+    let mut screen = Screen::new(20, 10, 0);
+    read(&mut screen, b"text");
+    assert!(screen.redraws_until().is_none());
+    for (begins, ends) in [
+        (&b""[..], &b"x"[..]),
+        (b"\x1b[?2026hhalf", b" whole\x1b[?2026l"),
+    ] {
+        let columns = screen.columns() + 1;
+        assert!(screen.resize(columns, 10).is_ok());
+        assert!(screen.redraws_until().is_some());
+        read(&mut screen, begins);
+        assert!(begins.is_empty() || screen.redraws_until().is_some());
+        read(&mut screen, ends);
+        assert!(screen.redraws_until().is_none(), "the program has drawn it");
+        assert!(screen.resize(columns, 10).is_ok());
+        assert!(screen.redraws_until().is_none(), "it has this size already");
+    }
+
+    assert!(screen.resize(30, 10).is_ok());
+    read(&mut screen, b"\x1b[?2026hhalf");
+    assert!(screen.give_up_waiting().is_ok());
+    assert!(screen.redraws_until().is_none(), "nobody waits for the end");
+}
