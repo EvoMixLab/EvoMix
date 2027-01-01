@@ -1,0 +1,100 @@
+import {
+  ChevronLeft,
+  ChevronRight,
+  FileMinus2,
+  FileOutput,
+  FilePenLine,
+  FilePlus2,
+  Maximize2,
+  Minimize2,
+  Terminal,
+} from "lucide";
+import type { IconNode } from "lucide";
+import { Text, View } from "nsh";
+import type { ViewRef } from "nsh";
+import { t } from "nsh/i18n";
+import type { RequestTopic } from "evomix-native";
+import { formatCount } from "../format";
+import { Button } from "../ui/button";
+import { Icon } from "../ui/icon";
+
+const ICONS: Partial<Record<RequestTopic, IconNode>> = {
+  create: FilePlus2,
+  change: FilePenLine,
+  delete: FileMinus2,
+  move: FileOutput,
+};
+
+export interface PanelHeadProps {
+  topic?: RequestTopic;
+  title: string;
+  /** Gets the title, which can have the keyboard focus. */
+  titleRef: (title: ViewRef) => void;
+  /** The place among the open requests, from 1. */
+  place: number;
+  count: number;
+  isLarge: boolean;
+  onGo: (step: 1 | -1) => void;
+  onResize: () => void;
+}
+
+/** Says what is asked, and leads to the other requests. */
+export function PanelHead(props: PanelHeadProps) {
+  const resize = () => (props.isLarge ? t("panel.smaller") : t("panel.larger"));
+  return (
+    <View class="shrink-0 flex-row items-center gap-2 px-4 pb-1 pt-3">
+      <Icon icon={(props.topic && ICONS[props.topic]) ?? Terminal} class="size-4 tint-warning" />
+      <View
+        ref={props.titleRef}
+        class="min-w-0 flex-1 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+        role="header"
+        accessibilityLabel={props.title}
+        focusable
+      >
+        <Text class="text-base font-semibold text-foreground">{props.title}</Text>
+      </View>
+      <If when={props.count > 1}>
+        <Places place={props.place} count={props.count} onGo={props.onGo} />
+      </If>
+      <Button
+        label={resize()}
+        icon={props.isLarge ? Minimize2 : Maximize2}
+        iconOnly
+        variant="ghost"
+        size="small"
+        onPress={props.onResize}
+      />
+    </View>
+  );
+}
+
+type PlacesProps = Pick<PanelHeadProps, "place" | "count" | "onGo">;
+
+/** Such as "2 of 3", between the ways to the one before and the one after. */
+function Places(props: PlacesProps) {
+  const position = () =>
+    t("panel.position", { number: formatCount(props.place), count: formatCount(props.count) });
+  return (
+    <View class="flex-row items-center gap-1">
+      <Button
+        label={t("panel.previous")}
+        icon={ChevronLeft}
+        iconOnly
+        variant="ghost"
+        size="small"
+        disabled={props.place <= 1}
+        onPress={() => props.onGo(-1)}
+      />
+      <Text class="text-xs text-muted-foreground">{position()}</Text>
+      <Button
+        label={t("panel.next")}
+        icon={ChevronRight}
+        iconOnly
+        variant="ghost"
+        size="small"
+        disabled={props.place >= props.count}
+        onPress={() => props.onGo(1)}
+      />
+    </View>
+  );
+}

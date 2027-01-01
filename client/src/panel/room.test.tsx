@@ -1,0 +1,128 @@
+import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
+import {
+  ALLOW,
+  calm,
+  command,
+  COMPOSER,
+  exact,
+  openPanel,
+  PANEL,
+  reachAllow,
+  REFUSE,
+  sameCommand,
+  shows,
+} from "../requests-for-tests";
+
+const BOX = "role:checkbox[Allow exactly this command for this session]";
+const MORE_BELOW = "role:button[More Below]";
+const ROOM = "id:conversation-room";
+
+const lines = (count: number) =>
+  exact(Array.from({ length: count }, (_, index) => `echo line ${index + 1}`).join("\n"));
+const long = command({ text: lines(200), offers: [sameCommand] });
+
+const top = (app: App, selector: string) => app.layout(selector)!.y;
+const height = (app: App, selector: string) => app.layout(selector)!.height;
+const bottom = (app: App, selector: string) => top(app, selector) + height(app, selector);
+
+/** Whether all of it is inside the panel. */
+const isInPanel = (app: App, selector: string) =>
+  top(app, selector) >= top(app, PANEL) && bottom(app, selector) <= bottom(app, PANEL);
+
+describe("the panel", () => {
+  test("is as high as it has to be, and the composer stays where it is", async () => {
+    const { app, wait } = await openPanel({ 2: command() }, { open: [] });
+    const before = top(app, COMPOSER);
+
+    await wait([2]);
+    await app.waitFor(ALLOW);
+
+    expect(top(app, COMPOSER)).toBe(before);
+    expect(height(app, PANEL)).toBeLessThan(220);
+    expect(app.count(MORE_BELOW)).toBe(0);
+  });
+
+  test("takes at most two thirds of the room, and all of it if somebody wants that", async () => {
+    const { app } = await openPanel({ 2: long });
+    await app.waitFor(ALLOW);
+    const room = height(app, ROOM);
+
+    expect(Math.abs(height(app, PANEL) - (room * 2) / 3)).toBeLessThan(2);
+    await app.press("role:button[Show Larger]");
+    expect(height(app, PANEL)).toBeGreaterThan(room - 20);
+    expect(height(app, PANEL)).toBeLessThan(room + 1);
+    await app.press("role:button[Show Smaller]");
+
+    expect(Math.abs(height(app, PANEL) - (room * 2) / 3)).toBeLessThan(2);
+  });
+
+  test("shows its title, the check box and the buttons also in the smallest window", async () => {
+    const { app } = await openPanel({ 2: long }, { width: 720 });
+    await app.setViewport(720, 480);
+    await app.waitFor(ALLOW);
+
+    for (const part of [BOX, REFUSE, ALLOW, MORE_BELOW]) {
+      expect(isInPanel(app, part)).toBe(true);
+    }
+    expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+  });
+
+  test("has room for a reason in the smallest window", async () => {
+    const { app } = await openPanel({ 2: long }, { width: 720 });
+    await app.setViewport(720, 480);
+    await calm(app);
+    await app.press("role:button[More Ways to Refuse]");
+    await app.press("role:menuitem[Refuse with a Reason…]");
+    const field = "label:What should Codex do instead?";
+    await app.waitFor(field);
+
+    await app.type(field, "one");
+    for (let line = 0; line < 8; line++) await app.keyboard.press("shift+enter");
+
+    for (const part of [field, "role:button[Back]", "role:button[Refuse and Go On]"]) {
+      expect(isInPanel(app, part)).toBe(true);
+    }
+    expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+  });
+
+  test("says that there is more below until somebody has seen it", async () => {
+    const { app } = await openPanel({ 2: command({ text: lines(40) }) });
+    await app.waitFor(ALLOW);
+
+    for (let page = 0; app.count(MORE_BELOW) > 0 && page < 10; page++) {
+      await app.press(MORE_BELOW);
+    }
+
+    expect(app.count(MORE_BELOW)).toBe(0);
+    const place = "text:In /code/web-shop, with zsh · 40 lines";
+    expect(isInPanel(app, place)).toBe(true);
+    expect(bottom(app, place)).toBeLessThan(top(app, REFUSE));
+  });
+
+  test("scrolls with the page keys while it has the focus", async () => {
+    const { app } = await openPanel({ 2: command({ text: lines(40) }) });
+    const place = "text:In /code/web-shop, with zsh · 40 lines";
+    await app.waitFor(ALLOW);
+    const before = top(app, place);
+
+    await reachAllow(app);
+    await app.keyboard.press("pagedown");
+    expect(top(app, place)).toBeLessThan(before);
+    await app.keyboard.press("pageup");
+
+    expect(top(app, place)).toBe(before);
+  });
+});
+
+test("the composer says when the agent gets its text", async () => {
+  const { app, wait } = await openPanel({ 2: command() });
+  const LINE = "Codex gets this after your answer.";
+
+  expect(shows(app, LINE)).toBe(false);
+  await app.type(COMPOSER, "And then");
+  expect(shows(app, LINE)).toBe(true);
+  await wait([]);
+
+  expect(shows(app, LINE)).toBe(false);
+});

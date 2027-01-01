@@ -1,0 +1,190 @@
+import { describe, expect, test } from "nsh/test";
+import type { App } from "nsh/test";
+import {
+  ALLOW,
+  calm,
+  command,
+  COMPOSER,
+  exact,
+  file,
+  files,
+  openPanel,
+  PANEL,
+  reachAllow,
+  reachComposer,
+  shows,
+  stepBack,
+} from "../requests-for-tests";
+
+const ALLOW_KEYS = "mod+alt+enter";
+const two = { 2: command(), 3: command({ text: exact("ls") }) };
+
+/** Takes down what VoiceOver would say. */
+const listening = (said: string[]) => ({
+  modules: { nsh: { announce: (text: string) => said.push(text) } },
+});
+
+/** The first stop of Tab after the title shows the panel larger, if no other request is open. */
+async function isOnTitle(app: App) {
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  return app.count("role:button[Show Smaller]") === 1;
+}
+
+/** Whether the next key goes into the text field of the composer. */
+async function isInComposer(app: App) {
+  const before = app.value(COMPOSER) ?? "";
+  await app.keyboard.press("x");
+  return app.value(COMPOSER) === `${before}x`;
+}
+
+describe("the focus", () => {
+  test("goes to the title of the next request after an answer with the keys", async () => {
+    const { app, given } = await openPanel(two);
+
+    await reachComposer(app);
+    await calm(app);
+    await app.keyboard.press(ALLOW_KEYS);
+    await app.waitUntil(() => shows(app, "ls"));
+
+    expect(given.length).toBe(1);
+    expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("goes to the title of the next request after an answer with Return", async () => {
+    const { app, given } = await openPanel(two);
+
+    await calm(app);
+    await reachAllow(app);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "ls"));
+
+    expect(given.length).toBe(1);
+    expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("goes to the composer after the last answer", async () => {
+    const { app, given } = await openPanel({ 2: command() });
+
+    await calm(app);
+    await reachAllow(app);
+    await app.keyboard.press("enter");
+    await app.waitFor(PANEL, { state: "gone" });
+
+    expect(given.length).toBe(1);
+    expect(await isInComposer(app)).toBe(true);
+  });
+
+  test("goes to the composer when a request ends that has it", async () => {
+    const { app, wait } = await openPanel({ 2: command() });
+
+    await reachAllow(app);
+    await wait([]);
+
+    expect(await isInComposer(app)).toBe(true);
+  });
+
+  test("goes to the title when somebody takes a reason back", async () => {
+    const { app } = await openPanel({ 2: command() });
+
+    await calm(app);
+    await app.press("role:button[More Ways to Refuse]");
+    await app.press("role:menuitem[Refuse with a Reason…]");
+    await app.waitFor("label:What should Codex do instead?");
+    await app.keyboard.press("escape");
+
+    expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("goes to the title when there is nothing more to show", async () => {
+    const cut = exact("first", { missing: 118_500, original: null });
+    const answer = async (_session: string, _number: number, whole: boolean) => {
+      const text = whole ? exact("ls\n".repeat(60)) : cut;
+      return { request: command({ text }), problem: null };
+    };
+    const { app } = await openPanel({ 2: command() }, { answers: { "Host.request": answer } });
+
+    // More ways and Refuse stand between the button that allows and Show All.
+    await reachAllow(app);
+    await stepBack(app, 3);
+    await app.keyboard.press("enter");
+    await app.waitFor("role:button[Show All]", { state: "gone" });
+    expect(await isOnTitle(app)).toBe(true);
+
+    // Show Larger has the focus. After it come Copy and More Below.
+    for (let stop = 0; stop < 2; stop++) await app.keyboard.press("tab");
+    for (let page = 0; app.count("role:button[More Below]") > 0 && page < 10; page++) {
+      await app.keyboard.press("enter");
+    }
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+
+    expect(app.count("role:button[More Below]")).toBe(1);
+    expect(app.count("role:button[Show Larger]")).toBe(1);
+  });
+
+  test("goes to the title of the request that somebody goes to", async () => {
+    const { app } = await openPanel(two);
+
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "ls"));
+
+    // The first stop after the title leads back.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "npm test"));
+  });
+});
+
+describe("VoiceOver", () => {
+  test("reads each request once when it comes into view", async () => {
+    const said: string[] = [];
+    const change = files([file(), file({ path: exact("/code/web-shop/b.ts") })]);
+    const { app } = await openPanel(
+      { 2: command({ text: exact("npm test\nnpm run lint") }), 3: change },
+      listening(said),
+    );
+
+    await app.waitUntil(() => said.length > 0);
+    await app.press("role:button[Next Request]");
+    await app.waitUntil(() => said.length > 1);
+    await calm(app);
+
+    expect(said).toEqual([
+      "Codex wants to run a command: npm test",
+      "Codex wants to change 2 files: src/cookie.ts, b.ts",
+    ]);
+  });
+
+  test("finds the parts of a request in their order", async () => {
+    const { app } = await openPanel({ 2: command() });
+    const names = app.accessibility(PANEL)!.children.flatMap(({ name }) => name);
+
+    expect(names.indexOf("Codex wants to run a command")).toBe(0);
+    expect(names.indexOf("Command")).toBeGreaterThan(0);
+    expect(names.indexOf("Refuse")).toBeGreaterThan(names.indexOf("Command"));
+    expect(names.indexOf("Allow Once")).toBeGreaterThan(names.indexOf("More Ways to Refuse"));
+  });
+
+  test("hears what changes in a file before its lines", async () => {
+    const { app } = await openPanel({ 2: files([file()]) });
+
+    expect(app.count("role:group[src/cookie.ts, lines added: 1, removed: 1]")).toBe(1);
+  });
+});
+
+test("a button on the right that waits keeps the focus", async () => {
+  const { app, given } = await openPanel({ 2: command() });
+
+  await reachAllow(app);
+  await app.keyboard.press("enter");
+  expect(given).toEqual([]);
+  await calm(app);
+  await app.keyboard.press("enter");
+
+  expect(given.length).toBe(1);
+  expect(app.count(ALLOW)).toBe(0);
+});

@@ -5,6 +5,7 @@ import { Button } from "./button";
 import { copy } from "./copy";
 import { runs, spokenText } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
+import { whenFocusGoes } from "./focus";
 import { Warning } from "./warning";
 
 export const LOOKS = { mark: "rounded-[3px] bg-warning/25", invisible: "invisible" };
@@ -53,15 +54,7 @@ export function ExactText(props: ExactTextProps) {
         <If when={props.gap}>
           {(gap) => (
             <>
-              <View class="flex-row flex-wrap items-center gap-3">
-                <Text class="text-xs text-muted-foreground">{gap().message}</Text>
-                <Button
-                  label={t("ui.showAll")}
-                  variant="outline"
-                  size="small"
-                  onPress={() => gap().onShowAll()}
-                />
-              </View>
+              <ShowAll gap={gap()} />
               <MarkedText pieces={gap().end} />
             </>
           )}
@@ -83,6 +76,21 @@ export function ExactText(props: ExactTextProps) {
           />
         )}
       </If>
+    </View>
+  );
+}
+
+function ShowAll(props: { gap: ExactGap }) {
+  const focus = whenFocusGoes();
+  return (
+    <View class="flex-row flex-wrap items-center gap-3" {...focus}>
+      <Text class="text-xs text-muted-foreground">{props.gap.message}</Text>
+      <Button
+        label={t("ui.showAll")}
+        variant="outline"
+        size="small"
+        onPress={() => props.gap.onShowAll()}
+      />
     </View>
   );
 }

@@ -75,7 +75,8 @@ fn what_nobody_could_see_has_a_mark() {
 #[test]
 fn a_little_empty_room_stays() {
     let blanks = " ".repeat(16);
-    for whole in ["a\n\n\n\nb", "\n\n", &format!("a{blanks}b"), &blanks] {
+    let lines = ["a\n\n\n\nb", "a\n\n\n\n", "\n\n\n"];
+    for whole in lines.into_iter().chain([&*format!("a{blanks}b"), &blanks]) {
         assert_eq!(fields(&command(whole).pieces), [text(whole)], "{whole:?}");
     }
     assert_eq!(command("").pieces, []);
@@ -136,6 +137,10 @@ fn a_line_break_at_the_end_begins_no_line() {
     for (whole, lines) in [("", 0.0), ("a", 1.0), ("a\n", 1.0), ("a\n\nb", 3.0)] {
         assert_eq!(command(whole).lines, lines, "{whole:?}");
     }
+    let four = command("a\n\n\n\n\n");
+    let pieces = [text("a\n"), room(EmptyLines, 4.0), text("\n")];
+    assert_eq!(fields(&four.pieces), pieces);
+    assert_eq!(four.lines, 5.0);
 }
 
 #[test]
@@ -162,7 +167,10 @@ fn only_a_text_that_is_too_long_has_a_gap() {
 fn marks_count_for_the_length() {
     // One mark stands for all of them, so there is nothing to cut.
     let empty = command(&"\n".repeat(1_000_000));
-    assert_eq!(fields(&empty.pieces), [room(EmptyLines, 1_000_001.0)]);
+    assert_eq!(
+        fields(&empty.pieces),
+        [room(EmptyLines, 1_000_000.0), text("\n")]
+    );
 
     // Each of these has a mark of its own, which takes more room than the character.
     let hidden = command(&"a\u{200b}".repeat(10_000));

@@ -13,7 +13,7 @@ use crate::visible::{self, Layout, Purpose};
 const MOST: usize = 64 * 1024;
 /// So much shows before and after the gap.
 const SHOWN: usize = 8 * 1024;
-/// A mark counts for the length of a text as if it had this many bytes.
+/// A mark counts for the length of a text as if it had this many bytes. Most marks have about so many.
 const MARK: usize = 16;
 /// More empty lines in a row get a mark.
 const MOST_EMPTY_LINES: usize = 3;
@@ -188,7 +188,9 @@ fn add_lines<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str, begins: bool
         start..start + line.len()
     });
     let is_empty = |line: &Range<usize>| {
-        let is_whole = (begins || line.start > 0) && (ends || line.end < seen.len());
+        // A line break at the end of the text begins no line.
+        let is_ended = line.end < seen.len() || (ends && !line.is_empty());
+        let is_whole = (begins || line.start > 0) && is_ended;
         is_whole && seen[line.clone()].trim_matches(BLANKS).is_empty()
     };
     let lines: Vec<Range<usize>> = lines.collect();

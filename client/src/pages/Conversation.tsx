@@ -1,9 +1,10 @@
-import { announce, cleanup, effect, Text, View } from "nsh";
-import type { ListRef } from "nsh";
+import { announce, cleanup, effect, signal, Text, View } from "nsh";
+import type { InputRef, ListRef } from "nsh";
 import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { SessionSummary } from "evomix-native";
 import { ConversationList } from "../components/ConversationList";
+import { RequestPanel } from "../panel/RequestPanel";
 import { SessionComposer } from "../components/SessionComposer";
 import { SessionHeader } from "../components/SessionHeader";
 import { troubleTitle } from "../components/Trouble";
@@ -12,7 +13,9 @@ import { OpenConversation } from "../store/conversation";
 import type { Source } from "../store/conversation";
 import { draftOf, storeDrafts } from "../store/drafts";
 import type { Draft } from "../store/drafts";
+import { requestsOf } from "../store/requests";
 import { isAtWork, isStopping, stopAgent } from "../store/sessions";
+import { FocusHome } from "../ui/focus";
 import { goToEnd, turnPage } from "../ui/scroll";
 
 export interface ConversationProps {
@@ -31,10 +34,15 @@ export function Conversation(props: ConversationProps) {
     announce(troubleTitle(row, agent()));
   });
   const box = draftOf(id);
+  const requests = requestsOf(id);
+  /** The height between the header and the composer. */
+  const room = signal(0);
+  let field: InputRef | undefined;
   const isSlow = takesLong(() => conversation.isRead() || conversation.gap() !== null);
   let list: ListRef | undefined;
   const deliver = ({ message, text }: Draft) => Host.send(id, message, text);
   const send = async (sending: Promise<boolean>) => {
+    requests.isToldToWait.set(false);
     goToEnd(list);
     if (await sending) void conversation.follow();
   };
@@ -52,31 +60,49 @@ export function Conversation(props: ConversationProps) {
     void storeDrafts();
   });
   return (
-    <View class="flex-1">
-      <SessionHeader session={props.session} />
-      <ConversationList
-        conversation={conversation}
-        agent={agent()}
-        isBusy={isAtWork(props.session.state) || isStopping(id)}
-        isSending={box.isSending()}
-        onSendAgain={(text) => void send(box.sendAgain(text, deliver))}
-        listRef={(node) => (list = node)}
-      />
-      <If when={isSlow()}>
-        <View class="pointer-events-none absolute inset-0 items-center justify-center">
-          <Text class="text-sm text-muted-foreground">{t("session.loading")}</Text>
+    <FocusHome.Provider value={() => field?.focus()}>
+      <View class="flex-1">
+        <SessionHeader session={props.session} />
+        <View
+          class="min-h-0 flex-1"
+          testID="conversation-room"
+          onLayout={({ bounds }) => room.set(bounds.size.height)}
+        >
+          <ConversationList
+            conversation={conversation}
+            agent={agent()}
+            isBusy={isAtWork(props.session.state) || isStopping(id)}
+            isSending={box.isSending()}
+            onSendAgain={(text) => void send(box.sendAgain(text, deliver))}
+            listRef={(node) => (list = node)}
+          />
+          <RequestPanel
+            session={props.session}
+            requests={requests}
+            rows={conversation.rows}
+            box={box}
+            room={room()}
+          />
         </View>
-      </If>
-      <SessionComposer
-        box={box}
-        agent={props.session.agent}
-        state={props.session.state}
-        isStopping={isStopping(id)}
-        autoFocus={props.hasJustBegun}
-        onSend={() => void send(box.send(deliver))}
-        onStop={() => void stopAgent(id)}
-        onPage={(to) => void turnPage(list, to)}
-      />
-    </View>
+        <If when={isSlow()}>
+          <View class="pointer-events-none absolute inset-0 items-center justify-center">
+            <Text class="text-sm text-muted-foreground">{t("session.loading")}</Text>
+          </View>
+        </If>
+        <SessionComposer
+          box={box}
+          agent={props.session.agent}
+          state={props.session.state}
+          isStopping={isStopping(id)}
+          isToldToWait={requests.isToldToWait() && !conversation.rows.isMessageWaiting()}
+          hasRequest={requests.numbers().length > 0}
+          autoFocus={props.hasJustBegun}
+          inputRef={(node) => (field = node)}
+          onSend={() => void send(box.send(deliver))}
+          onStop={() => void stopAgent(id)}
+          onPage={(to) => void turnPage(list, to)}
+        />
+      </View>
+    </FocusHome.Provider>
   );
 }

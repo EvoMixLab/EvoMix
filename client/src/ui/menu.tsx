@@ -17,6 +17,8 @@ export interface MenuProps {
   /** What opens the menu, usually a `Button`. */
   trigger: JSX.Element;
   children: JSX.Element;
+  /** For a while, a press on the trigger does nothing. */
+  paused?: boolean;
   onOpen?: () => void;
 }
 
@@ -24,9 +26,10 @@ export function Menu(props: MenuProps) {
   return (
     <BaseMenu
       trigger={props.trigger}
+      open={props.paused ? false : null}
       // Its `onOpen` does not come when somebody opens the menu again while it fades out.
       onOpenChange={({ open }) => {
-        if (open) props.onOpen?.();
+        if (open && !props.paused) props.onOpen?.();
       }}
       offset={4}
       popupClass={POPUP}

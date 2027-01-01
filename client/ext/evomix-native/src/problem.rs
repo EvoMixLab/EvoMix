@@ -2,8 +2,8 @@ use std::io;
 use std::path::Path;
 
 use evomix_host::{
-    EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError, TrustError,
-    Unsendable,
+    AnswerError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError,
+    TrustError, Unsendable,
 };
 use nsh_core::prelude::*;
 
@@ -56,6 +56,10 @@ pub enum ProblemCode {
     Environment,
     /// An agent has not told its models.
     Models,
+    /// The request is not open any more.
+    Settled,
+    /// The answer does not fit the request.
+    Unfit,
 }
 
 impl Problem {
@@ -174,6 +178,16 @@ impl From<EnvironmentError> for Problem {
 impl From<ModelsError> for Problem {
     fn from(error: ModelsError) -> Self {
         Self::new(ProblemCode::Models, None, Some(error.reason))
+    }
+}
+
+impl From<AnswerError> for Problem {
+    fn from(error: AnswerError) -> Self {
+        match error {
+            AnswerError::Settled => Self::new(ProblemCode::Settled, None, None),
+            AnswerError::Unfit(_) => Self::new(ProblemCode::Unfit, None, Some(error.to_string())),
+            AnswerError::Store(failure) => failure.into(),
+        }
     }
 }
 
