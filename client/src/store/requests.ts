@@ -4,6 +4,7 @@ import { Host } from "evomix-native";
 import type { Answer, OpenRequest, Problem } from "evomix-native";
 import { mistake } from "./mistake";
 import { quitQuestion } from "./quitting";
+import type { Rows } from "./rows";
 import { session } from "./sessions";
 import { askedAbout } from "./trust";
 
@@ -82,7 +83,21 @@ export class OpenRequests {
   shown(): Asked | undefined {
     const numbers = this.numbers();
     const number = numbers.find((open) => open >= this.#chosen()) ?? numbers[0];
-    if (number === undefined) return undefined;
+    return number === undefined ? undefined : this.#asked(number);
+  }
+
+  /**
+   * Whether the agent itself waits for an answer. While only its subagents do, it goes on. `rows` are
+   * those of the conversation, and only the request on the screen has been read.
+   */
+  isAgentWaiting(rows: Rows): boolean {
+    return this.numbers().some((number) => {
+      const request = rows.request(number) ?? this.#asked(number).content();
+      return request?.subagent === null;
+    });
+  }
+
+  #asked(number: number): Asked {
     const asked = this.#known.get(number) ?? new Asked(this.#session, number);
     this.#known.set(number, asked);
     return asked;
