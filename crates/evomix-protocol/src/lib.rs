@@ -19,5 +19,6 @@ pub use request::{
 pub use session::{AgentKind, SessionState, SessionSummary};
 pub use transcript::{
     Content, Mark, News, Outcome, Reply, RequestLine, Row, ToolStatus, Topic, Transcript,
+    ends_answer,
 };
 pub use version::{IncompatibleVersion, ProtocolVersion};

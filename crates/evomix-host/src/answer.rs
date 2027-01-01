@@ -1,5 +1,7 @@
 use std::collections::HashSet;
 
+use evomix_protocol::ends_answer;
+
 use crate::{Event, Step};
 
 /// The answer that the conversation shows last. It can consist of several messages of the agent.
@@ -25,20 +27,10 @@ impl Answer {
         Some(self.text(message, text))
     }
 
-    /// These events end an answer in the conversation. Everything else can stand between two of its
-    /// texts.
+    /// The events after which the conversation begins an answer of its own. Everything else can stand
+    /// between two texts of one.
     pub fn end_at(&mut self, step: &Step) {
-        let ends = |event: &Event| {
-            matches!(
-                event,
-                Event::Taken { .. }
-                    | Event::Blocked { .. }
-                    | Event::ToolStarted { .. }
-                    | Event::Failed(_)
-                    | Event::Waiting
-            )
-        };
-        if step.events.iter().any(ends) {
+        if step.events.iter().any(ends_answer) {
             self.last = None;
         }
     }
