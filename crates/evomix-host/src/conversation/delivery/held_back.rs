@@ -3,6 +3,7 @@
 use evomix_protocol::{About, Action, Answer, Approval};
 
 use super::Delivery;
+use crate::agent::NOT_SHOWN;
 use crate::{Agent, AgentKind, Event, Step};
 
 impl<A: Agent> Delivery<A> {
@@ -14,7 +15,7 @@ impl<A: Agent> Delivery<A> {
             return (event, None);
         };
         let refusal = Answer::Refuse {
-            reason: None,
+            reason: A::TAKES_REASONS.then(|| NOT_SHOWN.to_owned()),
             goes_on: true,
         };
         let step = self.agent.answer(&id, &refusal);

@@ -20,11 +20,11 @@ use crate::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON,
 };
 use crate::acp::settings::DEFAULT_APPROVAL_EXPIRY_SECS;
+use crate::agent::NOT_SHOWN;
 use crate::fields::{Fields, Unclear};
 use crate::{AgentKind, Event, Step};
 
 const NOT_YET: &str = "EvoMix cannot ask the person yet, so it declined this.";
-const NOT_SHOWN: &str = "EvoMix could not show this to the person, so it declined this.";
 
 /// When the server cancels a request after this time, its limit has passed. It counts a little longer
 /// than the bridge, which reads the request later.
