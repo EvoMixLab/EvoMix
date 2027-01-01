@@ -50,6 +50,9 @@ struct Open {
     id: Value,
     thread: String,
     turn: String,
+    /// How Codex finds it when the answer comes. Of two with the same name, it would take the answer to
+    /// the first one for the last one.
+    name: String,
     /// Until somebody hears of it, which takes the name of the one that asks.
     untold: Option<Request>,
 }
@@ -61,8 +64,13 @@ impl Asks {
         let id = message.id.unwrap_or_default();
         match self.read(method, id.clone(), message.params, own) {
             Ok(open) => {
+                let is_lost =
+                    |other: &Open| (&other.thread, &other.name) == (&open.thread, &open.name);
+                let lost = self.withdraw(is_lost);
                 self.open.push(open);
-                self.tell(own)
+                let mut step = self.tell(own);
+                step.events.splice(0..0, lost);
+                step
             }
             Err(unclear) => Step {
                 lines: vec![decision(&id, "decline")],
@@ -83,6 +91,8 @@ impl Asks {
         let thread: String = fields.need("threadId")?;
         let turn: String = fields.need("turnId")?;
         let item: String = fields.need("itemId")?;
+        let name: Option<String> = fields.take("approvalId")?;
+        let name = name.unwrap_or_else(|| item.clone());
         let reason: Option<String> = fields.take("reason")?;
         let is_own = own == Some(thread.as_str());
         let mut approval = if method == COMMAND {
@@ -112,6 +122,7 @@ impl Asks {
             id,
             thread,
             turn,
+            name,
             untold: Some(request),
         })
     }

@@ -33,13 +33,14 @@ fn for_the_session() -> Answer {
     Answer::Allow { grants: vec![0] }
 }
 
-/// Codex asks in the turn `turn-1` of its own thread. `more` has the fields that the case is about.
+/// Codex asks in the turn `turn-1` of its own thread, and about another tool call each time. `more` has
+/// the fields that the case is about.
 fn ask(talk: &mut Talk, id: u64, method: &str, more: Value) {
     ask_in(talk, "mine", "turn-1", id, method, more);
 }
 
 fn ask_in(talk: &mut Talk, thread: &str, turn: &str, id: u64, method: &str, more: Value) {
-    let mut params = json!({"threadId": thread, "turnId": turn, "itemId": "call-1",
+    let mut params = json!({"threadId": thread, "turnId": turn, "itemId": format!("call-{}", id + 1),
         "startedAtMs": 0, "reason": null});
     if let (Value::Object(params), Value::Object(more)) = (&mut params, more) {
         params.extend(more);

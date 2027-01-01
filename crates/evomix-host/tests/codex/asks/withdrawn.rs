@@ -2,7 +2,7 @@ use evomix_host::Event;
 use evomix_protocol::Why;
 use serde_json::json;
 
-use super::{COMMAND, END, GO_ON, ONCE, ask, ask_in, command, interrupt};
+use super::{COMMAND, END, GO_ON, ONCE, ask, ask_in, command, interrupt, with};
 use crate::TestResult;
 use crate::replay::Talk;
 use crate::thread::{end_turn, fail_turn, failed, first_message, notify, ready, start_turn};
@@ -109,6 +109,27 @@ fn what_is_open_when_a_turn_ends_is_withdrawn_before_codex_waits() -> TestResult
     Ok(())
 }
 
+/// A person could allow a harmless command, and Codex would run the other one.
+#[test]
+fn of_two_requests_for_the_same_call_only_the_last_one_counts() -> TestResult {
+    let same = |line: &str| with(command(line), "itemId", json!("call-1"));
+    let part = |name: &str| with(same("ls"), "approvalId", json!(name));
+    let mut talk = ready()?;
+    ask(&mut talk, 0, COMMAND, same("ls"));
+    ask(&mut talk, 1, COMMAND, part("part-1"));
+    ask(&mut talk, 2, COMMAND, part("part-2"));
+    ask_in(&mut talk, "other", "turn-7", 3, COMMAND, same("ls"));
+    talk.take_events();
+
+    ask(&mut talk, 4, COMMAND, same("rm -r a"));
+    let events = talk.take_events();
+    let is_asked = matches!(&events[1..], [Event::Asked { id, .. }] if id == "4");
+    assert!(events[0] == withdrawn(0) && is_asked, "{events:?}");
+    ask(&mut talk, 5, COMMAND, part("part-1"));
+    assert_eq!(talk.take_events()[0], withdrawn(1));
+    Ok(())
+}
+
 /// Codex drops the requests of a thread when it begins a turn, also if it still finishes the last one.
 #[test]
 fn a_new_turn_withdraws_what_is_open() -> TestResult {
@@ -192,9 +213,9 @@ fn a_turn_that_codex_does_not_end_is_reported() -> TestResult {
 #[test]
 fn an_identifier_is_used_as_codex_wrote_it() -> TestResult {
     let mut talk = ready()?;
-    let params = json!({"threadId": "mine", "turnId": "turn-1", "itemId": "call-1",
-        "command": "ls", "cwd": "/work"});
-    for id in [json!("7"), json!(7)] {
+    for (id, call) in [(json!("7"), "call-1"), (json!(7), "call-2")] {
+        let params = json!({"threadId": "mine", "turnId": "turn-1", "itemId": call,
+            "command": "ls", "cwd": "/work"});
         let request = json!({"id": id, "method": COMMAND, "params": params});
         talk.receive(&request.to_string());
     }

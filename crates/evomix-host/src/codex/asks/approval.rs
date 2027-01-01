@@ -10,7 +10,6 @@ use super::{edits, rights};
 /// Codex, which EvoMix never offers.
 const NOT_SHOWN: &[&str] = &[
     "startedAtMs",
-    "approvalId",
     "isBlocking",
     "commandActions",
     "availableDecisions",
