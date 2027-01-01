@@ -23,8 +23,6 @@ fn the_parts_of_an_emoji_stay() {
         "👩🏽\u{200d}❤\u{fe0f}\u{200d}💋\u{200d}👨🏿",
         "🧑\u{200d}🤝\u{200d}🧑",
         "👨🏻\u{200d}🤝\u{200d}👩🏿",
-        // A sheaf of rice takes no color, so this one is a square beside the farmer.
-        "👩\u{200d}🌾🏽",
     ] {
         for purpose in BOTH {
             assert_eq!(shown(text, purpose), text);
@@ -58,9 +56,9 @@ fn an_emoji_in_an_unusual_spelling_gets_marks() {
     for (text, marked) in [
         ("🌈\u{fe0f}", "🌈⟨U+FE0F⟩"),
         ("⭐\u{fe0f}\u{fe0f}", "⭐\u{fe0f}⟨U+FE0F⟩"),
-        ("👍\u{fe0f}🏿", "👍⟨U+FE0F⟩🏿"),
+        ("👍\u{fe0f}🏿", "👍⟨U+FE0F⟩⟨U+1F3FF⟩"),
         ("☎\u{fe0e} ⌚\u{fe0e}", "☎⟨U+FE0E⟩ ⌚⟨U+FE0E⟩"),
-        ("✌\u{fe0f}🏿", "✌⟨U+FE0F⟩🏿"),
+        ("✌\u{fe0f}🏿", "✌⟨U+FE0F⟩⟨U+1F3FF⟩"),
         ("\u{1fffd}\u{fe0f}", "⟨U+1FFFD⟩⟨U+FE0F⟩"),
         ("👩\u{200d}🚀\u{fe0f}", "👩\u{200d}🚀⟨U+FE0F⟩"),
         ("🏃\u{200d}♀", "🏃⟨U+200D⟩♀"),
@@ -91,7 +89,7 @@ fn a_color_of_skin_that_changes_nothing_is_hidden() {
             "🤼🏻⟨U+200D⟩♀ a🏻⟨U+200D⟩♀\u{fe0f}",
         ),
         ("🧟\u{200d}♀\u{fe0f}", "🧟\u{200d}♀\u{fe0f}"),
-        ("🏄🏿 🏂 🏿 🏂🏿🏿", "🏄🏿 🏂 🏿 🏂⟨U+1F3FF⟩🏿"),
+        ("🏄🏿 🏂 🏿 🏂🏿🏿", "🏄🏿 🏂 🏿 🏂⟨U+1F3FF × 2⟩"),
     ] {
         for purpose in BOTH {
             assert_eq!(shown(text, purpose), marked);
@@ -107,7 +105,7 @@ fn a_joiner_between_separate_pictures_is_hidden() {
         ("👨\u{200d}👩 👩\u{200d}👨", "👨⟨U+200D⟩👩 👩⟨U+200D⟩👨"),
         ("👨🏽\u{200d}👩\u{200d}👦", "👨🏽⟨U+200D⟩👩\u{200d}👦"),
         ("👩\u{200d}👦\u{200d}👧", "👩\u{200d}👦⟨U+200D⟩👧"),
-        ("🧞🏽\u{200d}♀\u{fe0f}", "🧞🏽⟨U+200D⟩♀\u{fe0f}"),
+        ("🧞🏽\u{200d}♀\u{fe0f}", "🧞⟨U+1F3FD⟩⟨U+200D⟩♀\u{fe0f}"),
         ("👨🏽\u{200d}🤝\u{200d}👨", "👨🏽⟨U+200D⟩🤝⟨U+200D⟩👨"),
         ("👩\u{200d}\u{200d}🚀", "👩⟨U+200D × 2⟩🚀"),
         // Newer versions of macOS draw these as one picture, but macOS 14.0 does not.
@@ -121,6 +119,40 @@ fn a_joiner_between_separate_pictures_is_hidden() {
     ] {
         for purpose in BOTH {
             assert_eq!(shown(text, purpose), marked);
+        }
+    }
+}
+
+#[test]
+fn a_color_of_skin_after_an_emoji_that_takes_none_gets_a_mark() {
+    for (text, marked) in [
+        ("❤🏽", "❤⟨U+1F3FD⟩"),
+        ("😀🏽 🌈🏿", "😀⟨U+1F3FD⟩ 🌈⟨U+1F3FF⟩"),
+        ("📁🏽", "📁⟨U+1F3FD⟩"),
+        ("🧞🏽", "🧞⟨U+1F3FD⟩"),
+        // A sheaf of rice takes no color, so the color beside it gets a mark of its own.
+        ("👩\u{200d}🌾🏽", "👩\u{200d}🌾⟨U+1F3FD⟩"),
+        ("👍\u{fe0f}🏽", "👍⟨U+FE0F⟩⟨U+1F3FD⟩"),
+        ("🏂\u{fe0e}🏽", "🏂⟨U+FE0E⟩⟨U+1F3FD⟩"),
+        ("1\u{fe0f}\u{20e3}🏽", "1\u{fe0f}\u{20e3}⟨U+1F3FD⟩"),
+        // A color behind a joiner belongs to the emoji before the joiner.
+        ("🏂\u{200d}🏿", "🏂⟨U+200D⟩⟨U+1F3FF⟩"),
+        ("👩\u{200d}🏽", "👩⟨U+200D⟩⟨U+1F3FD⟩"),
+        // Only the first color after an emoji that takes colors stays.
+        ("🏄🏽🏿", "🏄🏽⟨U+1F3FF⟩"),
+        ("❤🏽🏽", "❤⟨U+1F3FD × 2⟩"),
+    ] {
+        for purpose in BOTH {
+            assert_eq!(shown(text, purpose), marked);
+        }
+    }
+}
+
+#[test]
+fn a_color_of_skin_beside_a_letter_or_a_digit_stays() {
+    for text in ["a🏽 1🏽", "🇩🏽 🏽", "🏂 🏿", "1🏽"] {
+        for purpose in BOTH {
+            assert_eq!(shown(text, purpose), text);
         }
     }
 }
@@ -168,7 +200,6 @@ fn nothing_hides_beside_an_emoji() {
         ("👩\u{200d} rm", "👩⟨U+200D⟩ rm".to_owned()),
         ("a\u{200d}👩", "a⟨U+200D⟩👩".to_owned()),
         ("a\u{fe0f}\u{200d}👩", "a⟨U+FE0F⟩⟨U+200D⟩👩".to_owned()),
-        ("🏂\u{200d}🏿", "🏂⟨U+200D⟩🏿".to_owned()),
         (
             "🏴\u{e0072}\u{e006d}\u{e007f}",
             "🏴⟨U+E0072⟩⟨U+E006D⟩⟨U+E007F⟩".to_owned(),

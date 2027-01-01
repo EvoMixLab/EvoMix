@@ -181,6 +181,19 @@ describe("exact texts", () => {
     expect(spokenText([piece])).toBe("a\tb");
   });
 
+  test("the mark that keeps words from right to left apart is neither spoken nor copied", () => {
+    const sentence = `cat ${SOURCE} > ${TARGET}`;
+    const piece = { kind: "text" as const, text: sentence, count: 1 };
+    const hidden = runs([piece]).filter(({ look }) => look === "invisible");
+    expect(hidden.map(({ text }) => text)).toEqual(["\u200e", "\u200e"]);
+    const copied = runs([piece])
+      .filter(({ look }) => look !== "invisible")
+      .map(({ text }) => text)
+      .join("");
+    expect(copied).toBe(sentence);
+    expect(spokenText([piece])).toBe(sentence);
+  });
+
   test.skip("a line that begins from right to left still goes from left to right (needs a real window: a headless run draws no picture)", async () => {
     const app = await openDirection();
     const afterPress = async () => {

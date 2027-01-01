@@ -58,12 +58,15 @@ pub fn pieces(text: &str, purpose: Purpose, layout: Layout) -> Vec<Piece<'_>> {
     let (mut seen, mut at) = (0, 0);
     while let Some(character) = text[at..].chars().next() {
         let (before, after) = (&text[seen..at], &text[at + character.len_utf8()..]);
-        if line_ends.contains(&character) || !is_hidden_between(before, character, after, layout) {
+        let prefix = &text[..at];
+        if line_ends.contains(&character)
+            || !is_hidden_between(before, prefix, character, after, layout)
+        {
             at += leading_emoji(&text[at..]).max(character.len_utf8());
             continue;
         }
-        // Behind the mark, a second color of skin is a square that everybody can see.
-        let after = if is_hidden_between("", character, after, layout) {
+        // The same character several times in a row is one mark with its count (item 8.1).
+        let after = if is_hidden_between("", prefix, character, after, layout) {
             after.trim_start_matches(character)
         } else {
             after
@@ -104,20 +107,27 @@ fn category(character: char) -> GeneralCategory {
     CodePointMapData::<GeneralCategory>::new().get(character)
 }
 
-/// Whether nobody can see a character between a visible text and the rest of it.
-fn is_hidden_between(before: &str, character: char, after: &str, layout: Layout) -> bool {
+/// Whether nobody can see a character between a visible text and the rest of it. `before` stops at
+/// the last mark, while `prefix` is the whole text before the character.
+fn is_hidden_between(
+    before: &str,
+    prefix: &str,
+    character: char,
+    after: &str,
+    layout: Layout,
+) -> bool {
     let last = before.chars().next_back();
     match character {
         // A tab in one line has a width that depends on where it stands, so it gets a mark.
         '\t' => layout == Layout::OneLine,
         VOICE_MARK | HALF_VOICE_MARK => {
             let is_letter = last.is_some_and(|kana| is_one_letter(kana, character));
-            // Some Macs do not draw it in front of another mark, see `is_one_letter`.
+            // In front of another mark, a voice mark is lost in the Korean font of macOS (item 5.2).
             !is_letter || after.starts_with(is_combining)
         }
         // It would sit on the mark or on the sign in front of the text.
         _ if is_combining(character) && matches!(last, None | Some('\n')) => true,
-        _ => is_hidden(character) || is_lost_color(before, character, after),
+        _ => is_hidden(character) || is_lost_color(prefix, character, after),
     }
 }
 

@@ -100,18 +100,40 @@ fn leading_joined(text: &str, places: &str) -> Option<usize> {
     Some(text.len() - rest.len())
 }
 
-/// Whether a color of skin shows nothing between these parts of a text.
+/// Whether a color of skin shows nothing, or gets a mark, behind `before`, the whole text up to it.
 pub(super) fn is_lost_color(before: &str, color: char, after: &str) -> bool {
-    is_color(color)
-        && (before.ends_with(WITHOUT_COLOR)
-            || before.ends_with(WRESTLERS) && SIGNS.iter().any(|sign| after.starts_with(sign)))
+    if !is_color(color) {
+        return false;
+    }
+    let picture = before.trim_end_matches(is_link);
+    picture.ends_with(WITHOUT_COLOR)
+        || picture.ends_with(WRESTLERS) && SIGNS.iter().any(|sign| after.starts_with(sign))
+        || is_color_without_sequence(before)
 }
 
 fn is_color(character: char) -> bool {
     matches!(character, '🏻'..='🏿')
 }
 
-/// Behind any other picture, a color of skin is a square of its own, or it shows nothing.
+/// A sign of style, a joiner or a color of skin: a color behind these stays attached to a picture.
+fn is_link(character: char) -> bool {
+    matches!(character, JOINER | '\u{fe0e}' | EMOJI_STYLE) || is_color(character)
+}
+
+/// A color behind an emoji that takes none, such as a heart, has no sequence in Unicode (item 4.3).
+fn is_color_without_sequence(before: &str) -> bool {
+    let emoji = before.trim_end_matches(is_link);
+    let takes_none = before
+        .chars()
+        .next_back()
+        .is_some_and(|last| !takes_color(last));
+    takes_none
+        && (emoji.ends_with(KEYCAP)
+            || FLAGS.into_iter().any(|flag| emoji.ends_with(flag))
+            || emoji.chars().next_back().is_some_and(is_pictograph))
+}
+
+/// The pictures that take a color of skin, as Unicode lists them.
 fn takes_color(picture: char) -> bool {
     CodePointSetData::new::<EmojiModifierBase>().contains(picture)
 }
