@@ -39,7 +39,8 @@ export function AboutContent(props: RequestContentProps) {
 function WebAddress(props: { address: Address }) {
   const original = () => {
     const { start, host, end } = props.address;
-    return [start, host, end].map((part) => part.original ?? "").join("");
+    const parts = [start, host, end].map((part) => part.original);
+    return parts.includes(null) ? null : parts.join("");
   };
   return (
     <ExactAddress
@@ -62,7 +63,7 @@ function Tool(props: { request: OpenRequest; onShowAll: () => void }) {
   };
   const fields = () =>
     props.request.input.map(({ name, value }) => ({
-      name: shortName(name),
+      name: plain(name),
       pieces: value.pieces,
       gap: gapOf(value, () => props.onShowAll()),
     }));

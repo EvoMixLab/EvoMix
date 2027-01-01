@@ -16,6 +16,8 @@ export interface RequestFootProps {
   asked: Asked;
   answers: Answers;
   agent: AgentKind;
+  /** The folder of the session. */
+  folder: string;
   /** Whether a message of the person waits for the agent. */
   hasMessage: boolean;
   isStopping: boolean;
@@ -104,7 +106,13 @@ function Buttons(props: RequestFootProps & { onWriteReason: () => void }) {
       <If when={asked.content()?.offers.length ? asked.content() : null}>
         {(content) => (
           <Scrolled shrink={1} class="border-t border-border" contentClass="px-4 pt-3">
-            <Offers asked={asked} request={content()} agent={agent()} isOn={answers.isOn()} />
+            <Offers
+              asked={asked}
+              request={content()}
+              agent={agent()}
+              folder={props.folder}
+              isOn={answers.isOn()}
+            />
           </Scrolled>
         )}
       </If>

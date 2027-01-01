@@ -1,10 +1,15 @@
 import { t } from "nsh/i18n";
 import type { Offer, OpenRequest } from "evomix-native";
-import { folderName, formatCount, list, listAll, shortPath } from "../format";
-import { plain, shortHost, shortName } from "./names";
+import { folderName, formatCount, listAll, shortPath } from "../format";
+import { hostName, plain, shortName } from "./names";
 
-/** What the person can allow for the session. */
-export function offerText({ kind, texts }: Offer, request: OpenRequest, agent: string): string {
+/** What the person can allow for the session, which has this folder. */
+export function offerText(
+  { kind, texts }: Offer,
+  request: OpenRequest,
+  agent: string,
+  folder: string,
+): string {
   const { address, tool, server } = request;
   switch (kind) {
     case "sameFiles": {
@@ -12,7 +17,7 @@ export function offerText({ kind, texts }: Offer, request: OpenRequest, agent: s
       return count > 1 ? t("offer.sameFiles", { count: formatCount(count) }) : t("offer.sameFile");
     }
     case "sameAddress":
-      return t("offer.sameAddress", { address: address ? shortHost(address.host) : "" });
+      return t("offer.sameAddress", { address: address ? hostName(address) : "" });
     case "sameTool": {
       const name = tool ? shortName(tool) : "";
       if (!server) return t("offer.sameTool", { tool: name });
@@ -22,14 +27,14 @@ export function offerText({ kind, texts }: Offer, request: OpenRequest, agent: s
       return texts.length > 1
         ? t("offer.rules", { count: formatCount(texts.length) })
         : t("offer.rule");
-    case "fileChanges":
-      return t("offer.fileChanges", {
-        folders: list(texts.map((folder) => folderName(plain(folder)))),
-      });
+    case "fileChanges": {
+      const name = (path: string) => (path === folder ? folderName(path) : shortPath(path));
+      return t("offer.fileChanges", { folders: listAll(texts.map((text) => name(plain(text)))) });
+    }
     case "folders":
       return t("offer.folders", {
         agent,
-        folders: list(texts.map((folder) => shortPath(plain(folder)))),
+        folders: listAll(texts.map((text) => shortPath(plain(text)))),
       });
     default:
       return t(`offer.${kind}`);

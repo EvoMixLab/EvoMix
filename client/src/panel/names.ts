@@ -1,4 +1,4 @@
-import type { Exact } from "evomix-native";
+import type { Address, Exact } from "evomix-native";
 import { runs } from "../ui/exact-runs";
 
 /** A longer name hides what stands behind it. */
@@ -18,9 +18,10 @@ export function shortName(name: Exact): string {
   return `${letters.slice(0, MOST_OF_A_NAME).join("")}…`;
 }
 
-/** The end of a host says whose it is, so a long one loses its beginning. */
-export function shortHost(host: Exact): string {
+/** Who is behind an address: its host, or what there is instead if nobody can say which it is. */
+export function hostName({ start, host, technical }: Address): string {
   const letters = Array.from(plain(host));
-  if (letters.length <= MOST_OF_A_NAME) return letters.join("");
-  return `…${letters.slice(-MOST_OF_A_NAME).join("")}`;
+  // The end of a host says whose it is, so a long one loses its beginning.
+  if (letters.length > MOST_OF_A_NAME) return `…${letters.slice(-MOST_OF_A_NAME).join("")}`;
+  return letters.join("") || technical || shortName(start);
 }

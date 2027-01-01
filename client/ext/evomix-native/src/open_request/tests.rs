@@ -318,7 +318,13 @@ fn a_plan_says_if_markdown_would_hide_a_part_of_it() {
 #[test]
 fn nothing_is_left_out_where_the_panel_could_not_say_so() {
     let long = "a".repeat(100_000);
-    let mut asked = request(npm_test(Vec::new()));
+    let mut asked = request(Action::Tool {
+        server: None,
+        name: "search".to_owned(),
+        about: Some(long.clone()),
+        input: Vec::new(),
+    });
+    asked.reason = Some(long.clone());
     if let About::Approval(approval) = &mut asked.about {
         approval.details = vec![protocol::Detail {
             name: "prompt".to_owned(),
@@ -330,9 +336,11 @@ fn nothing_is_left_out_where_the_panel_could_not_say_so() {
     let opened = open(asked);
 
     let detail = opened.details.first().map(|detail| &detail.value);
-    assert_eq!(original(detail).len(), long.len());
     let rule = opened.offers.first().and_then(|offer| offer.texts.first());
-    assert_eq!(original(rule).len(), long.len());
+    let reason = opened.reason.as_ref();
+    for text in [detail, rule, reason, opened.about.as_ref()] {
+        assert_eq!(original(text).len(), long.len());
+    }
 }
 
 #[test]

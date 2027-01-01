@@ -12,6 +12,8 @@ export interface OffersProps {
   request: OpenRequest;
   /** The name of the agent. */
   agent: string;
+  /** The folder of the session. */
+  folder: string;
   /** Whether a press counts. */
   isOn: boolean;
 }
@@ -23,7 +25,7 @@ export function Offers(props: OffersProps) {
       <Each of={props.request.offers} key="index">
         {(offer, place) => (
           <Checkbox
-            label={offerText(offer(), props.request, props.agent)}
+            label={offerText(offer(), props.request, props.agent, props.folder)}
             details={[offerLimits(offer(), props.request, props.agent)]}
             checked={props.asked.checked().includes(place())}
             onChange={(isChecked) => {

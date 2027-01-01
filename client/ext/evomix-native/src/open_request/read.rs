@@ -35,10 +35,9 @@ impl OpenRequest {
             About::Terminal => Self::empty(RequestTopic::Terminal),
             About::Questions { .. } | About::Page { .. } => return Err(unknown()),
         };
-        let reason = request.reason.as_deref();
         Ok(Self {
             subagent: request.subagent.as_deref().map(name),
-            reason: reason.map(|reason| Exact::new(reason, Role::Words, whole)),
+            reason: request.reason.as_deref().map(words),
             refusals: request.refusals.into(),
             ..about
         })
@@ -46,7 +45,6 @@ impl OpenRequest {
 
     fn approval(approval: Approval, whole: bool) -> Self {
         Self {
-            // They show in lines, which cannot say that something is missing.
             details: fields(&approval.details, true),
             offers: approval.grants.iter().map(Offer::from).collect(),
             only_subagent: approval.only_subagent,
@@ -97,7 +95,7 @@ impl OpenRequest {
             } => Self {
                 server: server.as_deref().map(name),
                 tool: Some(name(&tool)),
-                about: about.map(|about| Exact::new(&about, Role::Words, whole)),
+                about: about.as_deref().map(words),
                 input: fields(&input, whole),
                 ..Self::empty(RequestTopic::Tool)
             },
@@ -162,9 +160,14 @@ fn unknown() -> Problem {
     Problem::new(ProblemCode::Database, None, Some(reason))
 }
 
-/// It has no gap, because the panel has no place to say so.
+// Names, details and what the agent says have no gap: their lines cannot say that something is
+// missing.
 pub(super) fn name(text: &str) -> Exact {
     Exact::new(text, Role::Name, true)
+}
+
+fn words(text: &str) -> Exact {
+    Exact::new(text, Role::Words, true)
 }
 
 fn names(texts: &[String]) -> Vec<Exact> {

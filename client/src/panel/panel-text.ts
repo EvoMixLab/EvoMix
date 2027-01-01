@@ -5,7 +5,7 @@ import { spokenText } from "../ui/exact-runs";
 import { title as about, question } from "../components/request-text";
 import type { Subject } from "../components/request-text";
 import { pathPieces } from "./file-text";
-import { plain, shortHost, shortName } from "./names";
+import { hostName, plain, shortName } from "./names";
 
 /** With more lines than this, nobody sees at once how many there are. */
 const FEW_LINES = 5;
@@ -16,7 +16,7 @@ export function asker({ subagent }: OpenRequest, agent: string): string {
 }
 
 function subject({ topic, files, subagent, server, tool, address }: OpenRequest): Subject {
-  const host = topic === "connect" && address ? shortHost(address.host) : "";
+  const host = topic === "connect" && address ? hostName(address) : "";
   return {
     topic,
     summary: tool ? shortName(tool) : host,
@@ -29,6 +29,12 @@ function subject({ topic, files, subagent, server, tool, address }: OpenRequest)
 /** What the agent asks, such as "Codex wants to run a command". */
 export const title = (request: OpenRequest, agent: string) => question(subject(request), agent);
 
+/** The names that the title has no room for. */
+export const longNames = ({ subagent, server, tool }: OpenRequest): string[] =>
+  [subagent, server, tool].flatMap((name) =>
+    name && shortName(name) !== plain(name) ? plain(name) : [],
+  );
+
 /** What screen readers say when the request comes into view: its title and what it is about. */
 export function announcement(request: OpenRequest, agent: string, folder: string): string {
   const summary = spokenSummary(request, folder);
@@ -36,7 +42,9 @@ export function announcement(request: OpenRequest, agent: string, folder: string
 }
 
 /** Empty if the title says it already. */
-function spokenSummary({ text, files, address, rights }: OpenRequest, folder: string): string {
+function spokenSummary(request: OpenRequest, folder: string): string {
+  const { topic, text, files, address, rights } = request;
+  if (topic === "read" && text) return spokenText(pathPieces(text, folder));
   if (text) return spokenText(text.pieces).replace(/^#+ /, "").split("\n", 1)[0]!;
   if (address) {
     return spokenText([address.start, address.host, address.end].flatMap(({ pieces }) => pieces));
@@ -48,7 +56,7 @@ function spokenSummary({ text, files, address, rights }: OpenRequest, folder: st
 /** Where and how the agent does it, in one line. */
 export function circumstances(request: OpenRequest): string {
   const { topic, target, protocol } = request;
-  if (protocol) return t("panel.over", { protocol: shortName(protocol) });
+  if (protocol) return t("panel.over", { protocol: plain(protocol) });
   if (!target) return placeOf(request);
   return topic === "plan" ? shortPath(plain(target)) : t("panel.into", { program: plain(target) });
 }
@@ -102,14 +110,17 @@ export function detailText({ name, value }: Detail): string {
   return t("panel.detail", { name: plain(name), value: said });
 }
 
-/** Whether a line has marks for what nobody would see. Boxes and files say so themselves. */
+/** Whether a line has marks for what nobody would see. Boxes, files and rules say so themselves. */
 export function hasHidden(request: OpenRequest): boolean {
   const { subagent, server, tool, target, protocol, folder, shell } = request;
-  const { reason, about, rights, input, details } = request;
+  const { reason, about, rights, input, details, offers } = request;
   const names = [...rights, ...input].map(({ name }) => name);
   const said = details.flatMap(({ name, value }) => [name, value]);
+  const offered = offers.flatMap(({ kind, texts, commands }) =>
+    kind === "rules" ? [] : [...texts, ...commands],
+  );
   const lines = [subagent, server, tool, target, protocol, folder, shell, reason, about];
-  return [...lines, ...names, ...said].some((text) => text?.hasMarks);
+  return [...lines, ...names, ...said, ...offered].some((text) => text?.hasMarks);
 }
 
 /** What follows after a plain refusal. `hasMessage` is a message that waits for the agent. */

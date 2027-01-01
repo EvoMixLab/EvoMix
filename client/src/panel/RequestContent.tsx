@@ -9,6 +9,7 @@ import {
   circumstances,
   detailText,
   hasHidden,
+  longNames,
   rightText,
   unsaidRights,
 } from "./panel-text";
@@ -28,6 +29,9 @@ export function RequestContent(props: RequestContentProps) {
   const agent = () => t(`agents.${props.agent}`);
   return (
     <View class="gap-2.5">
+      <Each of={longNames(props.request)} key="index">
+        {(name) => <Words>{t("panel.fullName", { name: name() })}</Words>}
+      </Each>
       <If when={props.request.reason}>
         {(reason) => <Words>{says(asker(props.request, agent()), reason())}</Words>}
       </If>

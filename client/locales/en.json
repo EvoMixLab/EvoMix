@@ -124,6 +124,7 @@
   },
   "panel": {
     "says": "%{who}: \"%{words}\"",
+    "fullName": "Full name: %{name}",
     "position": "%{number} of %{count}",
     "previous": "Previous Request",
     "next": "Next Request",

@@ -118,6 +118,7 @@ export function Request(props: RequestProps) {
             asked={asked}
             answers={answers}
             agent={props.session.agent}
+            folder={props.session.folder}
             hasMessage={props.hasMessage}
             isStopping={isStopping(props.session.id)}
             onStop={() => void stopAgent(props.session.id)}
