@@ -80,7 +80,7 @@ impl SessionEntry {
 
     /// Ends a session whose turn is the caller and has been stopped, because its driver ignored cancel. That turn stays
     /// registered until it answers, so nothing here waits for it: the driver closes now, and the queue closes once the
-    /// turn has answered. A close that another caller has started is left to that caller.
+    /// turn has answered or `PROMPT_STOP_WAIT` has passed. A close that another caller has started is left to that caller.
     pub(crate) async fn close_stopped_turn(self: &Arc<Self>, close_deadline: Duration) {
         self.mark_closed();
         self.hooks.close();
@@ -98,11 +98,12 @@ impl SessionEntry {
             .spawn(async move { entry.finish_stopped_turn().await });
     }
 
-    /// Runs once the stopped turn has answered: its last updates go out within the window, the queue stops, and a close
-    /// that no client asked for reports what was lost. Only then is the driver's close finished for its waiters.
+    /// Runs once the stopped turn has answered, or `PROMPT_STOP_WAIT` has passed: its last updates go out within the window,
+    /// the queue stops, and a close that no client asked for reports what was lost. Only then is the driver's close finished
+    /// for its waiters. The wait is bounded because a client that reads nothing can hold the turn's answer back for good.
     async fn finish_stopped_turn(&self) {
         let _finished = DriverCloseFinished(&self.close_finished);
-        self.wait_turn_answered().await;
+        let _ = tokio::time::timeout(PROMPT_STOP_WAIT, self.wait_turn_answered()).await;
         self.close_queue().await;
         let failure = lock(&self.close_failure);
         self.loss.end_unawaited(failure.as_ref());

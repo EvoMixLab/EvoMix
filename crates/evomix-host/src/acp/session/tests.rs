@@ -412,3 +412,49 @@ async fn closing_a_session_is_bounded_when_its_client_stops_reading()
     );
     Ok(())
 }
+
+/// A turn that ignored cancel keeps its answer back while its notice waits for a client that reads nothing, so in this
+/// test it never answers.
+#[tokio::test(start_paused = true)]
+async fn a_close_of_a_stopped_turn_does_not_wait_for_an_answer_that_never_comes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = build_entry().await?;
+    let (_control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    entry.close_stopped_turn(Duration::from_secs(15)).await;
+
+    let started = tokio::time::Instant::now();
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        entry.close_unawaited(Duration::from_secs(15)),
+    )
+    .await
+    .map_err(|_| "the close kept waiting for a stopped turn that never answers")?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "the close waits for the stopped turn at most PROMPT_STOP_WAIT, then for its window: {elapsed:?}"
+    );
+    Ok(())
+}
+
+/// The same wait, seen from a connection that ends while its only session is stopped like that.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_ends_does_not_wait_for_a_stopped_turn_that_never_answers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = build_entry().await?;
+    let (_control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    entry.close_stopped_turn(Duration::from_secs(15)).await;
+    let state = ConnectionState::new(Arc::new(UnusedDriver), AcpServerConfig::default());
+    state.register_session(entry);
+
+    let started = tokio::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(60), state.shutdown_async())
+        .await
+        .map_err(|_| "the connection end kept waiting for a stopped turn that never answers")?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "the connection end waits for the stopped turn at most PROMPT_STOP_WAIT, then for its window: {elapsed:?}"
+    );
+    Ok(())
+}
