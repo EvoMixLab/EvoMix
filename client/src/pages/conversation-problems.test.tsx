@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-import type { Part, Row } from "evomix-native";
+import type { Part, Problem, Row } from "evomix-native";
 import { openSession, problem, session } from "../open-screens";
 import {
   answer,
@@ -23,6 +23,7 @@ const NOT_SAVED = "EvoMix could not save what the agent did, so it stopped the a
 const UNSAVED = problem("unsaved", null, "disk is full");
 
 const shows = (app: App, text: string) => app.texts().includes(text);
+const isUnderWay = (app: App) => app.accessibility(SEND_AGAIN)?.busy;
 
 /** Takes down what VoiceOver would say. */
 const listening = (said: string[]) => ({
@@ -255,30 +256,59 @@ describe("what goes wrong in a session", () => {
     await app.press("role:button[Send]");
     // An agent that fails at once can be faster than that answer.
     await report("s1", { rows: [message(2, "Go"), failure(3, "x")] });
-    expect(app.count(SEND_AGAIN)).toBe(0);
+    expect(isUnderWay(app)).toBe(true);
     answers[0]!(null);
-    await app.waitUntil(() => app.count(SEND_AGAIN) === 1);
+    await app.waitUntil(() => isUnderWay(app) === false);
     await app.press(SEND_AGAIN);
 
     expect(answers.length).toBe(2);
   });
 
-  test("keeps the focus on Send Again when the session is reported again", async () => {
+  /** Goes to Send Again with the keyboard. The host answers each text with `refusal`. */
+  async function reachSendAgain(refusal: Problem | null = null) {
     const sent: string[] = [];
     const send = async (_session: string, _message: string, text: string) => {
       sent.push(text);
-      return null;
+      return refusal;
     };
-    const { app, tell } = await openSession(part([message(1, "Go"), failure(2, "x")]), {
+    const screens = await openSession(part([message(1, "Go"), failure(2, "x")]), {
+      sessions: [session({ state: "failed", running: true })],
       answers: { "Host.send": send },
     });
-
     // After the list of sessions come Server, More and Send Again.
-    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("tab");
-    await tell([session({ running: false })]);
+    for (let stop = 0; stop < 3; stop++) await screens.app.keyboard.press("tab");
+    return { ...screens, sent };
+  }
+
+  test("keeps the focus on Send Again when the session is reported again", async () => {
+    const { app, tell, sent } = await reachSendAgain();
+
+    await tell([session({ state: "failed" })]);
     await app.keyboard.press("enter");
 
     expect(sent).toEqual(["Go"]);
+  });
+
+  test("keeps the focus on Send Again after a refusal", async () => {
+    const { app, sent } = await reachSendAgain(DISK_FULL);
+
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "disk is full"));
+    await app.keyboard.press("enter");
+
+    expect(sent).toEqual(["Go", "Go"]);
+  });
+
+  test("keeps the focus on Send Again after a no to the folder", async () => {
+    const { app, sent } = await reachSendAgain(problem("notTrusted", "/code/web-shop"));
+
+    await app.keyboard.press("enter");
+    await app.waitFor("role:dialog");
+    await app.keyboard.press("escape");
+    await app.waitFor("role:dialog", { state: "gone" });
+    await app.keyboard.press("enter");
+
+    expect(sent).toEqual(["Go", "Go"]);
   });
 
   test("is answered with one message at a time", async () => {
@@ -293,8 +323,9 @@ describe("what goes wrong in a session", () => {
     });
 
     await app.press(SEND_AGAIN);
+    expect(isUnderWay(app)).toBe(true);
+    await app.press(SEND_AGAIN);
 
-    expect(app.count(SEND_AGAIN)).toBe(0);
     expect(answers.length).toBe(1);
     expect(sent.map(([, , text]) => text)).toEqual(["Go"]);
   });

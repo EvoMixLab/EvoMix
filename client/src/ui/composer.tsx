@@ -45,6 +45,8 @@ interface ComposerBase {
   above?: JSX.Element;
   /** Something can be sent besides the text. */
   hasMore?: boolean;
+  /** Gets Page Up and Page Down from the text field. Without it, they move the text. */
+  onPage?: (to: "up" | "down") => void;
   /** Gets what is pasted, and returns the text to insert. Without it, a paste inserts its text. */
   onPaste?: (pasted: PasteEvent) => string;
   /** Covers the box while something is dragged over the screen. */
@@ -151,7 +153,7 @@ function endReturn(state: ReturnState) {
   state.remove = undefined;
 }
 
-function useComposerReturn(send: () => void) {
+function useComposerReturn(send: () => void, onPage: ComposerProps["onPage"]) {
   const state: ReturnState = { focused: false, composing: false, skipReturn: false };
   const clearGuard = () => {
     state.skipReturn = false;
@@ -167,11 +169,16 @@ function useComposerReturn(send: () => void) {
     }
     send();
   };
-  const controls = useReturnKeys(state, submit, clearGuard);
+  const controls = useReturnKeys(state, submit, clearGuard, onPage);
   return { clearGuard, protect, submit, ...controls };
 }
 
-function useReturnKeys(state: ReturnState, submit: () => void, clearGuard: () => void) {
+function useReturnKeys(
+  state: ReturnState,
+  submit: () => void,
+  clearGuard: () => void,
+  onPage: ComposerProps["onPage"],
+) {
   const typing = signal(false);
   const bind = () => bindReturn(state, submit);
   const { focused, blurred } = bindFocusKeys(
@@ -187,6 +194,7 @@ function useReturnKeys(state: ReturnState, submit: () => void, clearGuard: () =>
       endReturn(state);
     },
     clearGuard,
+    onPage,
   );
   const compositionChange = (event: { composing: boolean; text: string }) => {
     state.composing = event.composing;
@@ -211,7 +219,7 @@ function useComposerActions(props: ComposerProps, input: () => InputRef | undefi
     props.onSend();
     input()?.focus();
   };
-  const controls = useComposerReturn(send);
+  const controls = useComposerReturn(send, props.onPage);
   const { stop, onStopFocusChange } = useStopReturn(props, input, controls.protect);
   const sendAndClear = () => {
     controls.clearGuard();

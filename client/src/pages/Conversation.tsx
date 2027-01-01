@@ -13,6 +13,7 @@ import type { Source } from "../store/conversation";
 import { draftOf, storeDrafts } from "../store/drafts";
 import type { Draft } from "../store/drafts";
 import { isAtWork, isStopping, stopAgent } from "../store/sessions";
+import { goToEnd, turnPage } from "../ui/scroll";
 
 export interface ConversationProps {
   /** Always the same one. Another session gets a page of its own. */
@@ -34,7 +35,7 @@ export function Conversation(props: ConversationProps) {
   let list: ListRef | undefined;
   const deliver = ({ message, text }: Draft) => Host.send(id, message, text);
   const send = async (sending: Promise<boolean>) => {
-    list?.scrollToEnd();
+    goToEnd(list);
     if (await sending) void conversation.follow();
   };
 
@@ -57,7 +58,7 @@ export function Conversation(props: ConversationProps) {
         conversation={conversation}
         agent={agent()}
         isBusy={isAtWork(props.session.state) || isStopping(id)}
-        canSend={!box.isSending()}
+        isSending={box.isSending()}
         onSendAgain={(text) => void send(box.sendAgain(text, deliver))}
         listRef={(node) => (list = node)}
       />
@@ -74,6 +75,7 @@ export function Conversation(props: ConversationProps) {
         autoFocus={props.hasJustBegun}
         onSend={() => void send(box.send(deliver))}
         onStop={() => void stopAgent(id)}
+        onPage={(to) => void turnPage(list, to)}
       />
     </View>
   );

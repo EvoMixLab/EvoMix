@@ -3,8 +3,10 @@ import { computed, effect, List, signal, untracked, View } from "nsh";
 import type { ListRef, ScrollEvent, Size } from "nsh";
 import { t } from "nsh/i18n";
 import type { OpenConversation } from "../store/conversation";
+import { isBelow } from "../store/rows";
 import type { Rows } from "../store/rows";
 import { Button } from "../ui/button";
+import { goToEnd } from "../ui/scroll";
 import { ConversationRow } from "./ConversationRow";
 import { Gap, Loss } from "./ConversationEnds";
 
@@ -14,8 +16,8 @@ export interface ConversationListProps {
   agent: string;
   /** Whether the agent is at work, or on its way out. */
   isBusy: boolean;
-  /** Not while a text is on its way to the host. */
-  canSend: boolean;
+  /** Whether a text is on its way to the host. */
+  isSending: boolean;
   onSendAgain: (text: string) => void;
   listRef: (list: ListRef) => void;
 }
@@ -39,11 +41,11 @@ export function ConversationList(props: ConversationListProps) {
     if (rows.all().length > 0) void fill();
   });
   const growing = computed(() => {
-    const last = props.isBusy ? rows.all().findLast(({ kind }) => kind !== "message") : undefined;
+    const last = props.isBusy ? rows.all().findLast((entry) => !isBelow(entry)) : undefined;
     return last?.kind === "answer" ? last.number : undefined;
   });
   const sendAgain = (number: number) => {
-    const last = props.canSend && !props.isBusy ? unanswered() : undefined;
+    const last = props.isBusy ? undefined : unanswered();
     return last?.row === number ? () => props.onSendAgain(last.text) : undefined;
   };
   return (
@@ -82,6 +84,7 @@ export function ConversationList(props: ConversationListProps) {
             agent={props.agent}
             isBusy={props.isBusy}
             isGrowing={growing() === entry().number}
+            isSending={props.isSending}
             onSendAgain={sendAgain(entry().number)}
           />
         )}
@@ -93,7 +96,7 @@ export function ConversationList(props: ConversationListProps) {
             icon={ArrowDown}
             iconOnly
             variant="outline"
-            onPress={() => list?.scrollToEnd()}
+            onPress={() => goToEnd(list)}
           />
         </View>
       </If>

@@ -17,6 +17,8 @@ export interface SessionComposerProps {
   autoFocus?: boolean;
   onSend: () => void;
   onStop: () => void;
+  /** Page Up or Page Down was pressed in the text field. */
+  onPage: (to: "up" | "down") => void;
 }
 
 /** Where a person goes on with a session, or stops its agent. */
@@ -49,6 +51,7 @@ export function SessionComposer(props: SessionComposerProps) {
               stopping={props.isStopping}
               stopHint={t("session.stopHint")}
               onStop={props.onStop}
+              onPage={props.onPage}
             />
           )}
         </If>

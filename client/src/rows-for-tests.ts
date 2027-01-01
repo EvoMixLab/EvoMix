@@ -1,4 +1,4 @@
-import type { Part, Row, ToolText } from "evomix-native";
+import type { GrantLine, Part, RequestLine, Row, ToolText } from "evomix-native";
 import { problem } from "./open-screens";
 
 export const DISK_FULL = problem("database", null, "disk is full");
@@ -14,6 +14,7 @@ function row(number: number, change: Partial<Row>): Row {
     status: null,
     output: null,
     exit: null,
+    requests: [],
     ...change,
   };
 }
@@ -34,6 +35,32 @@ export const tool = (number: number, change: Partial<Row> = {}) =>
     output: number + 1,
     ...change,
   });
+
+/** The command "npm test", which nobody has answered yet. */
+export const line = (number: number, change: Partial<RequestLine> = {}): RequestLine => ({
+  number,
+  topic: "command",
+  summary: "npm test",
+  count: 1,
+  subagent: null,
+  server: null,
+  outcome: null,
+  grants: [],
+  onlySubagent: false,
+  reason: null,
+  replies: [],
+  ...change,
+});
+
+/** What was allowed for the session. */
+export const allowedFor = (...grants: GrantLine[]): Partial<RequestLine> => ({
+  outcome: "allowed",
+  grants,
+});
+
+/** A request that belongs to no tool call. */
+export const request = (number: number, change: Partial<RequestLine> = {}) =>
+  row(number, { kind: "request", requests: [line(number, change)] });
 
 /** Many tool calls, which fill several screens. */
 export const calls = (count: number, from = 1) =>
