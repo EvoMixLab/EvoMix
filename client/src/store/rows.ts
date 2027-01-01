@@ -9,9 +9,14 @@ export interface Entry {
   row: Signal<Row>;
 }
 
-/** Rows that an agent's writing goes on across, so an answer goes on above them. */
-export function isBelow({ kind }: Entry): boolean {
-  return kind === "message" || kind === "request";
+/**
+ * Rows that an agent's writing goes on across. A request of the agent itself ends an answer,
+ * but a request of a subagent or of a server does not.
+ */
+export function isBelow({ kind, row }: Entry): boolean {
+  if (kind === "message") return true;
+  if (kind !== "request") return false;
+  return row().requests.every(({ subagent, server }) => subagent !== null || server !== null);
 }
 
 /** What a conversation shows. New text changes one row, and only new rows change the list. */
@@ -60,7 +65,9 @@ export class Rows {
     if (message !== null) this.#messages.add(message);
     const result = this.#results.get(number);
     if (result) this.#finish(result);
-    this.#requests.get(number)?.forEach(this.#ask);
+    const waiting = this.#requests.get(number);
+    this.#requests.delete(number);
+    waiting?.forEach(this.#ask);
     return entry;
   };
 

@@ -3,7 +3,8 @@ import { computed, effect, List, signal, untracked, View } from "nsh";
 import type { ListRef, ScrollEvent, Size } from "nsh";
 import { t } from "nsh/i18n";
 import type { OpenConversation } from "../store/conversation";
-import type { Entry, Rows } from "../store/rows";
+import { isBelow } from "../store/rows";
+import type { Rows } from "../store/rows";
 import { Button } from "../ui/button";
 import { ConversationRow } from "./ConversationRow";
 import { Gap, Loss } from "./ConversationEnds";
@@ -39,8 +40,6 @@ export function ConversationList(props: ConversationListProps) {
     if (rows.all().length > 0) void fill();
   });
   const growing = computed(() => {
-    // A subagent or a server can ask while the agent still writes.
-    const isBelow = ({ kind }: Entry) => kind === "message" || kind === "request";
     const last = props.isBusy ? rows.all().findLast((entry) => !isBelow(entry)) : undefined;
     return last?.kind === "answer" ? last.number : undefined;
   });
