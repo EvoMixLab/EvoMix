@@ -76,7 +76,7 @@ fn command(method: &str, mut fields: Fields, call: &Value) -> Result<Approval, U
         None | Some("command") => true,
         // The company behind the account wants a new decision each time.
         Some("humanCommand") => false,
-        Some("writeStdin") => return input(fields, &call["command"]),
+        Some("writeStdin") => return input(fields, call),
         Some(kind) => return Err(Unclear::Unknown(format!("{method} of the kind {kind}"))),
     };
     if let Some(target) = fields.take("networkApprovalContext")? {
@@ -99,16 +99,22 @@ fn command(method: &str, mut fields: Fields, call: &Value) -> Result<Approval, U
     Ok(approval(action, details, is_remembered.then_some(same)))
 }
 
-/// Codex writes an input like a command: `write_stdin --session-id 7 'yes'`. `program` is what it has
-/// said about the call that the input is for.
-fn input(mut fields: Fields, program: &Value) -> Result<Approval, Unclear> {
+/// Codex writes an input like a command: `write_stdin --session-id 7 'yes'`. `call` is what it has said
+/// about the program that the input is for.
+fn input(mut fields: Fields, call: &Value) -> Result<Approval, Unclear> {
     let line: String = fields.need("command")?;
     let words = shlex::split(&line).unwrap_or_default();
-    let text = match words.as_slice() {
-        [name, option, _, text] if name == "write_stdin" && option == "--session-id" => text,
+    let (process, text) = match words.as_slice() {
+        [name, option, process, text] if name == "write_stdin" && option == "--session-id" => {
+            (process, text)
+        }
         _ => return Err(Unclear::unreadable("command")),
     };
-    let Some(program) = program.as_str() else {
+    // Codex says which process it is only of a program that did not need a yes.
+    let is_other = |known: &str| known != process;
+    let program = call["command"].as_str();
+    let program = program.filter(|_| !call["processId"].as_str().is_some_and(is_other));
+    let Some(program) = program else {
         let missing = "Codex has not said which program gets this text.";
         return Err(Unclear::Incomplete(missing.to_owned()));
     };

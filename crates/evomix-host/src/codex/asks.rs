@@ -64,6 +64,9 @@ impl Asks {
         let thread = message.params["threadId"].as_str().unwrap_or_default();
         let thread = thread.to_owned();
         let name = form.name(&message.params);
+        if method == form::COMMAND {
+            self.calls.ask(&message.params);
+        }
         let is_same = |open: &Open| name.is_some() && open.name == name;
         let is_double = self.open.iter().any(is_same);
         let mut events = self.withdraw(is_same);

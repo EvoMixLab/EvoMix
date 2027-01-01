@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::fields::Unclear;
 
@@ -10,7 +10,11 @@ const CHANGE: &str = "fileChange";
 const TOOL: &str = "mcpToolCall";
 
 /// What Codex says about a call when it begins, and again when it ends.
-const LASTING: [&str; 5] = ["command", "changes", "server", "tool", "arguments"];
+const LASTING: [&str; 4] = ["changes", "server", "tool", "arguments"];
+
+/// What Codex reports in place of a secret in a command. When it asks for the command, it does not hide
+/// the secret.
+const SECRET: &str = "[REDACTED_SECRET]";
 
 /// The tool calls that Codex has begun, also those of its subagents, as it has reported them. When it
 /// asks for something, it often only names the call, or not even that. Codex takes this name from the
@@ -26,7 +30,8 @@ struct Call {
 }
 
 impl Calls {
-    /// Reads `item/started`.
+    /// Reads `item/started`. If a command runs, Codex does not report that a second one with the same name
+    /// begins in this turn. It does ask for it, if a person has to allow it.
     pub fn begin(&mut self, params: &Value) {
         let call = Call::of(params);
         if let Some(call) = call.filter(|call| [PROGRAM, CHANGE, TOOL].contains(&&*call.kind)) {
@@ -38,8 +43,19 @@ impl Calls {
         }
     }
 
-    /// Reads `item/completed`. If a command runs, Codex does not report that a second one with the same
-    /// name begins in this turn, but it does report the end of both.
+    /// Codex asks for a command. Other requests in this form are about a program that runs already.
+    pub fn ask(&mut self, params: &Value) {
+        if params["approvalId"].is_null() && params["networkApprovalContext"].is_null() {
+            let item = json!({
+                "id": params["itemId"],
+                "type": PROGRAM,
+                "command": params["command"],
+            });
+            self.begin(&json!({ "threadId": params["threadId"], "item": item }));
+        }
+    }
+
+    /// Reads `item/completed`, which Codex reports of every command.
     pub fn end(&mut self, params: &Value) {
         let Some(call) = Call::of(params) else {
             return;
@@ -116,7 +132,25 @@ impl Calls {
 }
 
 fn is_same(one: &Value, other: &Value) -> bool {
-    LASTING.iter().all(|field| one[*field] == other[*field])
+    let is_command = match (one["command"].as_str(), other["command"].as_str()) {
+        (Some(one), Some(other)) => hides(one, other) || hides(other, one),
+        (one, other) => one == other,
+    };
+    is_command && LASTING.iter().all(|field| one[*field] == other[*field])
+}
+
+/// Whether Codex can have reported this command with these words.
+fn hides(reported: &str, command: &str) -> bool {
+    let Some((begin, end)) = reported.rsplit_once(SECRET) else {
+        return reported == command;
+    };
+    let mut parts = begin.split(SECRET);
+    let mut rest = command.strip_suffix(end);
+    rest = rest.and_then(|rest| rest.strip_prefix(parts.next()?));
+    for part in parts {
+        rest = rest.and_then(|rest| Some(rest.split_once(part)?.1));
+    }
+    rest.is_some()
 }
 
 impl Call {
