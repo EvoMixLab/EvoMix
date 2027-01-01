@@ -3,7 +3,9 @@
 
 pub mod acp;
 mod agent;
+mod answer;
 mod attachments;
+mod bridge;
 mod claude_code;
 #[doc(hidden)]
 pub mod claude_pty;
@@ -27,7 +29,8 @@ mod watcher;
 
 pub use agent::{Agent, Setup, Step};
 pub use attachments::{AttachError, Source};
-pub use claude_code::ClaudeCode;
+pub use bridge::ClaudeCode;
+pub use claude_code::ClaudeCode as ClaudeCodeDriver;
 pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};
 pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};

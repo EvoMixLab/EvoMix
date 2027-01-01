@@ -1,8 +1,9 @@
 use std::mem::replace;
 use std::ops::RangeInclusive;
 
-use super::hook::{Hook, blocked};
-use crate::Event;
+use super::hook::Hook;
+use crate::agent::blocked;
+use crate::{AgentKind, Event};
 
 /// The texts that Codex got, in the order in which it got them.
 #[derive(Default)]
@@ -132,7 +133,7 @@ impl Given {
         let is_open = |text: &&mut Text| text.fate.is_none() && is_left_out(text);
         for text in self.texts.iter_mut().filter(is_open) {
             let said = text.blocked.take();
-            text.fate = said.map(|said| blocked(&text.messages, &said));
+            text.fate = said.map(|said| blocked(AgentKind::Codex, &text.messages, &said));
         }
         self.drop_all(is_left_out)
     }

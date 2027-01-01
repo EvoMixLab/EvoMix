@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use evomix_host::ClaudeCode;
+use evomix_host::ClaudeCodeDriver as ClaudeCode;
 use serde_json::{Value, json};
 
 use crate::TestResult;

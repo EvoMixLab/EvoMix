@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_host::acp::AcpServerConfig;
-use evomix_host::{ClaudeCode, Environment};
+use evomix_host::{ClaudeCodeDriver as ClaudeCode, Environment};
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::process::Command;

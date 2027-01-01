@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use evomix_host::{ClaudeCode, Version};
+use evomix_host::{ClaudeCodeDriver as ClaudeCode, Version};
 use serde_json::json;
 
 use crate::TestResult;
