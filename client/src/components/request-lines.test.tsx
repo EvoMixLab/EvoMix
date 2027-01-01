@@ -156,6 +156,12 @@ test("an answer goes on above the request of a subagent", async () => {
   const rows = [message(1, "Go"), answer(2, "Only the **build"), request(3, { subagent: "Explore" })];
   const { app } = await openSession(part(rows), { sessions: [session({ state: "needsAnswer" })] });
 
-  // What is still open shows as it will look closed.
-  expect(app.texts()).toContain("Only the build");
+  // The answer stays first, and the request of the subagent comes below it.
+  expect(shown(app, "Go")).toEqual([
+    "Go",
+    "Codex",
+    "Only the build",
+    "Explore, a subagent of Codex, wants to run a command: npm test",
+    NEEDS_ANSWER,
+  ]);
 });
