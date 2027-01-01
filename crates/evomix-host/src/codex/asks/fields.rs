@@ -15,6 +15,8 @@ pub enum Unclear {
     /// What is missing, or cannot be read.
     Incomplete(String),
     TooBig,
+    /// Codex waits for another request with the same name.
+    Double,
 }
 
 impl Fields {
@@ -70,6 +72,11 @@ impl Unclear {
             }
             Self::TooBig => {
                 "Codex asked for something that is too big to show.\nEvoMix refused it.".to_owned()
+            }
+            Self::Double => {
+                "Codex used one name for two requests, so an answer could reach the wrong one.\n\
+                 EvoMix refused both."
+                    .to_owned()
             }
         }
     }

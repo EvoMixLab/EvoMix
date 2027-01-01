@@ -244,7 +244,12 @@ impl Agent for Codex {
     }
 
     fn answer(&mut self, request: &str, answer: &Answer) -> Step {
-        self.asks.answer(request, answer)
+        let mut step = self.asks.answer(request, answer);
+        if let Answer::Refuse { goes_on: false, .. } = answer {
+            // If no turn runs, none will end, and the host would wait for that.
+            step.events.extend(self.turns.waiting());
+        }
+        step
     }
 
     fn receive(&mut self, line: &str) -> Step {

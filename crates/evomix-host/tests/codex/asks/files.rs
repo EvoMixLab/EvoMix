@@ -142,11 +142,12 @@ fn several_changes_keep_their_order_and_their_differences() -> TestResult {
     Ok(())
 }
 
-/// Codex also ends a line there, and writes the next one right behind it. Its sign would get lost.
+/// Codex also ends a line there, and writes the next one right behind it. Its sign would get lost. And
+/// with a line end of Windows in its place, a comment can end earlier than before.
 #[test]
 fn a_line_that_ends_with_a_carriage_return_has_a_line_of_its_own() -> TestResult {
-    let hunk = "@@ -1,3 +1,4 @@\n // Start\r+evil();\r-old();\r\n main();\r";
-    let separated = "@@ -1,3 +1,4 @@\n // Start\r\n+evil();\r\n-old();\r\n main();\r\n";
+    let hunk = "@@ -1,2 +1,3 @@\n-// off\r+// off\r\n+evil();\r main();\r\n";
+    let separated = "@@ -1,2 +1,3 @@\n-// off␍\n+// off\r\n+evil();␍\n main();\r\n";
     let moved = format!("{hunk}\n\nMoved to: /work/b.txt");
     let to = EditKind::Move {
         to: "/work/b.txt".to_owned(),
@@ -219,14 +220,10 @@ fn a_change_that_codex_has_not_reported_is_refused() -> TestResult {
     let before = [
         nothing,
         |talk| begin(talk, &json!([])),
-        // Once it is done or its turn is over, a request cannot be about it any more.
+        // Once it is done, a request cannot be about it any more.
         |talk| {
             begin(talk, &new_file("one\n"));
             change(talk, "item/completed", &new_file("one\n"), "completed");
-        },
-        |talk| {
-            begin(talk, &new_file("one\n"));
-            end_turn(talk, "turn-1");
         },
     ];
     for before in before {
@@ -253,10 +250,11 @@ fn the_changes_of_another_thread_do_not_count() -> TestResult {
 #[test]
 fn a_change_stays_known_until_it_is_done() -> TestResult {
     let mut talk = ready()?;
-    // Codex can begin a turn while it still finishes the one before.
     start_turn(&mut talk, "turn-1");
     begin(&mut talk, &new_file("one\n"));
-    end_turn(&mut talk, "turn-0");
+    // A script can go on in the next turn.
+    end_turn(&mut talk, "turn-1");
+    start_turn(&mut talk, "turn-2");
     talk.take_events();
     for decision in ["accept", "accept"] {
         ask(&mut talk, 0, FILES, json!({}));

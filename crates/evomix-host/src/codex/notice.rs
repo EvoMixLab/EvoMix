@@ -162,7 +162,7 @@ impl Turns {
     }
 
     /// A message that arrives when a turn ends gets the next turn, so Codex does not wait yet.
-    fn waiting(&self) -> Option<Event> {
+    pub fn waiting(&self) -> Option<Event> {
         (self.running.is_empty() && self.given.is_done()).then_some(Event::Waiting)
     }
 

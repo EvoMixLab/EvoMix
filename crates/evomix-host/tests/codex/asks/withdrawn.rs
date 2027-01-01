@@ -111,22 +111,38 @@ fn what_is_open_when_a_turn_ends_is_withdrawn_before_codex_waits() -> TestResult
 
 /// A person could allow a harmless command, and Codex would run the other one.
 #[test]
-fn of_two_requests_for_the_same_call_only_the_last_one_counts() -> TestResult {
+fn two_requests_for_the_same_call_are_both_refused() -> TestResult {
     let same = |line: &str| with(command(line), "itemId", json!("call-1"));
     let part = |name: &str| with(same("ls"), "approvalId", json!(name));
+    let declined = |id: u64| [json!({"id": id, "result": {"decision": "decline"}})];
+    let reason = "Codex used one name for two requests, so an answer could reach the wrong one.\n\
+        EvoMix refused both.";
     let mut talk = ready()?;
     ask(&mut talk, 0, COMMAND, same("ls"));
     ask(&mut talk, 1, COMMAND, part("part-1"));
     ask(&mut talk, 2, COMMAND, part("part-2"));
-    ask_in(&mut talk, "other", "turn-7", 3, COMMAND, same("ls"));
-    talk.take_events();
+    assert_eq!(talk.take_events().len(), 3, "these are not the same");
 
-    ask(&mut talk, 4, COMMAND, same("rm -r a"));
-    let events = talk.take_events();
-    let is_asked = matches!(&events[1..], [Event::Asked { id, .. }] if id == "4");
-    assert!(events[0] == withdrawn(0) && is_asked, "{events:?}");
-    ask(&mut talk, 5, COMMAND, part("part-1"));
-    assert_eq!(talk.take_events()[0], withdrawn(1));
+    ask(&mut talk, 3, COMMAND, same("rm -r a"));
+    assert_eq!(talk.take_lines()?, declined(3));
+    assert_eq!(talk.take_events(), [withdrawn(0), failed(reason)]);
+    let unreadable = with(part("part-1"), "cwd", json!(null));
+    ask(&mut talk, 4, COMMAND, unreadable);
+    assert_eq!(talk.take_lines()?, declined(4));
+    assert_eq!(talk.take_events(), [withdrawn(1), failed(reason)]);
+
+    ask_in(&mut talk, "other", "turn-7", 5, COMMAND, part("part-2"));
+    talk.take_lines()?;
+    assert_eq!(talk.take_events(), [], "this is another thread");
+    ask_in(&mut talk, "other", "turn-7", 6, COMMAND, part("part-2"));
+    assert_eq!(talk.take_lines()?, declined(6));
+    assert_eq!(
+        talk.take_events(),
+        [failed(reason)],
+        "nobody has heard of the first"
+    );
+    talk.receive(r#"{"id":"other","result":{"thread":{"agentNickname":"Pauli"}}}"#);
+    assert_eq!(talk.take_events(), []);
     Ok(())
 }
 
@@ -143,18 +159,33 @@ fn a_new_turn_withdraws_what_is_open() -> TestResult {
     assert_eq!(talk.take_events(), [], "this one came after the new turn");
     end_turn(&mut talk, "turn-2");
     assert_eq!(talk.take_events(), [withdrawn(2), Event::Waiting]);
+
+    let mut talk = two_requests()?;
+    start_turn(&mut talk, "turn-2");
+    end_turn(&mut talk, "turn-2");
+    ask(&mut talk, 2, COMMAND, command("ls"));
+    talk.take_events();
+    end_turn(&mut talk, "turn-1");
+    let expected = [withdrawn(2), Event::Waiting];
+    assert_eq!(talk.take_events(), expected, "the other way round");
     Ok(())
 }
 
-/// A script of an earlier turn goes on in the turn `turn-2`, and asks for its own turn.
-fn late_request() -> TestResult<Talk> {
+/// The first turn is over, and `turn-2` runs.
+fn second_turn() -> TestResult<Talk> {
     let mut talk = ready()?;
     first_message(&mut talk);
     end_turn(&mut talk, "turn-1");
     start_turn(&mut talk, "turn-2");
     talk.take_events();
     talk.take_lines()?;
-    ask_in(&mut talk, "mine", "turn-1", 0, COMMAND, command("ls"));
+    Ok(talk)
+}
+
+/// A script of the first turn goes on, and asks for its own turn.
+fn late_request() -> TestResult<Talk> {
+    let mut talk = second_turn()?;
+    ask(&mut talk, 0, COMMAND, command("ls"));
     assert_eq!(talk.take_events().len(), 1);
     Ok(talk)
 }
@@ -206,6 +237,20 @@ fn a_turn_that_codex_does_not_end_is_reported() -> TestResult {
     talk.take_events();
     talk.receive(&error.to_string());
     assert_eq!(talk.take_events(), [], "the turn has ended by itself");
+    Ok(())
+}
+
+/// The host gives Codex no message after such a refusal until it hears that Codex waits.
+#[test]
+fn a_refusal_without_a_turn_leaves_codex_waiting() -> TestResult {
+    let mut talk = second_turn()?;
+    end_turn(&mut talk, "turn-2");
+    ask(&mut talk, 0, COMMAND, command("ls"));
+    talk.take_events();
+    talk.answer("0", &END);
+    let cancelled = json!({"id": 0, "result": {"decision": "cancel"}});
+    assert_eq!(talk.take_lines()?, [cancelled], "there is no turn to end");
+    assert_eq!(talk.take_events(), [Event::Waiting]);
     Ok(())
 }
 
