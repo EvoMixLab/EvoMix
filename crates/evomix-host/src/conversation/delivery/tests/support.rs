@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use evomix_protocol::{About, Refusals, Request};
+use evomix_protocol::{About, Action, Approval, Refusals, Request};
 
 use super::*;
 use crate::{AttachmentKind, MessageId, Version};
@@ -71,6 +71,8 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
                     } else if let Some(words) = piece.strip_prefix("ask with ") {
                         let (id, call) = words.split_once(' ').unwrap_or((words, ""));
                         asked_with(id, Some(call))
+                    } else if let Some(id) = piece.strip_prefix("ask files ") {
+                        asked_to_change_files(id)
                     } else {
                         match piece.strip_prefix("ask ") {
                             Some(id) => asked_event(id),
@@ -176,6 +178,32 @@ pub fn asked_with(id: &str, call: Option<&str>) -> Event {
         reason: None,
         refusals,
         about: About::Terminal,
+    };
+    Event::Asked {
+        id: id.to_owned(),
+        request: Box::new(request),
+    }
+}
+
+/// A question that asks to change files, such as the adapter of Codex reports.
+pub fn asked_to_change_files(id: &str) -> Event {
+    let refusals = Refusals {
+        ends_turn: true,
+        goes_on: true,
+        with_reason: true,
+    };
+    let approval = Approval {
+        action: Action::Files(Vec::new()),
+        details: Vec::new(),
+        grants: Vec::new(),
+        only_subagent: false,
+    };
+    let request = Request {
+        subagent: None,
+        call: None,
+        reason: None,
+        refusals,
+        about: About::Approval(approval),
     };
     Event::Asked {
         id: id.to_owned(),
