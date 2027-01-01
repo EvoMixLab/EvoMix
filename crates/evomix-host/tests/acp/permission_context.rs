@@ -14,6 +14,7 @@ pub(crate) fn context_for(
 ) -> PermissionContext {
     let options = permission_options(tool_name, &tool_input, &suggestions);
     PermissionContext {
+        cwd: None,
         tool_name: tool_name.to_owned(),
         tool_input,
         suggestions,

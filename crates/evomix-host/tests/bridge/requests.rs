@@ -1,92 +1,165 @@
-//! What Claude Code asks EvoMix. Nobody can be asked yet, so every question is declined or stopped,
-//! and Claude Code is answered at once.
+//! What Claude Code asks a person, and the line that each answer becomes.
+
+mod actions;
+mod answers;
+mod files;
+mod grants;
+mod withdrawn;
 
 use evomix_host::Event;
+use evomix_protocol::{About, Action, Approval, Detail, Refusals, Request};
 use serde_json::{Value, json};
 
 use crate::TestResult;
-use crate::talk::{failed, ready};
+use crate::talk::{Talk, failed, ready};
 
+/// How EvoMix calls the request `p1`.
+const ID: &str = "\"p1\"";
 const DECLINED: &str = "EvoMix cannot ask the person yet, so it declined this.";
-const ASKED: &str = "Claude Code asked to run rm -rf /tmp/x, which needs your approval. \
-    EvoMix cannot ask you yet, so it declined.";
+const NOT_SHOWN: &str = "EvoMix could not show this to the person, so it declined this.";
 const UNREADABLE: &str = "Claude Code asked for permission in a way that EvoMix cannot read.\n\
     If it happens again, update EvoMix.\n";
 
-/// A permission to run one command, with these options.
-fn permission(options: Value, meta: Value) -> Value {
-    let tool_call = json!({"toolCallId": "t1", "title": "rm -rf /tmp/x", "kind": "execute",
-        "status": "pending", "rawInput": {"command": "rm -rf /tmp/x"}});
+/// What the server sends when Claude Code wants to use this tool. It works in `/work/client`.
+fn permission(tool: &str, input: Value) -> Value {
+    let tool_call = json!({"toolCallId": "t1", "title": "x", "kind": "other", "status": "pending",
+        "rawInput": input});
+    let options = json!([
+        {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
+        {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+        {"optionId": "reject-with-reason", "name": "Reject with a reason", "kind": "reject_once"},
+        {"optionId": "reject-and-stop", "name": "Reject and stop", "kind": "reject_once"},
+    ]);
+    let meta = json!({"evomix/tool": tool, "evomix/cwd": "/work/client"});
     let params =
         json!({"sessionId": "s1", "toolCall": tool_call, "options": options, "_meta": meta});
     json!({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": params})
 }
 
-/// The answer to the permission of `p1`.
-fn answered(result: Value) -> Value {
-    json!({"jsonrpc": "2.0", "id": "p1", "result": result})
+/// The same request from a subagent, which cannot end the turn.
+fn from_subagent(mut request: Value) -> Value {
+    let params = &mut request["params"];
+    params["_meta"]["evomix/subagent"] = json!({"id": "a1", "type": "Explore"});
+    if let Some(options) = params["options"].as_array_mut() {
+        options.pop();
+    }
+    request
 }
 
-#[test]
-fn a_permission_is_declined_with_a_reason_at_once_while_a_prompt_waits() -> TestResult {
-    let mut talk = ready()?;
-    talk.send("hello");
-    talk.take_lines()?;
-    let options = json!([
-        {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
-        {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
-        {"optionId": "reject-with-reason", "name": "Reject with a reason", "kind": "reject_once"},
-    ]);
-    talk.receive(permission(options, Value::Null));
-    let result = json!({"outcome": {"outcome": "selected", "optionId": "reject-with-reason"},
-        "_meta": {"evomix/reason": DECLINED}});
-    assert_eq!(talk.take_lines()?, [answered(result)]);
-    assert_eq!(talk.take_events(), [failed(ASKED)]);
-    Ok(())
+/// The same request with another number.
+fn numbered(mut request: Value, id: &str) -> Value {
+    request["id"] = json!(id);
+    request
 }
 
-#[test]
-fn without_the_reason_option_the_first_reject_once_is_selected() -> TestResult {
-    let mut talk = ready()?;
-    let options = json!([
-        {"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"},
-        {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
-    ]);
-    talk.receive(permission(options, Value::Null));
-    let result = json!({"outcome": {"outcome": "selected", "optionId": "reject-once"}});
-    assert_eq!(talk.take_lines()?, [answered(result)]);
-    Ok(())
-}
-
-#[test]
-fn without_a_rejection_the_permission_is_cancelled() -> TestResult {
-    let mut talk = ready()?;
-    let options = json!([{"optionId": "allow-once", "name": "Allow once", "kind": "allow_once"}]);
-    talk.receive(permission(options, Value::Null));
-    let result = json!({"outcome": {"outcome": "cancelled"}});
-    assert_eq!(talk.take_lines()?, [answered(result)]);
-    Ok(())
-}
-
-#[test]
-fn a_question_of_the_terminal_selects_stop_and_says_that_it_is_in_the_terminal() -> TestResult {
-    let mut talk = ready()?;
+/// A question that only the terminal shows.
+fn terminal_question() -> Value {
     let tool_call = json!({"toolCallId": "call_1", "kind": "other", "status": "pending",
         "title": "Claude Code asks something in its terminal"});
     let options = json!([{"optionId": "stop", "name": "Stop", "kind": "reject_once"}]);
     let meta = json!({"evomix/terminalQuestion": true});
     let params =
         json!({"sessionId": "s1", "toolCall": tool_call, "options": options, "_meta": meta});
-    let request = json!({"jsonrpc": "2.0", "id": "q1", "method": "session/request_permission",
-        "params": params});
+    json!({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": params})
+}
+
+fn bash(command: &str) -> Value {
+    permission("Bash", json!({ "command": command }))
+}
+
+/// The answer to the request with this number.
+fn answered(id: &str, result: Value) -> Value {
+    json!({"jsonrpc": "2.0", "id": id, "result": result})
+}
+
+fn cancelled(id: &str) -> Value {
+    answered(id, json!({"outcome": {"outcome": "cancelled"}}))
+}
+
+fn detail(name: &str, value: &str) -> Detail {
+    Detail {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
+fn approval(action: Action, details: Vec<Detail>) -> Approval {
+    Approval {
+        action,
+        details,
+        grants: Vec::new(),
+        only_subagent: false,
+    }
+}
+
+/// A request of Claude Code itself that no reported tool call waits for.
+fn request(approval: Approval) -> Request {
+    Request {
+        subagent: None,
+        call: None,
+        reason: None,
+        refusals: Refusals {
+            ends_turn: true,
+            goes_on: true,
+            with_reason: true,
+        },
+        about: About::Approval(approval),
+    }
+}
+
+fn asked(request: Request) -> Event {
+    Event::Asked {
+        id: ID.to_owned(),
+        request: Box::new(request),
+    }
+}
+
+/// What the person sees of this request of the server.
+fn shown(request: Value) -> TestResult<Request> {
+    let mut talk = ready()?;
     talk.receive(request);
-    let result = json!({"outcome": {"outcome": "selected", "optionId": "stop"}});
-    let answer = json!({"jsonrpc": "2.0", "id": "q1", "result": result});
-    assert_eq!(talk.take_lines()?, [answer]);
-    let reason = "Claude Code asks something in its terminal, and EvoMix cannot show it yet.\n\
-        Answer it in the terminal.";
-    assert_eq!(talk.take_events(), [failed(reason)]);
+    assert!(talk.take_lines()?.is_empty(), "nobody has decided yet");
+    only_request(&mut talk)
+}
+
+/// The only thing that Claude Code has asked.
+fn only_request(talk: &mut Talk) -> TestResult<Request> {
+    match talk.take_events().as_slice() {
+        [Event::Asked { id, request }] if id == ID => Ok((**request).clone()),
+        events => Err(format!("one request, not {events:?}").into()),
+    }
+}
+
+fn shown_approval(request: Value) -> TestResult<Approval> {
+    match shown(request)?.about {
+        About::Approval(approval) => Ok(approval),
+        other => Err(format!("something to allow, not {other:?}").into()),
+    }
+}
+
+/// Claude Code goes on without an answer of a person, and the conversation says why.
+fn assert_declined(request: Value, reason: &str, said: &str) -> TestResult {
+    let mut talk = ready()?;
+    talk.receive(request);
+    let result = json!({"outcome": {"outcome": "selected", "optionId": "reject-with-reason"},
+        "_meta": {"evomix/reason": reason}});
+    assert_eq!(talk.take_lines()?, [answered("p1", result)]);
+    assert_eq!(talk.take_events(), [failed(said)]);
     Ok(())
+}
+
+#[test]
+fn a_question_with_choices_is_declined() -> TestResult {
+    let mut request = permission("AskUserQuestion", json!({"questions": []}));
+    request["params"]["toolCall"]["title"] = json!("AskUserQuestion");
+    request["params"]["options"] = json!([
+        {"optionId": "choice:0", "name": "Blue", "kind": "allow_once"},
+        {"optionId": "reject-once", "name": "Reject", "kind": "reject_once"},
+        {"optionId": "reject-with-reason", "name": "Reject with a reason", "kind": "reject_once"},
+    ]);
+    let said = "Claude Code asked to use AskUserQuestion, which needs your approval. \
+        EvoMix cannot ask you yet, so it declined.";
+    assert_declined(request, DECLINED, said)
 }
 
 #[test]
@@ -107,16 +180,62 @@ fn another_request_is_refused_with_its_code_and_reported() -> TestResult {
 #[test]
 fn a_permission_that_cannot_be_read_is_cancelled_and_reported() -> TestResult {
     let mut talk = ready()?;
-    let options = json!([{"optionId": "x", "name": "x", "kind": "allow_everything"}]);
-    talk.receive(permission(options, Value::Null));
-    assert_eq!(
-        talk.take_lines()?,
-        [answered(json!({"outcome": {"outcome": "cancelled"}}))]
-    );
+    let mut request = bash("ls");
+    request["params"]["options"] =
+        json!([{"optionId": "x", "name": "x", "kind": "allow_everything"}]);
+    talk.receive(request);
+    assert_eq!(talk.take_lines()?, [cancelled("p1")]);
     let events = talk.take_events();
     let [Event::Failed(reason)] = events.as_slice() else {
         panic!("one failure, not {events:?}");
     };
     assert!(reason.starts_with(UNREADABLE), "{reason}");
     Ok(())
+}
+
+#[test]
+fn a_request_without_what_it_is_about_is_declined() -> TestResult {
+    let cases = [
+        ("Bash", json!({}), "command"),
+        ("Write", json!({"content": "a"}), "file_path"),
+        ("Write", json!({"file_path": "/work/a"}), "content"),
+        (
+            "Edit",
+            json!({"file_path": "/work/a", "new_string": "b"}),
+            "old_string",
+        ),
+        (
+            "Edit",
+            json!({"file_path": "/work/a", "old_string": "a"}),
+            "new_string",
+        ),
+        ("Read", json!({}), "file_path"),
+        ("WebFetch", json!({"prompt": "x"}), "url"),
+        ("ExitPlanMode", json!({}), "plan"),
+    ];
+    for (tool, input, missing) in cases {
+        let said = format!(
+            "Claude Code asked without saying what it wants to do.\nEvoMix refused it.\n\
+             The request has no `{missing}`."
+        );
+        assert_declined(permission(tool, input), NOT_SHOWN, &said)?;
+    }
+    Ok(())
+}
+
+/// Otherwise the person would see the wrong folder.
+#[test]
+fn a_command_without_its_folder_is_declined() -> TestResult {
+    let mut request = bash("rm -rf build");
+    request["params"]["_meta"] = json!({"evomix/tool": "Bash"});
+    let said = "Claude Code asked without saying what it wants to do.\nEvoMix refused it.\n\
+        The request has no `cwd`.";
+    assert_declined(request, NOT_SHOWN, said)
+}
+
+#[test]
+fn a_request_that_is_too_big_to_show_is_declined() -> TestResult {
+    let input = json!({"file_path": "/work/a", "content": "a\n".repeat(9 << 20)});
+    let said = "Claude Code asked for something that is too big to show.\nEvoMix refused it.";
+    assert_declined(permission("Write", input), NOT_SHOWN, said)
 }

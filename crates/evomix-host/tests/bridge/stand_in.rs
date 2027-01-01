@@ -1,6 +1,6 @@
 //! The stand-in driver of the integration tests. It acts on the outside as Claude Code does: it asks
-//! for a permission through the hook of the settings file, and it fails a turn with a rate limit when
-//! a text asks for it.
+//! for permissions through the hook of the settings file, ends the turn if the reply says so, and fails
+//! a turn with a rate limit when a text asks for it.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -81,23 +81,28 @@ impl DriverSession for Turns {
 }
 
 impl Turns {
-    /// "fail" is a turn with a rate limit. Any other text is answered, after a permission that the
-    /// hook decides, and with a tool that runs.
+    /// "fail" is a turn with a rate limit, and a JSON object is the body of the permission hook that
+    /// Claude Code posts. Any other text is answered, after a permission, and with a tool that runs.
     async fn turn(&self, words: &str) -> Result<TurnOutcome, DriverError> {
         self.updates.message_taken().await?;
         if words == "fail" {
             return Err(DriverError::rate_limit("API Error: Rate limit reached"));
         }
+        if let Ok(hook) = serde_json::from_str(words) {
+            let reply = self.ask(hook).await?;
+            let is_over = reply.pointer("/hookSpecificOutput/decision/interrupt");
+            return Ok(if is_over == Some(&json!(true)) {
+                TurnOutcome::refusal()
+            } else {
+                TurnOutcome::end_turn()
+            });
+        }
         let looking = json!({"sessionUpdate": "agent_message_chunk", "messageId": "m1",
             "content": {"type": "text", "text": "Looking."}});
         self.update(looking).await?;
-        let request = json!({"session_id": self.session, "tool_name": "Bash",
+        let hook = json!({"cwd": "/work/client", "tool_name": "Bash",
             "tool_input": {"command": "rm -rf /tmp/x"}, "permission_suggestions": []});
-        let reply = post(&hook_url(&self.settings_path)?, &request).await?;
-        self.replies
-            .lock()
-            .map_err(|_| DriverError::general("the replies are poisoned"))?
-            .push(reply);
+        self.ask(hook).await?;
         let call = json!({"sessionUpdate": "tool_call", "toolCallId": "t1", "title": "List files",
             "name": "Bash", "kind": "execute", "status": "pending", "rawInput": {"command": "ls"}});
         self.update(call).await?;
@@ -106,6 +111,16 @@ impl Turns {
             "content": {"type": "text", "text": "a.txt"}}]});
         self.update(done).await?;
         Ok(TurnOutcome::end_turn())
+    }
+    /// Waits until somebody has decided, and returns the reply of the hook.
+    async fn ask(&self, mut hook: Value) -> Result<Value, DriverError> {
+        hook["session_id"] = json!(self.session);
+        let reply = post(&hook_url(&self.settings_path)?, &hook).await?;
+        self.replies
+            .lock()
+            .map_err(|_| DriverError::general("the replies are poisoned"))?
+            .push(reply.clone());
+        Ok(reply)
     }
     async fn update(&self, value: Value) -> Result<(), DriverError> {
         let update: SessionUpdate = serde_json::from_value(value).map_err(general)?;

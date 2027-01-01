@@ -1,0 +1,223 @@
+//! What the person sees of a tool and its input.
+
+use evomix_protocol::{About, Action, Refusals, Request};
+use serde_json::json;
+
+use super::{
+    approval, asked, bash, detail, from_subagent, permission, request, shown, shown_approval,
+    terminal_question,
+};
+use crate::TestResult;
+use crate::talk::{ready, tool_call};
+
+fn command(command: &str) -> Action {
+    Action::Command {
+        command: command.to_owned(),
+        folder: "/work/client".to_owned(),
+        shell: None,
+        rights: Vec::new(),
+    }
+}
+
+/// The folder is the one in which Claude Code works, which can be another one than that of the session.
+#[test]
+fn a_command_is_asked_for_with_its_folder_and_its_call() -> TestResult {
+    let mut talk = ready()?;
+    talk.update(tool_call("t1", "Bash", json!({"command": "rm -rf build"})));
+    talk.take_events();
+
+    talk.receive(bash("rm -rf build"));
+
+    let expected = Request {
+        call: Some("t1".to_owned()),
+        ..request(approval(command("rm -rf build"), Vec::new()))
+    };
+    assert_eq!(talk.take_events(), [asked(expected)]);
+    assert!(talk.take_lines()?.is_empty(), "nobody has decided yet");
+    Ok(())
+}
+
+#[test]
+fn what_else_belongs_to_a_command_is_a_detail() -> TestResult {
+    let input = json!({"command": "make", "description": "Build it", "timeout": 600_000,
+        "run_in_background": true, "dangerouslyDisableSandbox": true, "new_field": [1]});
+    let details = vec![
+        detail("description", "Build it"),
+        detail("timeout", "600000"),
+        detail("run_in_background", "true"),
+        detail("dangerouslyDisableSandbox", "true"),
+        detail("new_field", "[1]"),
+    ];
+    let seen = shown_approval(permission("Bash", input))?;
+    assert_eq!(seen, approval(command("make"), details));
+    Ok(())
+}
+
+#[test]
+fn a_flag_that_is_off_is_no_detail() -> TestResult {
+    let input = json!({"command": "make", "run_in_background": false,
+        "dangerouslyDisableSandbox": false});
+    let seen = shown_approval(permission("Bash", input))?;
+    assert_eq!(seen, approval(command("make"), Vec::new()));
+    Ok(())
+}
+
+#[test]
+fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
+    let cases = [
+        (
+            "Read",
+            json!({"file_path": "/etc/hosts", "offset": 10, "limit": 5}),
+            "/etc/hosts",
+            vec![detail("offset", "10"), detail("limit", "5")],
+        ),
+        (
+            "Glob",
+            json!({"pattern": "**/*.pem", "path": "/home"}),
+            "/home",
+            vec![detail("pattern", "**/*.pem")],
+        ),
+        (
+            "Grep",
+            json!({"pattern": "token", "path": "src", "-i": true}),
+            "/work/client/src",
+            vec![detail("pattern", "token"), detail("-i", "true")],
+        ),
+        (
+            "Glob",
+            json!({"pattern": "*.ts"}),
+            "/work/client",
+            vec![detail("pattern", "*.ts")],
+        ),
+    ];
+    for (tool, input, place, details) in cases {
+        let seen = shown_approval(permission(tool, input))?;
+        assert_eq!(seen, approval(Action::Read(place.to_owned()), details));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_web_page_has_its_address_and_the_question_to_it() -> TestResult {
+    let input = json!({"url": "https://example.com/a", "prompt": "What is new?"});
+    let fetch = Action::Fetch {
+        address: "https://example.com/a".to_owned(),
+    };
+    let expected = approval(fetch, vec![detail("prompt", "What is new?")]);
+    assert_eq!(shown_approval(permission("WebFetch", input))?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_plan_has_its_text_and_its_file() -> TestResult {
+    let input = json!({"plan": "# Plan\n1. Build", "planFilePath": "/home/plans/a.md",
+        "allowedPrompts": [{"tool": "Bash", "prompt": "run tests"}]});
+    let plan = Action::Plan {
+        text: "# Plan\n1. Build".to_owned(),
+        file: Some("/home/plans/a.md".to_owned()),
+    };
+    let allowed = detail(
+        "allowedPrompts",
+        r#"[{"tool":"Bash","prompt":"run tests"}]"#,
+    );
+    let seen = shown_approval(permission("ExitPlanMode", input))?;
+    assert_eq!(seen, approval(plan, vec![allowed]));
+    Ok(())
+}
+
+fn tool(server: Option<&str>, name: &str, input: &[(&str, &str)]) -> Action {
+    Action::Tool {
+        server: server.map(str::to_owned),
+        name: name.to_owned(),
+        about: None,
+        input: input
+            .iter()
+            .map(|(name, value)| detail(name, value))
+            .collect(),
+    }
+}
+
+#[test]
+fn any_other_tool_has_its_server_its_name_and_every_field() -> TestResult {
+    let cases = [
+        (
+            "mcp__github__create_issue",
+            json!({"title": "Bug", "labels": ["a"], "draft": false, "body": null}),
+            tool(
+                Some("github"),
+                "create_issue",
+                &[
+                    ("title", "Bug"),
+                    ("labels", r#"["a"]"#),
+                    ("draft", "false"),
+                    ("body", "null"),
+                ],
+            ),
+        ),
+        (
+            "WebSearch",
+            json!({"query": "rust"}),
+            tool(None, "WebSearch", &[("query", "rust")]),
+        ),
+        (
+            "NotebookEdit",
+            json!({"notebook_path": "/work/a.ipynb", "new_source": "x"}),
+            tool(
+                None,
+                "NotebookEdit",
+                &[("notebook_path", "/work/a.ipynb"), ("new_source", "x")],
+            ),
+        ),
+        ("mcp__", json!({}), tool(None, "mcp__", &[])),
+    ];
+    for (name, input, action) in cases {
+        let seen = shown_approval(permission(name, input))?;
+        assert_eq!(seen, approval(action, Vec::new()), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_subagent_has_its_name_and_always_goes_on() -> TestResult {
+    let expected = Request {
+        subagent: Some("Explore".to_owned()),
+        refusals: Refusals {
+            ends_turn: false,
+            goes_on: true,
+            with_reason: true,
+        },
+        ..request(approval(command("ls"), Vec::new()))
+    };
+    assert_eq!(shown(from_subagent(bash("ls")))?, expected);
+    Ok(())
+}
+
+#[test]
+fn a_question_of_the_terminal_takes_no_answer() -> TestResult {
+    let expected = Request {
+        subagent: None,
+        call: None,
+        reason: None,
+        refusals: Refusals::default(),
+        about: About::Terminal,
+    };
+    assert_eq!(shown(terminal_question())?, expected);
+    Ok(())
+}
+
+/// Only the offered ways to refuse reach the person.
+#[test]
+fn a_way_to_refuse_that_is_not_offered_is_not_there() -> TestResult {
+    let mut wanted = bash("ls");
+    if let Some(options) = wanted["params"]["options"].as_array_mut() {
+        options.retain(|option| option["optionId"] != "reject-with-reason");
+    }
+    let refusals = shown(wanted)?.refusals;
+    let expected = Refusals {
+        ends_turn: true,
+        goes_on: true,
+        with_reason: false,
+    };
+    assert_eq!(refusals, expected);
+    Ok(())
+}

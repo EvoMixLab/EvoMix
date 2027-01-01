@@ -174,6 +174,7 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
 
 fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
     PermissionContext {
+        cwd: hook.cwd.clone(),
         tool_name: hook.tool_name.clone(),
         tool_input: hook.tool_input.clone(),
         suggestions: hook.permission_suggestions.clone(),
@@ -195,6 +196,7 @@ fn permission_request(
         tool_update,
         context.options.clone(),
     )
+    .meta(context.meta())
 }
 
 fn fallback_cancel_outcome() -> TicketOutcome {

@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, CANCELLED_MESSAGE, CHOICE_PREFIX, DEFAULT_DENY_MESSAGE,
     INVALID_OPTION_MESSAGE, INVALID_OUTCOME_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionContext,
-    REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON,
+    REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON, SUGGESTION_META_KEY,
 };
 
 pub fn permission_options(
@@ -35,12 +35,15 @@ pub fn permission_options(
         "Allow once",
         PermissionOptionKind::AllowOnce,
     )];
-    if tool_name != "ExitPlanMode" && allow_session_updates(suggestions).is_some() {
-        options.push(option(
+    let updates = allow_session_updates(suggestions);
+    if let Some(updates) = updates.filter(|_| tool_name != "ExitPlanMode") {
+        let meta = Meta::from_iter([(SUGGESTION_META_KEY.to_owned(), json!(updates))]);
+        let allow = option(
             ALLOW_SESSION,
             "Allow for this session",
             PermissionOptionKind::AllowAlways,
-        ));
+        );
+        options.push(allow.meta(meta));
     }
     options.push(option(
         REJECT_ONCE,

@@ -17,7 +17,7 @@ use serde_json::Value;
 use self::message::Incoming;
 use self::open::Stage;
 use self::prompts::Prompt;
-use crate::agent::answers_unsupported;
+use self::requests::Requests;
 use crate::answer::Answer;
 use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
@@ -41,6 +41,7 @@ pub struct ClaudeCode {
     answer: Answer,
     /// The tool calls that have not ended, each with the file that it changes if it completes.
     calls: HashMap<String, Option<PathBuf>>,
+    requests: Requests,
 }
 
 impl ClaudeCode {
@@ -52,9 +53,7 @@ impl ClaudeCode {
     fn read(&mut self, line: &str) -> Step {
         match message::parse(line) {
             Some(Incoming::Answer { id, outcome }) => self.answered(&id, outcome),
-            Some(Incoming::Request { id, method, params }) => {
-                requests::answer(&id, &method, &params)
-            }
+            Some(Incoming::Request { id, method, params }) => self.asked(id, &method, params),
             Some(Incoming::Notice { method, params }) => self.notice(&method, &params),
             None => Step {
                 events: vec![Event::Failed(failures::unreadable(line))],
@@ -91,6 +90,7 @@ impl ClaudeCode {
             "_evomix/message_taken" => self.message_taken(),
             "_evomix/own_work" => self.own_work(params),
             "_evomix/problem" => self.problem(params),
+            "$/cancel_request" => self.cancelled(params),
             "session/update" => self.update(params),
             _ => Step::default(),
         }
@@ -101,6 +101,10 @@ impl ClaudeCode {
     fn close(&mut self, mut step: Step) -> Step {
         self.dropped |= step.start_again;
         if self.prompts.is_empty() && !self.own_work {
+            let over = self.requests.end_turn();
+            step.lines.extend(over.lines);
+            // These come first, because nothing may be open when Claude Code waits.
+            step.events.splice(0..0, over.events);
             step.events.push(Event::Waiting);
         }
         step
@@ -159,7 +163,7 @@ impl Agent for ClaudeCode {
         step
     }
 
-    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
-        answers_unsupported(Self::KIND)
+    fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
+        self.decide(request, answer)
     }
 }

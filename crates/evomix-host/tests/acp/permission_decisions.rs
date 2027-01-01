@@ -97,6 +97,17 @@ fn all_five_decisions_map_to_exact_hook_json_and_reason_comes_only_from_outer_me
         .ok_or("updatedPermissions expected")?;
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].get("destination"), Some(&json!("session")));
+    for option in &context.options {
+        let meta = option.meta.as_ref();
+        let suggestion = meta.and_then(|meta| meta.get("evomix/suggestion"));
+        let is_lasting = option.option_id.0.as_ref() == ALLOW_SESSION;
+        let expected = session_decision.get("updatedPermissions");
+        assert_eq!(
+            suggestion,
+            expected.filter(|_| is_lasting),
+            "the client sees what Claude Code gets"
+        );
+    }
 
     let advice = "Use the non-destructive listing flag instead.";
     for (option_id, reason, message, interrupt) in [

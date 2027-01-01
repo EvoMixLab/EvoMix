@@ -20,6 +20,8 @@ pub const REJECT_AND_STOP: &str = "reject-and-stop";
 pub const CHOICE_PREFIX: &str = "choice:";
 
 pub const REASON_META_KEY: &str = "evomix/reason";
+/// What Claude Code gets for an option of the kind `allow_always`.
+pub const SUGGESTION_META_KEY: &str = "evomix/suggestion";
 pub const DEFAULT_DENY_MESSAGE: &str = "The user declined this tool use.";
 pub const CANCELLED_MESSAGE: &str = "Cancelled by user";
 pub const INVALID_OPTION_MESSAGE: &str = "Invalid permission option";
@@ -47,6 +49,8 @@ pub trait PermissionChannel: Send + Sync {
 /// Static tool data for one permission decision, keeping function parameter counts small.
 #[derive(Debug, Clone)]
 pub struct PermissionContext {
+    /// The folder in which Claude Code works at the moment.
+    pub cwd: Option<String>,
     pub tool_name: String,
     pub tool_input: Value,
     pub suggestions: Vec<Value>,
@@ -54,6 +58,16 @@ pub struct PermissionContext {
 }
 
 impl PermissionContext {
+    /// What ACP has no field for.
+    pub fn meta(&self) -> serde_json::Map<String, Value> {
+        let mut meta = serde_json::Map::new();
+        meta.insert("evomix/tool".to_owned(), json!(self.tool_name));
+        if let Some(cwd) = &self.cwd {
+            meta.insert("evomix/cwd".to_owned(), json!(cwd));
+        }
+        meta
+    }
+
     pub fn has_option(&self, option_id: &str) -> bool {
         self.options
             .iter()

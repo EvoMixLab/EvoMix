@@ -84,18 +84,6 @@ pub(crate) fn blocked(agent: AgentKind, messages: &RangeInclusive<u64>, said: &s
     }
 }
 
-/// What an agent says when its adapter does not take answers yet. It fails, so that nobody takes the
-/// answer for passed on.
-pub(crate) fn answers_unsupported(agent: AgentKind) -> Step {
-    Step {
-        events: vec![Event::Failed(format!(
-            "{} does not take answers yet.\nThe answer was not passed on.",
-            agent.name()
-        ))],
-        ..Step::default()
-    }
-}
-
 /// A piece of what an agent gets from a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Part {
