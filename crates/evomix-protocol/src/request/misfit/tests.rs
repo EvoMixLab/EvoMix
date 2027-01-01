@@ -262,6 +262,83 @@ fn a_number_is_a_number_whole_and_within_its_limits() -> Result<(), serde_json::
 }
 
 #[test]
+fn a_written_own_answer_is_a_chosen_option() {
+    let input = Input::Choice {
+        options: choices(2),
+        several: true,
+        own_text: true,
+        limits: Limits {
+            least: Some(1),
+            most: None,
+        },
+        preset: Vec::new(),
+    };
+    let asks = request(form(vec![question(input, true)]), Refusals::default());
+    let own_only = Answer::Reply(vec![Some(Value::Choice {
+        places: Vec::new(),
+        own: Some("Mine".to_owned()),
+    })]);
+    assert_eq!(asks.misfits(&own_only), Vec::new());
+}
+
+#[test]
+fn a_chosen_option_counts_once_however_often_it_is_named() {
+    let input = Input::Choice {
+        options: choices(3),
+        several: true,
+        own_text: false,
+        limits: Limits {
+            least: Some(2),
+            most: None,
+        },
+        preset: Vec::new(),
+    };
+    let asks = request(form(vec![question(input, true)]), Refusals::default());
+    let twice = Answer::Reply(vec![Some(Value::Choice {
+        places: vec![0, 0],
+        own: None,
+    })]);
+    assert_eq!(asks.misfits(&twice), vec![misfit(Some(0), What::TooFew)]);
+}
+
+#[test]
+fn a_written_own_answer_is_one_choice_when_only_one_may_be_chosen() {
+    let input = Input::Choice {
+        options: choices(2),
+        several: false,
+        own_text: true,
+        limits: Limits::default(),
+        preset: Vec::new(),
+    };
+    let asks = request(form(vec![question(input, true)]), Refusals::default());
+    let both = Answer::Reply(vec![Some(Value::Choice {
+        places: vec![0],
+        own: Some("Mine".to_owned()),
+    })]);
+    assert_eq!(asks.misfits(&both), vec![misfit(Some(0), What::TooMany)]);
+}
+
+#[test]
+fn a_whole_number_beyond_64_bits_is_not_whole() -> Result<(), serde_json::Error> {
+    let input = Input::Number {
+        whole: true,
+        least: None,
+        most: None,
+        preset: None,
+    };
+    let asks = request(form(vec![question(input, true)]), Refusals::default());
+    let give = |value: Value| Answer::Reply(vec![Some(value)]);
+    let beyond: Number = serde_json::from_str("-9223372036854775809")?;
+    assert_eq!(
+        asks.misfits(&give(Value::Number(beyond))),
+        vec![misfit(Some(0), What::NotWhole)]
+    );
+    let float: Number = serde_json::from_str("2.0")?;
+    assert_eq!(asks.misfits(&give(Value::Number(float))), Vec::new());
+    Ok(())
+}
+
+#[test]
 fn a_secret_comes_as_text_and_is_never_offered_as_hidden() {
     let input = Input::Text {
         secret: true,
