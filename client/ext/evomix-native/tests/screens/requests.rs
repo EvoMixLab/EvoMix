@@ -98,6 +98,29 @@ fn a_key_that_is_held_down_answers_one_request() -> TestResult {
 }
 
 #[test]
+fn three_requests_in_two_sessions_stay_apart() -> TestResult {
+    let world = World::new(&[])?;
+    world.work_before("say again")?;
+    let two = "ask to run: touch one.txt\nask to run: touch two.txt";
+    let mut app = asked(&world, two)?;
+    app.expect("text:1 of 2")?;
+
+    app.press("role:treeitem[/^say again, /]")?;
+    until_answered(&mut app)?;
+    app.type_text(COMPOSER, "ask to run: touch three.txt")?;
+    app.press_key("enter")?;
+    app.expect(&format!("{PANEL} >> text:touch three.txt"))?;
+    press(&mut app, ALLOW)?;
+    until_answered(&mut app)?;
+    assert_eq!(world.answers()?, "run touch three.txt: accept\n");
+
+    app.press("role:treeitem[/^say hello, /]")?;
+    app.expect("text:1 of 2")?;
+    app.expect(&format!("{PANEL} >> text:touch one.txt"))?;
+    Ok(())
+}
+
+#[test]
 fn a_refusal_ends_the_turn_with_all_that_it_asks() -> TestResult {
     let world = World::new(&[])?;
     let two = "ask to run: touch one.txt\nask to run: touch two.txt";
