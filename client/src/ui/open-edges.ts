@@ -8,6 +8,11 @@ export function openEdges(options: OpenOptions = {}) {
   return open("./edges.fixture.tsx", { ...WINDOW, ...options });
 }
 
+/** Tool calls with notes, closed and open. */
+export function openToolNotes() {
+  return open("./tool-notes.fixture.tsx", WINDOW);
+}
+
 /** Long texts in a narrow column. */
 export function openNarrow() {
   return open("./narrow.fixture.tsx", WINDOW);

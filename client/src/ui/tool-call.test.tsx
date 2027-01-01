@@ -1,6 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import { openGallery } from "../gallery/open-gallery";
-import { openEdges } from "./open-edges";
+import { openEdges, openToolNotes } from "./open-edges";
 
 const TESTS = "role:button[Run tests, cargo test, Done]";
 const READ = "role:button[Read files, src/main.rs, Running]";
@@ -56,7 +56,7 @@ describe("tool calls", () => {
     expect(app.texts(REFUSED)[0]).toContain("Refused");
   });
 
-  test("notes show while the call is closed, and stay when it opens", async () => {
+  test("a note that gives more than the status shows while the call is closed, and stays when it opens", async () => {
     const app = await openGallery();
     const note = "text:You refused this: We use pnpm here";
     const below = () => app.layout(note)!.y - app.layout(REFUSED)!.y;
@@ -67,5 +67,25 @@ describe("tool calls", () => {
 
     await app.waitUntil(() => below() > closed);
     expect(app.count(`${REFUSED} >> ${note}`)).toBe(0);
+  });
+
+  test("a closed call with a note and no flag shows no note", async () => {
+    const app = await openToolNotes();
+
+    expect(app.texts()).not.toContain("You refused this: We use pnpm here");
+  });
+
+  test("the same closed call shows its note once the screen says the note gives more", async () => {
+    const app = await openToolNotes();
+
+    await app.press("role:button[Say more]");
+
+    expect(app.texts()).toContain("You refused this: We use pnpm here");
+  });
+
+  test("an open call shows its note", async () => {
+    const app = await openToolNotes();
+
+    expect(app.texts()).toContain("You refused this.");
   });
 });

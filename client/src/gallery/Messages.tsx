@@ -39,6 +39,7 @@ export function Messages() {
           name={t("gallery.messages.install")}
           summary={t("gallery.messages.npm")}
           status="refused"
+          notesSayMore
           notes={<DecisionNote icon={X} text={t("gallery.messages.refusal")} />}
         >
           <ToolText text={t("gallery.messages.nothingYet")} />
@@ -91,6 +92,7 @@ function ToolExample(props: {
   summary?: string;
   status: ToolStatus;
   notes?: JSX.Element;
+  notesSayMore?: boolean;
   children: JSX.Element;
 }) {
   const open = signal(false);
@@ -100,6 +102,7 @@ function ToolExample(props: {
       summary={props.summary}
       status={props.status}
       notes={props.notes}
+      notesSayMore={props.notesSayMore}
       open={open()}
       onOpenChange={(next) => open.set(next)}
     >

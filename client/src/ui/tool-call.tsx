@@ -39,8 +39,10 @@ export interface ToolCallProps {
   onOpenChange: (open: boolean) => void;
   /** What opens below the line. */
   children: JSX.Element;
-  /** What shows below the call, whether it is open or not. */
+  /** What shows below the call. While it is closed, only when `notesSayMore` is set. */
   notes?: JSX.Element;
+  /** Whether `notes` says more than the status, such as a reason or a permission for the session. */
+  notesSayMore?: boolean;
 }
 
 /** A tool the agent used, which opens on a press, also while it runs. */
@@ -65,7 +67,7 @@ export function ToolCall(props: ToolCallProps) {
           </BaseButton>
         </Collapsible>
       </View>
-      {props.notes}
+      {props.open || props.notesSayMore ? props.notes : null}
     </View>
   );
 }
