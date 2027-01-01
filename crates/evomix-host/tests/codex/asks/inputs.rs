@@ -102,11 +102,15 @@ fn the_text_is_what_the_program_gets() -> TestResult {
 #[test]
 fn a_program_is_known_until_it_has_ended() -> TestResult {
     let line = "write_stdin --session-id 7 a";
-    let mut talk = with_cat()?;
-    end_turn(&mut talk, "turn-1");
-    talk.take_events();
-    ask_in(&mut talk, "mine", "turn-2", 0, COMMAND, input(line));
-    assert_eq!(only_approval(&mut talk)?.action, types("a", "cat"));
+    for status in ["completed", "interrupted"] {
+        let mut talk = with_cat()?;
+        let over = json!({"threadId": "mine", "turn": {"id": "turn-1", "status": status}});
+        notify(&mut talk, "turn/completed", over);
+        talk.take_events();
+        ask_in(&mut talk, "mine", "turn-2", 0, COMMAND, input(line));
+        let action = only_approval(&mut talk)?.action;
+        assert_eq!(action, types("a", "cat"), "{status}");
+    }
 
     let mut talk = with_cat()?;
     let ended = json!({"type": "commandExecution", "id": "call-1",

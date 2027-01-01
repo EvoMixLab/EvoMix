@@ -12,7 +12,7 @@ use super::{
 use crate::TestResult;
 use crate::recorded::{finished, started, with_approval};
 use crate::replay::Talk;
-use crate::thread::{end_turn, item, ready};
+use crate::thread::{end_turn, item, notify, ready};
 
 const WHY: &str = "Allow the math MCP server to run tool \"add\"?";
 
@@ -56,7 +56,10 @@ fn adds(input: Vec<Detail>) -> Approval {
 /// The call that the request names.
 fn waiting_call(talk: &mut Talk, params: &Value) -> TestResult<Option<String>> {
     ask(talk, params);
-    match talk.take_events().as_slice() {
+    let events = talk.take_events();
+    talk.answer("0", &GO_ON);
+    talk.take_lines()?;
+    match events.as_slice() {
         [Event::Asked { request, .. }] => Ok(request.call.clone()),
         events => Err(format!("{events:?}").into()),
     }
@@ -146,6 +149,10 @@ fn a_request_names_a_call_only_if_no_other_fits() -> TestResult {
     assert_eq!(waiting_call(&mut talk, &tool(two.clone()))?, None);
 
     call(&mut talk, "item/completed", "call-3", &two);
+    assert_eq!(waiting_call(&mut talk, &tool(two.clone()))?, second);
+
+    let of_subagent = json!({"threadId": "other", "turn": {"id": "turn-7", "status": "completed"}});
+    notify(&mut talk, "turn/completed", of_subagent);
     assert_eq!(waiting_call(&mut talk, &tool(two.clone()))?, second);
 
     end_turn(&mut talk, "turn-1");
