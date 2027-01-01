@@ -19,7 +19,7 @@ export interface Run {
   look: "plain" | "mark" | "invisible";
 }
 
-/** Characters written from right to left: the Unicode bidi classes R and AL, in these blocks. */
+/** Characters written from right to left: mostly bidi classes R and AL, and some marks, digits and other signs. */
 const FROM_RIGHT =
   "\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufefe\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
 /** A character from right to left, with the marks and joiners that belong to it. */
