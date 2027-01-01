@@ -47,7 +47,7 @@ export function Notice(props: NoticeProps) {
         </View>
         <If when={props.actions?.length}>
           <View class="flex-row flex-wrap gap-2">
-            <Each of={props.actions}>
+            <Each of={props.actions} key="index">
               {(action) => (
                 <Button
                   label={action().label}

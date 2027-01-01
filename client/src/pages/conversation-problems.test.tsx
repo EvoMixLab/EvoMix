@@ -263,9 +263,31 @@ describe("what goes wrong in a session", () => {
     expect(answers.length).toBe(2);
   });
 
+  test("keeps the focus on Send Again when the session is reported again", async () => {
+    const sent: string[] = [];
+    const send = async (_session: string, _message: string, text: string) => {
+      sent.push(text);
+      return null;
+    };
+    const { app, tell } = await openSession(part([message(1, "Go"), failure(2, "x")]), {
+      answers: { "Host.send": send },
+    });
+
+    // After the list of sessions come Server, More and Send Again.
+    for (let stop = 0; stop < 3; stop++) await app.keyboard.press("tab");
+    await tell([session({ running: false })]);
+    await app.keyboard.press("enter");
+
+    expect(sent).toEqual(["Go"]);
+  });
+
   test("is answered with one message at a time", async () => {
+    const sent: string[][] = [];
     const answers: (() => void)[] = [];
-    const send = () => new Promise<void>((resolve) => answers.push(resolve));
+    const send = (...message: string[]) => {
+      sent.push(message);
+      return new Promise<void>((resolve) => answers.push(resolve));
+    };
     const { app } = await openSession(part([message(1, "Go"), failure(2, "x")]), {
       answers: { "Host.send": send },
     });
@@ -274,6 +296,7 @@ describe("what goes wrong in a session", () => {
 
     expect(app.count(SEND_AGAIN)).toBe(0);
     expect(answers.length).toBe(1);
+    expect(sent.map(([, , text]) => text)).toEqual(["Go"]);
   });
 
   test("can be answered by sending the last message once more", async () => {
