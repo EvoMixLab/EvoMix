@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
-use evomix_host::{Agent, AgentKind, Event, Setup, Step, Version};
+use evomix_host::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 use evomix_protocol::{About, Refusals, Request};
 
 /// The agent in `programs/scripted-agent`, which gets messages also while it works.
@@ -61,7 +61,10 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         line("hello")
     }
 
-    fn send(&mut self, numbers: RangeInclusive<u64>, text: &str) -> Step {
+    fn send(&mut self, numbers: RangeInclusive<u64>, input: &[Part]) -> Step {
+        let [Part::Text(text)] = input else {
+            return self.about_text(Some(Event::Text(format!("no text: {input:?}"))));
+        };
         if !self.is_ready || !(WHILE_WORKING || self.open.is_empty()) {
             return self.about_text(Some(Event::Text(format!("too early: {text}"))));
         }

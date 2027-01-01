@@ -1,0 +1,173 @@
+//! A small agent, and short names for what it gets and says.
+
+use std::path::Path;
+
+use super::*;
+use crate::{AttachmentKind, MessageId, Version};
+
+/// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
+/// `taken, x`.
+#[derive(Default)]
+pub struct Small<const WHILE_WORKING: bool, const LONGEST: usize = 10> {
+    /// The texts that it has not dealt with.
+    open: VecDeque<RangeInclusive<u64>>,
+}
+
+impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORKING, LONGEST> {
+    const KIND: AgentKind = AgentKind::Codex;
+    const PROGRAM: &'static str = "small";
+    const LOWEST_VERSION: Version = Version::new(1, 0, 0);
+    const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
+    const LONGEST_TEXT: usize = LONGEST;
+
+    fn arguments(&self, _setup: &Setup) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn start(&mut self, _setup: &Setup) -> Step {
+        step(["hello"], [])
+    }
+
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
+        self.open.push_back(messages);
+        let line = |part: &Part| match part {
+            Part::Text(text) => text.clone(),
+            Part::Picture(path) => format!("picture {path}"),
+            Part::File(path) => format!("file {path}"),
+        };
+        Step {
+            lines: input.iter().map(line).collect(),
+            ..Step::default()
+        }
+    }
+
+    fn receive(&mut self, line: &str) -> Step {
+        let mut all = Step::default();
+        for word in line.split(", ") {
+            let mut next = || self.open.pop_front().unwrap_or(0..=0);
+            all.events.push(match word {
+                "taken" => taken(*next().end()),
+                "blocked" => blocked(next()),
+                "ready" => ready(),
+                "failed" => failed(),
+                "waiting" => Event::Waiting,
+                "again" => {
+                    all.start_again = true;
+                    continue;
+                }
+                piece => text(piece),
+            });
+        }
+        all
+    }
+}
+
+pub fn step<const LINES: usize, const EVENTS: usize>(
+    lines: [&str; LINES],
+    events: [Event; EVENTS],
+) -> Step {
+    Step {
+        lines: lines.map(ToOwned::to_owned).into(),
+        events: events.into(),
+        ..Step::default()
+    }
+}
+
+pub fn reaction<const LINES: usize, const EVENTS: usize>(
+    lines: [&str; LINES],
+    events: [Event; EVENTS],
+) -> Reaction {
+    let Step { lines, events, .. } = step(lines, events);
+    Reaction {
+        lines,
+        events,
+        ..Reaction::default()
+    }
+}
+
+pub fn missed() -> Event {
+    Event::Failed(
+        "Codex has not got every message.\n\
+         Send a message to start Codex again. It then gets everything that it has missed."
+            .to_owned(),
+    )
+}
+
+pub fn ready() -> Event {
+    let session = "s1".to_owned();
+    Event::Ready { session }
+}
+
+pub fn message(text: &str) -> Message {
+    message_with(text, &[])
+}
+
+/// A message with files that have these names. What ends in `.png` is a picture.
+pub fn message_with(text: &str, names: &[&str]) -> Message {
+    Message {
+        id: MessageId(String::new()),
+        text: text.to_owned(),
+        attachments: names.iter().map(|name| attachment(name)).collect(),
+    }
+}
+
+pub fn attachment(name: &str) -> Attachment {
+    let kind = if name.ends_with(".png") {
+        AttachmentKind::Picture
+    } else {
+        AttachmentKind::File
+    };
+    Attachment {
+        id: name.to_owned(),
+        kind,
+        name: name.to_owned(),
+        path: Some(format!("/{name}")),
+        size: Some(1),
+        modified: None,
+        copy: None,
+    }
+}
+
+pub fn failed() -> Event {
+    Event::Failed("out of credit".to_owned())
+}
+
+pub fn text(piece: &str) -> Event {
+    Event::Text(piece.to_owned())
+}
+
+pub fn taken(through: u64) -> Event {
+    Event::Taken { through }
+}
+
+pub fn blocked(messages: RangeInclusive<u64>) -> Event {
+    Event::Blocked {
+        first: *messages.start(),
+        through: *messages.end(),
+        reason: "it has a password".to_owned(),
+    }
+}
+
+pub fn begun_with<const WHILE_WORKING: bool, const LONGEST: usize>(
+    messages: Vec<(u64, Message)>,
+) -> Delivery<Small<WHILE_WORKING, LONGEST>> {
+    let files = Files::new(Path::new("/c").into(), [].into());
+    Delivery::new(Small::default(), Unread { messages, files })
+}
+
+/// An agent that has not got these messages yet. They have the numbers from 1 on.
+pub fn begun<const WHILE_WORKING: bool>(texts: &[&str]) -> Delivery<Small<WHILE_WORKING>> {
+    let messages = texts.iter().map(|text| message(text));
+    begun_with((1..).zip(messages).collect())
+}
+
+/// An agent that has got this message, which is number 1.
+pub fn asked<const WHILE_WORKING: bool>(message: &str) -> Delivery<Small<WHILE_WORKING>> {
+    let mut delivery = begun(&[message]);
+    assert_eq!(
+        delivery.receive("ready"),
+        reaction([message], [ready()]),
+        "{message}"
+    );
+    delivery
+}

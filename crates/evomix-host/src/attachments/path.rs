@@ -1,0 +1,83 @@
+use crate::claude_code::is_ignorable;
+
+/// Whether every agent gets this path of a picture as it is, and nothing else because of it. It is
+/// absolute and has no control characters.
+pub(super) fn arrives(path: &str) -> bool {
+    // Claude Code can take a first line like `/notes` or `/My Data/a.png` for a command.
+    let is_command = |word: &str| word.rfind('/') == Some(0);
+    let begins_like_a_command = path
+        .split(char::is_whitespace)
+        .next()
+        .is_none_or(is_command);
+    let signs: Vec<char> = path.chars().chain([' ']).collect();
+    let mut near = signs.windows(3);
+    !begins_like_a_command && near.all(|near| is_kept(near[0], near[1], near[2]))
+}
+
+/// Whether Claude Code leaves the character in the middle where it is and sees nothing else in it.
+/// This was measured with 2.1.358.
+fn is_kept(before: char, sign: char, after: char) -> bool {
+    let is_symbol =
+        |near: char| !(near.is_ascii() || near.is_alphanumeric() || near.is_whitespace());
+    // The scripts from Arabic to Khmer need joiners in their words.
+    let is_joined = |near: char| matches!(near, '\u{600}'..='\u{17ff}');
+    match sign {
+        '\\' => false,
+        // It would read the file that is named behind it.
+        '@' => !before.is_whitespace(),
+        '\u{fe0f}' => is_symbol(before),
+        '\u{200d}' if is_symbol(before) && is_symbol(after) => true,
+        '\u{200b}'..='\u{200d}' => is_joined(before) && is_joined(after),
+        // These two end a line.
+        '\u{2028}' | '\u{2029}' => false,
+        _ => !is_ignorable(sign),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_path_arrives_as_it_is_or_not() {
+        for path in [
+            "/Users/m/login.png",
+            "/Users/m/logo@2x.png",
+            "/x/node_modules/@types/a.png",
+            "/x/a b.png",
+            "/x/a(@b.png",
+            // From the names of recordings.
+            "/x/a\u{202f}b.png",
+            "/x/Mu\u{308}ller.png",
+            "/x/\u{6f22}\u{5b57}.png",
+            // A joiner in a Persian word, and one in an emoji.
+            "/x/\u{645}\u{6cc}\u{200c}\u{62e}.png",
+            "/x/\u{1f469}\u{200d}\u{1f4bb}.png",
+            "/x/\u{1f5c2}\u{fe0f} Projects/a.png",
+            "/x/\u{2764}\u{fe0f}\u{200d}\u{1f525}.png",
+        ] {
+            assert!(arrives(path), "{path:?}");
+        }
+        for path in [
+            // Claude Code reads the file behind the `@`.
+            "/x/a @b.png",
+            "/x/a\u{202f}@b.png",
+            "/x/a\u{3000}\u{fe0f}@b.png",
+            "/x/a\\b.png",
+            "/x/a\u{ad}b.png",
+            "/x/a\u{200b}b.png",
+            "/x/1\u{200c}.png",
+            "/x/\u{6f22}\u{200d}\u{5b57}.png",
+            "/x/\u{1f469}\u{200d}.png",
+            "/x/a\u{fe0f}.png",
+            "/x/a\u{202e}gnp.exe.png",
+            "/x/a\u{2028}b.png",
+            "/x/a\u{e0041}.png",
+            // Like a command.
+            "/notes",
+            "/My Data/a.png",
+        ] {
+            assert!(!arrives(path), "{path:?}");
+        }
+    }
+}

@@ -4,7 +4,10 @@
 use serde_json::{Value, json};
 
 use super::Delivery;
-use crate::{ClaudeCode, Event, Setup};
+use crate::attachments::Files;
+use crate::message::Message;
+use crate::session::Unread;
+use crate::{ClaudeCode, Event, MessageId, Setup};
 
 const REFUSAL: &str = "a slash command runs without a hook and can open a menu nobody sees";
 
@@ -15,7 +18,11 @@ fn a_refused_message_is_blocked_and_the_next_one_goes_alone() -> Result<(), serd
         resume: None,
         model: None,
     };
-    let mut delivery = Delivery::new(ClaudeCode::new(), Vec::new());
+    let unread = Unread {
+        messages: Vec::new(),
+        files: Files::new(setup.folder.as_path().into(), [].into()),
+    };
+    let mut delivery = Delivery::new(ClaudeCode::new(), unread);
     delivery.start(&setup);
     let answer = json!({"jsonrpc": "2.0", "id": 1, "result": {"protocolVersion": 1}});
     delivery.receive(&answer.to_string());
@@ -28,7 +35,7 @@ fn a_refused_message_is_blocked_and_the_next_one_goes_alone() -> Result<(), serd
         }]
     );
 
-    delivery.message(1, "/foo".to_owned());
+    delivery.message(1, message("1", "/foo"));
     let refused = json!({"jsonrpc": "2.0", "id": 3, "error": {"code": -32602, "message": REFUSAL}});
     let reaction = delivery.receive(&refused.to_string());
 
@@ -43,7 +50,7 @@ fn a_refused_message_is_blocked_and_the_next_one_goes_alone() -> Result<(), serd
     assert_eq!(reaction.events, [blocked, Event::Waiting]);
     assert!(!reaction.stop, "the session goes on");
 
-    let next = delivery.message(2, "hello".to_owned());
+    let next = delivery.message(2, message("2", "hello"));
     let sent = json!({"jsonrpc": "2.0", "id": 4, "method": "session/prompt",
         "params": {"sessionId": "s1", "prompt": [{"type": "text", "text": "hello"}]}});
     let lines: Result<Vec<Value>, _> = next
@@ -53,4 +60,12 @@ fn a_refused_message_is_blocked_and_the_next_one_goes_alone() -> Result<(), serd
         .collect();
     assert_eq!(lines?, [sent]);
     Ok(())
+}
+
+fn message(id: &str, text: &str) -> Message {
+    Message {
+        id: MessageId(id.to_owned()),
+        text: text.to_owned(),
+        attachments: Vec::new(),
+    }
 }

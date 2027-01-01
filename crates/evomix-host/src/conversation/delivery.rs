@@ -9,13 +9,19 @@ use std::collections::VecDeque;
 use std::mem::take;
 use std::ops::RangeInclusive;
 
-use crate::{Agent, AgentKind, Event, Setup, Step};
+use crate::attachments::Files;
+use crate::message::{Load, Message};
+use crate::session::Unread;
+use crate::{Agent, AgentKind, Attachment, Event, Part, Setup, Step};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
     agent: A,
+    files: Files,
     /// Messages that the agent has not got yet, the oldest first.
-    waiting: VecDeque<(u64, String)>,
+    waiting: VecDeque<(u64, Message)>,
+    /// How many of them go into the next text, while somebody looks at their files.
+    looking: Option<usize>,
     /// The texts that the agent has not dealt with yet, each by the numbers of its messages.
     given: Vec<RangeInclusive<u64>>,
     is_ready: bool,
@@ -36,16 +42,20 @@ pub struct Delivery<A> {
 pub struct Reaction {
     pub lines: Vec<String>,
     pub events: Vec<Event>,
+    /// The attachments of each message for the next text. Somebody has to look at their files, and
+    /// then to tell [`Delivery::found`] what the agent gets for each message.
+    pub wanted: Vec<Vec<Attachment>>,
     /// The agent has to go. The next message starts it again.
     pub stop: bool,
 }
 
 impl<A: Agent> Delivery<A> {
-    /// `waiting` is what the agent does not know yet, the oldest message first.
-    pub fn new(agent: A, waiting: Vec<(u64, String)>) -> Self {
+    pub fn new(agent: A, unread: Unread) -> Self {
         Self {
             agent,
-            waiting: waiting.into(),
+            files: unread.files,
+            waiting: unread.messages.into(),
+            looking: None,
             given: Vec::new(),
             is_ready: false,
             is_working: false,
@@ -62,10 +72,23 @@ impl<A: Agent> Delivery<A> {
     }
 
     /// Takes a message that has just been stored under this number.
-    pub fn message(&mut self, number: u64, text: String) -> Reaction {
-        self.waiting.push_back((number, text));
+    pub fn message(&mut self, number: u64, message: Message) -> Reaction {
+        self.waiting.push_back((number, message));
         self.error_is_last = false;
         let mut reaction = Reaction::default();
+        self.give(&mut reaction);
+        reaction
+    }
+
+    /// Takes the files for the attachments that were wanted.
+    pub fn found(&mut self, files: Vec<Vec<Part>>) -> Reaction {
+        let mut reaction = Reaction::default();
+        // Otherwise somebody looks at them again when the agent takes messages.
+        if let Some(count) = self.looking.take()
+            && self.takes_messages()
+        {
+            self.hand_over(count, files, &mut reaction);
+        }
         self.give(&mut reaction);
         reaction
     }
@@ -172,14 +195,31 @@ impl<A: Agent> Delivery<A> {
 
     /// Gives the agent the messages that wait, as soon as it takes them.
     fn give(&mut self, reaction: &mut Reaction) {
-        while self.takes_messages()
-            && let Some((messages, text)) = self.next_text()
+        while self.looking.is_none()
+            && self.takes_messages()
+            && let Some((count, attachments)) = self.next_text()
         {
-            self.given.push(messages.clone());
-            self.is_working = true;
-            let step = self.agent.send(messages, &text);
-            self.take_in(step, reaction);
+            if attachments.iter().all(Vec::is_empty) {
+                let no_files = vec![Vec::new(); attachments.len()];
+                self.hand_over(count, no_files, reaction);
+            } else {
+                self.looking = Some(count);
+                reaction.wanted = attachments;
+            }
         }
+    }
+
+    /// Gives the agent this many of the messages that wait. Each different one has a list of files.
+    fn hand_over(&mut self, count: usize, files: Vec<Vec<Part>>, reaction: &mut Reaction) {
+        let (numbers, mut messages): (Vec<_>, Vec<_>) = self.waiting.drain(..count).unzip();
+        let (Some(first), Some(last)) = (numbers.first(), numbers.last()) else {
+            return;
+        };
+        messages.dedup_by(|next, last| next.says_the_same(last));
+        self.given.push(*first..=*last);
+        self.is_working = true;
+        let step = self.agent.send(*first..=*last, &input(messages, files));
+        self.take_in(step, reaction);
     }
 
     /// An agent whose turn fails is about to wait, or to go.
@@ -188,28 +228,44 @@ impl<A: Agent> Delivery<A> {
         self.is_ready && !self.is_over && (while_working || !self.is_working)
     }
 
-    /// The messages that wait, with an empty line between them, as far as they fit into one text. Of
-    /// equal messages in a row, it has one. Returns their numbers with it.
-    fn next_text(&mut self) -> Option<(RangeInclusive<u64>, String)> {
-        let (first, mut text) = self.waiting.pop_front()?;
-        let mut last = first;
-        let mut length = text.chars().count();
-        let mut beginning_of_last = 0;
-        while let Some((number, message)) = self.waiting.front() {
-            if text[beginning_of_last..] != *message {
-                length += 2 + message.chars().count();
-                if length > A::LONGEST_TEXT {
+    /// How many of the messages that wait fit into one text, and the attachments of each different
+    /// one. Of equal messages in a row, the agent gets one.
+    fn next_text(&self) -> Option<(usize, Vec<Vec<Attachment>>)> {
+        let mut waiting = self.waiting.iter().map(|(_, message)| message);
+        let mut last = waiting.next()?;
+        let mut load = Load::of(last, &self.files);
+        let mut attachments = vec![last.attachments.clone()];
+        let mut count = 1;
+        for message in waiting {
+            if !message.says_the_same(last) {
+                load = load.with(Load::of(message, &self.files));
+                if load.check(A::LONGEST_TEXT).is_err() {
                     break;
                 }
-                text.push_str("\n\n");
-                beginning_of_last = text.len();
-                text.push_str(message);
+                attachments.push(message.attachments.clone());
+                last = message;
             }
-            last = *number;
-            self.waiting.pop_front();
+            count += 1;
         }
-        Some((first..=last, text))
+        Some((count, attachments))
     }
+}
+
+/// What an agent gets for these messages. Each begins with its files, and there is an empty line
+/// between texts that follow each other.
+fn input(messages: Vec<Message>, files: Vec<Vec<Part>>) -> Vec<Part> {
+    let mut input = Vec::new();
+    for (message, files) in messages.into_iter().zip(files) {
+        let has_files = !files.is_empty();
+        input.extend(files);
+        if let Some(Part::Text(text)) = input.last_mut() {
+            text.push_str("\n\n");
+            text.push_str(&message.text);
+        } else if !(has_files && message.text.is_empty()) {
+            input.push(Part::Text(message.text));
+        }
+    }
+    input
 }
 
 fn misses(agent: AgentKind) -> Event {

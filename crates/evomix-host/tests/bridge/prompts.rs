@@ -1,6 +1,6 @@
 //! Messages: what Claude Code is asked, and what its answers to the prompts tell about them.
 
-use evomix_host::Event;
+use evomix_host::{Event, Part};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -212,5 +212,14 @@ fn a_refused_text_of_several_messages_is_blocked_with_their_numbers() -> TestRes
     );
     assert_eq!(talk.take_events(), [blocked(1, 2, &reason), Event::Waiting]);
     assert!(!talk.start_again, "the session goes on");
+    Ok(())
+}
+
+#[test]
+fn a_file_with_a_mention_is_sent_as_its_address() -> TestResult {
+    let mut talk = ready()?;
+    talk.send_parts(&[Part::File("/Users/ada/x @~/secret.txt".to_owned())]);
+    let expected = prompt(3, "file:///Users/ada/x %40~/secret.txt");
+    assert_eq!(talk.take_lines()?, [expected]);
     Ok(())
 }

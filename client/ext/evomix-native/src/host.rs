@@ -86,7 +86,8 @@ impl Host {
     /// message, it does nothing.
     pub async fn send(session: String, message: String, text: String) -> Option<Problem> {
         let session = SessionId(session);
-        ask(|host| async move { host.send(&session, MessageId(message), &text).await })
+        let message = MessageId(message);
+        ask(|host| async move { host.send(&session, message, &text, &[]).await })
             .await
             .err()
     }

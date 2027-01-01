@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_host::acp::AcpServer;
-use evomix_host::{Agent, ClaudeCode, Event, Setup, Step};
+use evomix_host::{Agent, ClaudeCode, Event, Part, Setup, Step};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 
 use crate::TestResult;
@@ -50,7 +50,9 @@ impl Link {
     }
     pub async fn send(&mut self, words: &str) -> TestResult {
         self.sent += 1;
-        let step = self.bridge.send(self.sent..=self.sent, words);
+        let step = self
+            .bridge
+            .send(self.sent..=self.sent, &[Part::Text(words.to_owned())]);
         self.apply(step).await
     }
     /// Gives the server the lines of the bridge, and keeps what the bridge reports.

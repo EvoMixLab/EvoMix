@@ -64,6 +64,7 @@ fn new_session(folder: &Path, message: &str) -> TestResult<NewSession> {
         model: None,
         message: MessageId(message.to_owned()),
         text: message.to_owned(),
+        attachments: Vec::new(),
     })
 }
 

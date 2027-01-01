@@ -9,7 +9,7 @@ pub struct Attachment {
     /// For people to read.
     pub name: String,
     /// Where the person's own file is, after symbolic links. Empty for what has no file of its own,
-    /// and for a picture whose path would not reach an agent as it is.
+    /// and for a path that is not valid UTF-8 or has a control character.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
     /// Of the person's own file, or of the data. Empty for a folder.

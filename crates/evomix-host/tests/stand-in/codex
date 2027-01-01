@@ -3,6 +3,7 @@
 # contacts nobody. In `CODEX_HOME` it leaves:
 #   starts          its process and its folder, a line for each start
 #   opened          the parameters with which each conversation was opened, a line of JSON for each
+#   inputs          what it got for each text, a line of JSON for each
 #   threads/<name>  the texts that this conversation has, a line of JSON for each
 use strict;
 use warnings;
@@ -86,7 +87,11 @@ sub open_thread {
 # A text joins the turn that runs, as in Codex.
 sub take_text {
     my ($id, $params) = @_;
-    my ($text, $name) = ($params->{input}[0]{text}, $params->{clientUserMessageId});
+    my ($input, $name) = @$params{qw(input clientUserMessageId)};
+    note('inputs', JSON::PP->new->utf8->canonical->encode($input));
+    my $whole = join "\n\n", map { $_->{text} } grep { $_->{type} eq 'text' } @$input;
+    # The paths of files stand above what the person has written.
+    (my $text = $whole) =~ s{\A(?:/.*\n?)+}{};
     return refuse($id, 'it cannot be taken') if $text eq 'refuse';
     my $is_new = !$turn;
     $turn ||= 'turn-' . ($turns + 1);
@@ -104,7 +109,7 @@ sub take_text {
         return end_turn(status => 'completed');
     }
 
-    note("threads/$thread", encode_json([$text]));
+    note("threads/$thread", encode_json([$whole]));
     my $item = {type => 'userMessage', id => 'item-' . ++$items, clientId => $name, content => []};
     notify("item/$_", turnId => $turn, item => $item) for qw(started completed);
     # Until somebody has signed in, which the next start takes to be true.

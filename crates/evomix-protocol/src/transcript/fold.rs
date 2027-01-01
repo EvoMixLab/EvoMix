@@ -59,10 +59,19 @@ impl Fold {
             self.next_text = NextText::BeginsRow;
         }
         match event {
-            Event::Message { id, text } => {
+            Event::Message {
+                id,
+                text,
+                attachments,
+            } => {
                 self.is_at_work = true;
-                let mark = None;
-                self.push(number, Content::Message { id, text, mark });
+                let content = Content::Message {
+                    id,
+                    text,
+                    attachments,
+                    mark: None,
+                };
+                self.push(number, content);
             }
             Event::Text(piece) => self.text(number, piece),
             Event::ToolStarted { id, tool, input } => {

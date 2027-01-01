@@ -3,7 +3,7 @@ use serde_json::{Value, json};
 
 use crate::acp::driver::DriverError;
 use crate::acp::hook_types::HookEvent;
-use crate::acp::prompt_rules::is_invisible;
+use crate::acp::prompt_rules::{FILE_SCHEME, has_mention, plain_or_address};
 
 /// Successful end of one prompt turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -153,25 +153,13 @@ pub fn format_prompt_text(blocks: &[ContentBlock]) -> String {
 /// Claude Code reads the file behind an `@` that follows white space, and it asks nobody.
 fn resource_line(uri: &str) -> String {
     let path = resource_path(uri);
-    if !has_mention(&path) {
-        return path;
-    }
     if uri.starts_with(FILE_SCHEME) {
-        let encoded = path.replace('%', "%25").replace('@', "%40");
-        format!("{FILE_SCHEME}{encoded}")
-    } else {
-        path.replace('@', "%40")
+        return plain_or_address(&path).into_owned();
     }
-}
-
-/// Whether an `@` stands at the start or right behind white space, or behind characters that Claude Code removes.
-fn has_mention(text: &str) -> bool {
-    let mut can_start = true;
-    text.chars().any(|character| {
-        let starts = can_start && character == '@';
-        can_start = character.is_whitespace() || is_invisible(character);
-        starts
-    })
+    if has_mention(&path) {
+        return path.replace('@', "%40");
+    }
+    path
 }
 
 /// Whether a linked resource has a line break or another control character in its path.
@@ -181,8 +169,6 @@ pub(crate) fn has_control_character(blocks: &[ContentBlock]) -> bool {
         _ => false,
     })
 }
-
-const FILE_SCHEME: &str = "file://";
 
 /// Turns a `file://` URI into a plain path; other strings pass through unchanged.
 ///

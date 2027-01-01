@@ -1,6 +1,7 @@
 //! What the app gets from `Host`, with stand-ins for a person's shell and agents.
 
 mod agents;
+mod attachments;
 mod claude;
 mod failures;
 mod fresh_start;
