@@ -1,6 +1,7 @@
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::SessionId;
+use agent_client_protocol::v1::schema::{SessionId, StopReason};
 
 use super::*;
 use crate::acp::driver::{BoxFuture, DriverError};
@@ -332,5 +333,92 @@ async fn a_fault_before_acceptance_is_not_the_end_of_other_work() -> std::io::Re
         matches!(end, TurnEnd::Fault(_)) && end.other_work().is_none(),
         "a fault ends the prompt although a turn end was recorded"
     );
+    Ok(())
+}
+
+/// A sink that records the own-work notices it gets.
+struct NoticeSink(Arc<Mutex<Vec<&'static str>>>);
+
+impl UpdateSink for NoticeSink {
+    fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn send_notice(&self, notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        let name = match notice {
+            Notice::OwnWorkStarted => Some("started"),
+            Notice::OwnWorkEnded { .. } => Some("ended"),
+            _ => None,
+        };
+        let sink = self.0.clone();
+        Box::pin(async move {
+            if let Some(name) = name {
+                lock(&sink).push(name);
+            }
+            Ok(())
+        })
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(async { Ok(()) })
+    }
+}
+
+fn recording() -> std::io::Result<(Fixture, Arc<Mutex<Vec<&'static str>>>)> {
+    let notices = Arc::new(Mutex::new(Vec::new()));
+    let fixture = with_sink(NoticeSink(notices.clone()))?;
+    Ok((fixture, notices))
+}
+
+#[tokio::test]
+async fn own_work_that_began_after_a_prompt_turn_ended_is_not_ended_by_its_finish()
+-> std::io::Result<()> {
+    let (fixture, notices) = recording()?;
+    let shared = &fixture.shared;
+    shared
+        .tell_own_work_started(Some("prompt-own".to_owned()))
+        .await;
+    shared
+        .end_own_work_with_prompt(Some("prompt-1"), Ok(StopReason::EndTurn))
+        .await;
+    assert_eq!(
+        *lock(&notices),
+        ["started"],
+        "the prompt's end does not end own work of another turn"
+    );
+    shared
+        .end_own_work_with_prompt(Some("prompt-own"), Ok(StopReason::EndTurn))
+        .await;
+    assert_eq!(
+        *lock(&notices),
+        ["started", "ended"],
+        "the own turn's end ends it"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn own_work_of_the_prompt_turn_ends_with_the_prompt() -> std::io::Result<()> {
+    let (fixture, notices) = recording()?;
+    let shared = &fixture.shared;
+    shared
+        .tell_own_work_started(Some("prompt-1".to_owned()))
+        .await;
+    shared
+        .end_own_work_with_prompt(Some("prompt-1"), Ok(StopReason::EndTurn))
+        .await;
+    assert_eq!(*lock(&notices), ["started", "ended"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn own_work_without_a_prompt_id_ends_with_the_prompt() -> std::io::Result<()> {
+    let (fixture, notices) = recording()?;
+    let shared = &fixture.shared;
+    shared.tell_own_work_started(None).await;
+    shared
+        .end_own_work_with_prompt(Some("prompt-1"), Ok(StopReason::EndTurn))
+        .await;
+    assert_eq!(*lock(&notices), ["started", "ended"]);
     Ok(())
 }

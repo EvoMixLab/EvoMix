@@ -124,6 +124,8 @@ impl Shared {
 
     /// A prompt pasted `text` and waits for Claude Code's `UserPromptSubmit` for it.
     pub(crate) fn expect_prompt(&self, text: &CleanedText) {
+        // A new message clears the prompt id of the last one, so its late displays cannot say this message was taken.
+        *lock(&self.our_prompt) = None;
         *lock(&self.pending) = Some(Pending {
             text: text.clone(),
             taken: false,
@@ -210,12 +212,19 @@ impl Shared {
         ended.push_back(prompt_id.to_owned());
     }
 
-    /// Whether work that Claude Code started itself belongs to the turn that `end` ends; work that
-    /// began after that turn ended has a prompt id of its own.
-    pub(crate) fn own_work_ends_with(&self, end: &TurnEnd) -> bool {
-        match (end.prompt_id(), self.own_prompt_id()) {
+    /// Ends own work that belongs to the prompt turn with `prompt_id`, with that turn's outcome;
+    /// work that began after the turn ended keeps running.
+    pub(crate) async fn end_own_work_with_prompt(
+        &self,
+        prompt_id: Option<&str>,
+        outcome: Result<StopReason, DriverError>,
+    ) {
+        let belongs = match (prompt_id, self.own_prompt_id()) {
             (Some(id), Some(own)) => id == own,
             _ => true,
+        };
+        if belongs {
+            self.tell_own_work_ended(outcome).await;
         }
     }
 
