@@ -106,7 +106,7 @@ fn copied(
         shrinks = longer_side(bytes)? > LONGEST_SIDE;
         attachment.kind = AttachmentKind::Picture;
     }
-    let folder = make_folder(&attachment.id, attachments).map_err(AttachError::Copy)?;
+    let folder = make_folder(&attachment.id, attachments)?;
     let file = name::of_copy(name, format);
     let made = folder.path().join(&file);
     let foreign = format.and_then(Format::converted_to).map(|format| Foreign {
@@ -147,7 +147,16 @@ fn picture(name: &str, bytes: &[u8]) -> Option<Format> {
 }
 
 /// Makes the folder of a copy, and the one around it if there is none.
-fn make_folder(id: &str, attachments: &Path) -> io::Result<TempDir> {
+fn make_folder(id: &str, attachments: &Path) -> Result<TempDir, AttachError> {
+    // A link could point anywhere, and EvoMix does not change what it points to.
+    if fs::symlink_metadata(attachments).is_ok_and(|about| about.is_symlink()) {
+        return Err(AttachError::Link);
+    }
+    make_folder_now(id, attachments).map_err(AttachError::Copy)
+}
+
+/// Creates the folder of a copy in the private folder of this account.
+fn make_folder_now(id: &str, attachments: &Path) -> io::Result<TempDir> {
     // Only this account may look at what people have sent.
     let mut private = DirBuilder::new();
     private.recursive(true).mode(0o700).create(attachments)?;

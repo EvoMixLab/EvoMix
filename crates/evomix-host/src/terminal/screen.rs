@@ -56,6 +56,7 @@ pub struct Screen {
     drawn: u64,
     sync_since: Option<Instant>,
     last_input: Option<Instant>,
+    redraws_until: Option<Instant>,
     dark: bool,
     crashed: bool,
 }
@@ -134,6 +135,7 @@ impl Screen {
             drawn: 0,
             sync_since: None,
             last_input: None,
+            redraws_until: None,
             dark: false,
             crashed: false,
         }
@@ -244,6 +246,12 @@ impl Screen {
     /// their text.
     pub fn last_input(&self) -> Option<Instant> {
         self.last_input
+    }
+
+    /// After a new size, the time that the program has to draw the screen again. Until then, rows
+    /// are wrapped anew or cut off, and a box looks as if it were gone.
+    pub(super) fn redraws_until(&self) -> Option<Instant> {
+        self.redraws_until.filter(|until| *until > Instant::now())
     }
 
     pub(super) fn has_crashed(&self) -> bool {

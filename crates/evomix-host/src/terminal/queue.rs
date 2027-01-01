@@ -7,7 +7,7 @@ use super::InputError;
 /// How many bytes of answers wait for a program that asks and does not read.
 const ANSWERS: usize = 4 << 10;
 /// How many bytes wait of what a person has typed and pasted.
-const TYPED: usize = 1 << 20;
+pub(super) const TYPED: usize = 1 << 20;
 const ESC: u8 = 0x1b;
 
 /// Both counts also have the piece that is being written.
@@ -19,6 +19,10 @@ pub(super) struct Queue {
     typed_waiting: usize,
     /// The last piece had answers.
     has_answered: bool,
+    /// How many pieces without answers were added so far. That is also the number of the last one.
+    added: u64,
+    /// How many of them are written.
+    written: u64,
 }
 
 #[derive(PartialEq, Eq)]
@@ -52,9 +56,20 @@ impl Queue {
     /// Adds what a person has typed or pasted: all of it, or nothing if there is no room.
     pub(super) fn add_typed(&mut self, bytes: Vec<u8>) -> Result<(), InputError> {
         self.has_room(bytes.len())?;
+        self.add(bytes);
+        Ok(())
+    }
+
+    /// Adds what the host itself writes, for which there is always room.
+    pub(super) fn add(&mut self, bytes: Vec<u8>) {
         self.typed_waiting += bytes.len();
         self.typed.push_back(bytes);
-        Ok(())
+        self.added += 1;
+    }
+
+    /// The number of the last piece that was added.
+    pub(super) fn added(&self) -> u64 {
+        self.added
     }
 
     /// The next piece to write. Answers go first. But no two pieces of them while a key waits, or
@@ -69,12 +84,16 @@ impl Queue {
         }
     }
 
-    /// Makes room again, once all of a piece is written.
-    pub(super) fn written(&mut self, piece: &Piece) {
+    /// Makes room again, once all of a piece is written. Gives the number of the last one that is.
+    pub(super) fn finish(&mut self, piece: &Piece) -> u64 {
         match piece {
             Piece::Answers(bytes) => self.answers_waiting -= bytes.len(),
-            Piece::Typed(bytes) => self.typed_waiting -= bytes.len(),
+            Piece::Typed(bytes) => {
+                self.typed_waiting -= bytes.len();
+                self.written += 1;
+            }
         }
+        self.written
     }
 }
 
@@ -146,7 +165,7 @@ mod tests {
         queue.add_answers(ANSWER);
         assert!(queue.next().is_none(), "4 KiB wait already");
 
-        queue.written(&first);
+        queue.finish(&first);
         queue.add_answers(ANSWER);
         assert!(queue.next() == Some(Piece::Answers(ANSWER.to_vec())));
     }
@@ -160,11 +179,27 @@ mod tests {
         queue.add_typed(half.clone())?;
         assert!(queue.add_typed(vec![b'y']) == Err(InputError::Full));
 
-        queue.written(&piece);
+        queue.finish(&piece);
         queue.add_typed(vec![b'y'])?;
         assert!(queue.add_typed(half.clone()) == Err(InputError::Full));
         assert!(queue.next() == Some(Piece::Typed(half)));
         assert!(queue.next() == typed("y"), "what was refused is not there");
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_is_never_too_long_and_every_piece_has_a_number() -> Result<(), InputError> {
+        let mut queue = Queue::default();
+        queue.add(vec![b'x'; 3 << 20]);
+        assert!(queue.add_typed(b"y".to_vec()) == Err(InputError::Full));
+        assert!(queue.added() == 1);
+        queue.add_answers(ANSWER);
+        let answer = queue.next().ok_or(InputError::Ended)?;
+        assert!(queue.finish(&answer) == 0, "answers have no number");
+        let message = queue.next().ok_or(InputError::Ended)?;
+        assert!(queue.finish(&message) == 1);
+        queue.add_typed(b"y".to_vec())?;
+        assert!(queue.added() == 2);
         Ok(())
     }
 }

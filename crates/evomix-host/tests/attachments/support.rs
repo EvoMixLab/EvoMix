@@ -3,7 +3,7 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
-use evomix_host::{Attachment, Host};
+use evomix_host::{Attachment, Host, Source};
 use sqlx::sqlite::{SqliteConnectOptions, SqliteConnection};
 use sqlx::{AssertSqlSafe, ConnectOptions, Connection};
 use tempfile::TempDir;
@@ -110,4 +110,27 @@ pub fn mode(path: &Path) -> TestResult<u32> {
 
 pub fn text(path: &Path) -> Option<String> {
     path.to_str().map(ToOwned::to_owned)
+}
+
+/// Adds a picture with this name, and returns the identifier of the attachment.
+pub async fn added(computer: &Computer, host: &Host, name: &str) -> TestResult<String> {
+    let path = computer.file(name, &png(3, 2))?;
+    Ok(host.attach(Source::Path(path)).await?.id)
+}
+
+/// Stores a session, as if this attachment had been sent in it.
+pub async fn sent(computer: &Computer, attachment: &str, session: &str) -> TestResult {
+    let statements = format!(
+        "INSERT INTO session (id, agent, folder, running) VALUES ('{session}', 'codex', x'2f', 0); \
+         UPDATE attachment SET session = '{session}', sent = 1 WHERE id = '{attachment}';"
+    );
+    computer.sql(statements).await
+}
+
+/// Exactly these have a copy and a record.
+pub async fn assert_left(computer: &Computer, ids: &[&String]) -> TestResult {
+    let ids: BTreeSet<String> = ids.iter().map(ToString::to_string).collect();
+    assert_eq!(computer.kept()?, ids);
+    assert_eq!(computer.records().await?, ids);
+    Ok(())
 }

@@ -55,10 +55,22 @@ impl Store {
         rows.into_iter().map(attachment).collect()
     }
 
-    /// Forgets one that was never sent, and says whether there was one.
-    pub(crate) async fn forget_unsent(&self, id: &str) -> Result<bool, StoreError> {
-        let query = query("DELETE FROM attachment WHERE id = ? AND NOT sent");
-        Ok(self.change(query.bind(id.to_owned())).await? > 0)
+    /// Forgets one that was never sent. None if there was none, otherwise whether it has a copy.
+    pub(crate) async fn forget_unsent(&self, id: &str) -> Result<Option<bool>, StoreError> {
+        let query = query_scalar::<Sqlite, String>(
+            "DELETE FROM attachment WHERE id = ? AND NOT sent RETURNING body",
+        )
+        .bind(id.to_owned());
+        let pool = self.pool.clone();
+        let forgotten = self
+            .on_own_task(async move { query.fetch_optional(&pool).await })
+            .await?;
+        let Some(body) = forgotten.map_err(|error| self.broken(error))? else {
+            return Ok(None);
+        };
+        let attachment: Attachment =
+            serde_json::from_str(&body).map_err(|error| StoreError::failed(&self.path, error))?;
+        Ok(Some(attachment.copy.is_some()))
     }
 
     /// Forgets one whose session has been deleted.
@@ -111,7 +123,7 @@ pub(super) fn missing(id: String) -> Unsendable {
 
 #[cfg(test)]
 mod tests {
-    use evomix_protocol::{AgentKind, AttachmentKind, MessageId};
+    use evomix_protocol::{AgentKind, AttachmentCopy, AttachmentKind, MessageId};
     use tempfile::TempDir;
 
     use super::*;
@@ -189,11 +201,30 @@ mod tests {
         let (_folder, store) = with(&["sent", "unsent"]).await?;
         change(&store, "UPDATE attachment SET sent = 1 WHERE id = 'sent'").await?;
 
-        assert!(!store.forget_unsent("sent").await?);
-        assert!(store.forget_unsent("unsent").await?);
+        assert_eq!(store.forget_unsent("sent").await?, None);
+        assert_eq!(store.forget_unsent("unsent").await?, Some(false));
 
-        assert!(!store.forget_unsent("unsent").await?, "it is gone already");
+        assert_eq!(
+            store.forget_unsent("unsent").await?,
+            None,
+            "it is gone already"
+        );
         assert_eq!(store.attachments().await?, [("sent".to_owned(), true)]);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_draft_reports_whether_it_has_a_copy() -> Tried {
+        let (_folder, store) = with(&["text"]).await?;
+        let mut picture = file("picture");
+        picture.copy = Some(AttachmentCopy {
+            file: "picture.png".to_owned(),
+            converted: false,
+        });
+        store.add_attachment(&picture).await?;
+
+        assert_eq!(store.forget_unsent("picture").await?, Some(true));
+        assert_eq!(store.forget_unsent("text").await?, Some(false));
         Ok(())
     }
 
@@ -211,7 +242,8 @@ mod tests {
         Journal::go_on(&store, stored, None, message("third", &["3"])).await?;
 
         for id in ["1", "2", "3", "unsent"] {
-            assert_eq!(store.forget_unsent(id).await?, id == "unsent", "{id}");
+            let expected = (id == "unsent").then_some(false);
+            assert_eq!(store.forget_unsent(id).await?, expected, "{id}");
         }
         change(&store, "DELETE FROM event; DELETE FROM session").await?;
         assert_eq!(store.abandoned_attachments().await?.len(), 3);
@@ -250,7 +282,7 @@ mod tests {
 
             assert!(store.session(&SessionId("new".to_owned())).await.is_err());
             assert_eq!(store.events_after(&session, 3).await?, [], "{case}");
-            assert!(store.forget_unsent("there").await?, "{case}");
+            assert_eq!(store.forget_unsent("there").await?, Some(false), "{case}");
         }
         Ok(())
     }

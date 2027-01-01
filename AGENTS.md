@@ -52,6 +52,12 @@ cargo test
 LISTEN_ADDRESS=127.0.0.1:8080 cargo run -p evomix-server
 ```
 
+The tests that measure how fast a terminal is do not run on GitHub. Their numbers only count on a computer that has nothing else to do:
+
+```bash
+cargo test -p evomix-host --release --test terminal_speed -- --ignored --nocapture --test-threads=1
+```
+
 The app needs [nsh](https://nsh.dev/docs/installation) 0.11.1, Rust 1.97 or later and npm. Running it also needs macOS 14 or later. Install its packages first. The first build compiles nsh and takes several minutes:
 
 ```bash

@@ -40,6 +40,10 @@ pub enum ProblemCode {
     Database,
     /// What an agent did could not be saved, so EvoMix has stopped it.
     Unsaved,
+    /// A copy of an attachment cannot be removed, so it is still on the disk.
+    AttachmentRemove,
+    /// What earlier runs left in the attachments cannot be looked for, so nothing is removed.
+    AttachmentLeftovers,
     /// The folder for a session cannot be opened.
     Folder,
     /// Nobody has said yes to the folder.
@@ -82,8 +86,21 @@ impl From<StoreError> for Problem {
             StoreError::Newer { path } => (ProblemCode::Newer, path, None),
             StoreError::Damaged { path, reason } => (ProblemCode::Damaged, path, Some(reason)),
             StoreError::Failed { path, reason } => (ProblemCode::Database, path, Some(reason)),
+            StoreError::NoRequest { .. } => {
+                return Self::new(ProblemCode::Database, None, Some(error.to_string()));
+            }
             StoreError::Unsaved(reason) => {
                 let code = ProblemCode::Unsaved;
+                return Self {
+                    code,
+                    ..(*reason).into()
+                };
+            }
+            StoreError::Removal { path, reason } => {
+                (ProblemCode::AttachmentRemove, path, Some(reason))
+            }
+            StoreError::Leftovers(reason) => {
+                let code = ProblemCode::AttachmentLeftovers;
                 return Self {
                     code,
                     ..(*reason).into()
@@ -165,6 +182,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_request_that_is_not_open_says_which_number_it_was() {
+        let problem = Problem::from(StoreError::NoRequest { number: 3 });
+
+        assert_eq!(problem.code, ProblemCode::Database);
+        assert_eq!(problem.path, None);
+        assert_eq!(
+            problem.reason.as_deref(),
+            Some("there is no request with number 3")
+        );
+    }
+
+    #[test]
     fn what_could_not_be_saved_has_a_code_of_its_own() {
         let failed = StoreError::Failed {
             path: "sessions.db".into(),
@@ -177,5 +206,34 @@ mod tests {
 
         let code = ProblemCode::Unsaved;
         assert_eq!(unsaved, Problem { code, ..read });
+    }
+
+    #[test]
+    fn a_copy_that_cannot_be_removed_has_a_code_of_its_own() {
+        let removal = StoreError::Removal {
+            path: "attachments/0123".into(),
+            reason: "the disk is full".to_owned(),
+        };
+        let problem = Problem::from(removal);
+
+        assert_eq!(problem.code, ProblemCode::AttachmentRemove);
+        assert_eq!(problem.path.as_deref(), Some("attachments/0123"));
+        assert_eq!(problem.reason.as_deref(), Some("the disk is full"));
+    }
+
+    #[test]
+    fn leftovers_have_a_code_of_their_own() {
+        let failed = StoreError::Failed {
+            path: "attachments".into(),
+            reason: "the folder is a symbolic link".to_owned(),
+        };
+        let leftovers = Problem::from(StoreError::Leftovers(Box::new(failed)));
+
+        assert_eq!(leftovers.code, ProblemCode::AttachmentLeftovers);
+        assert_eq!(leftovers.path.as_deref(), Some("attachments"));
+        assert_eq!(
+            leftovers.reason.as_deref(),
+            Some("the folder is a symbolic link")
+        );
     }
 }

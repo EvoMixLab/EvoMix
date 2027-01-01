@@ -4,10 +4,34 @@ use std::sync::mpsc;
 
 use evomix_protocol::AttachmentKind;
 use tokio::task::yield_now;
-use tokio::time::{advance, pause, sleep};
+use tokio::time::{advance, pause, sleep, timeout};
 
 use super::convert::Foreign;
 use super::*;
+
+/// The longest that a test waits for the code under test, so that a wrong program fails the test.
+pub(super) const WAIT: Duration = Duration::from_secs(10);
+
+/// Waits for something that the code under test must do, and fails the test if it does not happen.
+pub(super) async fn wait_until(what: &str, mut holds: impl FnMut() -> bool) {
+    let limit = std::time::Instant::now() + WAIT;
+    while !holds() {
+        assert!(
+            std::time::Instant::now() < limit,
+            "{what} did not happen within {WAIT:?}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+        yield_now().await;
+    }
+}
+
+/// Sleeps while `holds` is true, for `WAIT` at most, so that a blocked disk cannot outlive a failed test.
+pub(super) fn sleep_while(holds: impl Fn() -> bool) {
+    let limit = std::time::Instant::now() + WAIT;
+    while holds() && std::time::Instant::now() < limit {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
 
 #[tokio::test]
 async fn a_read_that_waits_for_a_place_gives_up_after_thirty_seconds()
@@ -45,9 +69,10 @@ async fn a_read_that_waits_for_a_place_gives_up_after_thirty_seconds()
             attachments.read(work).await
         })
     };
-    while fs::read_dir(&attachments.folder)?.count() < 4 {
-        yield_now().await;
-    }
+    wait_until("four copies are made", || {
+        fs::read_dir(&attachments.folder).map_or(0, |entries| entries.count()) >= 4
+    })
+    .await;
 
     advance(Duration::from_secs(29)).await;
     // Whatever can go on does so in this time, which is not that of the clock.
@@ -71,9 +96,10 @@ async fn a_read_that_waits_for_a_place_gives_up_after_thirty_seconds()
     // The disks answer after all, and nobody waits for the copies any more.
     drop(disks);
     drop(release_next);
-    while fs::read_dir(&attachments.folder)?.count() > 0 {
-        yield_now().await;
-    }
+    wait_until("the copies are removed", || {
+        fs::read_dir(&attachments.folder).is_ok_and(|mut entries| entries.next().is_none())
+    })
+    .await;
     Ok(())
 }
 
@@ -134,10 +160,10 @@ async fn a_late_place_keeps_the_time_of_its_call() -> Result<(), Box<dyn std::er
             attachments.read(work).await
         }));
     }
-    while begun.load(Ordering::SeqCst) < 4 {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until("four reads have begun", || {
+        begun.load(Ordering::SeqCst) >= 4
+    })
+    .await;
 
     // The late read is called now, so its thirty seconds start now.
     let (hold, held) = mpsc::channel::<()>();
@@ -155,20 +181,18 @@ async fn a_late_place_keeps_the_time_of_its_call() -> Result<(), Box<dyn std::er
             attachments.read(work).await
         })
     };
-    while !called.load(Ordering::SeqCst) {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until("the late read is called", || called.load(Ordering::SeqCst)).await;
 
     advance(Duration::from_secs(29)).await;
     for release in releases {
         let _ = release.send(());
     }
     // The late read gets its place after only one of the four returns, so wait for all four.
-    while !started.load(Ordering::SeqCst) || !first_four.iter().all(|read| read.is_finished()) {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until(
+        "the late read has its place and the first four are over",
+        || started.load(Ordering::SeqCst) && first_four.iter().all(|read| read.is_finished()),
+    )
+    .await;
 
     // The thirty seconds count from the call, not from the place.
     advance(Duration::from_millis(1_500)).await;
@@ -214,10 +238,10 @@ async fn three_hung_disks_leave_the_fourth_file_its_place() -> Result<(), Box<dy
             attachments.read(work).await
         }));
     }
-    while begun.load(Ordering::SeqCst) < 3 {
-        std::thread::sleep(Duration::from_millis(1));
-        yield_now().await;
-    }
+    wait_until("three reads have begun", || {
+        begun.load(Ordering::SeqCst) >= 3
+    })
+    .await;
 
     let next = {
         let attachments = attachments.clone();
@@ -237,5 +261,64 @@ async fn three_hung_disks_leave_the_fourth_file_its_place() -> Result<(), Box<dy
     for read in waiting {
         assert!(read.await?.is_ok());
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_that_is_not_kept_waits_for_its_disk_like_any_other()
+-> Result<(), Box<dyn std::error::Error>> {
+    let folder = tempfile::tempdir()?;
+    let store = Store::open(&folder.path().join("sessions.db")).await?;
+    let attachments = Attachments::open_with(&store, Duration::from_millis(200)).await?;
+    fs::create_dir_all(&attachments.folder)?;
+    // All 64 places for disks are taken, as if 64 disks did not answer.
+    let all = attachments
+        .disks
+        .threads
+        .clone()
+        .acquire_many_owned(64)
+        .await?;
+    let copy = tempfile::tempdir_in(&attachments.folder)?;
+    fs::write(copy.path().join("photo.png"), b"picture")?;
+    let path = copy.path().to_owned();
+    let taken = Taken {
+        attachment: Attachment {
+            id: "a".to_owned(),
+            kind: AttachmentKind::Picture,
+            name: "photo.png".to_owned(),
+            path: None,
+            size: Some(7),
+            modified: None,
+            copy: None,
+        },
+        folder: Some(copy),
+        foreign: None,
+    };
+
+    timeout(WAIT, attachments.discard(taken)).await?;
+
+    assert!(
+        path.is_dir(),
+        "the copy was removed while its disk had no place"
+    );
+    drop(all);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_temporary_folder_that_does_not_answer_stops_the_open()
+-> Result<(), Box<dyn std::error::Error>> {
+    let disks = Disks::new();
+    // All 64 places for disks are taken, as if 64 disks did not answer.
+    let _all = disks.threads.clone().acquire_many_owned(64).await?;
+    let copies: Arc<Path> = Arc::from(std::env::temp_dir().join("attachments"));
+
+    let deadline = Instant::now() + Duration::from_millis(200);
+    let opened = timeout(WAIT, Files::open(copies, disks, deadline)).await?;
+
+    assert!(
+        opened.is_err(),
+        "the temporary folders were read without a place for their disk"
+    );
     Ok(())
 }

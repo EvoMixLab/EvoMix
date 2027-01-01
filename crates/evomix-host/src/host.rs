@@ -14,9 +14,10 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
-use crate::attachments::Attachments;
+use crate::attachments::{Attachments, Uncleaned};
 use crate::{
-    AttachError, Attachment, SessionEvent, SessionId, SessionSummary, Source, Store, StoreError,
+    AttachError, Attachment, Event, SessionEvent, SessionId, SessionSummary, Source, Store,
+    StoreError,
 };
 
 use agents::Found;
@@ -96,6 +97,21 @@ impl Host {
         self.store.event(session, number).await
     }
 
+    /// The request that the event with this number asks. Fails if that event asks nothing.
+    pub async fn request(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<evomix_protocol::Request, StoreError> {
+        match self.event(session, number).await? {
+            Some(SessionEvent {
+                event: Event::Asked { request, .. },
+                ..
+            }) => Ok(*request),
+            _ => Err(StoreError::NoRequest { number }),
+        }
+    }
+
     /// Keeps something that a person adds to a message, until that is sent. A picture, and whatever has
     /// no file of its own, is copied.
     pub async fn attach(&self, source: Source) -> Result<Attachment, AttachError> {
@@ -108,13 +124,13 @@ impl Host {
     }
 
     /// Removes what earlier hosts have left, except these attachments, which are still in drafts.
-    /// What was sent stays with its session.
-    pub async fn keep_attachments(&self, ids: &[String]) -> Result<(), StoreError> {
+    /// What was sent stays with its session. Returns what could not be removed.
+    pub async fn keep_attachments(&self, ids: &[String]) -> Vec<Uncleaned> {
         self.attachments.keep_only(ids).await
     }
 
-    /// Removes the attachments of deleted sessions.
-    pub async fn clean_attachments(&self) -> Result<(), StoreError> {
+    /// Removes the attachments of deleted sessions. Returns what could not be removed.
+    pub async fn clean_attachments(&self) -> Vec<Uncleaned> {
         self.attachments.clean().await
     }
 }
