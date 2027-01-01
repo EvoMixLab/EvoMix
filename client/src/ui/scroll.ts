@@ -14,4 +14,7 @@ export async function turnPage(list: ListRef | undefined, to: "up" | "down") {
   const page = PAGE * view.bounds.size.height;
   const viewOffset = (to === "up" ? page : -page) - start.offset;
   list?.scrollToIndex({ index: start.index, viewOffset, animated: false });
+  await list?.measure();
+  // At its next layout nsh returns to the place of a jump, even from a new end, so ask for one now.
+  await list?.measure();
 }

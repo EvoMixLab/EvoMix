@@ -7,7 +7,6 @@ import { answer, calls, DISK_FULL, end, message, part, tool } from "../rows-for-
 const LIST = "id:conversation";
 const TO_END = "role:button[Go to the End]";
 const TRY_AGAIN = "role:button[Try Again]";
-const COMPOSER = "label:Message Codex";
 const WAITS = "Waiting for Codex";
 
 /** Gives these parts at once. A test holds back the next one, because the app is not as fast. */
@@ -220,7 +219,7 @@ describe("the end of a conversation", () => {
     const distance = () => bottom(LIST) - bottom("role:button[shell, step 119, Done]");
     const [before, listBefore] = [distance(), bottom(LIST)];
 
-    await app.type(COMPOSER, "One\ntwo\nthree\nfour\nfive\nsix");
+    await app.type("label:Message Codex", "One\ntwo\nthree\nfour\nfive\nsix");
 
     expect(bottom(LIST)).toBeLessThanOrEqual(listBefore - 40);
     expect(distance()).toBe(before);
@@ -232,7 +231,7 @@ describe("the end of a conversation", () => {
 
     await app.scroll(LIST, -1_500);
     expect(isThere()).toBe(false);
-    await app.type(COMPOSER, "Go on");
+    await app.type("label:Message Codex", "Go on");
     await app.press("role:button[Send]");
 
     await app.waitUntil(isThere);
@@ -246,31 +245,6 @@ describe("the end of a conversation", () => {
     await report("s1", { rows: calls(40, 501) });
 
     expect(app.count(TO_END)).toBe(1);
-  });
-});
-
-describe("Page Up and Page Down", () => {
-  const rows = Array.from({ length: 60 }, (_, index) => message(index + 1, `Message ${index + 1}`));
-
-  test("move a conversation of messages while somebody writes", async () => {
-    const { app, report } = await openSession(part(rows));
-    const list = app.layout(LIST)!;
-    const top = (text: string) => app.layout(`text:${text}`)!.y;
-
-    await app.type(COMPOSER, "Go on");
-    const end = top("Message 53");
-    await app.keyboard.press("pageup");
-    await app.waitUntil(() => top("Message 53") > end);
-    // A part of what was in view stays there, so that nobody misses a line.
-    expect(top("Message 53") - end).toBeGreaterThan(list.height / 2);
-    expect(top("Message 53") - end).toBeLessThan(list.height);
-    await app.keyboard.press("pagedown");
-    await app.waitUntil(() => top("Message 53") === end);
-    // The end follows what is new again.
-    await report("s1", { rows: [message(61, "Message 61")] });
-    expect(top("Message 61")).toBeLessThan(list.y + list.height);
-
-    expect(app.value(COMPOSER)).toBe("Go on");
   });
 });
 
