@@ -1,9 +1,11 @@
 import { View } from "nsh";
 import { t } from "nsh/i18n";
 import { ExactAddress } from "../ui/exact-address";
+import { ExactBox } from "../ui/exact-box";
 import { ExactFields } from "../ui/exact-fields";
 import type { ExactPiece } from "../ui/exact-runs";
 import { ExactText, MarkedText } from "../ui/exact-text";
+import { Markdown } from "../ui/markdown";
 import { Section } from "./Section";
 
 const text = (words: string): ExactPiece => ({ kind: "text", text: words, count: 1 });
@@ -71,6 +73,13 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
             },
           ]}
         />
+        <ExactBox
+          label={t("gallery.exactTexts.plan")}
+          original={t("gallery.exactTexts.steps")}
+          hasMarks={false}
+        >
+          <Markdown text={t("gallery.exactTexts.steps")} wraps />
+        </ExactBox>
       </View>
     </Section>
   );

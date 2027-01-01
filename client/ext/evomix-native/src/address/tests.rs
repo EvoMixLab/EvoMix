@@ -7,7 +7,7 @@ fn parts(address: &str) -> (String, String, String, Option<String>) {
         host,
         end,
         technical,
-    } = Address::new(address);
+    } = Address::new(address, false);
     let text = |part: Exact| part.original.unwrap_or_default();
     (text(start), text(host), text(end), technical)
 }
@@ -93,10 +93,15 @@ fn a_host_that_people_could_mistake_has_its_technical_form() {
 }
 
 #[test]
-fn a_long_address_shows_to_its_end() {
-    let (start, end) = ("https://example.com", format!("/?{}", "a".repeat(100_000)));
+fn a_long_address_has_a_gap_behind_its_host() {
+    let end = format!("/?{}", "a".repeat(100_000));
+    let address = format!("https://example.com{end}");
 
-    assert_eq!(parts(&format!("{start}{end}")).2, end);
+    let cut = Address::new(&address, false);
+    assert_eq!(cut.host.original.as_deref(), Some("example.com"));
+    assert!(cut.end.missing > 0.0);
+    let whole = Address::new(&address, true);
+    assert_eq!(whole.end.original, Some(end));
 }
 
 #[test]

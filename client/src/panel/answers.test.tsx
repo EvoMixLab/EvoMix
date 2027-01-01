@@ -34,6 +34,7 @@ async function writeReason(app: App) {
   await app.press(MORE_WAYS);
   await app.press(WITH_REASON);
   await app.waitFor(FIELD);
+  await calm(app);
 }
 
 describe("a yes", () => {

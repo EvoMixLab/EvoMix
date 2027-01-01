@@ -28,10 +28,12 @@ export function useAnswers(props: Answering) {
   const isLaidOut = signal(false);
   const isInFront = () => lifecycle() === "active" && !isCovered() && !isBehindPicture();
   const isCalm = hasLasted(() => isLaidOut() && isInFront());
-  // Refuse comes back to where Back was, so a double click on that would refuse.
+  // Refuse comes back to where Back was, and the field comes back with what was written in it. So a
+  // press that comes twice would answer.
   const hasButtons = hasLasted(() => asked.reason() === null);
+  const hasField = hasLasted(() => asked.reason() !== null);
   const isOn = computed(() => {
-    const isInPlace = hasButtons() || asked.reason() !== null;
+    const isInPlace = hasButtons() || hasField();
     return isCalm() && isInPlace && !isStopping(session().id);
   });
   const give = async (answer: Answer, hasKeys: boolean) => {

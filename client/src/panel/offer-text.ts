@@ -28,6 +28,7 @@ export function offerText(
         ? t("offer.rules", { count: formatCount(texts.length) })
         : t("offer.rule");
     case "fileChanges": {
+      if (texts.length === 0) return t("offer.allFileChanges");
       const name = (path: string) => (path === folder ? folderName(path) : shortPath(path));
       return t("offer.fileChanges", { folders: listAll(texts.map((text) => name(plain(text)))) });
     }
@@ -68,7 +69,8 @@ function reach({ kind, texts, commands }: Offer, { protocol, offers }: OpenReque
     case "sameTool":
       return t("offer.anyInput");
     case "rules":
-      return texts.some((rule) => plain(rule).includes("*")) ? t("offer.star") : "";
+      // A star can also be in the middle that is missing.
+      return texts.some(({ original }) => original?.includes("*") ?? true) ? t("offer.star") : "";
     case "fileChanges": {
       const names = listAll(commands.map(plain));
       return names ? t("offer.commands", { commands: names }) : t("offer.protected");

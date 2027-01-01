@@ -65,7 +65,7 @@ export function GappedPieces(props: GappedPiecesProps) {
       <If when={props.gap}>
         {(gap) => (
           <>
-            <ShowAll gap={gap()} />
+            <ShowAll message={gap().message} onPress={() => gap().onShowAll()} />
             <MarkedText pieces={gap().end} />
           </>
         )}
@@ -74,17 +74,19 @@ export function GappedPieces(props: GappedPiecesProps) {
   );
 }
 
-function ShowAll(props: { gap: ExactGap }) {
+export interface ShowAllProps {
+  /** Says that something is missing. */
+  message: string;
+  onPress: () => void;
+}
+
+/** The button for what is too long to show at once. */
+export function ShowAll(props: ShowAllProps) {
   const focus = whenFocusGoes();
   return (
     <View class="flex-row flex-wrap items-center gap-3" {...focus}>
-      <Text class="text-xs text-muted-foreground">{props.gap.message}</Text>
-      <Button
-        label={t("ui.showAll")}
-        variant="outline"
-        size="small"
-        onPress={() => props.gap.onShowAll()}
-      />
+      <Text class="text-xs text-muted-foreground">{props.message}</Text>
+      <Button label={t("ui.showAll")} variant="outline" size="small" onPress={props.onPress} />
     </View>
   );
 }

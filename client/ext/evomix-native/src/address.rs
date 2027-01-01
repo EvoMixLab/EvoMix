@@ -26,20 +26,21 @@ pub struct Address {
 
 impl Address {
     /// Only the host, for a connection that has no address.
-    pub fn of_host(host: &str) -> Self {
-        let whole = Self::new(&format!("https://{host}"));
+    pub fn of_host(host: &str, whole: bool) -> Self {
+        let address = Self::new(&format!("https://{host}"), true);
         // A host alone has neither a name in front of it nor a path.
-        let is_host = whole.host.original.as_deref() == Some(host);
-        let technical = whole.technical.filter(|_| is_host);
+        let is_host = address.host.original.as_deref() == Some(host);
+        let technical = address.technical.filter(|_| is_host);
         Self {
-            start: part(""),
-            host: part(host),
-            end: part(""),
+            start: part("", whole),
+            host: part(host, whole),
+            end: part("", whole),
             technical,
         }
     }
 
-    pub fn new(address: &str) -> Self {
+    /// Without `whole`, a part that is too long has a gap.
+    pub fn new(address: &str, whole: bool) -> Self {
         let technical = host_of(address);
         let place = technical.as_ref().and_then(|_| place_of_host(address));
         // Nobody should take a part for the host that is none.
@@ -50,17 +51,16 @@ impl Address {
         let place = place.unwrap_or(address.len()..address.len());
         let (start, host) = (&address[..place.start], &address[place.clone()]);
         Self {
-            start: part(start),
-            host: part(host),
-            end: part(&address[place.end..]),
+            start: part(start, whole),
+            host: part(host, whole),
+            end: part(&address[place.end..], whole),
             technical: technical.filter(|technical| !technical.eq_ignore_ascii_case(host)),
         }
     }
 }
 
-/// It has no gap, because the panel has no place to say so.
-fn part(text: &str) -> Exact {
-    Exact::new(text, Role::Name, true)
+fn part(text: &str, whole: bool) -> Exact {
+    Exact::new(text, Role::Name, whole)
 }
 
 /// The host as a browser understands it.

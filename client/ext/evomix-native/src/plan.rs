@@ -16,10 +16,12 @@ use crate::exact::{Exact, Role};
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
 /// A deep tree needs a call for each level when it is dropped. Memory counts only once it is used.
 const STACK: usize = 256 << 20;
-/// nsh shows only the letters of what is 32 levels deep.
-const DEEPEST: usize = 30;
+/// Each level moves a text to the right, until there is no room for it.
+const DEEPEST: usize = 12;
 /// More than this is no name of a language.
 const LONGEST_LANGUAGE: usize = 16;
+/// More columns have hardly any room for a word.
+const MOST_COLUMNS: usize = 6;
 
 /// Whether Markdown would hide a part of a plan, such as a comment or the end of a long table row.
 /// `shown` is the plan with its marks.
@@ -57,7 +59,10 @@ fn hides(node: &Node, depth: usize) -> bool {
         Node::Code(code) => has_words(code),
         Node::Table(table) => is_cut(table),
         // A character reference, such as "&zwj;", can stand for a character that nobody sees.
-        Node::Text(text) => Exact::new(&text.value, Role::File, true).has_marks,
+        Node::Text(text) => {
+            has_tab(&text.value) || Exact::new(&text.value, Role::File, true).has_marks
+        }
+        Node::InlineCode(code) => has_tab(&code.value),
         _ => depth > DEEPEST,
     };
     let mut children = node.children().into_iter().flatten();
@@ -70,9 +75,15 @@ fn has_words(code: &Code) -> bool {
     code.meta.is_some() || language.len() > LONGEST_LANGUAGE
 }
 
-/// Whether a row has more cells than the first one. The rest of them does not show.
+/// Whether there is no room for a table, or a row has more cells than the first one. The rest of them
+/// does not show.
 fn is_cut(table: &Table) -> bool {
     let width = |row: &Node| row.children().map_or(0, Vec::len);
     let most = table.children.first().map_or(0, width);
-    table.children.iter().any(|row| width(row) > most)
+    most > MOST_COLUMNS || table.children.iter().any(|row| width(row) > most)
+}
+
+/// Far to the right, macOS draws a tab in a line of words as nothing. Code has lines of its own.
+fn has_tab(text: &str) -> bool {
+    text.contains('\t')
 }

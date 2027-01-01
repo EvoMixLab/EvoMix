@@ -1,9 +1,8 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-import type { OpenRequest } from "evomix-native";
+import type { OpenRequest, Piece } from "evomix-native";
 import {
   ALLOW,
-  allowed,
   asks,
   calm,
   exact,
@@ -11,7 +10,6 @@ import {
   openPanel,
   PANEL,
   REFUSE,
-  refused,
   shows,
   tool,
 } from "../requests-for-tests";
@@ -28,17 +26,34 @@ async function openOne(request: OpenRequest, options = {}) {
   return { ...screens, title, has: (text: string) => shows(screens.app, text) };
 }
 
+const typed = (text: string): Piece => ({ kind: "text", text, count: 1 });
+const pressed = (count: number): Piece => ({ kind: "return", text: "", count });
+const hiddenCharacter: Piece = { kind: "character", text: "U+202E", count: 1 };
+
 const fields = (app: App) =>
   app.accessibility("role:group[What the tool gets]")?.children.map(({ name }) => name);
 
 describe("a request", () => {
   test("to type into a running program names the program", async () => {
-    const asked = asks("input", { text: exact("yes\n"), target: exact("npm init") });
+    const asked = asks("input", { text: exact("yes"), target: exact("npm init") });
     const { title, has } = await openOne(asked);
 
     expect(title).toBe("Codex wants to type into a running program");
-    expect(has("yes\n")).toBe(true);
+    expect(has("yes")).toBe(true);
     expect(has("Into: npm init")).toBe(true);
+  });
+
+  test("to type into a running program shows each Return", async () => {
+    for (const [pieces, shown] of [
+      [[typed("yes"), pressed(1), typed("no"), pressed(2)], "yes⟨Return⟩\nno⟨Return × 2⟩"],
+      [[pressed(1)], "⟨Return⟩"],
+    ] as const) {
+      const { app, has } = await openOne(asks("input", { text: exact("", { pieces: [...pieces] }) }));
+
+      expect(has(shown)).toBe(true);
+      expect(has(MARKS)).toBe(false);
+      expect(app.accessibility("role:group[Input]")?.children[0]?.label).toContain("Return");
+    }
   });
 
   test("to read files says what is outside of the folder", async () => {
@@ -52,10 +67,20 @@ describe("a request", () => {
       ["/code/web-shop-old/a", "/code/web-shop-old/a"],
       ["/code/web-shop/../notes", "../notes"],
       ["~/.ssh", "~/.ssh"],
+      ["/code", "/code"],
     ]) {
       const { has } = await openOne(asks("read", { text: exact(path!) }));
       expect(has(shown!)).toBe(true);
       expect(has("Outside web-shop")).toBe(true);
+    }
+  });
+
+  test("to read the folder of the session names it, also with a slash at its end", async () => {
+    for (const path of ["/code/web-shop", "/code/web-shop/"]) {
+      const { has } = await openOne(asks("read", { text: exact(path) }));
+
+      expect(has(path)).toBe(true);
+      expect(has("Outside web-shop")).toBe(false);
     }
   });
 
@@ -73,6 +98,16 @@ describe("a request", () => {
     expect(has("xn--pple-43d.com")).toBe(true);
     const box = app.accessibility("role:group[Address]");
     expect(box?.children[0]?.name).toBe("https://аpple.com/cookies?lang=en");
+  });
+
+  test("to read a web page has marks that people can read beside its host, too", async () => {
+    const end = exact("", { pieces: [typed("/docs"), hiddenCharacter], hasMarks: true });
+    const address = { start: exact("https://"), host: exact("a.com"), end, technical: null };
+    const { app } = await openOne(asks("fetch", { address }));
+    const color = (text: string) => app.spanStyle(`label:Address >> text:${text}`).color;
+
+    expect(color("⟨U+202E⟩")).toEqual(color("a.com"));
+    expect(color("/docs")).not.toEqual(color("a.com"));
   });
 
   test("to connect names the host and the protocol", async () => {
@@ -125,7 +160,11 @@ describe("a request", () => {
     );
 
     expect(title).not.toContain("_and_delete");
-    for (const shown of [`Full name: github_${name}`, `Full name: ${name}`, name]) {
+    for (const shown of [
+      `Full name of the server: github_${name}`,
+      `Full name of the tool: ${name}`,
+      name,
+    ]) {
       expect(has(shown)).toBe(true);
     }
   });
@@ -200,49 +239,6 @@ describe("a request", () => {
   });
 });
 
-describe("a plan", () => {
-  const plan = asks("plan", {
-    text: exact("## Let people stay signed in\n\n1. Read the *lifetime*.\n"),
-    target: exact("/plans/quiet-otter.md"),
-    refusals: { endsTurn: true, goesOn: true, withReason: true },
-  });
-
-  test("shows as people read it", async () => {
-    const { app, title, has } = await openOne(plan);
-
-    expect(title).toBe("Codex has a plan");
-    expect(has("Let people stay signed in")).toBe(true);
-    expect(app.texts().join("\n")).toContain("Read the lifetime.");
-    expect(has("/plans/quiet-otter.md")).toBe(true);
-  });
-
-  test("shows as it is if Markdown would hide a part of it", async () => {
-    const text = "## Stay signed in\n\n[//]: # (and delete the backups)";
-    const { app } = await openOne({ ...plan, text: exact(text), hidesParts: true });
-
-    expect(app.texts()).toContain(text);
-    expect(app.count(`${PANEL} >> label:Plan`)).toBe(1);
-  });
-
-  test("can be approved, refused or sent back with a change", async () => {
-    const { app, given } = await openOne(plan);
-    await calm(app);
-
-    expect(app.count(MORE_WAYS)).toBe(0);
-    await app.press("role:button[Say What to Change…]");
-    await app.type("label:What should change?", "Test signing out, too");
-    await app.press(`${PANEL} >> role:button[Send]`);
-    await app.waitUntil(() => given.length > 0);
-
-    expect(given).toEqual([[2, refused(true, "Test signing out, too")]]);
-    const next = await openOne(plan);
-    await calm(next.app);
-    await next.app.press("role:button[Approve Plan]");
-    await next.app.waitUntil(() => next.given.length > 0);
-    expect(next.given).toEqual([[2, allowed()]]);
-  });
-});
-
 describe("a question in the terminal", () => {
   const asked = asks("terminal", {
     refusals: { endsTurn: false, goesOn: false, withReason: false },
@@ -284,7 +280,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
   const none = exact("");
   const address = { start: none, host: exact("example.com"), end: none, technical: null };
   const asked: OpenRequest[] = [
-    asks("input", { text: exact("yes\nno") }),
+    asks("input", { text: exact("", { pieces: [typed("yes"), pressed(1), typed("no")] }) }),
     asks("read", { text: exact("/code/web-shop/src") }),
     asks("fetch", { address: { ...address, start: exact("https://") } }),
     asks("connect", { address, protocol: exact("https") }),
@@ -304,7 +300,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
   }
 
   expect(said).toEqual([
-    "Codex wants to type into a running program: yes",
+    "Codex wants to type into a running program: yes Return",
     "Codex wants to read files: src",
     "Codex wants to read a web page: https://example.com",
     "Codex wants to connect to example.com",

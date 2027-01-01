@@ -131,7 +131,8 @@ describe("a command", () => {
 
     const short = `Explore⟨U+202E⟩${"x".repeat(65)}…`;
     expect(text(app)).toBe(`${short}, a subagent of Codex, wants to run a command`);
-    expect(shows(app, `Full name: Explore⟨U+202E⟩${"x".repeat(90)}`)).toBe(true);
+    const full = `Full name of the subagent: Explore⟨U+202E⟩${"x".repeat(90)}`;
+    expect(shows(app, full)).toBe(true);
   });
 
   test("says that its folder has characters that nobody would see", async () => {

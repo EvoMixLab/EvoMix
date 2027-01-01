@@ -8,7 +8,11 @@ import { runs } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
 import { Warning } from "./warning";
 
-export const LOOKS = { mark: "rounded-[3px] bg-warning/25", invisible: "invisible" };
+// A mark also stands in gray text, which nobody could read on its color.
+export const LOOKS = {
+  mark: "rounded-[3px] bg-warning/25 text-foreground",
+  invisible: "invisible",
+};
 
 export interface ExactBoxProps {
   /** Names it for screen readers, such as "Command". */

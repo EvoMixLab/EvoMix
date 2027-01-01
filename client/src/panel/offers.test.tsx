@@ -1,7 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { AccessibilityNode } from "nsh/test";
-import type { Offer, OpenRequest } from "evomix-native";
-import type { ExactPiece } from "../ui/exact-runs";
+import type { Offer, OpenRequest, Piece } from "evomix-native";
 import {
   allowed,
   asks,
@@ -120,8 +119,14 @@ describe("what can count for the session", () => {
     expect(both.given).toEqual([[2, allowed(1)]]);
   });
 
+  test("covers all changes to files in the folders of the session if it names none", async () => {
+    const { shown } = await offersOf(asks("change"), offer("fileChanges"));
+
+    expect(shown[0]?.[0]).toBe("For this session, allow all changes to files in its folders");
+  });
+
   test("says that the name of a folder has characters that nobody would see", async () => {
-    const pieces: ExactPiece[] = [
+    const pieces: Piece[] = [
       { kind: "text", text: "/notes", count: 1 },
       { kind: "character", text: "U+200B", count: 1 },
     ];

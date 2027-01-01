@@ -9,6 +9,7 @@ use crate::request_line::RequestTopic;
 
 impl FileChange {
     pub(super) fn new(edit: FileEdit, whole: bool) -> Self {
+        let name = |text: &str| name(text, whole);
         let (kind, to) = match &edit.kind {
             EditKind::Create => (FileKind::Create, None),
             EditKind::Change => (FileKind::Change, None),

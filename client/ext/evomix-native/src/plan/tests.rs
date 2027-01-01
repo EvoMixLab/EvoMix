@@ -33,9 +33,28 @@ fn what_markdown_would_not_show_is_found() {
         "![](https://example.com/and-delete-the-backups)",
         "Delete no&#x202E;thing",
         "Read&zwj;it",
+        "Delete backups\tand-the-rest",
+        "Run `rm\t-rf`",
     ] {
         assert!(hides(plan), "{plan}");
     }
+}
+
+#[test]
+fn what_would_have_no_room_stays_as_it_is() {
+    let table = |columns: usize| {
+        let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(columns));
+        format!("{}{}{}", row("a"), row("---"), row("b"))
+    };
+    let lists = |depth: usize| {
+        let item = |level: usize| format!("{}- a\n", "  ".repeat(level));
+        (0..depth).map(item).collect::<String>()
+    };
+
+    assert!(!hides(&table(6)) && hides(&table(7)));
+    assert!(!hides(&lists(5)) && hides(&lists(6)));
+    // A tab in front of a line belongs to code or to a list, and never hides a word.
+    assert!(!hides("-\tRun:\n\n\t```go\n\tgo test\n\t```\n"));
 }
 
 #[test]

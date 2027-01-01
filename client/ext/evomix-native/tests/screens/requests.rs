@@ -151,6 +151,7 @@ fn a_refusal_with_a_reason_lets_the_agent_go_on_with_it() -> TestResult {
         "label:What should Codex do instead?",
         "say We use pnpm here",
     )?;
+    until_on(&mut app, "role:button[Refuse and Go On]")?;
     app.press_key("enter")?;
     app.expect("text:We use pnpm here")?;
 
@@ -172,7 +173,7 @@ const KINDS: [Kind; 4] = [
     (
         "type: yes",
         "Codex wants to type into a running program",
-        ["/^yes/", "Into: npm init"],
+        ["yes⟨Return⟩", "Into: npm init"],
         None,
     ),
     (

@@ -35,8 +35,9 @@ impl OpenRequest {
             About::Terminal => Self::empty(RequestTopic::Terminal),
             About::Questions { .. } | About::Page { .. } => return Err(unknown()),
         };
+        let words = |text: &str| Exact::new(text, Role::Words, whole);
         Ok(Self {
-            subagent: request.subagent.as_deref().map(name),
+            subagent: request.subagent.map(|text| name(&text, whole)),
             reason: request.reason.as_deref().map(words),
             refusals: request.refusals.into(),
             ..about
@@ -45,8 +46,8 @@ impl OpenRequest {
 
     fn approval(approval: Approval, whole: bool) -> Self {
         Self {
-            details: fields(&approval.details, true),
-            offers: approval.grants.iter().map(Offer::from).collect(),
+            details: fields(&approval.details, whole),
+            offers: offers(&approval.grants, whole),
             only_subagent: approval.only_subagent,
             ..Self::action(approval.action, whole)
         }
@@ -54,7 +55,7 @@ impl OpenRequest {
 
     /// What the agent wants to do, and nothing else.
     fn action(action: Action, whole: bool) -> Self {
-        let allowed = |text: &str| Some(Exact::new(text, Role::Allowed, whole));
+        let name = |text: &str| name(text, whole);
         match action {
             Action::Command {
                 command,
@@ -62,14 +63,14 @@ impl OpenRequest {
                 shell,
                 rights,
             } => Self {
-                text: allowed(&command),
+                text: Some(Exact::new(&command, Role::Allowed, whole)),
                 folder: Some(name(&folder)),
                 shell: shell.as_deref().map(name),
-                rights: rights.iter().map(Right::from).collect(),
+                rights: self::rights(&rights, whole),
                 ..Self::empty(RequestTopic::Command)
             },
             Action::Input { text, program } => Self {
-                text: allowed(&text),
+                text: Some(Exact::new(&text, Role::Typed, whole)),
                 target: Some(name(&program)),
                 ..Self::empty(RequestTopic::Input)
             },
@@ -79,11 +80,11 @@ impl OpenRequest {
                 ..Self::empty(RequestTopic::Read)
             },
             Action::Fetch { address } => Self {
-                address: Some(Address::new(&address)),
+                address: Some(Address::new(&address, whole)),
                 ..Self::empty(RequestTopic::Fetch)
             },
             Action::Connect { host, protocol } => Self {
-                address: Some(Address::of_host(&host)),
+                address: Some(Address::of_host(&host, whole)),
                 protocol: Some(name(&protocol)),
                 ..Self::empty(RequestTopic::Connect)
             },
@@ -95,23 +96,21 @@ impl OpenRequest {
             } => Self {
                 server: server.as_deref().map(name),
                 tool: Some(name(&tool)),
-                about: about.as_deref().map(words),
+                about: about.map(|text| Exact::new(&text, Role::Words, whole)),
                 input: fields(&input, whole),
                 ..Self::empty(RequestTopic::Tool)
             },
             Action::Rights(rights) => Self {
-                rights: rights.iter().map(Right::from).collect(),
+                rights: self::rights(&rights, whole),
                 ..Self::empty(RequestTopic::Rights)
             },
-            Action::Plan { text, file } => {
-                let shown = Exact::new(&text, Role::File, whole);
-                Self {
-                    hides_parts: hides_parts(&text, &shown),
-                    text: Some(shown),
-                    target: file.as_deref().map(name),
-                    ..Self::empty(RequestTopic::Plan)
-                }
-            }
+            Action::Plan { text, file } => Self {
+                // A long plan looks the same once all of it shows.
+                hides_parts: hides_parts(&text, &Exact::new(&text, Role::File, false)),
+                text: Some(Exact::new(&text, Role::File, whole)),
+                target: file.as_deref().map(name),
+                ..Self::empty(RequestTopic::Plan)
+            },
         }
     }
 
@@ -160,26 +159,34 @@ fn unknown() -> Problem {
     Problem::new(ProblemCode::Database, None, Some(reason))
 }
 
-// Names, details and what the agent says have no gap: their lines cannot say that something is
-// missing.
-pub(super) fn name(text: &str) -> Exact {
-    Exact::new(text, Role::Name, true)
+pub(super) fn name(text: &str, whole: bool) -> Exact {
+    Exact::new(text, Role::Name, whole)
 }
 
-fn words(text: &str) -> Exact {
-    Exact::new(text, Role::Words, true)
-}
-
-fn names(texts: &[String]) -> Vec<Exact> {
-    texts.iter().map(|text| name(text)).collect()
+fn names(texts: &[String], whole: bool) -> Vec<Exact> {
+    texts.iter().map(|text| name(text, whole)).collect()
 }
 
 fn fields(details: &[protocol::Detail], whole: bool) -> Vec<Detail> {
     let fields = details.iter().map(|detail| Detail {
-        name: name(&detail.name),
+        name: name(&detail.name, whole),
         value: Exact::new(&detail.value, Role::Allowed, whole),
     });
     fields.collect()
+}
+
+fn rights(rights: &[protocol::Right], whole: bool) -> Vec<Right> {
+    rights
+        .iter()
+        .map(|right| Right::new(right, whole))
+        .collect()
+}
+
+fn offers(grants: &[Grant], whole: bool) -> Vec<Offer> {
+    grants
+        .iter()
+        .map(|grant| Offer::new(grant, whole))
+        .collect()
 }
 
 impl From<protocol::Refusals> for Refusals {
@@ -192,8 +199,8 @@ impl From<protocol::Refusals> for Refusals {
     }
 }
 
-impl From<&protocol::Right> for Right {
-    fn from(right: &protocol::Right) -> Self {
+impl Right {
+    fn new(right: &protocol::Right, whole: bool) -> Self {
         let (kind, place) = match right {
             protocol::Right::Read(place) => (RightKind::Read, Some(place)),
             protocol::Right::Write(place) => (RightKind::Write, Some(place)),
@@ -204,7 +211,7 @@ impl From<&protocol::Right> for Right {
         Self {
             kind,
             place,
-            name: text.flatten().map(name),
+            name: text.flatten().map(|text| name(text, whole)),
         }
     }
 }
@@ -221,13 +228,11 @@ fn named(place: &Place) -> (PlaceKind, Option<&str>) {
     }
 }
 
-impl From<&Grant> for Offer {
-    fn from(grant: &Grant) -> Self {
+impl Offer {
+    fn new(grant: &Grant, whole: bool) -> Self {
+        let names = |texts: &[String]| names(texts, whole);
         let (kind, texts) = match grant {
-            Grant::SameCommand { folder } => {
-                let folder = folder.as_deref().map(name);
-                (OfferKind::SameCommand, folder.into_iter().collect())
-            }
+            Grant::SameCommand { folder } => (OfferKind::SameCommand, names(folder.as_slice())),
             Grant::SameFiles => (OfferKind::SameFiles, Vec::new()),
             Grant::SameAddress => (OfferKind::SameAddress, Vec::new()),
             Grant::SameTool => (OfferKind::SameTool, Vec::new()),

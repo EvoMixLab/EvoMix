@@ -1,6 +1,8 @@
-import { openUrl } from "nsh";
+import { openUrl, View } from "nsh";
 import { AlertDialog, TextView } from "nsh/base";
+import type { TextViewCodeBlock } from "nsh/base";
 import { t } from "nsh/i18n";
+import { MarkedText } from "./exact-text";
 
 // A heading keeps the line height of its own size unless it is given one.
 const LOOKS = {
@@ -17,6 +19,13 @@ const LOOKS = {
   codeBlock: "rounded-md border border-border bg-background",
   codeBlockCode: "text-sm leading-5",
   code: "rounded-sm bg-muted",
+};
+const WRAPPING = {
+  ...LOOKS,
+  // The box behind it has the color that code has elsewhere.
+  code: "rounded-sm bg-background",
+  // nsh gives each column a least width, and scrolls sideways if there is no room for it.
+  tableGrid: "min-w-0 grid-cols-none auto-cols-fr",
 };
 // Images would reveal that a message was read, `$` would start a formula and `<div>` would vanish.
 const OPTIONS = { images: false, html: false, math: false };
@@ -42,6 +51,16 @@ export interface MarkdownProps {
   text: string;
   /** The text is still arriving, so what it leaves open is shown as it will look closed. */
   streaming?: boolean;
+  /** Code and tables are as wide as the text, so that nothing in them is out of sight. */
+  wraps?: boolean;
+}
+
+function WrappedCode(props: TextViewCodeBlock) {
+  return (
+    <View class={`px-4 py-3 ${LOOKS.codeBlock}`}>
+      <MarkedText pieces={[{ kind: "text", text: props.code, count: 1 }]} />
+    </View>
+  );
 }
 
 /** What an agent has written for people to read. */
@@ -49,7 +68,8 @@ export function Markdown(props: MarkdownProps) {
   return (
     <TextView
       class="text-sm text-foreground"
-      classes={LOOKS}
+      classes={props.wraps ? WRAPPING : LOOKS}
+      renderCodeBlock={props.wraps ? WrappedCode : undefined}
       markdown={props.text}
       options={{ ...OPTIONS, streaming: props.streaming ?? false }}
       onLinkPress={({ url }) => void openLink(url)}

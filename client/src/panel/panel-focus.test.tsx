@@ -32,6 +32,7 @@ async function writeReason(app: App) {
   await app.press("role:button[More Ways to Refuse]");
   await app.press("role:menuitem[Refuse with a Reason…]");
   await app.waitFor(FIELD);
+  await calm(app);
 }
 
 /** The first stop of Tab after the title shows the panel larger, if no other request is open. */

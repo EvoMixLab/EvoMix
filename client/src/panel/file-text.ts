@@ -2,23 +2,28 @@ import { t } from "nsh/i18n";
 import type { Exact, FileChange } from "evomix-native";
 import { folderName, shortPath } from "../format";
 import type { ExactPiece } from "../ui/exact-runs";
-import { plain } from "./names";
+import { flow, plain } from "./names";
 
 /** A path as people know it: from the folder of the session, or from their own folder. */
-export function pathPieces({ pieces }: Exact, folder: string): ExactPiece[] {
+export function pathPieces(path: Exact, folder: string): readonly ExactPiece[] {
+  const pieces = flow(path);
   const [first, ...others] = pieces;
   if (first?.kind !== "text") return pieces;
   const inside = `${folder}/`;
-  const isInside = first.text.startsWith(inside);
+  // The folder itself can have a slash at its end, and nothing would be left of it.
+  const isFolder = first.text === inside && others.length === 0;
+  const isInside = first.text.startsWith(inside) && !isFolder;
   const text = isInside ? first.text.slice(inside.length) : shortPath(first.text);
   return [{ ...first, text }, ...others];
 }
 
 /** Whether a path leads out of the folder of the session. One like "src/a.ts" begins in there. */
-export function isOutside(path: Exact, folder: string): boolean {
-  const text = plain(path);
-  const isInside = !/^[/~]/.test(text) || text === folder || text.startsWith(`${folder}/`);
-  return !isInside || text.split("/").includes("..");
+export function isOutside({ original }: Exact, folder: string): boolean {
+  // Nobody knows where a path leads whose middle is missing.
+  if (original === null) return true;
+  const isInside =
+    !/^[/~]/.test(original) || original === folder || original.startsWith(`${folder}/`);
+  return !isInside || original.split("/").includes("..");
 }
 
 /** What happens to a file, unless its content changes. */

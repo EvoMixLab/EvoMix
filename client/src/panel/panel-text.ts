@@ -2,10 +2,11 @@ import { t } from "nsh/i18n";
 import type { AgentKind, Detail, Exact, OpenRequest, Right } from "evomix-native";
 import { duration, formatCount, list, shortPath } from "../format";
 import { spokenText } from "../ui/exact-runs";
+import type { ExactPiece } from "../ui/exact-runs";
 import { title as about, question } from "../components/request-text";
 import type { Subject } from "../components/request-text";
 import { pathPieces } from "./file-text";
-import { hostName, plain, shortName } from "./names";
+import { flow, hostName, plain, shortName } from "./names";
 
 /** With more lines than this, nobody sees at once how many there are. */
 const FEW_LINES = 5;
@@ -29,11 +30,13 @@ function subject({ topic, files, subagent, server, tool, address }: OpenRequest)
 /** What the agent asks, such as "Codex wants to run a command". */
 export const title = (request: OpenRequest, agent: string) => question(subject(request), agent);
 
-/** The names that the title has no room for. */
-export const longNames = ({ subagent, server, tool }: OpenRequest): string[] =>
-  [subagent, server, tool].flatMap((name) =>
-    name && shortName(name) !== plain(name) ? plain(name) : [],
-  );
+/** The names that the title has no room for, each with what it belongs to. */
+export const longNames = (request: OpenRequest): string[] =>
+  (["subagent", "server", "tool"] as const).flatMap((whose) => {
+    const name = request[whose];
+    if (!name || shortName(name) === plain(name)) return [];
+    return t(`panel.fullName.${whose}`, { name: plain(name) });
+  });
 
 /** What screen readers say when the request comes into view: its title and what it is about. */
 export function announcement(request: OpenRequest, agent: string, folder: string): string {
@@ -45,12 +48,16 @@ export function announcement(request: OpenRequest, agent: string, folder: string
 function spokenSummary(request: OpenRequest, folder: string): string {
   const { topic, text, files, address, rights } = request;
   if (topic === "read" && text) return spokenText(pathPieces(text, folder));
-  if (text) return spokenText(text.pieces).replace(/^#+ /, "").split("\n", 1)[0]!;
-  if (address) {
-    return spokenText([address.start, address.host, address.end].flatMap(({ pieces }) => pieces));
-  }
+  if (text) return spokenText(firstLine(text)).replace(/^#+ /, "").split("\n", 1)[0]!.trimEnd();
+  if (address) return spokenText([address.start, address.host, address.end].flatMap(flow));
   if (files.length > 0) return list(files.map(({ path }) => spokenText(pathPieces(path, folder))));
   return list(rights.map(rightText));
+}
+
+/** A Return ends the first line of an input, and is a part of it. */
+function firstLine({ pieces }: Exact): readonly ExactPiece[] {
+  const end = pieces.findIndex(({ kind }) => kind === "return");
+  return end < 0 ? pieces : pieces.slice(0, end + 1);
 }
 
 /** Where and how the agent does it, in one line. */
@@ -110,8 +117,8 @@ export function detailText({ name, value }: Detail): string {
   return t("panel.detail", { name: plain(name), value: said });
 }
 
-/** Whether a line has marks for what nobody would see. Boxes, files and rules say so themselves. */
-export function hasHidden(request: OpenRequest): boolean {
+/** The texts of an agent in the lines of the panel, and in the labels of the offers. */
+function lines(request: OpenRequest): (Exact | null)[] {
   const { subagent, server, tool, target, protocol, folder, shell } = request;
   const { reason, about, rights, input, details, offers } = request;
   const names = [...rights, ...input].map(({ name }) => name);
@@ -119,8 +126,23 @@ export function hasHidden(request: OpenRequest): boolean {
   const offered = offers.flatMap(({ kind, texts, commands }) =>
     kind === "rules" ? [] : [...texts, ...commands],
   );
-  const lines = [subagent, server, tool, target, protocol, folder, shell, reason, about];
-  return [...lines, ...names, ...said, ...offered].some((text) => text?.hasMarks);
+  const alone = [subagent, server, tool, target, protocol, folder, shell, reason, about];
+  return [...alone, ...names, ...said, ...offered];
+}
+
+/** Whether a line has marks for what nobody would see. Boxes, files and rules say so themselves. */
+export const hasHidden = (request: OpenRequest): boolean =>
+  lines(request).some((text) => text?.hasMarks);
+
+/** Whether only a mark says that a part is missing. Larger texts have a button in their gap. */
+export function hasGap(request: OpenRequest): boolean {
+  const { topic, text, address, files, offers } = request;
+  const path = topic === "read" ? text : null;
+  const parts = address ? [address.start, address.host, address.end] : [];
+  const places = files.flatMap(({ path, to, leadsTo }) => [path, to, leadsTo]);
+  const rules = offers.flatMap(({ texts }) => texts);
+  const marked = [...lines(request), path, ...parts, ...places, ...rules];
+  return marked.some((text) => text !== null && text.missing > 0);
 }
 
 /** What follows after a plain refusal. `hasMessage` is a message that waits for the agent. */

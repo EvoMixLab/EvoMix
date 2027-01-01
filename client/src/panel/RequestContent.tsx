@@ -1,6 +1,7 @@
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { AgentKind, OpenRequest } from "evomix-native";
+import { ShowAll } from "../ui/exact-text";
 import { Warning } from "../ui/warning";
 import { AboutContent } from "./AboutContent";
 import { FileContent } from "./FileContent";
@@ -8,6 +9,7 @@ import {
   asker,
   circumstances,
   detailText,
+  hasGap,
   hasHidden,
   longNames,
   rightText,
@@ -30,7 +32,7 @@ export function RequestContent(props: RequestContentProps) {
   return (
     <View class="gap-2.5">
       <Each of={longNames(props.request)} key="index">
-        {(name) => <Words>{t("panel.fullName", { name: name() })}</Words>}
+        {(name) => <Words>{name()}</Words>}
       </Each>
       <If when={props.request.reason}>
         {(reason) => <Words>{says(asker(props.request, agent()), reason())}</Words>}
@@ -60,6 +62,9 @@ export function RequestContent(props: RequestContentProps) {
       </Each>
       <If when={hasHidden(props.request)}>
         <Warning message={t("ui.hasHidden")} />
+      </If>
+      <If when={hasGap(props.request)}>
+        <ShowAll message={t("panel.tooLong")} onPress={props.onShowAll} />
       </If>
     </View>
   );

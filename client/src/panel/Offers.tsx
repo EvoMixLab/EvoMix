@@ -5,6 +5,7 @@ import type { Asked } from "../store/requests";
 import { Checkbox } from "../ui/checkbox";
 import { ExactBox } from "../ui/exact-box";
 import { MarkedText } from "../ui/exact-text";
+import { flow } from "./names";
 import { offerLimits, offerText } from "./offer-text";
 
 export interface OffersProps {
@@ -47,7 +48,7 @@ function Rules(props: { offer: Offer }) {
       hasMarks={props.offer.texts.some(({ hasMarks }) => hasMarks)}
     >
       <Each of={props.offer.texts} key="index">
-        {(rule) => <MarkedText pieces={rule().pieces} />}
+        {(rule) => <MarkedText pieces={flow(rule())} />}
       </Each>
     </ExactBox>
   );

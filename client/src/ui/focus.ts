@@ -89,8 +89,14 @@ export function whenFocusGoes(onLost: () => void = FocusHome()) {
   };
 }
 
-/** Takes keys, also held ones, while the focus is in the view that gets what this returns. */
-export function keysWithin(keys: Record<string, () => void>) {
+/**
+ * Takes keys, also held ones, while the focus is in the view that gets what this returns. Of `once`,
+ * a key that is held down counts only once.
+ */
+export function keysWithin(
+  keys: Record<string, () => void>,
+  once: Record<string, () => void> = {},
+) {
   let remove: (() => void) | undefined;
   const leave = () => {
     remove?.();
@@ -99,7 +105,13 @@ export function keysWithin(keys: Record<string, () => void>) {
   cleanup(leave);
   return {
     onFocusIn: () => {
-      remove ??= keymap.bind(keys, { when: "always", repeat: true });
+      if (remove) return;
+      const held = keymap.bind(keys, { when: "always", repeat: true });
+      const single = keymap.bind(once, { when: "always" });
+      remove = () => {
+        held();
+        single();
+      };
     },
     onFocusOut: leave,
   };

@@ -124,7 +124,13 @@
   },
   "panel": {
     "says": "%{who}: \"%{words}\"",
-    "fullName": "Full name: %{name}",
+    "fullName": {
+      "subagent": "Full name of the subagent: %{name}",
+      "server": "Full name of the server: %{name}",
+      "tool": "Full name of the tool: %{name}"
+    },
+    "tooLong": "Some of this is too long to show at once.",
+    "planAsWritten": "The plan stands here as it was written, because Markdown would hide or move a part of it.",
     "position": "%{number} of %{count}",
     "previous": "Previous Request",
     "next": "Next Request",
@@ -200,6 +206,7 @@
     "ruleTexts": "Rules",
     "star": "The * stands for any text.",
     "fileChanges": "Allow all changes to files in %{folders} for this session",
+    "allFileChanges": "For this session, allow all changes to files in its folders",
     "commands": "Also the commands %{commands} there. Not in protected places such as .git and .claude.",
     "protected": "Not in protected places such as .git and .claude.",
     "folders": "Let %{agent} read everything in %{folders} for this session",
@@ -481,7 +488,9 @@
       "fields": "Fields",
       "owner": "owner",
       "ada": "ada",
-      "body": "body"
+      "body": "body",
+      "plan": "Plan",
+      "steps": "## Let people stay signed in\n\n1. Read the *lifetime* of a session from `settings.json`.\n2. Run all tests:\n\n```sh\ncargo test --manifest-path server/Cargo.toml --test sessions -- --nocapture && npm test --prefix web\n```\n\n| Step | File | What changes | Why |\n|---|---|---|---|\n| 1 | server/src/session.rs | Keeps a session for 30 days | People sign in every day now |\n| 2 | web/src/cookie.ts | Takes the lifetime from the server | One place decides |\n\n> Nobody is signed out while this is installed."
     },
     "composer": {
       "title": "Composer",
@@ -537,6 +546,8 @@
     "hiddenCharacter": "hidden character %{name}",
     "hasHidden": "This has characters that you would not see. They are marked.",
     "secretHasSpaces": "This has spaces. Pasted line breaks become spaces.",
+    "gap": "%{size} not shown",
+    "return": "Return",
     "emptyLines": "%{count} empty lines",
     "repeated": "%{text} × %{count}",
     "spaces": "%{count} spaces",

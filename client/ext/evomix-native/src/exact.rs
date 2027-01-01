@@ -58,6 +58,8 @@ pub enum PieceKind {
     Text,
     /// A character that nobody would see, once or several times in a row.
     Character,
+    /// The Return key in an input, once or several times in a row.
+    Return,
     /// Empty lines. Blanks can be in them.
     EmptyLines,
     /// Normal blanks in a row.
@@ -73,6 +75,8 @@ pub enum PieceKind {
 pub enum Role {
     /// What the person allows, such as a command.
     Allowed,
+    /// What an agent types into a program. A Return shows, because it hands over what stands before it.
+    Typed,
     /// A name, a path or an address. It has one line.
     Name,
     /// What an agent says.
@@ -148,7 +152,7 @@ impl<'text> Part<'text> {
 
 fn parts(text: &str, role: Role) -> Vec<Part<'_>> {
     let (purpose, layout) = match role {
-        Role::Allowed => (Purpose::Allowing, Layout::SeveralLines),
+        Role::Allowed | Role::Typed => (Purpose::Allowing, Layout::SeveralLines),
         Role::Name => (Purpose::Allowing, Layout::OneLine),
         Role::Words | Role::File => (Purpose::Reading, Layout::SeveralLines),
     };
@@ -167,10 +171,10 @@ fn parts(text: &str, role: Role) -> Vec<Part<'_>> {
             }
             visible::Piece::Seen(seen) => {
                 at += seen.len();
-                if role == Role::File {
-                    parts.push(Part::text(seen));
-                } else {
-                    add_lines(&mut parts, seen, start == 0, at == text.len());
+                match role {
+                    Role::File => parts.push(Part::text(seen)),
+                    Role::Typed => add_returns(&mut parts, seen),
+                    _ => add_lines(&mut parts, seen, start == 0, at == text.len()),
                 }
             }
         }
@@ -208,6 +212,27 @@ fn add_lines<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str, begins: bool
         done = last.end;
     }
     add_blanks(parts, &seen[done..]);
+}
+
+/// Adds what somebody would type, with a mark for each Return.
+fn add_returns<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str) {
+    let mut at = 0;
+    for run in seen
+        .as_bytes()
+        .chunk_by(|byte, next| (*byte == b'\n') == (*next == b'\n'))
+    {
+        let source = &seen[at..at + run.len()];
+        at += run.len();
+        if run[0] == b'\n' {
+            parts.push(Part {
+                kind: PieceKind::Return,
+                source,
+                count: run.len(),
+            });
+        } else {
+            add_blanks(parts, source);
+        }
+    }
 }
 
 /// Adds lines, with a mark for many blanks in one of them.

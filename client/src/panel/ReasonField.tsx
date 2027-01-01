@@ -24,7 +24,8 @@ export interface ReasonFieldProps {
 /** Where somebody writes what the agent should do instead. */
 export function ReasonField(props: ReasonFieldProps) {
   const focus = whenFocusGoes();
-  const keys = keysWithin({ escape: () => props.onBack() });
+  // A Return that is still down since it opened the field comes again. It must not send the text.
+  const keys = keysWithin({ escape: () => props.onBack() }, { enter: () => props.onSend() });
   return (
     <View class="min-h-0 shrink gap-3 border-t border-border py-3" {...focus}>
       <Scrolled shrink={1} contentClass="px-4">

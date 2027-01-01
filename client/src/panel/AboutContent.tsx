@@ -4,17 +4,17 @@ import type { Address, Exact, OpenRequest } from "evomix-native";
 import { ExactAddress } from "../ui/exact-address";
 import { ExactFields } from "../ui/exact-fields";
 import { MarkedText } from "../ui/exact-text";
-import { Markdown } from "../ui/markdown";
 import { Warning } from "../ui/warning";
 import { isOutside, outside, pathPieces } from "./file-text";
-import { plain, shortName } from "./names";
+import { flow, plain, shortName } from "./names";
 import { gapOf, Line, says, Shown, Words } from "./parts";
+import { PlanContent } from "./PlanContent";
 import type { RequestContentProps } from "./RequestContent";
 
 /** What the agent wants to run, read, reach or use. Files have a part of their own. */
 export function AboutContent(props: RequestContentProps) {
-  // Show All reads a request again. What it is about stays the same, and a plan keeps its form.
-  const { topic, hidesParts } = props.request;
+  // Show All reads a request again, and what it is about stays the same.
+  const { topic } = props.request;
   return (
     <>
       <If when={topic === "terminal"}>
@@ -27,8 +27,16 @@ export function AboutContent(props: RequestContentProps) {
       <If when={props.request.text}>
         {(text) => {
           if (topic === "read") return <Path path={text()} folder={props.folder} />;
-          if (topic === "plan" && !hidesParts) return <Markdown text={plain(text())} />;
-          const label = topic === "plan" || topic === "input" ? topic : "command";
+          if (topic === "plan") {
+            return (
+              <PlanContent
+                text={text()}
+                hidesParts={props.request.hidesParts}
+                onShowAll={props.onShowAll}
+              />
+            );
+          }
+          const label = topic === "input" ? topic : "command";
           return <Shown label={t(`panel.${label}`)} text={text()} onShowAll={props.onShowAll} />;
         }}
       </If>
@@ -45,9 +53,9 @@ function WebAddress(props: { address: Address }) {
   return (
     <ExactAddress
       label={t("panel.address")}
-      start={props.address.start.pieces}
-      host={props.address.host.pieces}
-      end={props.address.end.pieces}
+      start={flow(props.address.start)}
+      host={flow(props.address.host)}
+      end={flow(props.address.end)}
       technical={props.address.technical}
       original={original()}
     />
