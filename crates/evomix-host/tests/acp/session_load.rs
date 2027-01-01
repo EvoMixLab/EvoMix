@@ -201,12 +201,12 @@ async fn load_and_resume_missing_session_error_carry_message_and_data_session_id
 #[tokio::test]
 async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult {
     let driver = MockDriver::new();
-    // More than the server queues for a client that takes nothing, so the history cannot go out yet.
+    // More history than a reading client takes quickly, so the load's answer is still out while a prompt arrives.
     let history: Vec<SessionUpdate> = (0..500)
         .map(|_| {
             json!({
                 "sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": "x".repeat(20 * 1024)}
+                "content": {"type": "text", "text": "x".repeat(48 * 1024)}
             })
         })
         .map(serde_json::from_value)
@@ -215,7 +215,6 @@ async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult 
     let client = WireClient::start(driver.clone());
     client.initialize().await?;
 
-    client.set_reading(false);
     let load = client
         .start_call("session/load", existing_session(LOADED))
         .await?;
@@ -232,11 +231,10 @@ async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult 
         0,
         "the prompt waits for the answer to the load"
     );
-    client.set_reading(true);
 
-    let load_reply = load.wait().await?;
+    let load_reply = load.wait_within(Duration::from_secs(10)).await?;
     assert!(load_reply.get("result").is_some(), "{load_reply}");
-    let prompt_reply = prompt.wait().await?;
+    let prompt_reply = prompt.wait_within(Duration::from_secs(10)).await?;
     assert_eq!(
         prompt_reply["result"]["stopReason"],
         json!("end_turn"),
