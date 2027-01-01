@@ -1,5 +1,3 @@
-use fastrand::Rng;
-
 use super::PieceKind::{Blanks, Character, EmptyLines, Spaces, Tabs, Text};
 use super::*;
 
@@ -188,12 +186,23 @@ fn is_blank(line: &str) -> bool {
     line.trim_matches([' ', '\t']).is_empty()
 }
 
+/// Gives numbers below a limit that look made up. The same seed gives the same ones.
+fn made_up(seed: u64) -> impl FnMut(usize) -> usize {
+    let mut state = seed;
+    move |limit| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 32) as usize % limit
+    }
+}
+
 #[test]
 fn made_up_texts_come_back_from_their_parts() {
     for seed in 0..10_000 {
-        let mut random = Rng::with_seed(seed);
-        let whole: String = (0..random.usize(..12))
-            .map(|_| PARTS[random.usize(..PARTS.len())].repeat(random.usize(1..20)))
+        let mut below = made_up(seed);
+        let whole: String = (0..below(12))
+            .map(|_| PARTS[below(PARTS.len())].repeat(1 + below(19)))
             .collect();
 
         let parts = parts(&whole, Role::Allowed);
