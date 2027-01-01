@@ -10,6 +10,8 @@ use rustix::io::Errno;
 use super::Host;
 use crate::acp::{AcpServer, AcpServerConfig};
 use crate::conversation::does_not_start;
+use crate::message::Message;
+use crate::session::Unread;
 use crate::store::Journal;
 use crate::{
     Agent, AgentKind, ClaudeCode, ClaudeCodeDriver, Codex, CodexSettings, Program, ProgramError,
@@ -24,7 +26,7 @@ pub(super) struct Launch {
     pub model: Option<String>,
     pub journal: Journal,
     /// The messages that the agent does not know, the oldest first.
-    pub waiting: Vec<(u64, String)>,
+    pub waiting: Vec<(u64, Message)>,
 }
 
 /// The most characters that this agent takes in one text.
@@ -76,13 +78,11 @@ impl Host {
                 })
             })))
         };
-        Session::run(
-            ClaudeCode::new(),
-            &setup,
-            start,
-            launch.journal,
-            launch.waiting,
-        )
+        let unread = Unread {
+            messages: launch.waiting,
+            files: self.attachments.files().clone(),
+        };
+        Session::run(ClaudeCode::new(), &setup, start, launch.journal, unread)
     }
 
     fn run<A: Agent>(&self, agent: A, launch: Launch) -> Session {
@@ -99,7 +99,11 @@ impl Host {
             command.args(arguments).current_dir(folder);
             Ok(Start::Program(command))
         };
-        Session::run(agent, &setup, start, launch.journal, launch.waiting)
+        let unread = Unread {
+            messages: launch.waiting,
+            files: self.attachments.files().clone(),
+        };
+        Session::run(agent, &setup, start, launch.journal, unread)
     }
 
     /// Finds the program of an agent with the variables that are known.

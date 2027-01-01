@@ -43,11 +43,15 @@ impl Queue {
         self.answers_waiting += fitting.len();
     }
 
+    /// Whether there is room for this many bytes that a person has typed or pasted.
+    pub(super) fn has_room(&self, count: usize) -> Result<(), InputError> {
+        let fits = self.typed_waiting + count <= TYPED;
+        fits.then_some(()).ok_or(InputError::Full)
+    }
+
     /// Adds what a person has typed or pasted: all of it, or nothing if there is no room.
     pub(super) fn add_typed(&mut self, bytes: Vec<u8>) -> Result<(), InputError> {
-        if bytes.len() > TYPED - self.typed_waiting {
-            return Err(InputError::Full);
-        }
+        self.has_room(bytes.len())?;
         self.typed_waiting += bytes.len();
         self.typed.push_back(bytes);
         Ok(())

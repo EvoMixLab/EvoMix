@@ -177,7 +177,8 @@ impl From<protocol::Row> for Row {
             requests: Vec::new(),
         };
         match content {
-            Content::Message { id, text, mark } => Self {
+            // The screens attach nothing yet.
+            Content::Message { id, text, mark, .. } => Self {
                 message: Some(id.0),
                 mark: mark.map(Mark::from),
                 ..row(RowKind::Message, text)

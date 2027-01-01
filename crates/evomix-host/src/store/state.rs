@@ -4,12 +4,15 @@ use evomix_protocol::{Answer, Event, SessionEvent, SessionState};
 
 use self::requests::OpenRequests;
 
+use crate::message::Message;
+
 const TITLE_LENGTH: usize = 80;
 
 /// What the database keeps about a session besides its events. Only the events change it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Standing {
-    /// The first line of the first message that has text.
+    /// The first line of the first message that has text or attachments. Without text, the name of the
+    /// first attachment.
     pub title: String,
     /// The state apart from open requests. The database keeps only this one, so that it is right also
     /// after a crash.
@@ -77,9 +80,17 @@ impl Standing {
 
     /// `number` is the one that the event gets in its session.
     pub fn add(&mut self, number: u64, event: &Event, now: u64) {
-        if let Event::Message { text, .. } = event {
-            if self.title.is_empty() {
-                self.title = title(text);
+        if let Event::Message {
+            text, attachments, ..
+        } = event
+        {
+            let names = attachments
+                .iter()
+                .map(|attachment| attachment.name.as_str());
+            for candidate in [text.as_str()].into_iter().chain(names) {
+                if self.title.is_empty() {
+                    self.title = title(candidate);
+                }
             }
             self.last_message = now;
         }
@@ -169,11 +180,22 @@ impl Standing {
 /// The messages for the next agent when it starts. `events` are those after [`Standing::taken`].
 pub(crate) fn for_the_next_agent(
     events: impl IntoIterator<Item = SessionEvent>,
-) -> Vec<(u64, String)> {
+) -> Vec<(u64, Message)> {
     let mut messages = Vec::new();
     for SessionEvent { number, event } in events {
         match event {
-            Event::Message { text, .. } => messages.push((number, text)),
+            Event::Message {
+                id,
+                text,
+                attachments,
+            } => {
+                let message = Message {
+                    id,
+                    text,
+                    attachments,
+                };
+                messages.push((number, message));
+            }
             // The hook would block them again, and everything else that is in the same text.
             Event::Blocked { first, through, .. } => {
                 messages.retain(|(number, _)| !(first..=through).contains(number));
@@ -192,8 +214,8 @@ fn title(text: &str) -> String {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use evomix_protocol::MessageId;
     use evomix_protocol::SessionState::{Failed, Finished, Stopped, Working};
+    use evomix_protocol::{Attachment, AttachmentKind, MessageId};
 
     use super::requests::tests::{allowed, withdrawn};
 
@@ -202,9 +224,24 @@ pub(super) mod tests {
     pub use super::requests::tests::asked;
 
     pub fn message(text: &str) -> Event {
+        message_with(text, &[])
+    }
+
+    /// A message with files that have these names.
+    fn message_with(text: &str, files: &[&str]) -> Event {
+        let file = |name: &&str| Attachment {
+            id: String::new(),
+            kind: AttachmentKind::File,
+            name: (*name).to_owned(),
+            path: None,
+            size: None,
+            modified: None,
+            copy: None,
+        };
         Event::Message {
             id: MessageId("m".to_owned()),
             text: text.to_owned(),
+            attachments: files.iter().map(file).collect(),
         }
     }
 
@@ -442,5 +479,20 @@ pub(super) mod tests {
             assert_eq!((standing.title, standing.last_message), (title, 7));
         }
         assert_eq!(after(&[ready("a"), text()]).last_message, 0);
+    }
+
+    #[test]
+    fn a_session_without_a_first_line_is_called_like_its_first_attachment() {
+        let files = ["login.png", "b.pdf"];
+        for (events, title) in [
+            (vec![message_with("", &files), message("a")], "login.png"),
+            (vec![message_with(" \n", &files)], "login.png"),
+            (vec![message_with("What is this?", &files)], "What is this?"),
+            (vec![message(""), message_with("", &files)], "login.png"),
+        ] {
+            assert_eq!(after(&events).title, title, "{events:?}");
+        }
+        let long = "e".repeat(100);
+        assert_eq!(after(&[message_with("", &[&long])]).title, "e".repeat(80));
     }
 }

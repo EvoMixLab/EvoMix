@@ -1,18 +1,23 @@
 //! Short names for events and for what a conversation shows.
 
 use evomix_protocol::{
-    About, Action, Answer, Approval, Choice, Content, Event, Input, Limits, Mark, MessageId, News,
-    Outcome, Question, Refusals, Request, RequestLine, Row, SessionEvent, ToolStatus, Topic,
-    Transcript, Value, Why,
+    About, Action, Answer, Approval, Attachment, Choice, Content, Event, Input, Limits, Mark,
+    MessageId, News, Outcome, Question, Refusals, Request, RequestLine, Row, SessionEvent,
+    ToolStatus, Topic, Transcript, Value, Why,
 };
 
 pub const WAITING: Option<Mark> = Some(Mark::Waiting);
 pub const BLOCKED: Option<Mark> = Some(Mark::Blocked);
 
 pub fn message(text: &str) -> Event {
+    message_with(text, Vec::new())
+}
+
+pub fn message_with(text: &str, attachments: Vec<Attachment>) -> Event {
     Event::Message {
         id: MessageId(text.to_owned()),
         text: text.to_owned(),
+        attachments,
     }
 }
 
@@ -182,9 +187,14 @@ pub fn line(number: u64, outcome: Option<Outcome>) -> RequestLine {
 }
 
 pub fn said(text: &str, mark: Option<Mark>) -> Content {
+    said_with(text, Vec::new(), mark)
+}
+
+pub fn said_with(text: &str, attachments: Vec<Attachment>, mark: Option<Mark>) -> Content {
     Content::Message {
         id: MessageId(text.to_owned()),
         text: text.to_owned(),
+        attachments,
         mark,
     }
 }

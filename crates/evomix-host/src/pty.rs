@@ -98,6 +98,12 @@ impl Pty {
         Ok(())
     }
 
+    /// Waits until there is something to read, or the terminal has ended.
+    #[cfg(test)]
+    pub(crate) async fn has_output(&self) -> io::Result<()> {
+        self.master.readable().await.map(drop)
+    }
+
     /// Reads what the agent wrote, up to `buf.len()` bytes; 0 when the terminal has ended, which is final
     /// as for `write`.
     pub async fn read(&self, buf: &mut [u8]) -> io::Result<usize> {

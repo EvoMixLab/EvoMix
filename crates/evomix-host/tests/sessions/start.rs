@@ -111,7 +111,7 @@ async fn what_a_caller_gives_up_is_done_all_the_same() -> TestResult {
     assert!(poll_once(pin!(host.start(new.clone()))).await.is_pending());
     until(&host, &new.id, SessionState::Finished, true).await?;
     let id = MessageId("2".to_owned());
-    let sent = poll_once(pin!(host.send(&new.id, id, "say two"))).await;
+    let sent = poll_once(pin!(host.send(&new.id, id, "say two", &[]))).await;
 
     assert!(sent.is_pending());
     until_event(&host, &new.id, &text("two")).await?;

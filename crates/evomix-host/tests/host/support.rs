@@ -48,6 +48,7 @@ pub fn new_session(text: &str) -> NewSession {
         model: None,
         message: MessageId("start".to_owned()),
         text: text.to_owned(),
+        attachments: Vec::new(),
     }
 }
 
@@ -137,6 +138,7 @@ pub fn said(text: impl Into<String>) -> Event {
     Event::Message {
         id: MessageId(String::new()),
         text: text.into(),
+        attachments: Vec::new(),
     }
 }
 

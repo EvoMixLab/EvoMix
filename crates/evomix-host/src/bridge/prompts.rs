@@ -1,5 +1,9 @@
 //! Messages to Claude Code, and what its answers to the prompts tell about the messages.
 
+#[cfg(test)]
+mod tests;
+
+use std::borrow::Cow;
 use std::ops::RangeInclusive;
 
 use agent_client_protocol::v1::schema::{
@@ -9,13 +13,39 @@ use serde_json::Value;
 
 use super::failures::{self, Failure};
 use super::{ClaudeCode, message};
+use crate::acp::prompt_rules::plain_or_address;
 use crate::agent::blocked;
-use crate::{AgentKind, Event, Step};
+use crate::{AgentKind, Event, Part, Step};
 
 pub struct Prompt {
     request: u64,
     messages: RangeInclusive<u64>,
     taken: bool,
+}
+
+/// The text that Claude Code takes for some messages: each path on a line of its own, then the text
+/// below. A line that is the path of a picture makes Claude Code read the picture, and a path with a blank
+/// before an `@` goes as its address.
+pub(super) fn text_of(input: &[Part]) -> String {
+    let mut text = String::new();
+    let mut last: Option<&Part> = None;
+    for part in input {
+        let piece: Cow<'_, str> = match part {
+            Part::Text(piece) => Cow::Borrowed(piece.as_str()),
+            Part::Picture(path) | Part::File(path) => plain_or_address(path),
+        };
+        if let Some(previous) = last {
+            let separator = if matches!(previous, Part::Text(_)) {
+                "\n\n"
+            } else {
+                "\n"
+            };
+            text.push_str(separator);
+        }
+        text.push_str(&piece);
+        last = Some(part);
+    }
+    text
 }
 
 impl ClaudeCode {

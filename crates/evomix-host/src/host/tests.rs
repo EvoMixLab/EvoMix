@@ -22,7 +22,7 @@ fn session() -> SessionId {
 }
 
 /// Stores a session with one message. No agent runs in it.
-async fn journal(host: &Host) -> Result<Journal, StoreError> {
+async fn journal(host: &Host) -> Result<Journal, SendError> {
     let new = NewSession {
         id: session(),
         agent: AgentKind::Codex,
@@ -30,8 +30,9 @@ async fn journal(host: &Host) -> Result<Journal, StoreError> {
         model: None,
         message: MessageId("m".to_owned()),
         text: "Fix the login".to_owned(),
+        attachments: Vec::new(),
     };
-    Journal::create(&host.store, &new).await
+    Journal::create(&host.store, &new, Vec::new()).await
 }
 
 fn waiting(number: u64) -> SessionEvent {

@@ -117,7 +117,7 @@ fn assert_whole(events: &[SessionEvent]) {
     let mut texts = Vec::new();
     for SessionEvent { number, event } in before {
         match event {
-            Event::Message { id, text } => {
+            Event::Message { id, text, .. } => {
                 messages += 1;
                 assert_eq!(id.0, format!("m{messages}"));
                 assert_eq!(text, &format!("count {messages}"));
