@@ -2,6 +2,8 @@
 
 use std::path::Path;
 
+use evomix_protocol::{About, Refusals, Request};
+
 use super::*;
 use crate::{AttachmentKind, MessageId, Version};
 
@@ -42,11 +44,9 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
         }
     }
 
-    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+    fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
         Step {
-            events: vec![crate::Event::Failed(
-                "the small agent takes no answers".to_owned(),
-            )],
+            lines: vec![format!("answer {request} {answer:?}")],
             ..Step::default()
         }
     }
@@ -65,7 +65,19 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
                     all.start_again = true;
                     continue;
                 }
-                piece => text(piece),
+                piece => {
+                    if let Some(tool) = piece.strip_prefix("tool ") {
+                        tool_started(tool)
+                    } else if let Some(words) = piece.strip_prefix("ask with ") {
+                        let (id, call) = words.split_once(' ').unwrap_or((words, ""));
+                        asked_with(id, Some(call))
+                    } else {
+                        match piece.strip_prefix("ask ") {
+                            Some(id) => asked_event(id),
+                            None => text(piece),
+                        }
+                    }
+                }
             });
         }
         all
@@ -144,6 +156,40 @@ pub fn failed() -> Event {
 
 pub fn text(piece: &str) -> Event {
     Event::Text(piece.to_owned())
+}
+
+/// A question that the agent asks, and that offers every way of refusing.
+pub fn asked_event(id: &str) -> Event {
+    asked_with(id, None)
+}
+
+/// A question that names the call of a tool, or none.
+pub fn asked_with(id: &str, call: Option<&str>) -> Event {
+    let refusals = Refusals {
+        ends_turn: true,
+        goes_on: true,
+        with_reason: true,
+    };
+    let request = Request {
+        subagent: None,
+        call: call.map(str::to_owned),
+        reason: None,
+        refusals,
+        about: About::Terminal,
+    };
+    Event::Asked {
+        id: id.to_owned(),
+        request: Box::new(request),
+    }
+}
+
+/// A tool call that the agent has started.
+pub fn tool_started(id: &str) -> Event {
+    Event::ToolStarted {
+        id: id.to_owned(),
+        tool: "shell".to_owned(),
+        input: "ls".to_owned(),
+    }
 }
 
 pub fn taken(through: u64) -> Event {

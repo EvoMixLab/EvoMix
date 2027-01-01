@@ -2,6 +2,7 @@ use std::fmt;
 use std::future::ready;
 use std::path::PathBuf;
 
+use evomix_protocol::Answer;
 use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -11,8 +12,8 @@ use crate::message::Message;
 use crate::server::Serve;
 use crate::store::{Journal, Progress};
 use crate::{
-    Agent, AgentKind, Event, MessageId, Program, SendError, SessionEvent, SessionId, Setup, Store,
-    StoreError,
+    Agent, AgentKind, AnswerError, Event, MessageId, Program, SendError, SessionEvent, SessionId,
+    Setup, Store, StoreError,
 };
 
 /// What runs the agent of a session: a program of its own, or a server in this process.
@@ -151,6 +152,22 @@ impl Session {
     pub async fn stop(&self) {
         let _ = self.requests.send(Request::Stop);
         let _ = self.ended().await;
+    }
+
+    /// Answers a request of this run, and returns once the answer is stored. Fails when the request is
+    /// settled, or when the answer does not fit it.
+    pub(crate) async fn answer(&self, number: u64, answer: Answer) -> Result<(), AnswerError> {
+        let (reply, taken) = oneshot::channel();
+        let request = Request::Answer {
+            number,
+            answer,
+            reply,
+        };
+        if self.requests.send(request).is_err() {
+            return Err(AnswerError::Settled);
+        }
+        // A conversation that ends without a reply has settled the request as well.
+        taken.await.unwrap_or(Err(AnswerError::Settled))
     }
 
     /// Returns after the last event, and fails if not everything could be stored.

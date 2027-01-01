@@ -38,7 +38,7 @@ impl Screen {
         self.emulate(|parser, term| parser.stop_sync(term))?;
         let answers = self.drain();
         self.sync_since = None;
-        self.drawn += 1;
+        self.count_screen();
         self.number_lines();
         self.note_first_line();
         Ok(Said {
@@ -64,7 +64,12 @@ impl Screen {
             self.sync_since = None;
         }
         if !waiting || finished {
-            self.drawn += 1;
+            self.count_screen();
         }
+    }
+
+    fn count_screen(&mut self) {
+        self.drawn += 1;
+        self.redraws_until = None;
     }
 }

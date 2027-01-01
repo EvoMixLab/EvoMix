@@ -10,6 +10,7 @@ use tokio::task::yield_now;
 use tokio::time::{advance, pause};
 
 use super::*;
+use crate::attachments::tests::{sleep_while, wait_until};
 
 type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -273,9 +274,7 @@ async fn a_disk_that_does_not_answer_is_given_two_seconds() -> Tried {
     let files = Files {
         look: |path| {
             let is_slow = path.file_stem().is_some_and(|name| name == "slow");
-            while is_slow && !ANSWERS.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(1));
-            }
+            sleep_while(|| is_slow && !ANSWERS.load(Ordering::Relaxed));
             fs::metadata(path)
         },
         ..disk.files.clone()
@@ -344,9 +343,7 @@ async fn all_disks_together_have_two_seconds() -> Tried {
     let files = Files {
         look: |path| {
             let number = BEGUN.fetch_add(1, Ordering::Relaxed);
-            while ANSWERED.load(Ordering::Relaxed) <= number {
-                thread::sleep(Duration::from_millis(1));
-            }
+            sleep_while(|| ANSWERED.load(Ordering::Relaxed) <= number);
             fs::metadata(path)
         },
         ..disk.files.clone()
@@ -360,9 +357,10 @@ async fn all_disks_together_have_two_seconds() -> Tried {
 
     let sending = tokio::spawn(async move { files.are_there(&[folder, second]).await });
     for number in 1..=2 {
-        while BEGUN.load(Ordering::Relaxed) < number {
-            yield_now().await;
-        }
+        wait_until("a disk has begun", || {
+            BEGUN.load(Ordering::Relaxed) >= number
+        })
+        .await;
         ANSWERED.store(1, Ordering::Relaxed);
         advance(Duration::from_millis(1_100)).await;
     }
@@ -447,9 +445,7 @@ async fn two_messages_keep_their_order_when_a_disk_does_not_answer() -> Tried {
     let files = Files {
         look: |path| {
             let is_slow = path.file_stem().is_some_and(|name| name == "slow");
-            while is_slow && !ANSWERS.load(Ordering::Relaxed) {
-                thread::sleep(Duration::from_millis(1));
-            }
+            sleep_while(|| is_slow && !ANSWERS.load(Ordering::Relaxed));
             fs::metadata(path)
         },
         ..disk.files.clone()
