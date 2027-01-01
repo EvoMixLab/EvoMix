@@ -202,8 +202,6 @@ fn a_line_says_what_was_allowed_or_refused() {
     for (places, expected) in [
         (vec![], vec![]),
         (vec![0, 2], vec![grants[0].clone(), grants[2].clone()]),
-        // The host does not store such an answer, but a line must not fail because of one.
-        (vec![7], vec![]),
     ] {
         let answer = Answer::Allow { grants: places };
         assert_eq!(outcome(offer(), answer), allowed(expected));
@@ -241,7 +239,7 @@ fn a_line_has_each_question_with_its_answer() {
     // There is no answer for the last question.
     let answers = vec![
         Some(Value::Choice {
-            places: vec![0, 1, 9],
+            places: vec![0, 1],
             own: Some(owned("mine")),
         }),
         Some(Value::Text(owned("x"))),
@@ -283,6 +281,43 @@ fn an_answer_without_words_is_none() {
         own: None,
     };
     for value in [nothing, Value::Text(String::new())] {
-        assert_eq!(reply(&choice, value), Reply::Nothing);
+        assert_eq!(reply(&choice, value), Some(Reply::Nothing));
     }
+}
+
+#[test]
+fn an_answer_that_does_not_fit_the_request_is_a_misfit() {
+    let grants = vec![Grant::SameFiles];
+    let offer = |questions: Vec<Question>| Asked {
+        grants: grants.clone(),
+        only_subagent: false,
+        questions,
+    };
+    let yes_no = || question("Why?", Input::YesNo { preset: None });
+    // A place that the request does not offer would lose the grant beside it without a word.
+    let missing_grant = Answer::Allow { grants: vec![0, 7] };
+    assert_eq!(outcome(offer(Vec::new()), missing_grant), Outcome::Misfit);
+    // A second answer for a question that is not there would be lost without a word.
+    let extra = vec![Some(Value::YesNo(true)), Some(Value::YesNo(true))];
+    let extra = Answer::Reply(extra);
+    assert_eq!(outcome(offer(vec![yes_no()]), extra), Outcome::Misfit);
+    // An option that is not there, and a choice for a question that has no options.
+    let option = Choice {
+        label: owned("One"),
+        about: None,
+        preview: None,
+    };
+    let choice = Input::Choice {
+        options: vec![option],
+        several: true,
+        own_text: false,
+        limits: Limits::default(),
+        preset: Vec::new(),
+    };
+    let picked = |places: Vec<usize>| vec![Some(Value::Choice { places, own: None })];
+    let unknown = Answer::Reply(picked(vec![1]));
+    let asked_choice = offer(vec![question("Which?", choice)]);
+    assert_eq!(outcome(asked_choice, unknown), Outcome::Misfit);
+    let no_options = Answer::Reply(picked(vec![0]));
+    assert_eq!(outcome(offer(vec![yes_no()]), no_options), Outcome::Misfit);
 }
