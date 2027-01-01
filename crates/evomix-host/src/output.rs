@@ -33,6 +33,17 @@ pub struct Ended {
     pub errors: Vec<u8>,
 }
 
+impl Ended {
+    /// The end of what it wrote to its error output.
+    pub fn last_errors(&self) -> String {
+        let limit = usize::try_from(ERROR_LIMIT).unwrap_or(usize::MAX);
+        let start = self.errors.len().saturating_sub(limit);
+        String::from_utf8_lossy(&self.errors[start..])
+            .trim()
+            .to_owned()
+    }
+}
+
 /// Runs a program to its end with this input. When nobody waits for it any more, it goes together with
 /// everything that it has started.
 pub async fn answer_to(command: &mut Command, input: Vec<u8>) -> io::Result<Ended> {

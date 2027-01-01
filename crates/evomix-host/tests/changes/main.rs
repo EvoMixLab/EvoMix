@@ -2,6 +2,7 @@
 
 mod git;
 mod roots;
+mod settings;
 mod support;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

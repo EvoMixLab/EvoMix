@@ -16,9 +16,6 @@ const LOWEST: Version = Version::new(2, 32, 0);
 /// What macOS has in the place of Git until somebody installs the developer tools.
 const PLACEHOLDER: &str = "/usr/bin/git";
 
-/// Enough to explain a failure, and short enough to show.
-const LONGEST_REASON: usize = 4096;
-
 /// No settings, no questions, no connections, and names that are only names.
 const VARIABLES: [(&str, &str); 9] = [
     ("HOME", "/var/empty"),
@@ -76,6 +73,11 @@ impl Git {
         &self.path
     }
 
+    /// What a variable of the person says.
+    pub(super) fn variable(&self, name: &str) -> Option<&OsStr> {
+        self.environment.get(name)
+    }
+
     /// With the store as its repository, and with nothing of the settings of the person and the
     /// repository. Without `root` it works on stored contents alone, so no `.gitattributes` counts.
     pub(super) fn command(&self, store: &Path, root: Option<&Path>) -> Command {
@@ -109,7 +111,7 @@ impl Git {
             "GIT_CONFIG_GLOBAL",
             "GIT_CONFIG_SYSTEM",
         ] {
-            if let Some(value) = self.environment.get(name) {
+            if let Some(value) = self.variable(name) {
                 command.env(name, value);
             }
         }
@@ -203,15 +205,14 @@ pub(super) async fn run(
     if ended.status.success() {
         return Ok(ended);
     }
-    let start = ended.errors.len().saturating_sub(LONGEST_REASON);
-    let reason = String::from_utf8_lossy(&ended.errors[start..]);
-    Err(match reason.trim() {
-        "" => failed(name, ended.status.to_string()),
-        reason => failed(name, reason.to_owned()),
-    })
+    let mut reason = ended.last_errors();
+    if reason.is_empty() {
+        reason = ended.status.to_string();
+    }
+    Err(failed(name, reason))
 }
 
-fn failed(command: &'static str, reason: String) -> GitError {
+pub(super) fn failed(command: &'static str, reason: String) -> GitError {
     GitError::Failed { command, reason }
 }
 
