@@ -209,6 +209,9 @@ impl Asks {
             // It can begin a turn while it still finishes the one before.
             "turn/completed" if self.turns.get(thread).is_none_or(|last| last == turn) => {
                 self.turns.remove(thread);
+                if params["turn"]["status"] == "interrupted" {
+                    self.calls.forget(thread);
+                }
                 return self.withdraw(|open| open.thread == thread);
             }
             _ => {}
