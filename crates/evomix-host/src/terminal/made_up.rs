@@ -4,6 +4,19 @@
 
 use fastrand::Rng;
 
+use super::Screen;
+
+/// A screen after this output, for the tests of other modules.
+pub(crate) fn screen_with(columns: u16, rows: u16, output: &[u8]) -> Screen {
+    let mut screen = Screen::new(columns, rows, 1000);
+    read(&mut screen, output);
+    screen
+}
+
+pub(crate) fn read(screen: &mut Screen, output: &[u8]) {
+    assert!(screen.read(output).is_ok(), "the emulator has crashed");
+}
+
 /// Some output of a program. `clears` adds the codes that delete the history and reset the
 /// terminal.
 pub(super) fn piece(rng: &mut Rng, number: &mut u64, clears: bool, big: bool) -> Vec<u8> {
@@ -50,7 +63,7 @@ pub(super) fn random_bytes(rng: &mut Rng, count: usize) -> Vec<u8> {
 }
 
 /// Escape codes with numbers up to 300, wide letters and line breaks.
-pub(super) fn escape_codes(rng: &mut Rng, count: usize) -> Vec<u8> {
+pub(crate) fn escape_codes(rng: &mut Rng, count: usize) -> Vec<u8> {
     const FINAL: &[u8] = b"@ABCDEFGHIJKLMPSTXZ`abcdfghlmnqrstu";
     let mut out = Vec::with_capacity(count + 64);
     while out.len() < count {

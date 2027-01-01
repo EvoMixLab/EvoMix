@@ -8,7 +8,7 @@ mod frames;
 pub(crate) mod input;
 mod lines;
 #[cfg(test)]
-mod made_up;
+pub(crate) mod made_up;
 mod program;
 mod queue;
 mod reports;

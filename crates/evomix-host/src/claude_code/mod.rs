@@ -7,6 +7,8 @@ mod cancel;
 mod command;
 mod history;
 mod hooks;
+#[cfg_attr(not(test), expect(dead_code, reason = "messages do not use it yet"))]
+mod input_line;
 mod launch;
 mod mcp;
 mod messages;
