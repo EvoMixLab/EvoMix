@@ -64,7 +64,7 @@ impl Perform for Found {
 #[test]
 fn what_passes_has_the_expected_effect() {
     let kept: &[u8] = b"\x1b[>4;1m\x1b[<u\x1b[=5u\x1b[2 q\x1b[!p";
-    let cases: [(&[u8], &[u8]); 26] = [
+    let cases: [(&[u8], &[u8]); 28] = [
         (kept, kept),
         (b"\x1b]0;a;b\x07ok", b"\x1b]0;a;b\x07ok"),
         (b"\x1b]2;a\x1b\\ok", b"\x1b]2;a\x07ok"),
@@ -106,6 +106,9 @@ fn what_passes_has_the_expected_effect() {
             "e\u{301}\x1b[5b\x1b[C\x1b[5b".as_bytes(),
             "e\u{301}\x1b[C".as_bytes(),
         ),
+        // No row has more than 1,000 tab stops to go back to.
+        (b"\x1b[Z\x1b[5Z\x1b[65535Z", b"\x1b[1Z\x1b[5Z\x1b[1000Z"),
+        (&marks("e\x1b[Z", 1), b"e\x1b[1Z"),
     ];
     for (output, expected) in cases {
         assert!(
@@ -234,6 +237,9 @@ fn a_command_that_was_cut_never_passes() {
     let left_out: String = left_out.map(char::from).collect();
     let with = |inside: &str| link(&format!(";https://a.example/{inside}{}", "x".repeat(1000)));
     assert!(passed(&with(&left_out.repeat(300))) == with(""));
+    // The beginning of a state can be another state.
+    let report = format!("\x1b]7501;{}:state=idlezz\x07", "a".repeat(8176));
+    assert!(Filter::default().read(report.as_bytes()).reports.is_empty());
 }
 
 #[test]
