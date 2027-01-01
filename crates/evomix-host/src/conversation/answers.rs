@@ -1,6 +1,6 @@
 //! Stores the answers to requests, and passes them on to the agent.
 
-use evomix_protocol::{About, Answer, Input, Question, Request, Value};
+use evomix_protocol::{About, Answer, Input, Misfit, Question, Request, Value, What};
 use tokio::sync::oneshot;
 
 use super::Conversation;
@@ -26,8 +26,14 @@ impl<A: Agent> Conversation<A> {
         if !misfits.is_empty() {
             return Err(AnswerError::Unfit(misfits));
         }
-        let (for_agent, reason) = split_reason::<A>(number, answer);
-        let kept = kept_as(&request, for_agent, self.delivery.has_open_text());
+        let (kept, reason) =
+            split_answer::<A>(&request, number, answer, self.delivery.has_open_text());
+        if let Some(misfit) = reason
+            .as_ref()
+            .and_then(|message| reason_misfit(&message.text, A::LONGEST_TEXT))
+        {
+            return Err(AnswerError::Unfit(vec![misfit]));
+        }
         let ends_turn =
             request.subagent.is_none() && matches!(kept, Answer::Refuse { goes_on: false, .. });
         let answered = Event::Answered {
@@ -70,8 +76,28 @@ fn split_reason<A: Agent>(number: u64, answer: Answer) -> (Answer, Option<Messag
     }
 }
 
-/// While the agent has a text that it has not taken, its turn goes on. A refusal that would end the
-/// turn then goes on as well, where the request offers that, so the agent and the journal agree.
+/// The answer that the agent gets, and the reason that comes before it as a message of its own.
+fn split_answer<A: Agent>(
+    request: &Request,
+    number: u64,
+    answer: Answer,
+    has_open_text: bool,
+) -> (Answer, Option<Message>) {
+    let (for_agent, reason) = split_reason::<A>(number, answer);
+    // A reason sent as a message is open text too, so the refusal goes on with it.
+    let open = has_open_text || reason.is_some();
+    (kept_as(request, for_agent, open), reason)
+}
+
+/// A reason comes as one message, so it must fit what the agent takes in one message.
+fn reason_misfit(text: &str, longest_text: usize) -> Option<Misfit> {
+    (text.chars().count() > longest_text).then_some(Misfit {
+        question: None,
+        what: What::TooLong,
+    })
+}
+
+/// While the agent has text it has not taken, a refusal goes on where the request allows it.
 fn kept_as(request: &Request, answer: Answer, has_open_text: bool) -> Answer {
     match answer {
         Answer::Refuse {
@@ -111,5 +137,59 @@ fn hide_if_secret(question: Option<&Question>, value: Option<Value>) -> Option<V
             Some(Value::Text(_)),
         ) => Some(Value::Hidden),
         (_, value) => value,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use evomix_protocol::{About, Answer, Misfit, Refusals, Request, What};
+
+    use super::{reason_misfit, split_answer};
+    use crate::codex::Codex;
+
+    fn request() -> Request {
+        Request {
+            subagent: None,
+            call: None,
+            reason: None,
+            refusals: Refusals {
+                ends_turn: true,
+                goes_on: true,
+                with_reason: true,
+            },
+            about: About::Terminal,
+        }
+    }
+
+    #[test]
+    fn a_reason_goes_on_the_turn_when_the_agent_takes_it_as_a_message() {
+        let refuse = Answer::Refuse {
+            reason: Some("Another way".to_owned()),
+            goes_on: false,
+        };
+        let (kept, reason) = split_answer::<Codex>(&request(), 7, refuse, false);
+        assert_eq!(
+            kept,
+            Answer::Refuse {
+                reason: None,
+                goes_on: true,
+            }
+        );
+        assert_eq!(
+            reason.map(|message| message.text),
+            Some("Another way".to_owned())
+        );
+    }
+
+    #[test]
+    fn a_reason_longer_than_the_agent_takes_is_unfit() {
+        assert_eq!(reason_misfit("abc", 3), None);
+        assert_eq!(
+            reason_misfit("abcd", 3),
+            Some(Misfit {
+                question: None,
+                what: What::TooLong,
+            })
+        );
     }
 }
