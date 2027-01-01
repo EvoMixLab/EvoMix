@@ -230,7 +230,10 @@ fn an_empty_reason_is_no_reason() {
         reason: Some(String::new()),
         goes_on: true,
     };
-    assert_eq!(outcome(offer(Vec::new()), refused), Outcome::Refused { reason: None });
+    assert_eq!(
+        outcome(offer(Vec::new()), refused),
+        Outcome::Refused { reason: None }
+    );
 }
 
 #[test]
