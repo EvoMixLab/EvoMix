@@ -19,7 +19,7 @@ import {
   sameCommand,
   shows,
 } from "../requests-for-tests";
-import { message } from "../rows-for-tests";
+import { answer, message } from "../rows-for-tests";
 
 const FIELD = "label:What should Codex do instead?";
 const WITH_REASON = "role:menuitem[Refuse with a Reason…]";
@@ -107,13 +107,17 @@ describe("a no", () => {
 
   test("lets the agent go on with a message that it has not taken yet", async () => {
     const rows = [message(1, "Go"), message(2, "Use pnpm", "waiting")];
-    const { app } = await openPanel({ 3: command() }, { rows });
+    const { app, report, wait } = await openPanel({ 3: command() }, { rows });
 
     await app.hover(REFUSE);
     await app.waitUntil(() => shows(app, "Codex goes on with your message"));
     await calm(app);
     await app.press(REFUSE);
     await app.waitFor(PANEL, { state: "gone" });
+    expect(app.count(TOLD_TO_WAIT)).toBe(0);
+    await wait([]);
+    await report("s1", { taken: 2, rows: [answer(4, "I use pnpm now.")] });
+    await app.waitUntil(() => shows(app, "I use pnpm now."));
 
     expect(app.count(TOLD_TO_WAIT)).toBe(0);
   });
@@ -273,5 +277,21 @@ describe("several requests", () => {
     await app.press("role:button[Previous Request]");
 
     expect(shows(app, "1 of 2") && shows(app, "npm test")).toBe(true);
+  });
+
+  test("leave the one that somebody has gone to while an answer was on its way", async () => {
+    let arrive = (_problem: null) => {};
+    const waiting = new Promise<null>((resolve) => (arrive = resolve));
+    const { app } = await openPanel(three, { takes: () => waiting });
+
+    await calm(app);
+    await app.press(ALLOW);
+    await app.press("role:button[Next Request]");
+    await app.press("role:button[Next Request]");
+    await app.waitUntil(() => shows(app, "rm"));
+    arrive(null);
+    await app.waitUntil(() => shows(app, "1 of 2") || shows(app, "2 of 2"));
+
+    expect(shows(app, "2 of 2") && shows(app, "rm")).toBe(true);
   });
 });

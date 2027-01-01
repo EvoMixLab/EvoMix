@@ -9,7 +9,7 @@ import { plain } from "./names";
 
 /** One line that explains something else. */
 export function Line(props: { children: JSX.Element }) {
-  return <Text class="text-sm text-muted-foreground">{props.children}</Text>;
+  return <Text class="max-w-full text-sm text-muted-foreground">{props.children}</Text>;
 }
 
 /** With several lines they get a bar, so that none of them looks like one of EvoMix. */

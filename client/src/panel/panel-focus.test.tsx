@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
+import { problem } from "../open-screens";
 import {
   ALLOW,
   calm,
@@ -17,12 +18,21 @@ import {
 } from "../requests-for-tests";
 
 const ALLOW_KEYS = "mod+alt+enter";
+const FIELD = "label:What should Codex do instead?";
 const two = { 2: command(), 3: command({ text: exact("ls") }) };
 
 /** Takes down what VoiceOver would say. */
 const listening = (said: string[]) => ({
   modules: { nsh: { announce: (text: string) => said.push(text) } },
 });
+
+/** Opens the field for what the agent should do instead. */
+async function writeReason(app: App) {
+  await calm(app);
+  await app.press("role:button[More Ways to Refuse]");
+  await app.press("role:menuitem[Refuse with a Reason…]");
+  await app.waitFor(FIELD);
+}
 
 /** The first stop of Tab after the title shows the panel larger, if no other request is open. */
 async function isOnTitle(app: App) {
@@ -87,11 +97,35 @@ describe("the focus", () => {
   test("goes to the title when somebody takes a reason back", async () => {
     const { app } = await openPanel({ 2: command() });
 
-    await calm(app);
-    await app.press("role:button[More Ways to Refuse]");
-    await app.press("role:menuitem[Refuse with a Reason…]");
-    await app.waitFor("label:What should Codex do instead?");
+    await writeReason(app);
     await app.keyboard.press("escape");
+
+    expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("stays with somebody who writes when a request comes back with its reason", async () => {
+    const { app, wait } = await openPanel(two);
+
+    await writeReason(app);
+    await app.press("role:button[Next Request]");
+    await app.waitUntil(() => shows(app, "ls"));
+    await app.type(COMPOSER, "Al");
+    await wait([2]);
+    await app.waitFor(FIELD);
+    await app.keyboard.press("l");
+
+    expect(app.value(COMPOSER)).toBe("All");
+    expect(app.value(FIELD)).toBe("");
+  });
+
+  test("goes to the title when the button that has it goes with the other requests", async () => {
+    const { app, wait } = await openPanel(two);
+
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    await wait([2]);
+    await app.waitFor("role:button[Next Request]", { state: "gone" });
 
     expect(await isOnTitle(app)).toBe(true);
   });
@@ -157,6 +191,18 @@ describe("VoiceOver", () => {
       "Codex wants to run a command: npm test",
       "Codex wants to change 2 files: src/cookie.ts, b.ts",
     ]);
+  });
+
+  test("says that an answer could not be sent", async () => {
+    const said: string[] = [];
+    const full = problem("database", null, "disk is full");
+    const { app } = await openPanel({ 2: command() }, { takes: () => full, ...listening(said) });
+
+    await calm(app);
+    await app.press(ALLOW);
+    await app.waitUntil(() => shows(app, "disk is full"));
+
+    expect(said).toContain("EvoMix could not send this answer.");
   });
 
   test("finds the parts of a request in their order", async () => {

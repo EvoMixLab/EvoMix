@@ -1,4 +1,4 @@
-import { View } from "nsh";
+import { announce, effect, View } from "nsh";
 import { t } from "nsh/i18n";
 import type { AgentKind, Problem } from "evomix-native";
 import { Unreadable } from "../components/Unreadable";
@@ -41,11 +41,7 @@ export function RequestFoot(props: RequestFootProps) {
         )}
       </If>
       <If when={asked.failure()}>
-        {(problem) => (
-          <View class="shrink-0 px-4 pb-3">
-            <Notice tone="destructive" title={t("panel.notSent")} text={why(problem())} />
-          </View>
-        )}
+        {(problem) => <NotSent why={why(problem())} />}
       </If>
       <If when={asked.content()?.topic === "terminal"} else={<Answer {...props} />}>
         <View class={`${ROW} border-t border-border`}>
@@ -63,15 +59,40 @@ export function RequestFoot(props: RequestFootProps) {
   );
 }
 
+/** The buttons, or the field for a reason in their place. */
 function Answer(props: RequestFootProps) {
+  const { asked, answers } = props;
+  // A reason also comes back with its request, when somebody may be writing in the composer.
+  let hasJustOpened = false;
+  const writeReason = () => {
+    hasJustOpened = true;
+    asked.reason.set("");
+  };
   return (
-    <If when={props.asked.reason() !== null} else={<Buttons {...props} />}>
-      <Reason asked={props.asked} answers={props.answers} agent={props.agent} />
+    <If
+      when={asked.reason() !== null}
+      else={<Buttons {...props} onWriteReason={writeReason} />}
+    >
+      <Reason
+        asked={asked}
+        answers={answers}
+        agent={props.agent}
+        takesFocus={hasJustOpened}
+      />
     </If>
   );
 }
 
-function Buttons(props: RequestFootProps) {
+function NotSent(props: { why?: string }) {
+  effect(() => announce(t("panel.notSent")));
+  return (
+    <View class="shrink-0 px-4 pb-3">
+      <Notice tone="destructive" title={t("panel.notSent")} text={props.why} />
+    </View>
+  );
+}
+
+function Buttons(props: RequestFootProps & { onWriteReason: () => void }) {
   const { asked, answers } = props;
   const agent = () => t(`agents.${props.agent}`);
   const hint = () => {
@@ -98,13 +119,17 @@ function Buttons(props: RequestFootProps) {
         onAllow={() => answers.allow()}
         onRefuse={() => answers.refuse()}
         onLetGoOn={answers.letGoOn}
-        onWriteReason={() => asked.reason.set("")}
+        onWriteReason={props.onWriteReason}
       />
     </>
   );
 }
 
-function Reason(props: Pick<RequestFootProps, "asked" | "answers" | "agent">) {
+interface ReasonProps extends Pick<RequestFootProps, "asked" | "answers" | "agent"> {
+  takesFocus: boolean;
+}
+
+function Reason(props: ReasonProps) {
   const { asked, answers } = props;
   const agent = () => t(`agents.${props.agent}`);
   const who = () => {
@@ -125,6 +150,7 @@ function Reason(props: Pick<RequestFootProps, "asked" | "answers" | "agent">) {
       send={answers.sendLabel()}
       value={asked.reason() ?? ""}
       isOn={answers.isOn()}
+      takesFocus={props.takesFocus}
       onChange={(reason) => asked.reason.set(reason)}
       onBack={answers.goBack}
       onSend={answers.sendReason}
