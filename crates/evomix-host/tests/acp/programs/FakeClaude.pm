@@ -175,6 +175,18 @@ my %SCENARIOS = (
         main::write_rows(turn_duration_row());
         main::done_report();
     },
+    "refuse in transcript" => sub {
+        my ($c) = @_;
+        my $input = { command => "rm -rf /", description => "Delete everything" };
+        main::transcript(assistant_row("row-reject-1", "msg_reject_1", [{
+            type => "tool_use", id => "toolu_rejected", name => "Bash", input => $input,
+        }]));
+        main::transcript(user_result_row("row-reject-2", "toolu_rejected", 1,
+            "<tool_use_error>InputValidationError: command is not allowed</tool_use_error>"));
+        main::stop($c->{prompt_id}, undef);
+        main::write_rows(turn_duration_row());
+        main::done_report();
+    },
     "rate limit" => sub {
         my ($c) = @_;
         main::stop_failure($c->{prompt_id}, "rate_limit", "API Error: Rate limit reached", undef);

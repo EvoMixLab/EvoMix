@@ -3,12 +3,13 @@ use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::{
     CloseSessionRequest, CloseSessionResponse, ContentBlock, LoadSessionRequest, NewSessionRequest,
-    PromptRequest, ResumeSessionRequest,
+    PromptRequest, PromptResponse, ResumeSessionRequest, StopReason,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Client, Error as AcpError};
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
+use tokio::sync::watch;
 
 use crate::acp::capabilities::{ClientNotices, initialize_response};
 use crate::acp::error::{
@@ -193,14 +194,12 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
         let reason = "Only non-empty text and resource_link prompt blocks are supported";
         return Some(reason.to_owned());
     }
-    if let Some(host) = foreign_resource_host(blocks) {
-        let reason = format!(
-            "the linked file is on another computer ({host}); only files on this computer can be linked"
-        );
-        return Some(format!("prompt refused: {reason}"));
-    }
     let reason = if has_control_character(blocks) {
         "the path of a linked file has a line break or another control character"
+    } else if let Some(host) = foreign_resource_host(blocks) {
+        return Some(format!(
+            "prompt refused: the linked file is on another computer ({host}); only files on this computer can be linked"
+        ));
     } else {
         prompt_rules::refusal(&format_prompt_text(blocks))?
     };
@@ -238,6 +237,8 @@ fn handle_prompt_request(
         return start_prompt_turn(state, entry, session_key, request.prompt, responder);
     }
     // A load that still sends its history: the prompt waits for the answer of the load.
+    let mut cancels = entry.client_cancel_watch();
+    let seen = *cancels.borrow_and_update();
     let state = state.clone();
     tokio::spawn(async move {
         let cancellation = responder.cancellation();
@@ -246,11 +247,28 @@ fn handle_prompt_request(
             () = cancellation.cancelled() => {
                 respond_error(&state.outbound, responder, AcpError::request_cancelled());
             }
+            () = wait_client_cancel(&mut cancels, seen) => {
+                let response = serde_json::to_value(PromptResponse::new(StopReason::Cancelled))
+                    .map_err(AcpError::into_internal_error);
+                respond(&state.outbound, responder, response);
+            }
             () = entry.wait_ready() => {
                 start_prompt_turn(&state, entry, session_key, request.prompt, responder);
             }
         }
     });
+}
+
+/// Resolves once the client has cancelled the session after the prompt was accepted.
+async fn wait_client_cancel(cancels: &mut watch::Receiver<u64>, seen: u64) {
+    loop {
+        if *cancels.borrow_and_update() != seen {
+            return;
+        }
+        if cancels.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
 }
 
 /// Starts the turn of a prompt on a session that takes prompts, or answers why it cannot.

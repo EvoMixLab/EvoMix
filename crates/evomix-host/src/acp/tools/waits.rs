@@ -70,6 +70,10 @@ impl ToolHandle {
         }
         let (ended, receiver) = oneshot::channel();
         let mut guard = lock_states(&self.inner);
+        // Checked again under the lock: an end that came meanwhile has already passed the waits.
+        if self.inner.pool.is_ended(tool_use_id) {
+            return already_ended();
+        }
         if guard.subagent_waits.len() >= SUBAGENT_WAIT_CAPACITY {
             return CallEnd::Unwatched;
         }

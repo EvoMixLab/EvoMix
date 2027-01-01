@@ -145,13 +145,13 @@ pub(crate) fn hook_fault_text(reason: &str) -> String {
 /// The session is closed in EvoMix even when this error is returned, so a repeated close answers success.
 pub(crate) fn close_failed(error: &DriverError) -> AcpError {
     let detail = non_empty_message(&error.message, "the driver gave no reason");
-    AcpError::new(
-        ErrorCode::new(MODEL_FAILURE_CODE),
-        format!(
-            "Closing the session failed: {detail}. Send session/close again to free its identifier, and check that no Claude Code process of this session is still running before you open it again."
-        ),
-    )
-    .data(Some(model_data("close_failed", error)))
+    let said = format!("Closing the session failed: {detail}");
+    let message = sentence_with_advice(
+        &said,
+        "Send session/close again to free its identifier, and check that no Claude Code process of this session is still running before you open it again.",
+    );
+    AcpError::new(ErrorCode::new(MODEL_FAILURE_CODE), message)
+        .data(Some(model_data("close_failed", error)))
 }
 
 /// Joins what happened with what to do, with one full stop between them.
@@ -345,15 +345,20 @@ mod tests {
             missing.message
         );
 
-        let failed = close_failed(&DriverError::general("claude did not stop in time"));
+        let failed = close_failed(&DriverError::general("claude did not stop in time."));
         assert!(
-            failed.message.contains("claude did not stop in time"),
+            failed.message.contains("claude did not stop in time."),
             "{}",
             failed.message
         );
         assert!(
             failed.message.contains("session/close again"),
             "{}",
+            failed.message
+        );
+        assert!(
+            !failed.message.contains(".."),
+            "one full stop: {}",
             failed.message
         );
 

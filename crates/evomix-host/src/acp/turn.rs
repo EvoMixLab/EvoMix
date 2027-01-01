@@ -206,7 +206,7 @@ enum ResourceUri {
     Other(String),
 }
 
-/// Parses a file URI with any spelling of `file:` and an optional `localhost` authority.
+/// Parses a file URI with any spelling of `file:` and an empty, `localhost` or loopback authority.
 ///
 /// Query and fragment are dropped, because a literal `?` or `#` in a file URI is always percent-encoded.
 fn parse_resource_uri(uri: &str) -> ResourceUri {
@@ -224,7 +224,7 @@ fn parse_resource_uri(uri: &str) -> ResourceUri {
         },
         None => ("", rest),
     };
-    if !authority.is_empty() && !authority.eq_ignore_ascii_case("localhost") {
+    if !authority.is_empty() && !is_local_authority(authority) {
         return ResourceUri::Foreign(authority.to_owned());
     }
     if !path.is_empty() && !path.starts_with('/') {
@@ -232,6 +232,13 @@ fn parse_resource_uri(uri: &str) -> ResourceUri {
     }
     let path_end = path.find(['?', '#']).unwrap_or(path.len());
     ResourceUri::Local(percent_decode(&path[..path_end]))
+}
+
+/// The authorities that name this computer: `localhost` and the loopback addresses.
+fn is_local_authority(authority: &str) -> bool {
+    authority.eq_ignore_ascii_case("localhost")
+        || authority == "127.0.0.1"
+        || authority.eq_ignore_ascii_case("[::1]")
 }
 
 /// Turns a `file://` URI into a plain path; other strings pass through unchanged.

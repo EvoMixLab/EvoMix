@@ -260,3 +260,60 @@ async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult 
     client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_cancel_during_load_history_answers_the_prompt_cancelled() -> TestResult {
+    let driver = MockDriver::new();
+    let history: Vec<SessionUpdate> = (0..500)
+        .map(|_| {
+            json!({
+                "sessionUpdate": "agent_message_chunk",
+                "content": {"type": "text", "text": "x".repeat(48 * 1024)}
+            })
+        })
+        .map(serde_json::from_value)
+        .collect::<Result<_, _>>()?;
+    *lock(&driver.load_history) = history;
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+
+    let load = client
+        .start_call("session/load", existing_session(LOADED))
+        .await?;
+    eventually(|| driver.count() == 1).await?;
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    let prompt = client
+        .start_call("session/prompt", text_prompt(LOADED, "go"))
+        .await?;
+    let prompt_id = prompt.id();
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(driver.record(0)?.prompt_count(), 0);
+    client
+        .send_notification("session/cancel", json!({"sessionId": LOADED}))
+        .await?;
+
+    let prompt_reply = prompt.wait_within(Duration::from_secs(10)).await?;
+    assert_eq!(
+        prompt_reply["result"]["stopReason"],
+        json!("cancelled"),
+        "a prompt waiting for the load is answered cancelled: {prompt_reply}"
+    );
+    assert_eq!(
+        driver.record(0)?.prompt_count(),
+        0,
+        "the cancelled prompt never reaches the driver"
+    );
+    let load_reply = load.wait_within(Duration::from_secs(10)).await?;
+    assert!(load_reply.get("result").is_some(), "{load_reply}");
+
+    let frames = written_frames(&client)?;
+    let prompt_at = response_index(&frames, &prompt_id).ok_or("prompt response missing")?;
+    assert_eq!(
+        frames[prompt_at]["result"]["stopReason"],
+        json!("cancelled"),
+        "{:?}",
+        frames[prompt_at]
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}

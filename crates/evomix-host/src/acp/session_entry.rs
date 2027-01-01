@@ -54,6 +54,8 @@ pub(crate) struct SessionEntry {
     pub ready: watch::Sender<bool>,
     /// Counts ended turns, so a close can wait until the running prompt has its answer.
     pub turn_ended: watch::Sender<u64>,
+    /// Counts the client's cancels of this session, so a prompt that waits for a load can see one.
+    pub client_cancels: watch::Sender<u64>,
 }
 
 impl SessionEntry {
@@ -222,6 +224,8 @@ impl SessionEntry {
     /// Holds the turn lock while cancelling, so a turn that ends first is not cancelled in place of the next one.
     /// Without a prompt, a cancel stops the work that Claude Code started itself, once for each run.
     pub fn cancel_if_turn_active(&self) {
+        self.client_cancels
+            .send_modify(|count| *count = count.wrapping_add(1));
         let turn = lock(&self.turn);
         if let Some(slot) = turn.as_ref() {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
@@ -229,6 +233,11 @@ impl SessionEntry {
         } else if self.own_work.take_cancel() {
             self.spawn_own_work_cancel();
         }
+    }
+
+    /// Watches the client's cancels, so a prompt waiting for a load answers a cancel that comes after it.
+    pub(crate) fn client_cancel_watch(&self) -> watch::Receiver<u64> {
+        self.client_cancels.subscribe()
     }
 
     /// Stops the running turn without counting it as the client's stop, so its own error still reaches the answer.

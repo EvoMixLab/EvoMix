@@ -234,6 +234,7 @@ fn build_entry(
         closing,
         ready: watch::channel(ready).0,
         turn_ended: watch::channel(0).0,
+        client_cancels: watch::channel(0).0,
     })
 }
 

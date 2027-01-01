@@ -91,6 +91,8 @@ fn other_spellings_of_file_uris_work_like_file_urls() {
     assert_eq!(link_text("FILE:///tmp/my%20notes.md"), "/tmp/my notes.md");
     assert_eq!(link_text("File:/tmp/a.md"), "/tmp/a.md");
     assert_eq!(link_text("file://LOCALHOST/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(link_text("file://127.0.0.1/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(link_text("file://[::1]/tmp/a.md"), "/tmp/a.md");
     assert_eq!(
         link_text("FILE:///tmp/x%20@~/secret.txt"),
         "file:///tmp/x %40~/secret.txt"

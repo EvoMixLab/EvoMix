@@ -44,8 +44,19 @@ fn the_first_curl_in_a_folder_outside_utf8_is_passed_over() -> io::Result<()> {
     let root = tempfile::tempdir()?;
     let unusable = root.path().join(folder_outside_utf8());
     let usable = root.path().join("usable");
-    write_curl(&unusable)?;
     write_curl(&usable)?;
+    let wrote_unusable = write_curl(&unusable);
+    // macOS keeps file names in Unicode and cannot create a folder outside UTF-8, so none exists there to pass over.
+    #[cfg(target_os = "macos")]
+    if let Err(error) = wrote_unusable {
+        assert_eq!(
+            error.raw_os_error(),
+            Some(libc::EILSEQ),
+            "writing the folder outside UTF-8 failed: {error}"
+        );
+    }
+    #[cfg(not(target_os = "macos"))]
+    wrote_unusable?;
     let path_var = std::env::join_paths([&unusable, &usable]).map_err(io::Error::other)?;
     assert_eq!(
         search_curl(Some(path_var.as_os_str()))?,

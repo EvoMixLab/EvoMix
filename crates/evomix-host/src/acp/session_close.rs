@@ -57,9 +57,7 @@ impl SessionEntry {
 
     /// Fails the calls that are still open and stops the forwarder, once no close call is left to do it.
     pub(crate) async fn finish_closed_session(&self) {
-        if lock(&self.forwarder_task).is_some() {
-            self.close_remaining_calls().await;
-        }
+        self.close_remaining_calls().await;
         self.stop_forwarder();
     }
 
@@ -111,13 +109,18 @@ impl SessionEntry {
     }
 
     /// Fails the calls that are still open, so every call on the wire has a final status before the session goes.
+    ///
+    /// A client that does not read must not hold the close: the sweep and the flush together are bounded.
     async fn close_remaining_calls(&self) {
-        self.tools.sweep_open("Not completed").await;
-        let flushed = async {
+        if lock(&self.forwarder_task).is_none() {
+            return;
+        }
+        let finished = async {
+            self.tools.sweep_open("Not completed").await;
             self.tools.flush().await?;
             self.updates.flush().await
         };
-        match tokio::time::timeout(CLOSE_UPDATE_WAIT, flushed).await {
+        match tokio::time::timeout(CLOSE_UPDATE_WAIT, finished).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => {
                 tracing::warn!(%error, "the last updates of the closed session could not be sent");
