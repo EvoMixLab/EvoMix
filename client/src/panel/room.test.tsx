@@ -68,6 +68,18 @@ describe("the panel", () => {
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
   });
 
+  test("shows its buttons also beside a long message in the smallest window", async () => {
+    const text = Array.from({ length: 8 }, (_, line) => `line ${line + 1}`).join("\n");
+    const storage = { "draft.s1": JSON.stringify({ text, message: "m9" }) };
+    const { app } = await openPanel({ 2: command() }, { width: 720, storage });
+    await app.setViewport(720, 480);
+    await app.waitUntil(() => app.value(COMPOSER) === text);
+    await app.waitFor(ALLOW);
+
+    for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
+    expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+  });
+
   test("has room for a reason in the smallest window", async () => {
     const { app } = await openPanel({ 2: long }, { width: 720 });
     await app.setViewport(720, 480);
