@@ -146,49 +146,11 @@ fn a_request_that_evomix_does_not_know_is_refused() -> TestResult {
 }
 
 #[test]
-fn a_request_for_more_permissions_grants_none() -> TestResult {
-    let mut talk = ready()?;
-
-    talk.receive(r#"{"id":8,"method":"item/permissions/requestApproval","params":{}}"#);
-
-    let answer = json!({"id": 8, "result": {"permissions": {}, "scope": "turn"}});
-    assert_eq!(talk.take_lines()?, [answer]);
-    let message = "Codex asked for more permissions, which needs your approval. \
-        EvoMix cannot ask you yet, so it granted none.";
-    assert_eq!(talk.take_events(), [failed(message)]);
-    Ok(())
-}
-
-#[test]
 fn the_work_of_sub_agents_is_left_out() -> TestResult {
     let mut talk = ready()?;
     delta(&mut talk, "other", "from a sub-agent");
     delta(&mut talk, "mine", "from the agent");
     assert_eq!(talk.take_events(), [text("from the agent")]);
-    Ok(())
-}
-
-/// Nobody can be asked about these yet.
-#[test]
-fn an_input_and_a_connection_are_declined() -> TestResult {
-    let connection = json!({"kind": "command", "command": "curl", "networkApprovalContext":
-        {"host": "example.com", "protocol": "https"}});
-    for (params, what) in [
-        (json!({"kind": "writeStdin"}), "type into a running program"),
-        (connection, "connect to example.com"),
-    ] {
-        let mut talk = ready()?;
-        let request = json!({"id": 9, "method": "item/commandExecution/requestApproval",
-            "params": params});
-        talk.receive(&request.to_string());
-        let answer = json!({"id": 9, "result": {"decision": "decline"}});
-        assert_eq!(talk.take_lines()?, [answer]);
-        let message = format!(
-            "Codex asked to {what}, which needs your approval. \
-             EvoMix cannot ask you yet, so it declined."
-        );
-        assert_eq!(talk.take_events(), [failed(&message)]);
-    }
     Ok(())
 }
 

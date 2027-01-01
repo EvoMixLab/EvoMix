@@ -3,32 +3,26 @@
 mod approval;
 mod edits;
 mod fields;
+mod form;
 mod names;
 mod rights;
+mod tool;
 
 use std::collections::{HashMap, HashSet};
 
-use evomix_protocol::{About, Answer, Refusals, Request, Why};
+use evomix_protocol::{About, Answer, Approval, Refusals, Request, Why};
 use serde_json::{Value, json};
 
 use self::fields::{Fields, Unclear};
+pub use self::form::Form;
+use self::form::Name;
 use self::names::Names;
 use super::calls::Calls;
 use super::message::{self, Message};
 use crate::{Event, Step};
 
-const COMMAND: &str = "item/commandExecution/requestApproval";
-const FILES: &str = "item/fileChange/requestApproval";
-
 /// How EvoMix calls its own request to end a turn. The identifier of the turn follows.
 pub const INTERRUPT: &str = "interrupt:";
-
-/// Whether EvoMix asks a person. It cannot do so yet for an input or a connection, which Codex
-/// requests like a command.
-pub fn can_be_shown(method: &str, params: &Value) -> bool {
-    let is_other = params["kind"] == "writeStdin" || !params["networkApprovalContext"].is_null();
-    method == FILES || method == COMMAND && !is_other
-}
 
 /// The most bytes that a request can have in its stored form.
 const LARGEST: usize = 32 << 20;
@@ -48,6 +42,7 @@ pub struct Asks {
 struct Open {
     /// What Codex calls the request.
     id: Value,
+    form: Form,
     thread: String,
     turn: String,
     name: Option<Name>,
@@ -55,17 +50,13 @@ struct Open {
     untold: Option<Request>,
 }
 
-/// The thread and the identifier by which Codex finds the request when the answer comes. Of two with the
-/// same name it only knows the last one, and that one need not arrive last.
-type Name = (String, String);
-
 impl Asks {
     /// Codex wants something that a person has to allow. `own` is the thread of the session, and all
     /// others belong to subagents. What the person could not see in full is refused.
-    pub fn asked(&mut self, method: &str, message: Message, own: Option<&str>) -> Step {
+    pub fn asked(&mut self, method: &str, form: Form, message: Message, own: Option<&str>) -> Step {
         let id = message.id.unwrap_or_default();
-        let name = name(&message.params);
-        let is_same = |open: &Open| open.name == name;
+        let name = form.name(&message.params);
+        let is_same = |open: &Open| name.is_some() && open.name == name;
         let is_double = self.open.iter().any(is_same);
         let mut events = self.withdraw(is_same);
         let wanted = if is_double {
@@ -77,6 +68,7 @@ impl Asks {
             Ok((thread, turn, request)) => {
                 self.open.push(Open {
                     id,
+                    form,
                     thread,
                     turn,
                     name,
@@ -87,7 +79,7 @@ impl Asks {
             Err(unclear) => {
                 events.push(Event::Failed(unclear.explain()));
                 Step {
-                    lines: vec![decision(&id, "decline")],
+                    lines: vec![result(&id, &form.refusal())],
                     events,
                     ..Step::default()
                 }
@@ -105,27 +97,23 @@ impl Asks {
         let mut fields: Fields = serde_json::from_value(params).unwrap_or_default();
         let thread: String = fields.need("threadId")?;
         let turn: String = fields.need("turnId")?;
-        let item: String = fields.need("itemId")?;
-        let reason: Option<String> = fields.take("reason")?;
         let is_own = own == Some(thread.as_str());
-        let mut approval = if method == COMMAND {
-            approval::command(method, fields)?
-        } else {
-            let call = self.calls.item(&thread, &item);
-            approval::files(fields, call, reason.is_some())?
-        };
-        approval.only_subagent = !is_own;
+        let wanted = approval::read(method, fields, &thread, &self.calls)?;
+        let is_shown = |item: &String| is_own && self.shown.contains(item);
         let request = Request {
             subagent: None,
-            call: (is_own && self.shown.contains(&item)).then_some(item),
-            reason,
+            call: wanted.item.filter(is_shown),
+            reason: wanted.reason,
             // A reason goes to Codex as a message, and a subagent would not get it.
             refusals: Refusals {
                 ends_turn: is_own,
                 goes_on: true,
                 with_reason: is_own,
             },
-            about: About::Approval(approval),
+            about: About::Approval(Approval {
+                only_subagent: !is_own,
+                ..wanted.approval
+            }),
         };
         let form = serde_json::to_string(&request).unwrap_or_default();
         if form.len() > LARGEST {
@@ -170,17 +158,16 @@ impl Asks {
             return Step::default();
         };
         let open = self.open.remove(place);
-        let (word, ends_turn) = match answer {
-            Answer::Allow { grants } if grants.is_empty() => ("accept", false),
-            Answer::Allow { .. } => ("acceptForSession", false),
-            Answer::Refuse { goes_on: false, .. } => ("cancel", true),
-            Answer::Refuse { .. } | Answer::Reply(_) => ("decline", false),
-        };
-        // A script can go on in a later turn, and `cancel` would only end its own one.
-        let running = self.turns.get(&open.thread);
-        let line = match running.filter(|running| ends_turn && **running != open.turn) {
-            Some(running) => interrupt(&open.thread, running),
-            None => decision(&open.id, word),
+        let ends_turn = matches!(answer, Answer::Refuse { goes_on: false, .. });
+        // `cancel` ends the turn of its request, but a script can go on in a later one. And for rights and
+        // tools Codex has no such answer.
+        let cancels =
+            |running: &String| matches!(open.form, Form::Decision) && *running == open.turn;
+        let line = match self.turns.get(&open.thread) {
+            Some(running) if ends_turn && !cancels(running) => interrupt(&open.thread, running),
+            // In Codex 0.160.0, `cancel` ends whatever runs when it arrives.
+            None if ends_turn => result(&open.id, &open.form.refusal()),
+            _ => result(&open.id, &open.form.result(answer)),
         };
         let others = |other: &Open| ends_turn && other.thread == open.thread;
         Step {
@@ -209,9 +196,8 @@ impl Asks {
             // It can begin a turn while it still finishes the one before.
             "turn/completed" if self.turns.get(thread).is_none_or(|last| last == turn) => {
                 self.turns.remove(thread);
-                if params["turn"]["status"] == "interrupted" {
-                    self.calls.forget(thread);
-                }
+                let was_interrupted = params["turn"]["status"] == "interrupted";
+                self.calls.end_turn(thread, was_interrupted);
                 return self.withdraw(|open| open.thread == thread);
             }
             _ => {}
@@ -239,15 +225,8 @@ impl Asks {
     }
 }
 
-fn name(params: &Value) -> Option<Name> {
-    let id = params["approvalId"]
-        .as_str()
-        .or(params["itemId"].as_str())?;
-    Some((params["threadId"].as_str()?.to_owned(), id.to_owned()))
-}
-
-fn decision(id: &Value, word: &str) -> String {
-    json!({ "id": id, "result": { "decision": word } }).to_string()
+fn result(id: &Value, result: &Value) -> String {
+    json!({ "id": id, "result": result }).to_string()
 }
 
 fn interrupt(thread: &str, turn: &str) -> String {

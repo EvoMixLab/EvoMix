@@ -78,10 +78,10 @@ fn whole(text: &str, sign: char) -> String {
 }
 
 /// For Codex a line also ends with a carriage return alone, and the next one comes right behind it.
-/// Without a line of its own, its sign would look like a part of the text. Without the symbol, nobody
-/// could see that another line end takes its place.
+/// Without a line of its own, its sign would look like a part of the text. Without the symbol, it would
+/// look like a line end of Windows. A file can contain the symbol, but not behind a carriage return.
 fn separated(difference: &str) -> String {
     let pieces = difference.split("\r\n");
-    let pieces: Vec<_> = pieces.map(|piece| piece.replace('\r', "␍\n")).collect();
+    let pieces: Vec<_> = pieces.map(|piece| piece.replace('\r', "\r␍\n")).collect();
     pieces.join("\r\n")
 }

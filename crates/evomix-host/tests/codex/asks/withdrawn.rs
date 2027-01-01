@@ -2,7 +2,9 @@ use evomix_host::Event;
 use evomix_protocol::Why;
 use serde_json::json;
 
-use super::{COMMAND, END, GO_ON, ONCE, ask, ask_in, command, interrupt, with};
+use super::{
+    COMMAND, END, GO_ON, ONCE, RIGHTS, TOOL, ask, ask_in, command, interrupt, line_for, with,
+};
 use crate::TestResult;
 use crate::replay::Talk;
 use crate::thread::{end_turn, fail_turn, failed, first_message, notify, ready, start_turn};
@@ -240,17 +242,32 @@ fn a_turn_that_codex_does_not_end_is_reported() -> TestResult {
     Ok(())
 }
 
-/// The host gives Codex no message after such a refusal until it hears that Codex waits.
+/// `turn/interrupt` would be an error then, and Codex would go on waiting for the answer. With `cancel`,
+/// Codex 0.160.0 ends a turn that has begun in the meantime. The host gives it no message after such a
+/// refusal until it hears that Codex waits.
 #[test]
 fn a_refusal_without_a_turn_leaves_codex_waiting() -> TestResult {
-    let mut talk = second_turn()?;
-    end_turn(&mut talk, "turn-2");
-    ask(&mut talk, 0, COMMAND, command("ls"));
-    talk.take_events();
-    talk.answer("0", &END);
-    let cancelled = json!({"id": 0, "result": {"decision": "cancel"}});
-    assert_eq!(talk.take_lines()?, [cancelled], "there is no turn to end");
-    assert_eq!(talk.take_events(), [Event::Waiting]);
+    let wants = json!({"permissions": {"network": {"enabled": true}}});
+    let uses = json!({"serverName": "math", "mode": "form",
+        "requestedSchema": {"type": "object", "properties": {}},
+        "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": "add"}});
+    for (method, params, refused) in [
+        (COMMAND, command("ls"), json!({"decision": "decline"})),
+        (RIGHTS, wants, json!({"permissions": {}, "scope": "turn"})),
+        (
+            TOOL,
+            uses,
+            json!({"action": "decline", "content": null, "_meta": null}),
+        ),
+    ] {
+        let mut talk = second_turn()?;
+        end_turn(&mut talk, "turn-2");
+        ask(&mut talk, 0, method, params);
+        talk.take_events();
+        let expected = json!({"id": 0, "result": refused});
+        assert_eq!(line_for(&mut talk, &END)?, expected);
+        assert_eq!(talk.take_events(), [Event::Waiting]);
+    }
     Ok(())
 }
 

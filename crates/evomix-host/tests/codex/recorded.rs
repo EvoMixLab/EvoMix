@@ -4,8 +4,10 @@
 //! because EvoMix did not send them yet.
 
 use evomix_host::{ApprovalMode, Codex, CodexSettings, Event};
+use evomix_protocol::{Action, Grant, Request};
 
 use crate::TestResult;
+use crate::asks;
 use crate::replay::Talk;
 
 /// The identifier of the session in `recordings/task.txt`.
@@ -134,7 +136,7 @@ fn tools_of_mcp_servers_and_web_searches_are_reported() -> TestResult {
             ready("00000000-0000-7000-8000-000000000013"),
             usage(7483, 119),
             started("call-7", "echo.say", r#"{"words":"ping"}"#),
-            failed("Codex asked: Allow the echo MCP server to run tool \"say\"? EvoMix cannot answer yet, so it declined."),
+            asks_to_say_ping(),
             finished("call-7", "user rejected MCP tool call", true),
             usage(8024, 53),
             started("search-1", "web_search", "rust 1.0 release date"),
@@ -147,6 +149,21 @@ fn tools_of_mcp_servers_and_web_searches_are_reported() -> TestResult {
     assert_eq!(events, expected.concat());
     assert_eq!((talk.taken, talk.start_again), (1, false));
     Ok(())
+}
+
+fn asks_to_say_ping() -> Event {
+    let action = Action::Tool {
+        server: Some("echo".to_owned()),
+        name: "say".to_owned(),
+        about: Some("Returns the given words.".to_owned()),
+        input: vec![asks::detail("words", "ping")],
+    };
+    let request = Request {
+        call: Some("call-7".to_owned()),
+        reason: Some("Allow the echo MCP server to run tool \"say\"?".to_owned()),
+        ..asks::request(asks::approval(action, vec![Grant::SameTool]))
+    };
+    asks::asked(0, request)
 }
 
 #[test]

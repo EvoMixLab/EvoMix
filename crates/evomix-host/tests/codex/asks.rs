@@ -1,22 +1,28 @@
 //! What Codex asks a person, and the line that each answer becomes.
 
 mod commands;
+mod connections;
 mod files;
+mod inputs;
+mod permissions;
 mod recorded;
 mod rights;
 mod subagents;
+mod tools;
 mod withdrawn;
 
 use evomix_host::Event;
-use evomix_protocol::{About, Action, Answer, Approval, Grant, Refusals, Request};
+use evomix_protocol::{About, Action, Answer, Approval, Detail, Grant, Refusals, Request};
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::replay::Talk;
-use crate::thread::item;
+use crate::thread::{item, ready, start_turn};
 
 const COMMAND: &str = "item/commandExecution/requestApproval";
 const FILES: &str = "item/fileChange/requestApproval";
+const RIGHTS: &str = "item/permissions/requestApproval";
+const TOOL: &str = "mcpServer/elicitation/request";
 
 const ONCE: Answer = Answer::Allow { grants: Vec::new() };
 const END: Answer = refuse(false);
@@ -62,12 +68,23 @@ fn with(mut params: Value, name: &str, value: Value) -> Value {
 
 /// Codex reports a command, as it does before it asks for it.
 fn begin_command(talk: &mut Talk) {
-    let call = json!({"type": "commandExecution", "id": "call-1", "command": "x",
+    begin_program(talk, "x");
+}
+
+fn begin_program(talk: &mut Talk, line: &str) {
+    let call = json!({"type": "commandExecution", "id": "call-1", "command": line,
         "status": "inProgress"});
     item(talk, "item/started", call);
 }
 
-fn approval(action: Action, grants: Vec<Grant>) -> Approval {
+pub fn detail(name: &str, value: &str) -> Detail {
+    Detail {
+        name: name.to_owned(),
+        value: value.to_owned(),
+    }
+}
+
+pub fn approval(action: Action, grants: Vec<Grant>) -> Approval {
     Approval {
         action,
         details: Vec::new(),
@@ -77,7 +94,7 @@ fn approval(action: Action, grants: Vec<Grant>) -> Approval {
 }
 
 /// A request of Codex itself that no reported tool call waits for.
-fn request(approval: Approval) -> Request {
+pub fn request(approval: Approval) -> Request {
     Request {
         subagent: None,
         call: None,
@@ -91,7 +108,7 @@ fn request(approval: Approval) -> Request {
     }
 }
 
-fn asked(id: u64, request: Request) -> Event {
+pub fn asked(id: u64, request: Request) -> Event {
     Event::Asked {
         id: id.to_string(),
         request: Box::new(request),
@@ -112,8 +129,11 @@ fn only_approval(talk: &mut Talk) -> TestResult<Approval> {
 
 /// Codex has gone on without an answer of a person, and the conversation says this.
 fn is_refused(talk: &mut Talk, reason: &str) -> TestResult {
-    let declined = json!({"id": 0, "result": {"decision": "decline"}});
-    assert_eq!(talk.take_lines()?, [declined]);
+    is_refused_with(talk, &json!({"decision": "decline"}), reason)
+}
+
+fn is_refused_with(talk: &mut Talk, result: &Value, reason: &str) -> TestResult {
+    assert_eq!(talk.take_lines()?, [json!({"id": 0, "result": result})]);
     assert_eq!(talk.take_events(), [Event::Failed(reason.to_owned())]);
     Ok(())
 }
@@ -128,16 +148,28 @@ fn line_for(talk: &mut Talk, answer: &Answer) -> TestResult<Value> {
 
 /// What the four answers become, for requests that only take a decision.
 fn decisions(ask: impl Fn(&mut Talk)) -> TestResult {
-    for (answer, decision) in [
-        (ONCE, "accept"),
-        (for_the_session(), "acceptForSession"),
-        (END, "cancel"),
-        (GO_ON, "decline"),
-    ] {
-        let mut talk = crate::thread::ready()?;
+    let decided = |word| json!({"id": 0, "result": {"decision": word}});
+    answers(
+        ask,
+        [
+            (ONCE, decided("accept")),
+            (for_the_session(), decided("acceptForSession")),
+            (END, decided("cancel")),
+            (GO_ON, decided("decline")),
+        ],
+    )
+}
+
+/// The line that each of these answers becomes.
+fn answers(
+    ask: impl Fn(&mut Talk),
+    lines: impl IntoIterator<Item = (Answer, Value)>,
+) -> TestResult {
+    for (answer, line) in lines {
+        let mut talk = ready()?;
+        start_turn(&mut talk, "turn-1");
         ask(&mut talk);
-        let expected = json!({"id": 0, "result": {"decision": decision}});
-        assert_eq!(line_for(&mut talk, &answer)?, expected);
+        assert_eq!(line_for(&mut talk, &answer)?, line);
         talk.answer("0", &answer);
         assert!(talk.take_lines()?.is_empty(), "one answer counts");
     }

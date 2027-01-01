@@ -1,5 +1,7 @@
 //! The rights that Codex wants to have in addition to those of its sandbox.
 
+use std::path::{Component, Path};
+
 use evomix_protocol::{Detail, Place, Right};
 use serde::Deserialize;
 use serde_json::Value;
@@ -103,12 +105,21 @@ fn special(value: &Value) -> Place {
     match Special::deserialize(value) {
         Ok(Special::Root {}) => Place::WholeDisk,
         Ok(Special::Minimal {}) => Place::SystemFiles,
-        Ok(Special::ProjectRoots { subpath }) => Place::Project { folder: subpath },
+        Ok(Special::ProjectRoots { subpath }) if subpath.as_deref().is_none_or(is_inside) => {
+            let folder = subpath.filter(|folder| !folder.is_empty());
+            Place::Project { folder }
+        }
         Ok(Special::Tmpdir {} | Special::SlashTmp {}) => Place::Temporary,
         Ok(Special::Unknown { path, subpath }) => Place::Other(match subpath {
             Some(subpath) => format!("{path}/{subpath}"),
             None => path,
         }),
-        Err(_) => Place::Other(value.to_string()),
+        Ok(Special::ProjectRoots { .. }) | Err(_) => Place::Other(value.to_string()),
     }
+}
+
+/// Codex 0.160.0 also follows a folder that leads out of the project.
+fn is_inside(folder: &str) -> bool {
+    let mut parts = Path::new(folder).components();
+    !folder.starts_with('~') && parts.all(|part| matches!(part, Component::Normal(_)))
 }

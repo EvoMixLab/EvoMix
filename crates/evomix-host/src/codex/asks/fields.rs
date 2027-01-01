@@ -29,12 +29,11 @@ impl Fields {
     }
 
     pub fn need<T: DeserializeOwned>(&mut self, name: &str) -> Result<T, Unclear> {
-        let missing = || Unclear::Incomplete(format!("The request has no `{name}`."));
-        self.take(name)?.ok_or_else(missing)
+        self.take(name)?.ok_or_else(|| Unclear::missing(name))
     }
 
-    pub fn is(&self, name: &str, value: &str) -> bool {
-        self.0.get(name).is_some_and(|field| field == value)
+    pub fn get(&self, name: &str) -> &Value {
+        self.0.get(name).unwrap_or(&Value::Null)
     }
 
     /// For what changes nothing about what the person allows.
@@ -46,17 +45,32 @@ impl Fields {
 
     pub fn details(self) -> impl Iterator<Item = Detail> {
         let known = self.0.into_iter().filter(|(_, value)| !value.is_null());
-        known.map(|(name, value)| {
-            let value = match value {
-                Value::String(text) => text,
-                value => value.to_string(),
-            };
-            Detail { name, value }
-        })
+        known.map(detail)
+    }
+
+    /// For the input of a tool, which also gets what is null.
+    pub fn all(self) -> Vec<Detail> {
+        self.0.into_iter().map(detail).collect()
     }
 }
 
+fn detail((name, value): (String, Value)) -> Detail {
+    let value = match value {
+        Value::String(text) => text,
+        value => value.to_string(),
+    };
+    Detail { name, value }
+}
+
 impl Unclear {
+    pub fn missing(name: &str) -> Self {
+        Self::Incomplete(format!("The request has no `{name}`."))
+    }
+
+    pub fn unreadable(name: &str) -> Self {
+        Self::Incomplete(format!("EvoMix cannot read its `{name}`."))
+    }
+
     /// What the conversation says about the request.
     pub fn explain(self) -> String {
         match self {
