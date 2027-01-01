@@ -15,8 +15,29 @@ fn an_answer_is_passed_on_as_it_is() {
 }
 
 #[test]
-fn a_refusal_with_a_reason_goes_as_a_message_before_it() {
+fn a_refusal_reason_waits_for_the_agent_to_take_messages_like_any_other() {
     let mut delivery = asked::<false>("go");
+    delivery.receive("ask a");
+
+    let refusal = Answer::Refuse {
+        reason: None,
+        goes_on: true,
+    };
+    // The agent is still working on "go", so the reason waits, and the refusal goes on at once.
+    let reason = Some((2, message("not now")));
+    assert_eq!(
+        delivery.answer("a", &refusal, reason, false),
+        reaction(["answer a Refuse { reason: None, goes_on: true }"], [])
+    );
+    assert_eq!(
+        delivery.receive("waiting"),
+        reaction(["not now"], [taken(1)])
+    );
+}
+
+#[test]
+fn a_refusal_reason_goes_before_the_refusal_when_the_agent_takes_messages_while_it_works() {
+    let mut delivery = asked::<true>("go");
     delivery.receive("ask a");
 
     let refusal = Answer::Refuse {

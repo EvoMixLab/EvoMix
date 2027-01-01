@@ -339,6 +339,32 @@ fn a_whole_number_beyond_64_bits_is_not_whole() -> Result<(), serde_json::Error>
 }
 
 #[test]
+fn a_number_beyond_64_bits_does_not_fit_even_when_it_need_not_be_whole()
+-> Result<(), serde_json::Error> {
+    let input = Input::Number {
+        whole: false,
+        least: None,
+        most: None,
+        preset: None,
+    };
+    let asks = request(form(vec![question(input, true)]), Refusals::default());
+    let give = |value: Value| Answer::Reply(vec![Some(value)]);
+    let beyond: Number = serde_json::from_str("18446744073709551617")?;
+    assert_eq!(
+        asks.misfits(&give(Value::Number(beyond))),
+        vec![misfit(Some(0), What::TooBig)]
+    );
+    let below: Number = serde_json::from_str("-9223372036854775809")?;
+    assert_eq!(
+        asks.misfits(&give(Value::Number(below))),
+        vec![misfit(Some(0), What::TooSmall)]
+    );
+    let largest: Number = serde_json::from_str("18446744073709551615")?;
+    assert_eq!(asks.misfits(&give(Value::Number(largest))), Vec::new());
+    Ok(())
+}
+
+#[test]
 fn a_secret_comes_as_text_and_is_never_offered_as_hidden() {
     let input = Input::Text {
         secret: true,

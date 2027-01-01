@@ -45,6 +45,10 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
     }
 
     fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
+        // An agent that cannot take answers says so, as the real adapters do.
+        if request.starts_with("unanswerable") {
+            return crate::agent::answers_unsupported(Self::KIND);
+        }
         Step {
             lines: vec![format!("answer {request} {answer:?}")],
             ..Step::default()
