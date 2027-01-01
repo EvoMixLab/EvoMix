@@ -1,0 +1,6 @@
+//! What an agent has changed in a folder. The host takes a snapshot of the folder before and after the
+//! agent works, with the person's own `git`, but without anything that a repository sets up.
+
+mod git;
+
+pub use git::{Git, GitError};
