@@ -1,3 +1,6 @@
+// Copyright © 2025 and 2026 Unicode®, Inc.
+// For terms of use and license, see https://www.unicode.org/terms_of_use.html (SPDX: Unicode-3.0).
+// Modified: transcribed into this table from Unicode's emoji-sequences file, versions 17.0 and 18.0.
 //! The flags of the countries and regions that Unicode lists, as pairs of regional indicators.
 
 /// Two letters of each flag that Unicode lists in RGI_Emoji_Flag_Sequence, the same in Unicode 17.0
