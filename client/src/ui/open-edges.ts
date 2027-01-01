@@ -33,6 +33,11 @@ export function openDirection() {
   return open("./direction.fixture.tsx", { platform: "macos", width: 400, height: 200 });
 }
 
+/** A long list that is asked for two moves at once. */
+export function openScroll() {
+  return open("./scroll.fixture.tsx", { platform: "macos", width: 400, height: 500 });
+}
+
 /** The window as a picture: only a real window (`--target macos`) draws one, so only it can make two pictures differ. */
 export async function picture(app: App): Promise<string> {
   const drawn = await app.screenshot();

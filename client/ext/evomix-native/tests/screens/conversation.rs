@@ -103,26 +103,37 @@ fn has_glided(app: &Headless) -> bool {
 }
 
 #[test]
-fn the_end_comes_without_a_glide_for_people_who_want_less_motion() -> TestResult {
+fn the_way_to_the_end_is_a_jump() -> TestResult {
     let world = World::new(&[])?;
     world.work_before("work 40")?;
     let mut app = open(&world, "work 40")?;
     app.expect("text:The last words.")?;
 
-    for wants_less in [false, true] {
-        app.set_environment("motion", |environment| {
-            environment.reduce_motion = wants_less;
-        })?;
-        leave_the_end(&mut app)?;
-        app.press(TO_END)?;
-        app.wait_for_gone(TO_END, PATIENCE)?;
-        let after_press = has_glided(&app);
-        leave_the_end(&mut app)?;
-        send(&mut app, "say more")?;
-        app.wait_for_gone(TO_END, PATIENCE)?;
+    leave_the_end(&mut app)?;
+    app.press(TO_END)?;
+    app.wait_for_gone(TO_END, PATIENCE)?;
+    let after_press = has_glided(&app);
+    leave_the_end(&mut app)?;
+    send(&mut app, "say more")?;
+    app.wait_for_gone(TO_END, PATIENCE)?;
 
-        assert_eq!([after_press, has_glided(&app)], [!wants_less; 2]);
-    }
+    assert_eq!([after_press, has_glided(&app)], [false; 2]);
+    Ok(())
+}
+
+#[test]
+fn a_held_page_key_turns_more_than_one_page() -> TestResult {
+    let world = World::new(&[])?;
+    world.work_before("work 40")?;
+    let mut app = open(&world, "work 40")?;
+    app.expect("text:The last words.")?;
+
+    // A press would not give the field the focus here.
+    app.type_text(COMPOSER, "say more")?;
+    app.hold_key("pageup", 5)?;
+
+    // One page is less than one screen, so it does not bring the button.
+    app.expect(TO_END)?;
     Ok(())
 }
 
