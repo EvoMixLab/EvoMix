@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use agent_client_protocol::UntypedMessage;
 use agent_client_protocol::v1::ConnectionTo;
@@ -15,7 +16,32 @@ use crate::acp::outbound_budget::OutboundBudget;
 
 mod notice;
 use notice::MCP_SERVER_FAILED;
-pub use notice::Notice;
+pub use notice::{Notice, OwnWorkEnd};
+
+/// Whether work that Claude Code started itself runs in a session, as the driver reports it with
+/// its notices. A cancel without a prompt reads it, so that the driver hears only when there is
+/// work to stop, and once for each run.
+#[derive(Debug, Default)]
+pub(crate) struct OwnWorkState {
+    running: AtomicBool,
+    cancel_sent: AtomicBool,
+}
+
+impl OwnWorkState {
+    fn started(&self) {
+        self.cancel_sent.store(false, Ordering::SeqCst);
+        self.running.store(true, Ordering::SeqCst);
+    }
+
+    fn ended(&self) {
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Whether this caller is the first to cancel the work that runs now.
+    pub(crate) fn take_cancel(&self) -> bool {
+        self.running.load(Ordering::SeqCst) && !self.cancel_sent.swap(true, Ordering::SeqCst)
+    }
+}
 
 /// Sink for ordered `session/update` notifications plus an outgoing flush barrier.
 pub trait UpdateSink: Send + Sync {
@@ -119,6 +145,16 @@ impl UpdateSender {
     pub async fn message_taken(&self) -> Result<(), DriverError> {
         self.inner.send_notice(Notice::MessageTaken).await
     }
+
+    /// Tells the client that work which Claude Code started itself has begun, before its updates.
+    pub async fn own_work_started(&self) -> Result<(), DriverError> {
+        self.inner.send_notice(Notice::OwnWorkStarted).await
+    }
+
+    /// Tells the client how the work that Claude Code started itself has ended, after its updates.
+    pub async fn own_work_ended(&self, end: OwnWorkEnd) -> Result<(), DriverError> {
+        self.inner.send_notice(Notice::OwnWorkEnded { end }).await
+    }
 }
 
 /// Encoded bytes of queued updates one session may hold; a producer waits for the client to read before adding more.
@@ -135,6 +171,7 @@ struct ChannelQueueSink {
     sender: mpsc::Sender<QueueItem>,
     budget: Arc<Semaphore>,
     notices: ClientNotices,
+    own_work: Arc<OwnWorkState>,
 }
 
 impl UpdateSink for ChannelQueueSink {
@@ -157,7 +194,13 @@ impl UpdateSink for ChannelQueueSink {
         let sender = self.sender.clone();
         let budget = Arc::clone(&self.budget);
         let asked = notice.asked_for(self.notices);
+        let own_work = Arc::clone(&self.own_work);
         Box::pin(async move {
+            match &notice {
+                Notice::OwnWorkStarted => own_work.started(),
+                Notice::OwnWorkEnded { .. } => own_work.ended(),
+                _ => {}
+            }
             if !asked {
                 return Ok(());
             }
@@ -206,6 +249,7 @@ impl AcpUpdateQueue {
         capacity: usize,
         outbound: OutboundBudget,
         notices: ClientNotices,
+        own_work: Arc<OwnWorkState>,
     ) -> (UpdateSender, JoinHandle<()>, QueueRelease) {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
         let budget = Arc::new(Semaphore::new(UPDATE_BYTE_BUDGET));
@@ -217,6 +261,7 @@ impl AcpUpdateQueue {
                 sender,
                 budget,
                 notices,
+                own_work,
             }),
             handle,
             QueueRelease(release_sender),

@@ -11,7 +11,7 @@ use crate::acp::driver::{DriverError, DriverSession};
 use crate::acp::error::AGENT_ENDED;
 use crate::acp::fault_notice::{FaultNotice, send_notice};
 use crate::acp::hooks::HookReceiver;
-use crate::acp::outgoing::UpdateSender;
+use crate::acp::outgoing::{OwnWorkState, UpdateSender};
 use crate::acp::tools::ToolHandle;
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -63,6 +63,8 @@ pub(crate) struct SessionEntry {
     pub hooks: HookReceiver,
     pub tools: ToolHandle,
     pub updates: UpdateSender,
+    /// Whether work that Claude Code started itself runs, as the driver reports it.
+    pub own_work: Arc<OwnWorkState>,
     pub driver_session: Arc<dyn DriverSession>,
     pub forwarder_task: Mutex<Option<JoinHandle<()>>>,
     pub turn: Mutex<Option<Arc<TurnControl>>>,
@@ -217,12 +219,28 @@ impl SessionEntry {
     }
 
     /// Holds the turn lock while cancelling, so a turn that ends first is not cancelled in place of the next one.
+    /// Without a prompt, a cancel stops the work that Claude Code started itself, once for each run.
     pub fn cancel_if_turn_active(&self) {
         let turn = lock(&self.turn);
         if let Some(slot) = turn.as_ref() {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(slot);
+        } else if self.own_work.take_cancel() {
+            self.spawn_own_work_cancel();
         }
+    }
+
+    /// Asks the driver to stop the work that Claude Code started itself, on a task of its own.
+    fn spawn_own_work_cancel(&self) {
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        let session = self.driver_session.clone();
+        runtime.spawn(async move {
+            if let Err(error) = session.cancel().await {
+                tracing::warn!(%error, "driver did not accept cancel of its own work");
+            }
+        });
     }
 
     /// Closes a session that no client awaits, keeping a failure for the next close to report.

@@ -52,7 +52,7 @@ pub use hook_types::{
     SubagentStopHook, UserPromptSubmitHook, hook_event_channel,
 };
 pub use hooks::{HookReceiver, HookReceiverConfig};
-pub use outgoing::{UpdateSender, UpdateSink};
+pub use outgoing::{OwnWorkEnd, UpdateSender, UpdateSink};
 pub use permissions::PermissionChannel;
 pub use router::{AcpServer, AcpServerConfig};
 pub use tools::ToolHandle;

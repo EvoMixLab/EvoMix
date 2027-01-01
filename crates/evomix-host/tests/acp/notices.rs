@@ -83,12 +83,12 @@ where
 }
 
 #[tokio::test]
-async fn initialize_advertises_both_notices_in_agent_capabilities_meta() -> TestResult {
+async fn initialize_advertises_every_notice_in_agent_capabilities_meta() -> TestResult {
     let client = WireClient::start(MockDriver::new());
     let reply = client.initialize().await?;
     assert_eq!(
         reply["result"]["agentCapabilities"]["_meta"],
-        json!({"evomix/problem": true, "evomix/messageTaken": true}),
+        json!({"evomix/problem": true, "evomix/messageTaken": true, "evomix/ownWork": true}),
         "{reply}"
     );
     client.shutdown_and_join().await??;
