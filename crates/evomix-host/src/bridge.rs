@@ -17,6 +17,7 @@ use serde_json::Value;
 use self::message::Incoming;
 use self::open::Stage;
 use self::prompts::Prompt;
+use crate::agent::answers_unsupported;
 use crate::answer::Answer;
 use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
@@ -131,6 +132,7 @@ impl Agent for ClaudeCode {
     const TAKES_MESSAGES_WHILE_WORKING: bool = false;
     /// Claude Code takes longer texts than this. It is the limit of Codex, so people meet the same one everywhere.
     const LONGEST_TEXT: usize = 1 << 20;
+    const TAKES_REASONS: bool = true;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -155,5 +157,9 @@ impl Agent for ClaudeCode {
         let step = self.read(line);
         self.answer.end_at(&step);
         step
+    }
+
+    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+        answers_unsupported(Self::KIND)
     }
 }

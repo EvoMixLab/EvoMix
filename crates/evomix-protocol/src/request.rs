@@ -1,6 +1,7 @@
 //! What an agent asks a person, and what people answer.
 
 mod answer;
+mod misfit;
 mod question;
 #[cfg(test)]
 mod tests;
@@ -10,6 +11,7 @@ use std::ops::Not;
 use serde::{Deserialize, Serialize};
 
 pub use answer::{Answer, Value, Why};
+pub use misfit::{Misfit, What};
 pub use question::{Choice, Input, Limits, Question};
 
 /// Something that an agent asks a person. The agent waits for the answer.
