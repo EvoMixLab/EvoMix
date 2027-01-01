@@ -80,15 +80,16 @@ jobs:
       - run: npm ci --prefix client
       - run: nsh check client
       - run: nsh test client
+      # GitHub keeps 10 GB of caches, and a pull request can only read its own and those of main, so only main saves one.
+      # The steps below change nothing in it, and one that fails must not leave everybody without a cache.
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: *compiled
+          key: ${{ steps.cache.outputs.cache-primary-key }}
       # The agent host starts and stops programs, which every system does in its own way. macOS hides some
       # things about them while System Integrity Protection is on, so the log shows whether it is.
       - run: csrutil status && cargo test -p evomix-host
       - name: Check that the lock files are up to date
         # Without --intent-to-add, a lock file that was removed and generated again goes unnoticed.
         run: git add --intent-to-add . && git diff --exit-code
-      # GitHub keeps 10 GB of caches, and a pull request can only read its own and those of main, so only main saves one.
-      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: github.ref == 'refs/heads/main' && steps.cache.outputs.cache-hit != 'true'
-        with:
-          path: *compiled
-          key: ${{ steps.cache.outputs.cache-primary-key }}
