@@ -8,6 +8,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 use crate::acp::capabilities::AGENT_NAME;
 use crate::acp::driver::Driver;
+use crate::acp::outgoing::CLOSE_UPDATE_WAIT;
 use crate::acp::router_requests::{
     handle_initialize, handle_unknown_or_uninit, handle_unrecognized_method, route_session_method,
 };
@@ -21,7 +22,7 @@ pub struct AcpServerConfig {
     pub pairing_wait: Duration,
     /// Backstop for a wedged driver: how long a cancelled prompt may take to stop before its driver is closed.
     pub cancel_fallback: Duration,
-    /// Bounds each driver `close` and the writer's final flush at shutdown; longer than the driver's own 10-second answer, so its reason arrives first.
+    /// Bounds each driver `close` at shutdown; longer than the driver's own 10-second answer, so its reason arrives first.
     pub close_deadline: Duration,
     /// Bounds updates waiting for the forwarder. Frames queued for the client are bounded in bytes by the outbound budget, not by this count.
     pub update_queue_capacity: usize,
@@ -67,7 +68,6 @@ impl AcpServer {
         R: AsyncRead + Unpin + Send + 'static,
         W: AsyncWrite + Unpin + Send + 'static,
     {
-        let close_deadline = self.config.close_deadline;
         let state = Arc::new(ConnectionState::new(self.driver, self.config));
         let dispatch_state = state.clone();
         let eof_state = state.clone();
@@ -95,7 +95,7 @@ impl AcpServer {
         state.shutdown_async().await;
         state
             .outbound
-            .finish_writer(writer_task, close_deadline)
+            .finish_writer(writer_task, CLOSE_UPDATE_WAIT)
             .await;
         result
     }

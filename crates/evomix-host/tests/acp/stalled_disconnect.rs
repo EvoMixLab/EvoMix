@@ -21,11 +21,18 @@ use crate::wire_harness::fast_config;
 /// More updates than the outbound budget can hold, so the turn has to wait for room that never comes.
 const UPDATES: usize = 600;
 const PAYLOAD_BYTES: usize = 20 * 1024;
+/// About 2 MiB, well inside the outbound budget, so the server reads the client's end while it still has room.
+const EARLY_UPDATES: usize = 100;
 const UPDATE_QUEUE: usize = 8;
 /// Long enough for a waiting turn to be seen not finishing.
 const STALL: Duration = Duration::from_millis(500);
 /// How long the server gets to notice the disconnect and let the turn go on.
 const RELEASE_WINDOW: Duration = Duration::from_secs(5);
+/// Far longer than the window below, so a server that waits for the whole close deadline misses the window.
+const LONG_CLOSE_DEADLINE: Duration = Duration::from_secs(30);
+/// The last output of a connection end waits at most 5 seconds, so it ends inside this window, and a wait for the
+/// close deadline does not.
+const CONNECTION_END_WINDOW: Duration = Duration::from_secs(10);
 
 #[tokio::test]
 async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() -> TestResult {
@@ -67,6 +74,48 @@ async fn a_stalled_client_that_disconnects_releases_its_turn_and_the_server() ->
         .map_err(|_| "the server kept running after the client disconnected")?;
     let _serve_result = served.map_err(|error| format!("server task panicked: {error}"))?;
     Ok(())
+}
+
+/// Once the client has closed its input, the last output waits at most 5 seconds for a client that reads nothing,
+/// not for the whole close deadline. The client reads one update and then stops, so the rest of the turn's output
+/// is still queued on the server when the input ends.
+#[tokio::test]
+async fn a_client_that_closes_its_input_and_reads_nothing_ends_the_connection_in_time() -> TestResult {
+    let config = AcpServerConfig {
+        update_queue_capacity: UPDATE_QUEUE,
+        close_deadline: LONG_CLOSE_DEADLINE,
+        ..fast_config()
+    };
+    let StalledClient {
+        serving,
+        mut lines,
+        mut client_write,
+        ..
+    } = StalledClient::with_prompt_config(driver_sending_early_updates(), json!({}), config).await?;
+    let first = lines.next_line().await?.ok_or("the server sent no update")?;
+    assert!(first.contains("session/update"), "{first}");
+    client_write.shutdown().await?;
+    let served = tokio::time::timeout(CONNECTION_END_WINDOW, serving)
+        .await
+        .map_err(|_| "the connection kept waiting for a client that reads nothing")?;
+    let _serve_result = served.map_err(|error| format!("server task panicked: {error}"))?;
+    drop(lines);
+    Ok(())
+}
+
+/// A turn that sends a few updates, then stops when the connection end cancels it, so that only the output wait is left.
+fn driver_sending_early_updates() -> Arc<MockDriver> {
+    MockDriver::with_prompt(|ctx, _index, _blocks| {
+        let updates = ctx.record.updates.clone();
+        let mut cancel_rx = ctx.cancel_rx.clone();
+        Box::pin(async move {
+            for index in 0..EARLY_UPDATES {
+                updates.send(text_update(index)).await?;
+            }
+            let _ = cancel_rx.changed().await;
+            Ok(TurnOutcome::cancelled())
+        })
+    })
 }
 
 /// The driver gets stuck behind the client once it is cancelled. Its end must not wait for that client as well.
@@ -144,6 +193,14 @@ impl StalledClient {
             update_queue_capacity: UPDATE_QUEUE,
             ..fast_config()
         };
+        Self::with_prompt_config(driver, capabilities, config).await
+    }
+
+    async fn with_prompt_config(
+        driver: Arc<MockDriver>,
+        capabilities: Value,
+        config: AcpServerConfig,
+    ) -> TestResult<Self> {
         let (client_end, server_end) = tokio::io::duplex(4 * 1024);
         let (server_read, server_write) = tokio::io::split(server_end);
         let server = AcpServer::new(driver, config);
