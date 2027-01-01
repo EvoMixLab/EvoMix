@@ -106,7 +106,7 @@ pub struct GrantLine {
 /// What a grant covers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PropEnum)]
 pub enum GrantKind {
-    /// No more than what was asked, such as the same command again.
+    /// Covers the same as the request, and may be wider, such as every page of a site.
     Same,
     /// What matches these rules.
     Rules,

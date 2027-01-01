@@ -211,7 +211,7 @@ fn replies(questions: Vec<Question>, values: Vec<Option<Value>>) -> Outcome {
 
 /// None when a chosen option is not among the options, or a secret question is not answered hidden.
 fn reply(input: &Input, value: Value) -> Option<Reply> {
-    // A secret is stored as hidden only, so no other answer may show what it was.
+    // The host never stores a secret, only Hidden in its place, so no other answer can show it.
     if let Input::Text { secret: true, .. } = input {
         return matches!(value, Value::Hidden).then_some(Reply::Hidden);
     }
