@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 use crate::TestResult;
 use crate::mock::eventually;
 use crate::mock_driver::MockDriver;
-use crate::permission_hook::denied;
+use crate::permission_hook::{decision_of, denied};
 use crate::wire_frames::{has_method, written_frames};
 use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
@@ -109,19 +109,38 @@ async fn approval_expiry_denies_http_sends_cancel_request_and_ignores_late_reply
 #[tokio::test]
 async fn a_question_the_client_never_takes_is_denied_at_the_hook_expiry() -> TestResult {
     let mut config = fast_config();
-    config.approval_expiry = Duration::from_millis(150);
+    // Far longer than showing the call takes, so the expiry is the only thing that ends the wait.
+    config.approval_expiry = Duration::from_secs(2);
     let session = WireSession::start_with(MockDriver::new(), config).await?;
-    // The client stops reading, and the call's announcement is larger than the transport buffer, so it waits.
+    // The client never reads, and the 1 MiB announcement fits the outbound budget, so the question is shown and then waits.
     session.client.set_reading(false);
     let command = "x".repeat(1 << 20);
     let hook = session.post_permission("Bash", json!({"command": command}), json!([]))?;
-    let decision = tokio::time::timeout(Duration::from_secs(10), hook.decision()).await??;
+    let decision = decision_of(&hook.reply_within(Duration::from_secs(10)).await?)?;
+    assert_eq!(
+        decision,
+        denied("Permission request expired before the user answered."),
+        "{decision}"
+    );
+    session.client.set_reading(true);
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_question_not_shown_before_its_expiry_is_denied_as_not_forwarded() -> TestResult {
+    let mut config = fast_config();
+    config.approval_expiry = Duration::from_millis(200);
+    // The call waits this long for a tool call that never comes, so the question cannot be shown before its expiry.
+    config.pairing_wait = Duration::from_secs(5);
+    let session = WireSession::start_with(MockDriver::new(), config).await?;
+    let hook = session.post_permission("Bash", json!({"command": "ls"}), json!([]))?;
+    let decision = decision_of(&hook.reply_within(Duration::from_secs(10)).await?)?;
     assert_eq!(
         decision,
         denied("Permission request could not be forwarded to the client"),
         "{decision}"
     );
-    session.client.set_reading(true);
     session.client.shutdown_and_join().await??;
     Ok(())
 }

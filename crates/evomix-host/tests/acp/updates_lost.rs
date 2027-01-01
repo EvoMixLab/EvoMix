@@ -220,9 +220,11 @@ async fn a_close_while_own_work_keeps_sending_reports_updates_lost() -> TestResu
     Ok(())
 }
 
+/// A stopped turn sends its whole backlog after the cancel, so the fallback has to outlast it on a loaded host.
 fn unread_config() -> AcpServerConfig {
     AcpServerConfig {
         update_queue_capacity: UPDATES,
+        cancel_fallback: Duration::from_secs(10),
         ..fast_config()
     }
 }
