@@ -7,6 +7,7 @@ mod plain;
 mod problem;
 mod rows;
 mod server;
+mod terminal;
 mod types;
 
 use evomix_protocol::ProtocolVersion;
@@ -16,6 +17,7 @@ use conversation::Conversation;
 use host::Host;
 pub use host::LoginShell;
 use server::Server;
+pub use terminal::{ShellTerminal, TerminalNews, terminal_view};
 
 #[native_module("evomix-native")]
 fn native(registry: &mut Registry) {
@@ -23,6 +25,7 @@ fn native(registry: &mut Registry) {
     registry.module::<Host>();
     registry.module::<Protocol>();
     registry.module::<Server>();
+    registry.register::<ShellTerminal>();
 }
 
 /// The protocol that the app and the server use to talk to each other.

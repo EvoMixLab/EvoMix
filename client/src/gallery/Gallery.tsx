@@ -13,6 +13,7 @@ import { Menus } from "./Menus";
 import { Messages } from "./Messages";
 import { Notices } from "./Notices";
 import { TabsDemo } from "./TabsDemo";
+import { Terminals } from "./Terminals";
 import { TextFields } from "./TextFields";
 
 /** Every control of `src/ui` in every state, for looking at them in a development build. */
@@ -47,6 +48,7 @@ export function Gallery(props: { onBack: () => void }) {
       <Attachments onChoose={(name) => chosen.set(name)} />
       <Messages />
       <ExactTexts onChoose={(name) => chosen.set(name)} />
+      <Terminals />
     </Scroll>
   );
 }

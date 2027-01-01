@@ -303,6 +303,12 @@
       "nine": "nine",
       "arabic": "rm \"ملف\" safe.txt"
     },
+    "terminal": {
+      "title": "Terminal",
+      "start": "Start a shell",
+      "end": "End the shell",
+      "label": "Terminal of the shell"
+    },
     "composer": {
       "title": "Composer",
       "message": "Message",

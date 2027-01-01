@@ -127,7 +127,7 @@ where
     attempt(work(host)).await
 }
 
-fn login_shell() -> PathBuf {
+pub fn login_shell() -> PathBuf {
     let given = nsh_core::element::engine_context::<LoginShell>();
     let own = || env::var_os("SHELL").unwrap_or_default().into();
     given.map_or_else(own, |shell| shell.0.clone())
