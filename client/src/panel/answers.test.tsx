@@ -66,7 +66,10 @@ describe("a yes", () => {
     const { app } = await openPanel({
       2: command({ offers, onlySubagent: true, subagent: exact("Explore") }),
       3: files([file(), file({ path: exact("/code/web-shop/b.ts") })], { offers: same }),
-      4: files([file({ kind: "move", to: exact("/code/web-shop/b.ts") })], { offers: same }),
+      4: files([file({ kind: "move", to: exact("/code/web-shop/b.ts") })], {
+        topic: "move",
+        offers: same,
+      }),
     });
 
     const details = [
