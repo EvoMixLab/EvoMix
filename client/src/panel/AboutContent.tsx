@@ -7,15 +7,14 @@ import { MarkedText } from "../ui/exact-text";
 import { Markdown } from "../ui/markdown";
 import { Warning } from "../ui/warning";
 import { isOutside, outside, pathPieces } from "./file-text";
-import { shortName } from "./names";
-import { planText } from "./panel-text";
+import { plain, shortName } from "./names";
 import { gapOf, Line, says, Shown, Words } from "./parts";
 import type { RequestContentProps } from "./RequestContent";
 
 /** What the agent wants to run, read, reach or use. Files have a part of their own. */
 export function AboutContent(props: RequestContentProps) {
-  // Reading a request again never changes what it is about.
-  const { topic } = props.request;
+  // Show All reads a request again. What it is about stays the same, and a plan keeps its form.
+  const { topic, hidesParts } = props.request;
   return (
     <>
       <If when={topic === "terminal"}>
@@ -28,9 +27,9 @@ export function AboutContent(props: RequestContentProps) {
       <If when={props.request.text}>
         {(text) => {
           if (topic === "read") return <Path path={text()} folder={props.folder} />;
-          if (topic === "plan") return <Plan text={text()} onShowAll={props.onShowAll} />;
-          const label = topic === "input" ? t("panel.input") : t("panel.command");
-          return <Shown label={label} text={text()} onShowAll={props.onShowAll} />;
+          if (topic === "plan" && !hidesParts) return <Markdown text={plain(text())} />;
+          const label = topic === "plan" || topic === "input" ? topic : "command";
+          return <Shown label={t(`panel.${label}`)} text={text()} onShowAll={props.onShowAll} />;
         }}
       </If>
     </>
@@ -90,24 +89,5 @@ function Path(props: { path: Exact; folder: string }) {
         <Warning message={t("ui.hasHidden")} />
       </If>
     </View>
-  );
-}
-
-/** A plan shows as people read it, once all of it is there. */
-function Plan(props: { text: Exact; onShowAll: () => void }) {
-  return (
-    <If
-      when={props.text.missing > 0}
-      else={
-        <View class="gap-2">
-          <Markdown text={planText(props.text)} />
-          <If when={props.text.hasMarks}>
-            <Warning message={t("ui.hasHidden")} />
-          </If>
-        </View>
-      }
-    >
-      <Shown label={t("panel.plan")} text={props.text} onShowAll={props.onShowAll} />
-    </If>
   );
 }

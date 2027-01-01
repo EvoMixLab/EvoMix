@@ -7,6 +7,7 @@ mod exact;
 mod host;
 mod open_request;
 mod plain;
+mod plan;
 mod problem;
 mod request_line;
 mod rows;

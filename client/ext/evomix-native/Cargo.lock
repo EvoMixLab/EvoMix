@@ -1453,6 +1453,7 @@ dependencies = [
  "icu_normalizer",
  "icu_properties",
  "log",
+ "markdown",
  "nsh-base",
  "nsh-core",
  "nsh-engine",

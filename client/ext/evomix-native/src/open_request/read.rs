@@ -8,6 +8,7 @@ use super::{
 };
 use crate::address::Address;
 use crate::exact::{Exact, Role};
+use crate::plan::hides_parts;
 use crate::problem::{Problem, ProblemCode};
 use crate::request_line::RequestTopic;
 
@@ -103,11 +104,15 @@ impl OpenRequest {
                 rights: rights.iter().map(Right::from).collect(),
                 ..Self::empty(RequestTopic::Rights)
             },
-            Action::Plan { text, file } => Self {
-                text: Some(Exact::new(&text, Role::File, whole)),
-                target: file.as_deref().map(name),
-                ..Self::empty(RequestTopic::Plan)
-            },
+            Action::Plan { text, file } => {
+                let shown = Exact::new(&text, Role::File, whole);
+                Self {
+                    hides_parts: hides_parts(&text, &shown),
+                    text: Some(shown),
+                    target: file.as_deref().map(name),
+                    ..Self::empty(RequestTopic::Plan)
+                }
+            }
         }
     }
 
@@ -131,6 +136,7 @@ impl OpenRequest {
             reason: None,
             refusals: protocol::Refusals::default().into(),
             text: None,
+            hides_parts: false,
             folder: None,
             shell: None,
             target: None,

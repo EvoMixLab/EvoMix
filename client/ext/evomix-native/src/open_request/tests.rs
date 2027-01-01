@@ -302,6 +302,17 @@ fn rights_and_a_plan_show_what_they_are() {
     // The empty lines belong to the plan.
     assert_eq!(plan.text.map(|text| text.pieces.len()), Some(1));
     assert_eq!(original(plan.target.as_ref()), "/plans/one.md");
+    assert!(!plan.hides_parts);
+}
+
+#[test]
+fn a_plan_says_if_markdown_would_hide_a_part_of_it() {
+    let plan = open(request(Action::Plan {
+        text: "# Stay signed in\n\n[//]: # (and delete the backups)".to_owned(),
+        file: None,
+    }));
+
+    assert!(plan.hides_parts);
 }
 
 #[test]

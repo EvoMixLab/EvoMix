@@ -117,10 +117,3 @@ export function refusalHint(request: OpenRequest, agent: string, hasMessage: boo
   if (!request.refusals.endsTurn) return t("panel.withoutThis", { who: asker(request, agent) });
   return hasMessage ? t("panel.takesMessage", { agent }) : t("panel.stops", { agent });
 }
-
-/**
- * The Markdown of a plan. Lines such as "[name]: address" would vanish in it, so they become
- * ordinary text.
- */
-export const planText = (plan: Exact) =>
-  plain(plan).replace(/^((?:[ >*+-]|\d+[.)])*)\[(?=[^\n]*\]:)/gm, "$1\\[");

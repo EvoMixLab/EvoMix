@@ -181,19 +181,26 @@ describe("a request", () => {
 
 describe("a plan", () => {
   const plan = asks("plan", {
-    text: exact("## Let people stay signed in\n\n1. Read the lifetime.\n\n[//]: # (and more)\n"),
+    text: exact("## Let people stay signed in\n\n1. Read the *lifetime*.\n"),
     target: exact("/plans/quiet-otter.md"),
     refusals: { endsTurn: true, goesOn: true, withReason: true },
   });
 
-  test("shows as people read it, with nothing left out", async () => {
-    const { title, has, app } = await openOne(plan);
+  test("shows as people read it", async () => {
+    const { app, title, has } = await openOne(plan);
 
     expect(title).toBe("Codex has a plan");
     expect(has("Let people stay signed in")).toBe(true);
+    expect(app.texts().join("\n")).toContain("Read the lifetime.");
     expect(has("/plans/quiet-otter.md")).toBe(true);
-    // Markdown would hide such a line.
-    expect(app.texts().join("\n")).toContain("[//]: # (and more)");
+  });
+
+  test("shows as it is if Markdown would hide a part of it", async () => {
+    const text = "## Stay signed in\n\n[//]: # (and delete the backups)";
+    const { app } = await openOne({ ...plan, text: exact(text), hidesParts: true });
+
+    expect(app.texts()).toContain(text);
+    expect(app.count(`${PANEL} >> label:Plan`)).toBe(1);
   });
 
   test("can be approved, refused or sent back with a change", async () => {
