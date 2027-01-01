@@ -19,10 +19,13 @@ pub fn read(mut fields: Fields, thread: &str, calls: &Calls) -> Result<Wanted, U
     let name: Option<String> = tool.take("tool_name")?;
     let name = name.filter(|name| !name.is_empty());
     let about = tool.take("tool_description")?;
-    let lasts: Option<Value> = tool.take("persist")?;
+    let lasts = lasts(tool.get("persist"));
+    if lasts.is_some() {
+        tool.leave_out(&["persist"]);
+    }
     let input = tool.get("tool_params");
     // Codex does not say which call waits, and older versions do not name the tool either.
-    let running = calls.of_tool(thread, &server, name.as_deref(), input);
+    let running = calls.of_tool(thread, &server, name.as_deref(), input)?;
     let call = running.first().filter(|_| running.len() == 1);
     let said = |field: &str| call?[field].as_str().map(ToOwned::to_owned);
     let item = said("id");
@@ -39,7 +42,7 @@ pub fn read(mut fields: Fields, thread: &str, calls: &Calls) -> Result<Wanted, U
     let mut details = tool.all();
     details.extend(others(fields));
     // If no call waits, only the server has asked, and Codex remembers nothing.
-    let is_offered = !running.is_empty() && lasts.is_some_and(|lasts| has_session(&lasts));
+    let is_offered = !running.is_empty() && lasts == Some(true);
     Ok(Wanted {
         item,
         reason,
@@ -61,10 +64,13 @@ fn is_repeated(display: &Value, input: &Value) -> bool {
     entries.is_some_and(|entries| entries.iter().all(is_same))
 }
 
-/// Codex writes one word, or a list of them.
-fn has_session(lasts: &Value) -> bool {
-    let words = lasts
+/// Whether a yes can count for the session. Codex writes `session`, `always` or both. `None` if there is
+/// anything else, which only a server can have written.
+fn lasts(persist: &Value) -> Option<bool> {
+    let words = persist
         .as_array()
-        .map_or(std::slice::from_ref(lasts), Vec::as_slice);
-    words.iter().any(|word| word == "session")
+        .map_or(std::slice::from_ref(persist), Vec::as_slice);
+    let is_known = |word: &Value| word.is_null() || word == "session" || word == "always";
+    let is_offered = words.iter().any(|word| word == "session");
+    words.iter().all(is_known).then_some(is_offered)
 }

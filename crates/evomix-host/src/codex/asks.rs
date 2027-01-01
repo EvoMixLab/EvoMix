@@ -46,11 +46,23 @@ struct Open {
     untold: Option<Request>,
 }
 
+impl Open {
+    fn is_tool_of(&self, thread: &str) -> bool {
+        matches!(self.form, Form::Tool) && self.thread == thread
+    }
+
+    fn refusal(&self) -> String {
+        result(&self.id, &self.form.refusal())
+    }
+}
+
 impl Asks {
     /// Codex wants something that a person has to allow. `own` is the thread of the session, and all
     /// others belong to subagents. What the person could not see in full is refused.
     pub fn asked(&mut self, method: &str, form: Form, message: Message, own: Option<&str>) -> Step {
         let id = message.id.unwrap_or_default();
+        let thread = message.params["threadId"].as_str().unwrap_or_default();
+        let thread = thread.to_owned();
         let name = form.name(&message.params);
         let is_same = |open: &Open| name.is_some() && open.name == name;
         let is_double = self.open.iter().any(is_same);
@@ -73,9 +85,16 @@ impl Asks {
                 self.tell(own)
             }
             Err(unclear) => {
+                // Codex does not say which of its tools an open request is about, so all of them go.
+                let is_double = matches!((&unclear, &form), (Unclear::Double, Form::Tool));
+                let is_tool = |open: &Open| is_double && open.is_tool_of(&thread);
+                let others = self.open.iter().filter(|open| is_tool(open));
+                let mut lines: Vec<_> = others.map(Open::refusal).collect();
+                lines.push(result(&id, &form.refusal()));
+                events.extend(self.withdraw(is_tool));
                 events.push(Event::Failed(unclear.explain(AgentKind::Codex)));
                 Step {
-                    lines: vec![result(&id, &form.refusal())],
+                    lines,
                     events,
                     ..Step::default()
                 }
