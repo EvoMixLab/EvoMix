@@ -56,6 +56,8 @@ pub(crate) struct SessionEntry {
     pub turn_ended: watch::Sender<u64>,
     /// Counts the client's cancels of this session, so a prompt that waits for a load can see one.
     pub client_cancels: watch::Sender<u64>,
+    /// Held by the one prompt that waits for a load to take prompts; a prompt that comes meanwhile is refused, not queued.
+    pub waiting_prompt: AtomicBool,
 }
 
 impl SessionEntry {
@@ -95,6 +97,22 @@ impl SessionEntry {
     /// Whether the session takes prompts yet; a load takes them once its history and answer are out.
     pub fn is_ready(&self) -> bool {
         *self.ready.borrow()
+    }
+
+    /// Whether a prompt waits for a load to take prompts.
+    pub(crate) fn prompt_waiting(&self) -> bool {
+        self.waiting_prompt.load(Ordering::SeqCst)
+    }
+
+    /// Claims the waiting slot of a load; `false` when a prompt already holds it.
+    pub(crate) fn claim_waiting_prompt(&self) -> bool {
+        self.waiting_prompt
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok()
+    }
+
+    pub(crate) fn release_waiting_prompt(&self) {
+        self.waiting_prompt.store(false, Ordering::SeqCst);
     }
 
     /// Waits until the session takes prompts, or until it closes while a load still sends its history.

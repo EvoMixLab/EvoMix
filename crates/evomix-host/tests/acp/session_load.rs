@@ -1,5 +1,6 @@
 //! `session/load` and `session/resume`.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -15,7 +16,7 @@ use crate::wire_frames::{
     error_code, error_session_id, has_method, response_index, session_update_indices,
     written_frames,
 };
-use crate::wire_harness::WireClient;
+use crate::wire_harness::{PendingResponse, WireClient};
 use crate::wire_session::text_prompt;
 
 const LOADED: &str = "load-sess-1";
@@ -198,8 +199,15 @@ async fn load_and_resume_missing_session_error_carry_message_and_data_session_id
     Ok(())
 }
 
-#[tokio::test]
-async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult {
+type WaitingPrompt = (
+    WireClient,
+    Arc<MockDriver>,
+    PendingResponse,
+    PendingResponse,
+);
+
+/// Starts a load whose history is still going out, with a prompt that waits for the load's answer.
+async fn start_load_with_waiting_prompt() -> TestResult<WaitingPrompt> {
     let driver = MockDriver::new();
     // More history than a reading client takes quickly, so the load's answer is still out while a prompt arrives.
     let history: Vec<SessionUpdate> = (0..500)
@@ -218,19 +226,25 @@ async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult 
     let load = client
         .start_call("session/load", existing_session(LOADED))
         .await?;
-    let load_id = load.id();
     eventually(|| driver.count() == 1).await?;
     tokio::time::sleep(Duration::from_millis(50)).await;
     let prompt = client
         .start_call("session/prompt", text_prompt(LOADED, "go"))
         .await?;
-    let prompt_id = prompt.id();
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(
         driver.record(0)?.prompt_count(),
         0,
         "the prompt waits for the answer to the load"
     );
+    Ok((client, driver, load, prompt))
+}
+
+#[tokio::test]
+async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult {
+    let (client, driver, load, prompt) = start_load_with_waiting_prompt().await?;
+    let load_id = load.id();
+    let prompt_id = prompt.id();
 
     let load_reply = load.wait_within(Duration::from_secs(10)).await?;
     assert!(load_reply.get("result").is_some(), "{load_reply}");
@@ -263,31 +277,8 @@ async fn a_prompt_during_load_history_waits_for_the_load_answer() -> TestResult 
 
 #[tokio::test]
 async fn a_cancel_during_load_history_answers_the_prompt_cancelled() -> TestResult {
-    let driver = MockDriver::new();
-    let history: Vec<SessionUpdate> = (0..500)
-        .map(|_| {
-            json!({
-                "sessionUpdate": "agent_message_chunk",
-                "content": {"type": "text", "text": "x".repeat(48 * 1024)}
-            })
-        })
-        .map(serde_json::from_value)
-        .collect::<Result<_, _>>()?;
-    *lock(&driver.load_history) = history;
-    let client = WireClient::start(driver.clone());
-    client.initialize().await?;
-
-    let load = client
-        .start_call("session/load", existing_session(LOADED))
-        .await?;
-    eventually(|| driver.count() == 1).await?;
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    let prompt = client
-        .start_call("session/prompt", text_prompt(LOADED, "go"))
-        .await?;
+    let (client, driver, load, prompt) = start_load_with_waiting_prompt().await?;
     let prompt_id = prompt.id();
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    assert_eq!(driver.record(0)?.prompt_count(), 0);
     client
         .send_notification("session/cancel", json!({"sessionId": LOADED}))
         .await?;
@@ -313,6 +304,86 @@ async fn a_cancel_during_load_history_answers_the_prompt_cancelled() -> TestResu
         json!("cancelled"),
         "{:?}",
         frames[prompt_at]
+    );
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cancel_request_during_load_history_answers_the_prompt_cancelled() -> TestResult {
+    let (client, driver, load, prompt) = start_load_with_waiting_prompt().await?;
+    client
+        .send_notification("$/cancel_request", json!({"requestId": prompt.id()}))
+        .await?;
+
+    let prompt_reply = prompt.wait_within(Duration::from_secs(10)).await?;
+    assert_eq!(
+        prompt_reply["result"]["stopReason"],
+        json!("cancelled"),
+        "$/cancel_request on a prompt waiting for the load is answered cancelled: {prompt_reply}"
+    );
+    assert!(
+        prompt_reply.get("error").is_none(),
+        "must NOT be -32800 error: {prompt_reply}"
+    );
+    assert_eq!(
+        driver.record(0)?.prompt_count(),
+        0,
+        "the cancelled prompt never reaches the driver"
+    );
+    let load_reply = load.wait_within(Duration::from_secs(10)).await?;
+    assert!(load_reply.get("result").is_some(), "{load_reply}");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_prompt_during_load_history_is_refused_not_queued() -> TestResult {
+    let (client, driver, load, prompt) = start_load_with_waiting_prompt().await?;
+    let load_id = load.id();
+    let prompt_id = prompt.id();
+    let second = client
+        .start_call("session/prompt", text_prompt(LOADED, "again"))
+        .await?;
+    let second_id = second.id();
+    let second_reply = second.wait_within(Duration::from_secs(10)).await?;
+    assert_eq!(
+        second_reply["error"]["code"],
+        json!(-31002),
+        "a second prompt while one waits for the load is refused: {second_reply}"
+    );
+    assert_eq!(
+        driver.record(0)?.prompt_count(),
+        0,
+        "the refused prompt never reaches the driver"
+    );
+
+    client
+        .send_notification("session/cancel", json!({"sessionId": LOADED}))
+        .await?;
+    let prompt_reply = prompt.wait_within(Duration::from_secs(10)).await?;
+    assert_eq!(
+        prompt_reply["result"]["stopReason"],
+        json!("cancelled"),
+        "{prompt_reply}"
+    );
+    let load_reply = load.wait_within(Duration::from_secs(10)).await?;
+    assert!(load_reply.get("result").is_some(), "{load_reply}");
+
+    let frames = written_frames(&client)?;
+    // The refusal is an error frame, which `response_index` does not match.
+    let refused_at = frames
+        .iter()
+        .position(|frame| frame.get("id") == Some(&second_id))
+        .ok_or("refusal missing")?;
+    let load_at = response_index(&frames, &load_id).ok_or("load response missing")?;
+    assert!(
+        refused_at < load_at,
+        "the refusal comes while the load still sends its history: {refused_at} {load_at}"
+    );
+    assert!(
+        response_index(&frames, &prompt_id).is_some(),
+        "the first prompt is answered"
     );
     client.shutdown_and_join().await??;
     Ok(())

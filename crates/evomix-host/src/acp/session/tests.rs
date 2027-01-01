@@ -145,6 +145,7 @@ async fn build_entry_with_updates(
         ready: watch::channel(true).0,
         turn_ended: watch::channel(0).0,
         client_cancels: watch::channel(0).0,
+        waiting_prompt: AtomicBool::new(false),
     }))
 }
 

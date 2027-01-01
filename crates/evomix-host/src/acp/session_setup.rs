@@ -235,6 +235,7 @@ fn build_entry(
         ready: watch::channel(ready).0,
         turn_ended: watch::channel(0).0,
         client_cancels: watch::channel(0).0,
+        waiting_prompt: std::sync::atomic::AtomicBool::new(false),
     })
 }
 

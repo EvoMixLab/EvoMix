@@ -233,28 +233,48 @@ fn handle_prompt_request(
     let Some(entry) = state.get_session(&session_key) else {
         return respond_error(&state.outbound, responder, session_not_found(&session_key));
     };
-    if entry.is_ready() {
+    if entry.is_ready() && !entry.prompt_waiting() {
         return start_prompt_turn(state, entry, session_key, request.prompt, responder);
     }
-    // A load that still sends its history: the prompt waits for the answer of the load.
+    // Prompts are never queued: while one waits for a load, a second one is refused at once.
+    if !entry.claim_waiting_prompt() {
+        return respond_error(
+            &state.outbound,
+            responder,
+            turn_refusal(&entry, &session_key),
+        );
+    }
+    wait_for_load(state, entry, session_key, request.prompt, responder);
+}
+
+/// Holds a prompt while a load still sends its history: it starts once the session takes prompts, or ends cancelled.
+fn wait_for_load(
+    state: &Arc<ConnectionState>,
+    entry: Arc<SessionEntry>,
+    session_key: String,
+    blocks: Vec<ContentBlock>,
+    responder: Responder<Value>,
+) {
     let mut cancels = entry.client_cancel_watch();
     let seen = *cancels.borrow_and_update();
+    let cancelled = serde_json::to_value(PromptResponse::new(StopReason::Cancelled))
+        .map_err(AcpError::into_internal_error);
     let state = state.clone();
     tokio::spawn(async move {
         let cancellation = responder.cancellation();
-        tokio::select! {
+        let stopped = tokio::select! {
             biased;
-            () = cancellation.cancelled() => {
-                respond_error(&state.outbound, responder, AcpError::request_cancelled());
-            }
-            () = wait_client_cancel(&mut cancels, seen) => {
-                let response = serde_json::to_value(PromptResponse::new(StopReason::Cancelled))
-                    .map_err(AcpError::into_internal_error);
-                respond(&state.outbound, responder, response);
-            }
-            () = entry.wait_ready() => {
-                start_prompt_turn(&state, entry, session_key, request.prompt, responder);
-            }
+            () = cancellation.cancelled() => true,
+            () = wait_client_cancel(&mut cancels, seen) => true,
+            () = entry.wait_ready() => false,
+        };
+        if stopped {
+            // Released before the answer, so that a prompt the client sends after it is not refused.
+            entry.release_waiting_prompt();
+            respond(&state.outbound, responder, cancelled);
+        } else {
+            start_prompt_turn(&state, entry.clone(), session_key, blocks, responder);
+            entry.release_waiting_prompt();
         }
     });
 }
