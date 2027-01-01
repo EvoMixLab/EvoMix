@@ -1,6 +1,6 @@
 import { t } from "nsh/i18n";
 import type { GrantLine, Reply, RequestLine, RequestTopic } from "evomix-native";
-import { folderName, list, shortPath } from "../format";
+import { folderName, formatCount, list, shortPath } from "../format";
 
 /** The titles of these say already what they are about. */
 const COMPLETE: readonly RequestTopic[] = ["connect", "tool", "terminal"];
@@ -16,9 +16,13 @@ export function title(line: RequestLine, agent: string): string {
 function sentence({ topic, summary, count, server }: RequestLine, who: string): string {
   switch (topic) {
     case "change":
-      return count > 1 ? t("request.changes", { who, count }) : t("request.change", { who });
+      return count > 1
+        ? t("request.changes", { who, count: formatCount(count) })
+        : t("request.change", { who });
     case "questions":
-      return count > 1 ? t("request.questions", { who, count }) : t("request.question", { who });
+      return count > 1
+        ? t("request.questions", { who, count: formatCount(count) })
+        : t("request.question", { who });
     case "connect":
       return t("request.connect", { who, summary });
     case "tool":

@@ -63,6 +63,9 @@ export function size(bytes: number) {
   return t("size", { kilobytes: formats().whole.format(Math.ceil(bytes / 1_000)) });
 }
 
+/** "1,234" */
+export const formatCount = (count: number) => formats().whole.format(count);
+
 /** "one, two" */
 export const list = (texts: readonly string[]) => formats().list.format(texts);
 
