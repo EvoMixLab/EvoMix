@@ -67,6 +67,21 @@ async fn asked_number(session: &Session) -> TestResult<u64> {
     }
 }
 
+/// Waits until the agent has ended its turn, so that it takes the next message.
+async fn turn_ended(session: &Session) -> TestResult {
+    let mut after = 0;
+    loop {
+        let batch = in_time(session.events_after(after)).await??;
+        if batch
+            .iter()
+            .any(|entry| matches!(entry.event, Event::Waiting))
+        {
+            return Ok(());
+        }
+        after = batch.last().ok_or("the session stores no event")?.number;
+    }
+}
+
 /// What the session has stored so far, without waiting for more.
 async fn stored_so_far(session: &Session) -> TestResult<Vec<Event>> {
     let batch = in_time(session.events_after(0)).await??;
@@ -138,6 +153,8 @@ async fn the_answer_is_stored_before_the_agent_gets_it() -> TestResult {
 async fn a_reason_reaches_an_agent_that_takes_none_as_a_message_before_the_refusal() -> TestResult {
     let (_folder, session, mut reports) = asking("asked a", open_gate()).await?;
     let number = asked_number(&session).await?;
+    // The test agent takes no message while it works, so the reason goes first once its turn has ended.
+    turn_ended(&session).await?;
     let reasoned = Answer::Refuse {
         reason: Some("not now".to_owned()),
         goes_on: true,
