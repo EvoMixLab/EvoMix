@@ -14,6 +14,7 @@ log = "0.4.29"
 nsh-base = "=0.11.1"
 nsh-core = "=0.11.1"
 tokio = { version = "1.55.1", default-features = false, features = ["fs", "macros", "rt", "sync"] }
+unicode-width = "0.2.3"
 url = "2.5.8"
 
 [dev-dependencies]

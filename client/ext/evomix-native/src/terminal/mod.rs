@@ -2,7 +2,12 @@
 //! comes from the host, and what somebody types goes there.
 
 mod colors;
+mod dropped;
 mod keys;
+mod links;
+mod mouse;
+mod place;
+mod pointer;
 mod shell;
 mod shown;
 
@@ -13,20 +18,24 @@ use std::sync::Arc;
 use evomix_host::terminal::{InputError, Terminal, View as Window};
 use evomix_protocol::terminal::Input;
 use nsh_base::{TerminalApi, TerminalEmulatorFactory, TerminalEvent};
+use nsh_core::element::{FileDropEvent, open_url};
 use nsh_core::prelude::*;
 
 use crate::background::in_background;
 use colors::Palette;
+use pointer::Pointer;
 pub use shell::ShellTerminal;
 use shown::{Drawn, Shown};
 
 /// What the screen around a terminal may want to say.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalNews {
     /// What somebody has typed waits for more than half a second, or no longer.
     TextWaits(bool),
     /// Nothing of a text was taken, because too much waits already.
     Full,
+    /// No app has opened this address.
+    NotOpened(String),
 }
 
 /// What all parts of the view work with.
@@ -55,10 +64,15 @@ pub fn terminal_view(
         tell: Rc::new(tell),
     };
     let has_ended = signal(false);
-    spawn(parts.clone().follow(has_ended));
-    let placed = parts.clone();
+    let pointer = Pointer::new(parts.clone());
+    spawn(parts.clone().follow(Rc::clone(&pointer), has_ended));
+    let area = element_ref();
+    keys::bind(area, parts.clone());
+    let (dropping, placed) = (parts.clone(), parts.clone());
     let has_place = Cell::new(false);
-    view()
+    let lines = parts.lines(label, has_ended);
+    let view = view()
+        .element_ref(&area)
         .flex_1()
         .on_layout(move |_: &Bounds<Points>| {
             // Together with the first picture, so that no key gets lost.
@@ -66,7 +80,14 @@ pub fn terminal_view(
                 placed.focus();
             }
         })
-        .child(parts.lines(label, has_ended))
+        .on_file_drop(move |event: &FileDropEvent| {
+            if let Some(paths) = dropped::paths(&event.uris) {
+                dropping.focus();
+                dropping.send(Input::Paste(paths));
+            }
+        })
+        .child(lines);
+    pointer.over(view)
 }
 
 impl Parts {
@@ -83,8 +104,17 @@ impl Parts {
         }
     }
 
+    fn open(&self, address: &str) {
+        let (address, tell) = (address.to_owned(), Rc::clone(&self.tell));
+        spawn(async move {
+            if !open_url(address.as_str()).await {
+                tell(TerminalNews::NotOpened(address));
+            }
+        });
+    }
+
     /// Shows each newer frame until the view goes away.
-    async fn follow(self, has_ended: Signal<bool>) {
+    async fn follow(self, pointer: Rc<Pointer>, has_ended: Signal<bool>) {
         loop {
             let (known, waited) = self.shown.borrow().last();
             let window = Arc::clone(&self.window);
@@ -94,6 +124,7 @@ impl Parts {
             }
             has_ended.set(newer.ended);
             self.shown.borrow_mut().take(newer);
+            pointer.look();
             if let Some(field) = self.field.api::<TerminalApi>() {
                 field.write_bytes(b"");
             }
@@ -115,8 +146,8 @@ impl Parts {
         nsh_base::terminal()
             .component_ref(&self.field)
             .accessibility_label(label)
-            .font_size(px(12.0))
-            .line_height(px(14.0))
+            .font_size(place::LETTERS)
+            .line_height(place::ROW)
             .cursor_blink(false)
             .on_data(move |data: &SharedString| self.send(keys::input(data)))
             .on_resize(move |event: &TerminalEvent| {
@@ -126,7 +157,7 @@ impl Parts {
             })
             .test_id("terminal")
             .flex_1()
-            .p(px(8.0))
+            .p(place::MARGIN)
             .opacity(move || if has_ended.get() { 0.5_f32 } else { 1.0 })
     }
 }

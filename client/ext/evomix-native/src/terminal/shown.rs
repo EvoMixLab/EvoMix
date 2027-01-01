@@ -3,6 +3,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
+use std::ops::Range;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -13,6 +14,7 @@ use nsh_base::{
     TerminalRun, TerminalSize,
 };
 use nsh_core::prelude::*;
+use unicode_width::UnicodeWidthChar;
 
 use super::colors::Palette;
 
@@ -86,7 +88,44 @@ impl Shown {
         self.frame.update(newer);
     }
 
-    fn line_count(&self) -> usize {
+    pub fn wants(&self) -> Wants {
+        self.frame.wants
+    }
+
+    /// The cell of the screen in this line and column, or the next one at its edge.
+    pub fn cell(&self, line: i64, column: i64) -> Cell {
+        let row = line - self.line_count() as i64 + i64::from(self.frame.rows);
+        let within = |place: i64, count: u16| {
+            let last = i64::from(count.saturating_sub(1));
+            place.clamp(0, last) as u16
+        };
+        Cell {
+            column: within(column, self.frame.columns),
+            row: within(row, self.frame.rows),
+        }
+    }
+
+    /// The address of the link in this place, and the columns with its text.
+    pub fn link(&self, line: usize, column: usize) -> Option<(String, Range<usize>)> {
+        let line = self.line(line)?;
+        let mut columns = 0..0;
+        let mut address = None;
+        for run in &line.runs {
+            if run.link != address {
+                if columns.contains(&column) {
+                    break;
+                }
+                columns.start = columns.end;
+                address.clone_from(&run.link);
+            }
+            let letters = run.text.chars();
+            columns.end += letters.filter_map(UnicodeWidthChar::width).sum::<usize>();
+        }
+        let address = address.filter(|_| columns.contains(&column))?;
+        Some((address, columns))
+    }
+
+    pub fn line_count(&self) -> usize {
         (self.frame.above.end - self.first) as usize + usize::from(self.frame.rows)
     }
 
@@ -172,8 +211,6 @@ fn at(cell: Cell) -> TerminalCursor {
 
 #[cfg(test)]
 mod tests {
-    use std::ops::Range;
-
     use evomix_protocol::terminal::{Run, Style};
 
     use super::*;
@@ -277,5 +314,59 @@ mod tests {
         shown.take(frame(700..1500));
         let expected = some(["line 700", "line 1499", "row 49"]);
         assert_eq!(look(&shown, 799), (850, expected));
+    }
+
+    #[test]
+    fn a_line_and_a_column_are_a_cell_of_the_screen() {
+        let mut shown = shown();
+        shown.take(frame(0..1000));
+        let last = Cell {
+            column: 79,
+            row: 49,
+        };
+        let cases = [
+            ((1000, 0), Cell { column: 0, row: 0 }),
+            ((1049, 79), last),
+            ((1012, 5), Cell { column: 5, row: 12 }),
+            ((999, -1), Cell { column: 0, row: 0 }),
+            ((-5, 3), Cell { column: 3, row: 0 }),
+            ((1050, 80), last),
+        ];
+        for ((line, column), cell) in cases {
+            assert_eq!(shown.cell(line, column), cell, "{line}, {column}");
+        }
+    }
+
+    #[test]
+    fn a_link_has_all_its_columns() {
+        let run = |text: &str, link: Option<&str>, bold| Run {
+            text: text.to_owned(),
+            style: Style {
+                bold,
+                ..Style::default()
+            },
+            link: link.map(str::to_owned),
+        };
+        let (one, two) = (Some("https://a.example"), Some("https://b.example"));
+        let runs = vec![
+            run("\u{4f60} ", None, false),
+            run("so", one, false),
+            run("me\u{301}\u{597d}", one, true),
+            run("x", two, false),
+            run(" y", None, false),
+        ];
+        let shown = Shown::new(move |_| Some(Line { runs: runs.clone() }));
+        let mut shown = shown;
+        shown.take(frame(0..10));
+        for column in 0..12 {
+            let expected = match column {
+                3..=8 => Some((one, 3..9)),
+                9 => Some((two, 9..10)),
+                _ => None,
+            };
+            let expected = expected.and_then(|(link, columns)| Some((link?.to_owned(), columns)));
+            assert_eq!(shown.link(4, column), expected, "column {column}");
+        }
+        assert_eq!(shown.link(60, 3), None, "below the last line");
     }
 }

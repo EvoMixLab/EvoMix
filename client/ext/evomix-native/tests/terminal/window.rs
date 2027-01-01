@@ -15,6 +15,8 @@ use nsh_testing::{Headless, LayoutNode, windowed_root};
 use tokio::process::Command;
 
 pub const LABEL: &str = "label:Terminal of Claude Code";
+/// A field that can have the keyboard as well. It is in the free space around the letters.
+pub const FIELD: &str = "label:Another field";
 /// Room for 80 by 24. A letter is 6.6 points wide without a window, and there are 8 points around.
 pub const USUAL: (f32, f32) = (16.0 + 80.5 * 6.6, 16.0 + 24.5 * 14.0);
 /// Longer than the tools wait by themselves, because GitHub's machines can be slow.
@@ -27,6 +29,9 @@ pub struct Given {
     pub script: String,
     /// The view comes only when the program has shown something.
     pub comes_later: bool,
+    pub has_field: bool,
+    /// How much larger the person wants all letters.
+    pub font_scale: f32,
     /// What the view has told the screen around it.
     pub news: Arc<Mutex<Vec<TerminalNews>>>,
 }
@@ -43,6 +48,8 @@ impl Given {
             terminal: Terminal::new(options),
             script: script.to_owned(),
             comes_later: false,
+            has_field: false,
+            font_scale: 1.0,
             news: Arc::default(),
         }
     }
@@ -51,6 +58,7 @@ impl Given {
         let mut config = EngineConfig::new(windowed_root::<TestScreen>());
         config.viewport = Size::new(px(size.0), px(size.1));
         config.environment.os = Os::MacOs;
+        config.environment.font_scale = self.font_scale;
         config.context = config.context.with(self.clone());
         Headless::start(config).map_err(|error| error.to_string())
     }
@@ -66,6 +74,7 @@ impl Given {
 fn TestScreen() -> impl IntoElement {
     let given = engine_context::<Given>();
     let is_there = signal(given.as_ref().is_some_and(|given| !given.comes_later));
+    let has_field = given.as_ref().is_some_and(|given| given.has_field);
     if let Some(given) = given {
         spawn(async move {
             if let Err(error) = run(&given.terminal, &given.script, is_there).await {
@@ -76,6 +85,17 @@ fn TestScreen() -> impl IntoElement {
     view()
         .flex_1()
         .child(dynamic(move || is_there.get().then(one_terminal)))
+        .children(has_field.then(another_field))
+}
+
+fn another_field() -> impl IntoElement {
+    input()
+        .accessibility_label("Another field")
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(px(8.0))
+        .h(px(8.0))
 }
 
 #[component]
