@@ -182,7 +182,9 @@ pub fn outcome(asked: Asked, answer: Answer) -> Outcome {
                 None => Outcome::Misfit,
             }
         }
-        Answer::Refuse { reason, .. } => Outcome::Refused { reason },
+        Answer::Refuse { reason, .. } => Outcome::Refused {
+            reason: reason.filter(|text| !text.is_empty()),
+        },
         Answer::Reply(values) => replies(asked.questions, values),
     }
 }
@@ -207,8 +209,12 @@ fn replies(questions: Vec<Question>, values: Vec<Option<Value>>) -> Outcome {
     replies.map_or(Outcome::Misfit, Outcome::Replied)
 }
 
-/// None when a chosen option is not among the options, or a text answers a secret question.
+/// None when a chosen option is not among the options, or a secret question is not answered hidden.
 fn reply(input: &Input, value: Value) -> Option<Reply> {
+    // A secret is stored as hidden only, so no other answer may show what it was.
+    if let Input::Text { secret: true, .. } = input {
+        return matches!(value, Value::Hidden).then_some(Reply::Hidden);
+    }
     let words = match value {
         Value::Choice { places, own } => {
             let options = match input {
@@ -223,10 +229,7 @@ fn reply(input: &Input, value: Value) -> Option<Reply> {
             let words: Vec<&str> = labels.into_iter().chain(own).collect();
             words.join(", ")
         }
-        Value::Text(text) => match input {
-            Input::Text { secret: true, .. } => return None,
-            _ => text,
-        },
+        Value::Text(text) => text,
         Value::Number(number) => number.to_string(),
         Value::YesNo(yes) => return Some(Reply::YesNo(yes)),
         Value::Hidden => return Some(Reply::Hidden),
