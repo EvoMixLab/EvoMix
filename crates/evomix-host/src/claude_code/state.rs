@@ -5,12 +5,12 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use agent_client_protocol::v1::schema::{
-    ContentBlock, ContentChunk, MessageId, SessionUpdate, TextContent,
+    ContentBlock, ContentChunk, MessageId, SessionUpdate, StopReason, TextContent,
 };
 use tokio::sync::watch;
 
-use crate::acp::driver::DriverErrorKind;
-use crate::acp::outgoing::UpdateSender;
+use crate::acp::driver::{DriverError, DriverErrorKind};
+use crate::acp::outgoing::{OwnWorkEnd, UpdateSender};
 use crate::acp::tools::ToolHandle;
 use crate::claude_pty::display::DisplayOrder;
 use crate::claude_pty::transcript::ToolResult;
@@ -54,6 +54,19 @@ pub(crate) struct Shared {
     pending: Mutex<Option<Pending>>,
     /// Interrupt hooks that have come; a cancel reads it to tell whether a stop came after a Ctrl+C.
     interrupts: AtomicU64,
+    /// The prompt id that Claude Code gave the message it accepted for EvoMix, to know its late
+    /// displays.
+    our_prompt: Mutex<Option<String>>,
+    /// Work that Claude Code started itself: whether its start was told to the client, and the
+    /// prompt id that its first hook named.
+    own: Mutex<OwnWork>,
+}
+
+/// What is known of the work that Claude Code started itself.
+#[derive(Default)]
+struct OwnWork {
+    told: bool,
+    prompt_id: Option<String>,
 }
 
 /// A message that waits for Claude Code to accept it.
@@ -95,6 +108,8 @@ impl Shared {
             taken,
             pending: Mutex::new(None),
             interrupts: AtomicU64::new(0),
+            our_prompt: Mutex::new(None),
+            own: Mutex::new(OwnWork::default()),
         }
     }
 
@@ -113,15 +128,88 @@ impl Shared {
 
     /// Claude Code's `UserPromptSubmit` arrived with the text it took. It accepts the message
     /// that was sent only when the text is that message: work Claude Code started itself reports
-    /// a prompt of its own, and its hook must not stop the send key from being pressed.
-    pub(crate) fn prompt_accepted(&self, reported: Option<&str>) {
+    /// a prompt of its own, and its hook must not stop the send key from being pressed. Returns
+    /// whether it accepted the message, and then `prompt_id` names the turn of that message.
+    pub(crate) fn prompt_accepted(&self, prompt_id: Option<&str>, reported: Option<&str>) -> bool {
         let pending = lock(&self.pending);
         let Some(pending) = pending.as_ref() else {
-            return;
+            return false;
         };
         if reported.is_some_and(|text| same_message(&pending.text, text)) {
+            *lock(&self.our_prompt) = prompt_id.map(str::to_owned);
             self.accepted.send_modify(|count| *count += 1);
+            true
+        } else {
+            false
         }
+    }
+
+    /// Whether a prompt of EvoMix is in flight: one holds the turn slot, or a message is being sent.
+    pub(crate) fn prompt_in_flight(&self) -> bool {
+        self.turns().holds_slot() || lock(&self.pending).is_some()
+    }
+
+    /// Work that Claude Code started itself begins with no prompt of EvoMix in flight: its turn
+    /// starts, and the client is told before any update of it goes out. `prompt_id` is the one
+    /// that its first hook named. A late hook of the message that Claude Code already answered
+    /// begins nothing.
+    pub(crate) async fn own_work_begins(&self, prompt_id: Option<String>) {
+        if self.prompt_in_flight() {
+            return;
+        }
+        if let Some(id) = prompt_id.as_deref()
+            && lock(&self.our_prompt).as_deref() == Some(id)
+        {
+            return;
+        }
+        let mut turn = self.turn.lock().await;
+        if !turn.begin_own() {
+            return;
+        }
+        self.tell_own_work_started(prompt_id).await;
+    }
+
+    /// Tells the client that work which Claude Code started itself has begun, unless it was told
+    /// already. Callers hold the turn lock where the notice must come before an update.
+    pub(super) async fn tell_own_work_started(&self, prompt_id: Option<String>) {
+        {
+            let mut own = lock(&self.own);
+            if own.told {
+                if own.prompt_id.is_none() {
+                    own.prompt_id = prompt_id;
+                }
+                return;
+            }
+            own.told = true;
+            own.prompt_id = prompt_id;
+        }
+        if let Err(error) = self.updates.own_work_started().await {
+            self.undelivered("a notice", error);
+        }
+    }
+
+    /// Tells the client how the work that Claude Code started itself ended, if its start was told.
+    pub(super) async fn tell_own_work_ended(&self, outcome: Result<StopReason, DriverError>) {
+        {
+            let mut own = lock(&self.own);
+            if !own.told {
+                return;
+            }
+            own.told = false;
+            own.prompt_id = None;
+        }
+        let end = match outcome {
+            Ok(stop_reason) => OwnWorkEnd::Stopped { stop_reason },
+            Err(error) => OwnWorkEnd::Failed { error },
+        };
+        if let Err(error) = self.updates.own_work_ended(end).await {
+            self.undelivered("a notice", error);
+        }
+    }
+
+    /// The prompt id that the hooks of the running work named, if any.
+    pub(super) fn own_prompt_id(&self) -> Option<String> {
+        lock(&self.own).prompt_id.clone()
     }
 
     /// A transcript row with the text of the person was read: Claude Code took the pending
@@ -262,20 +350,31 @@ impl Shared {
 
     pub(super) async fn send(&self, update: SessionUpdate) {
         if let Err(error) = self.updates.send(update).await {
-            if matches!(error.kind, DriverErrorKind::Cancelled) {
-                // The connection is closed, so nobody is left to tell.
-                return;
-            }
-            let detail = format!("a session update could not be sent ({})", error.message);
-            // An update the server does not pass on is never dropped; it counts as a lost event.
-            self.fail(
-                "hook_fault",
-                detail.clone(),
-                format!(
-                    "{detail}, so EvoMix no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
-                ),
-            );
+            self.undelivered("a session update", error);
         }
+    }
+
+    /// Tells the client that Claude Code has the message in its transcript.
+    pub(super) async fn taken(&self) {
+        if let Err(error) = self.updates.message_taken().await {
+            self.undelivered("a notice", error);
+        }
+    }
+
+    /// An update or a notice the server does not pass on is never dropped; it counts as a lost event.
+    fn undelivered(&self, what: &str, error: DriverError) {
+        if matches!(error.kind, DriverErrorKind::Cancelled) {
+            // The connection is closed, so nobody is left to tell.
+            return;
+        }
+        let detail = format!("{what} could not be sent ({})", error.message);
+        self.fail(
+            "hook_fault",
+            detail.clone(),
+            format!(
+                "{detail}, so EvoMix no longer knows this session's state. Close the session and open it again; the conversation is complete in Claude Code's record."
+            ),
+        );
     }
 }
 

@@ -6,17 +6,23 @@ use std::time::Instant;
 
 use crate::acp::turn::TurnEndSignal;
 use crate::claude_code::state::Shared;
+use crate::claude_code::turn::TurnEnd;
 use crate::claude_code::turn_end::{CancelPhase, EndKind};
 
 impl Shared {
-    /// The `user` row of the turn's message was read: rows after it belong to this turn.
+    /// The `user` row of the turn's message was read: rows after it belong to this turn. A row
+    /// that is not EvoMix's message and opens the text begins work that Claude Code started itself.
     pub(crate) async fn on_user_row(&self, ours: bool) {
         let mut turn = self.turn.lock().await;
         if ours {
             turn.claim_text();
         }
+        let own_begins = !ours && turn.other_work_opens();
         if turn.open_text() {
             self.changed.send_modify(|count| *count += 1);
+        }
+        if own_begins {
+            self.tell_own_work_started(None).await;
         }
     }
 
@@ -24,9 +30,11 @@ impl Shared {
     pub(crate) async fn on_turn_row(&self, kind: EndKind) {
         let mut turn = self.turn.lock().await;
         let end = turn.last_row(kind);
+        let (own, accepted) = (!turn.is_ours(), turn.is_accepted());
         self.changed.send_modify(|count| *count += 1);
+        drop(turn);
         if let Some(end) = end {
-            self.turns().end(end);
+            self.deliver_end(end, own, accepted).await;
         }
     }
 
@@ -37,9 +45,25 @@ impl Shared {
         }
         let mut turn = self.turn.lock().await;
         let end = turn.hook_end(prompt_id, signal, Instant::now());
+        let (own, accepted) = (!turn.is_ours(), turn.is_accepted());
         self.changed.send_modify(|count| *count += 1);
+        drop(turn);
         if let Some(end) = end {
+            self.deliver_end(end, own, accepted).await;
+        }
+    }
+
+    /// Gives the end of a turn to the prompt that waits for it, or tells the client how the work
+    /// that Claude Code started itself ended. The rows after the end of the prompt's own turn
+    /// belong to whatever follows, so the turn settles before they are read.
+    async fn deliver_end(&self, end: TurnEnd, own: bool, accepted: bool) {
+        if own && !self.turns().holds_slot() {
+            self.finish_own_work(end).await;
+        } else {
             self.turns().end(end);
+            if accepted {
+                self.turns().wait_free().await;
+            }
         }
     }
 
@@ -89,12 +113,13 @@ impl Shared {
     pub(crate) async fn turn_expired(&self, now: Instant) {
         let mut turn = self.turn.lock().await;
         let end = turn.expire(now);
+        let (own, accepted) = (!turn.is_ours(), turn.is_accepted());
         if end.is_some() {
             self.changed.send_modify(|count| *count += 1);
         }
         drop(turn);
         if let Some(end) = end {
-            self.turns().end(end);
+            self.deliver_end(end, own, accepted).await;
         }
     }
 

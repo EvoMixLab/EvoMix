@@ -3,12 +3,17 @@
 
 use std::time::Instant;
 
+use agent_client_protocol::v1::schema::StopReason;
+
+use crate::acp::driver::DriverError;
+use crate::acp::turn::{TurnEndSignal, map_turn_end};
 use crate::claude_pty::display::{Batch, Chunk};
 use crate::claude_pty::transcript::{Block, FailedMcpServer, Record};
 
 use crate::claude_code::state::{Shared, lock};
 use crate::claude_code::turn::TurnEnd;
 use crate::claude_code::turn_end::EndKind;
+use crate::claude_code::{failure, failure_advice, fault_failure};
 
 impl Shared {
     /// Starts a new turn: the text of the last one is gone, and rows of it count for nothing until
@@ -21,18 +26,69 @@ impl Shared {
     }
 
     /// The turn that ended was work Claude Code started itself, while a message was still being
-    /// sent: its text is settled like any other turn's, and a turn for the message begins.
-    pub(crate) async fn finish_other_work(&self, normal: bool) {
-        let mut turn = self.turn.lock().await;
-        let unreadable = turn.unreadable_lines();
-        let outgoing = turn.messages.turn_end(normal, unreadable > 0);
-        turn.begin_after_other_work();
-        self.turns().clear_end();
-        self.changed.send_modify(|count| *count += 1);
-        self.emit(outgoing).await;
-        if unreadable > 0 {
-            self.problem("transcript_unreadable", missing_lines_detail(unreadable));
+    /// sent: its text is settled like any other turn's, a turn for the message begins, and the
+    /// client hears how that work ended.
+    pub(crate) async fn finish_other_work(&self, end: &TurnEnd) {
+        let normal = end.other_work().unwrap_or(false);
+        if let Some(prompt_id) = self.end_prompt_id(end) {
+            self.end_display(&prompt_id).await;
         }
+        {
+            let mut turn = self.turn.lock().await;
+            let unreadable = turn.unreadable_lines();
+            let outgoing = turn.messages.turn_end(normal, unreadable > 0);
+            turn.begin_after_other_work();
+            self.turns().clear_end();
+            self.changed.send_modify(|count| *count += 1);
+            self.emit(outgoing).await;
+            if unreadable > 0 {
+                self.problem("transcript_unreadable", missing_lines_detail(unreadable));
+            }
+        }
+        let outcome = self.own_outcome(end);
+        self.tell_own_work_ended(outcome).await;
+    }
+
+    /// The end of a turn that Claude Code started itself, with no prompt of EvoMix in flight: its
+    /// text is settled, and the client hears how it ended after its last update.
+    pub(crate) async fn finish_own_work(&self, end: TurnEnd) {
+        let normal = matches!(
+            &end,
+            TurnEnd::Signal {
+                signal: TurnEndSignal::Stop { .. },
+                ..
+            }
+        );
+        let outcome = self.own_outcome(&end);
+        if let Some(prompt_id) = self.end_prompt_id(&end) {
+            self.end_display(&prompt_id).await;
+        }
+        self.finish_turn(normal).await;
+        self.tell_own_work_ended(outcome).await;
+    }
+
+    /// How a turn that Claude Code started itself ended, in the forms that a prompt gets.
+    pub(crate) fn own_outcome(&self, end: &TurnEnd) -> Result<StopReason, DriverError> {
+        match end {
+            TurnEnd::Signal { signal, .. } => {
+                map_turn_end(signal, false).map(|outcome| outcome.stop_reason)
+            }
+            TurnEnd::NotSaved { .. } => Err(failure_advice(
+                "not_saved",
+                self.not_saved_detail(),
+                "Check that the disk has free space and that the folder is writable, then try again.",
+            )),
+            TurnEnd::Fault(fault) => Err(fault_failure(fault)),
+            TurnEnd::AgentEnded(detail) => Err(failure("agent_ended", detail.clone())),
+        }
+    }
+
+    /// The prompt whose display waits for its end: the one that the end named, else the one of
+    /// the hooks of the running work.
+    fn end_prompt_id(&self, end: &TurnEnd) -> Option<String> {
+        end.prompt_id()
+            .map(str::to_owned)
+            .or_else(|| self.own_prompt_id())
     }
 
     /// The turn could not be sent to Claude Code, so nothing runs.
@@ -105,8 +161,10 @@ impl Shared {
                 }
             }
             Record::ToolResults { results, text, .. } => {
-                if let Some(text) = text.as_deref() {
-                    self.mark_taken(text);
+                if let Some(text) = text.as_deref()
+                    && self.mark_taken(text)
+                {
+                    self.taken().await;
                 }
                 if self.text_open().await {
                     for result in results {
@@ -116,6 +174,9 @@ impl Shared {
             }
             Record::User { text, .. } => {
                 let ours = self.mark_taken(&text);
+                if ours {
+                    self.taken().await;
+                }
                 self.on_user_row(ours).await;
             }
             Record::Prompt { .. } => self.on_user_row(false).await,
@@ -209,9 +270,15 @@ impl Shared {
         let chunks = lock(&self.display).flush_all();
         self.show(chunks).await;
         self.catch_up().await;
-        self.finish_turn(false).await;
         *lock(&self.ended) = Some(detail.clone());
-        self.turns().end(TurnEnd::AgentEnded(detail));
+        let own = !self.turns().holds_slot() && self.turn.lock().await.is_active();
+        if own {
+            // Work that Claude Code started itself ends with it.
+            self.finish_own_work(TurnEnd::AgentEnded(detail)).await;
+        } else {
+            self.finish_turn(false).await;
+            self.turns().end(TurnEnd::AgentEnded(detail));
+        }
     }
 }
 

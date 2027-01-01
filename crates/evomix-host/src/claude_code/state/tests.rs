@@ -292,9 +292,11 @@ async fn an_end_of_other_work_ready_with_the_acceptance_is_settled_before_the_pr
         "the turn ended before the message was accepted"
     );
     let end = turn.wait().await;
-    let normal = end.other_work().unwrap_or(false);
-    assert!(normal, "the end of other work was a normal stop");
-    fixture.shared.finish_other_work(normal).await;
+    assert!(
+        end.other_work().unwrap_or(false),
+        "the end of other work was a normal stop"
+    );
+    fixture.shared.finish_other_work(&end).await;
     let waited = tokio::time::timeout(Duration::from_millis(50), turn.wait()).await;
     assert!(
         waited.is_err(),
