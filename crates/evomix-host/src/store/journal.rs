@@ -129,7 +129,7 @@ impl Journal {
         self.events.extend(events);
     }
 
-    /// Returns false once storing has failed, and dropping it half way could lose events.
+    /// Dropping it half way loses the events it has taken, so it must run to the end.
     pub async fn record(&mut self) -> bool {
         if self.failure.is_some() {
             self.events.clear();
