@@ -1,17 +1,19 @@
 //! Finds what nobody can see in a text, so that it cannot look different from what it is.
 
 mod emoji;
+mod flags;
 #[cfg(test)]
 mod tests;
 
-use emoji::{JOINER, is_lost_color, leading_emoji};
+use emoji::{Front, JOINER, Reader, is_lost_color, leading_emoji};
 use icu_normalizer::properties::CanonicalCompositionBorrowed;
 use icu_properties::props::{
     DefaultIgnorableCodePoint, GeneralCategory, GeneralCategoryGroup, PrependedConcatenationMark,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 
-/// They change a kana into another letter. Behind a Korean letter, macOS draws nothing for them.
+/// The voice marks of kana. One stays only when it makes a letter with the kana in front of it, and
+/// when no other mark follows it (items 5.2 and 5.3).
 const VOICE_MARK: char = '\u{3099}';
 const HALF_VOICE_MARK: char = '\u{309a}';
 
@@ -20,10 +22,11 @@ const HALF_VOICE_MARK: char = '\u{309a}';
 pub enum Purpose {
     /// Files, differences and plans, also while a person decides whether to allow them. What words
     /// need stays: joiners in Arabic and in the scripts of India, and the wide blank beside Chinese,
-    /// Japanese and Korean characters. The line ends of Windows stay, too.
+    /// Japanese and Korean characters. CR LF line ends stay too, when every line feed and carriage
+    /// return of the text is part of one.
     Reading,
-    /// Exact text that a person allows, such as commands and paths, and names. All of these get a
-    /// mark.
+    /// Exact text that a person allows, such as commands and paths, and names. Every hidden
+    /// character gets a mark.
     Allowing,
 }
 
@@ -55,18 +58,19 @@ pub enum Piece<'text> {
 pub fn pieces(text: &str, purpose: Purpose, layout: Layout) -> Vec<Piece<'_>> {
     let line_ends = line_ends(text, purpose, layout);
     let mut pieces = Vec::new();
+    let mut reader = Reader::default();
     let (mut seen, mut at) = (0, 0);
     while let Some(character) = text[at..].chars().next() {
         let (before, after) = (&text[seen..at], &text[at + character.len_utf8()..]);
-        let prefix = &text[..at];
+        let front = reader.front(text, at);
         if line_ends.contains(&character)
-            || !is_hidden_between(before, prefix, character, after, layout)
+            || !is_hidden_between(before, front, character, after, layout)
         {
             at += leading_emoji(&text[at..]).max(character.len_utf8());
             continue;
         }
         // The same character several times in a row is one mark with its count (item 8.1).
-        let after = if is_hidden_between("", prefix, character, after, layout) {
+        let after = if is_hidden_between("", front, character, after, layout) {
             after.trim_start_matches(character)
         } else {
             after
@@ -108,10 +112,10 @@ fn category(character: char) -> GeneralCategory {
 }
 
 /// Whether nobody can see a character between a visible text and the rest of it. `before` stops at
-/// the last mark, while `prefix` is the whole text before the character.
+/// the last mark, while `front` is the text before the character, without the links at its end.
 fn is_hidden_between(
     before: &str,
-    prefix: &str,
+    front: Front<'_>,
     character: char,
     after: &str,
     layout: Layout,
@@ -127,7 +131,7 @@ fn is_hidden_between(
         }
         // It would sit on the mark or on the sign in front of the text.
         _ if is_combining(character) && matches!(last, None | Some('\n')) => true,
-        _ => is_hidden(character) || is_lost_color(prefix, character, after),
+        _ => is_hidden(character) || is_lost_color(front, character, after),
     }
 }
 
@@ -136,13 +140,14 @@ fn is_hidden(character: char) -> bool {
         ' ' | '\t' => false,
         // macOS draws the logo of Apple for this private character.
         '\u{f8ff}' => false,
-        // Unicode calls these symbols, letters and marks, but they are empty.
+        // Unicode calls these symbols, letters and marks, but a mark is given for them whatever macOS
+        // draws (item 1.6).
         '\u{2800}' | '\u{fffc}' | '\u{11d45}' | '\u{11d97}' | '\u{13441}' | '\u{13442}'
-        | '\u{16fe4}' | '\u{1d159}' => true,
-        // These are empty in fonts of macOS.
-        VOICE_MARK | HALF_VOICE_MARK | '\u{fa2e}' | '\u{fa2f}' => true,
+        | '\u{16fe4}' | '\u{1d159}' | '\u{fa2e}' | '\u{fa2f}' => true,
+        // A voice mark without a letter in front of it is not a letter of its own (item 5.3).
+        VOICE_MARK | HALF_VOICE_MARK => true,
         _ => match category(character) {
-            // Some signs that enclose the digits behind them are formats, too.
+            // Format characters are hidden, but not the signs that show in text (item 1.2).
             GeneralCategory::Format => {
                 !CodePointSetData::new::<PrependedConcatenationMark>().contains(character)
             }
@@ -184,10 +189,11 @@ fn is_combining(character: char) -> bool {
     GeneralCategoryGroup::Mark.contains(category(character))
 }
 
-/// Whether a kana and a voice mark are one letter, such as が.
+/// Whether a kana and a voice mark are one letter, such as が. The five of item 5.2 are not, because
+/// their mark is given on every Mac.
 fn is_one_letter(kana: char, mark: char) -> bool {
     match CanonicalCompositionBorrowed::new().compose(kana, mark) {
-        // If Korean stands before Japanese and Chinese in the languages of a Mac, their mark is lost.
+        // With Korean in front of Japanese and Chinese in the languages of a Mac, their mark is lost.
         None | Some('\u{3094}' | '\u{30f7}'..='\u{30fa}') => false,
         Some(_) => true,
     }

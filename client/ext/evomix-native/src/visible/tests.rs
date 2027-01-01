@@ -1,3 +1,4 @@
+mod combining;
 mod emoji;
 mod lines;
 
@@ -48,7 +49,7 @@ fn what_can_be_seen_stays() {
         "let sum = 1;",
         "naïve — Ελλάδα 🦀 ⟨U+202E⟩",
         "1\u{20e3} e\u{301} 🏽 a🏽",
-        // Signs that enclose or cover the digits behind them, although Unicode calls them formats.
+        // Signs that show in text, although Unicode calls them formats (item 1.2).
         "\u{600}12 \u{605}12 \u{6dd}12 \u{70f}\u{710} \u{890}1 \u{891}1 \u{8e2}12 \u{110bd} \u{110cd}",
         // The logo of Apple, although it is a private character.
         "\u{f8ff}",

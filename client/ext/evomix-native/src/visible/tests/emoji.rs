@@ -1,5 +1,6 @@
 use super::{BOTH, Purpose, shown};
 use crate::visible::emoji::{HAS_COLOR, JOINED, WITH_STYLE, is_text};
+use crate::visible::flags::LISTED;
 
 const ENGLAND: &str = "🏴\u{e0067}\u{e0062}\u{e0065}\u{e006e}\u{e0067}\u{e007f}";
 const SCOTLAND: &str = "🏴\u{e0067}\u{e0062}\u{e0073}\u{e0063}\u{e0074}\u{e007f}";
@@ -192,7 +193,41 @@ fn every_row_of_the_table_is_one_emoji() {
 }
 
 #[test]
-fn nothing_hides_beside_an_emoji() {
+fn a_color_of_skin_after_a_listed_flag_gets_a_mark() {
+    for (text, marked) in [
+        ("🇫🇷🏽", "🇫🇷⟨U+1F3FD⟩"),
+        ("🇫🇷🏽🏽", "🇫🇷⟨U+1F3FD × 2⟩"),
+        // Pairs are counted from the start of a run of regional indicators.
+        ("🇺🇸🇫🇷🏽", "🇺🇸🇫🇷⟨U+1F3FD⟩"),
+        ("🇫🇷\u{fe0f}🏽", "🇫🇷⟨U+FE0F⟩⟨U+1F3FD⟩"),
+        // A pair that Unicode does not list stays, and so does a lone regional indicator.
+        ("🇽🇽🏽", "🇽🇽🏽"),
+        ("🇽🇫🇷🏽", "🇽🇫🇷🏽"),
+        // A link between two regional indicators keeps them apart.
+        ("🇫\u{fe0f}🇷🏽", "🇫⟨U+FE0F⟩🇷🏽"),
+    ] {
+        for purpose in BOTH {
+            assert_eq!(shown(text, purpose), marked);
+        }
+    }
+}
+
+#[test]
+fn a_color_of_skin_after_any_listed_flag_gets_a_mark() {
+    for [first, second] in LISTED {
+        let flag: String = [first, second]
+            .into_iter()
+            .filter_map(|letter| char::from_u32(0x1f1e6 + u32::from(letter - b'A')))
+            .collect();
+        let marked = format!("{flag}⟨U+1F3FD⟩");
+        for purpose in BOTH {
+            assert_eq!(shown(&format!("{flag}🏽"), purpose), marked);
+        }
+    }
+}
+
+#[test]
+fn links_and_tags_that_are_not_part_of_an_emoji_are_marked() {
     for (text, marked) in [
         ("1\u{fe0f} = 2", "1⟨U+FE0F⟩ = 2".to_owned()),
         ("a\u{fe0f}\u{20e3}", "a⟨U+FE0F⟩⟨U+20E3⟩".to_owned()),
