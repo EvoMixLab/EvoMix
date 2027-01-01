@@ -45,11 +45,12 @@ pub async fn arrives(file: &Path, expected: &[u8]) -> TestResult {
 }
 
 /// A script that says `ready`, after these codes, and writes what it reads to the file. Newer versions
-/// of `cat` can read up to 1 MiB before they write any of it, so this writes each piece at once.
+/// of `cat` can read up to 1 MiB before they write any of it, so this writes each piece at once. With a
+/// language that the computer does not have, Perl would write a warning behind `ready`.
 pub fn reader(codes: &str, file: &NamedTempFile) -> String {
     let copy = "syswrite STDOUT, $text while sysread STDIN, $text, 4096";
     format!(
-        "printf '{codes}ready'; exec perl -e '{copy}' > '{}'",
+        "printf '{codes}ready'; exec env LC_ALL=C perl -e '{copy}' > '{}'",
         file.path().display()
     )
 }
