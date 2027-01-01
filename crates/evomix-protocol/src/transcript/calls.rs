@@ -13,9 +13,8 @@ pub struct Calls {
     /// The requests that nobody has answered yet, the latest last.
     open: Vec<OpenRequest>,
     /// What is about something further up, the oldest first. A request for a call that never
-    /// started would stay here for good, so the host takes that name out before it stores the
-    /// request. Rule 9 asks adapters to report a call's start first, but the host makes sure of
-    /// it, not rule 9 alone.
+    /// started stays here for good, because the host does not take that call's name out of it
+    /// yet (issue 14). Rule 9 asks adapters to report a call's start first.
     kept: Vec<Step>,
     /// An agent has gone, and nothing after that is about something further up.
     has_end: bool,
