@@ -7,7 +7,7 @@ use evomix_host::terminal::{Options, Terminal};
 use nsh_core::prelude::*;
 use tokio::process::Command;
 
-use super::terminal_view;
+use super::{TerminalNews, terminal_view};
 use crate::host::login_shell;
 
 /// What a login shell needs to find everything else by itself.
@@ -18,25 +18,61 @@ const VARIABLES: [&str; 4] = ["HOME", "LANG", "PATH", "USER"];
 pub struct ShellTerminalProps {
     /// What VoiceOver calls the place where text goes in.
     pub label: Prop<SharedString>,
+    /// Whether the terminal can be seen. The shell goes on while it cannot.
+    #[prop(default = true)]
+    pub open: Prop<bool>,
+}
+
+/// What a terminal with a shell tells.
+#[derive(Event)]
+pub enum ShellTerminalEvent {
+    /// Its first picture is on the screen, after it was opened.
+    Drawn,
+}
+
+/// What the view needs, which comes and goes.
+#[derive(Clone)]
+struct Shell {
+    terminal: Terminal,
+    label: SharedString,
+    tell: Scope<ShellTerminalEvent>,
 }
 
 /// A terminal with the login shell of the person at this computer. It shows what every other
 /// program does in a terminal, and ends when it goes away.
 #[component]
-pub fn ShellTerminal(props: ShellTerminalProps) -> impl IntoElement {
+pub fn ShellTerminal(props: ShellTerminalProps, cx: Scope<ShellTerminalEvent>) -> impl IntoElement {
     let terminal = Terminal::new(Options {
         columns: 80,
         rows: 24,
         lines_above: 1000,
         line_break: "\r",
     });
-    let shown = terminal.clone();
+    provide_context(Shell {
+        terminal: terminal.clone(),
+        label: props.label.get_untracked(),
+        tell: cx,
+    });
     spawn(async move {
         if let Err(error) = run_shell(&terminal).await {
             log::error!("the shell in the gallery failed: {error}");
         }
     });
-    terminal_view(&shown, props.label.get_untracked(), |_| {})
+    view()
+        .flex_1()
+        .child(dynamic(move || props.open.get().then(shell_view)))
+}
+
+#[component]
+fn ShellView() -> impl IntoElement {
+    let terminal = use_context::<Shell>().map(|shell| {
+        terminal_view(&shell.terminal, shell.label, move |news| {
+            if news == TerminalNews::Drawn {
+                shell.tell.emit(ShellTerminalEvent::Drawn);
+            }
+        })
+    });
+    view().flex_1().children(terminal)
 }
 
 /// Ends with the shell. If nobody waits for that any more, the shell ends.

@@ -81,8 +81,9 @@ fn it_tells_that_typed_text_waits_and_when_it_is_through() -> TestResult {
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     let writing = runtime.block_on(given.terminal.take());
     app.press_char("x")?;
-    let expected = [true, false].map(TerminalNews::TextWaits);
-    app.wait_until("the news", PATIENCE, |_| given.news() == expected[..1])?;
+    let [waits, through] = [true, false].map(TerminalNews::TextWaits);
+    let expected = [TerminalNews::Drawn, waits, through];
+    app.wait_until("the news", PATIENCE, |_| given.news() == expected[..2])?;
     drop(writing);
     app.wait_until("the end of it", PATIENCE, |_| given.news() == expected)?;
     app.until_rows("the letter", shows("readyx"))?;
@@ -98,7 +99,7 @@ fn a_text_that_is_too_long_is_refused_as_a_whole() -> TestResult {
     text.text = "x".repeat(1_048_577);
     app.paste(LABEL, &text)?;
     app.wait_until("the news", PATIENCE, |_| {
-        given.news() == [TerminalNews::Full]
+        given.news() == [TerminalNews::Drawn, TerminalNews::Full]
     })?;
     app.press_char("y")?;
     app.until_rows("only the letter", shows("readyy"))?;

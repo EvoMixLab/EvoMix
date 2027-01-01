@@ -120,7 +120,8 @@ fn it_tells_when_no_app_opens_a_link() -> TestResult {
     app.fail_open_urls("https://a.example/*")?;
     hover(&mut app, true)?;
     app.press(LINK)?;
-    let expected = [TerminalNews::NotOpened("https://a.example/b".to_owned())];
+    let not_opened = TerminalNews::NotOpened("https://a.example/b".to_owned());
+    let expected = [TerminalNews::Drawn, not_opened];
     app.wait_until("the news", PATIENCE, |_| given.news() == expected)?;
     Ok(())
 }

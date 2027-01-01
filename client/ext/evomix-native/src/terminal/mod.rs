@@ -30,6 +30,8 @@ use shown::{Drawn, Shown};
 /// What the screen around a terminal may want to say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TerminalNews {
+    /// The first picture of it is on the screen.
+    Drawn,
     /// What somebody has typed waits for more than half a second, or no longer.
     TextWaits(bool),
     /// Nothing of a text was taken, because too much waits already.
@@ -115,6 +117,7 @@ impl Parts {
 
     /// Shows each newer frame until the view goes away.
     async fn follow(self, pointer: Rc<Pointer>, has_ended: Signal<bool>) {
+        let mut is_drawn = false;
         loop {
             let (known, waited) = self.shown.borrow().last();
             let window = Arc::clone(&self.window);
@@ -130,6 +133,12 @@ impl Parts {
             }
             // So nothing piles up while this Mac is busy.
             next_frame().await;
+            if !is_drawn {
+                // The picture is there when the next one begins.
+                next_frame().await;
+                (self.tell)(TerminalNews::Drawn);
+                is_drawn = true;
+            }
         }
     }
 
