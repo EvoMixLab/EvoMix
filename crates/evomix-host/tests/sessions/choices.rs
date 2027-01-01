@@ -1,12 +1,14 @@
 //! What a person chooses for a session counts from the next message on, and never for another one.
 
 use std::fs;
+use std::time::Duration;
 
 use evomix_host::{
     AgentKind, Choices, ChooseError, Event, Host, Mode, NewSession, SendError, SessionId,
     SessionState, SessionSummary, StartError, UsedMode, Uses,
 };
 use serde_json::json;
+use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::support::{
@@ -199,27 +201,71 @@ async fn nobody_can_choose_while_an_answer_runs() -> TestResult {
     Ok(())
 }
 
-/// It can do so between a choice and the message. The old values would count for the message then, also
-/// for those that Codex takes with a text.
+/// Nobody can choose any more then. Until then, choosing the same again changes nothing.
+async fn until_at_work(host: &Host, session: &SessionId, choices: &Choices) -> TestResult {
+    in_time(async {
+        while !matches!(
+            host.choose(session, choices.clone()).await,
+            Err(ChooseError::AtWork)
+        ) {
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+}
+
+/// It can do so between a choice and the message, and think for a long time before it says anything. The
+/// old values would count for the message then, also for those that Codex takes with a text.
 #[tokio::test]
 async fn an_agent_that_goes_on_by_itself_gets_no_message_after_a_choice() -> TestResult {
-    for (mode, model) in [(Mode::ReadOnly, "gpt-small"), (Mode::Auto, "gpt-large")] {
-        let (computer, host, id) =
-            answered("go on when told", choices(Mode::Auto, "gpt-small", "low")).await?;
-        choose(&host, &id, &choices(mode, model, "low")).await??;
+    let speaks = ("go on when told", SessionState::Stopped);
+    // The list keeps the state from before, because nothing was said since.
+    let thinks = ("think when told", SessionState::Finished);
+    for ((first, stopped), mode, model) in [
+        (speaks, Mode::ReadOnly, "gpt-small"),
+        (speaks, Mode::Auto, "gpt-large"),
+        (thinks, Mode::ReadOnly, "gpt-small"),
+        (thinks, Mode::Auto, "gpt-large"),
+    ] {
+        let (computer, host, id) = answered(first, choices(Mode::Auto, "gpt-small", "low")).await?;
+        let other = choices(mode, model, "low");
+        choose(&host, &id, &other).await??;
         fs::write(computer.codex_home().join("go-on"), "")?;
-        until(&host, &id, SessionState::Working, true).await?;
+        until_at_work(&host, &id, &other).await?;
 
         let refused = send(&host, &id, "two", "say two").await?;
 
         assert!(matches!(refused, Err(SendError::AtWork)), "{refused:?}");
         host.stop(&id).await;
-        let events = events_until(&host, &id, SessionState::Stopped, false).await?;
+        let events = events_until(&host, &id, stopped, false).await?;
         assert!(!events.contains(&said("say two")), "{events:?}");
         send(&host, &id, "two", "say two").await??;
         until(&host, &id, SessionState::Finished, true).await?;
         assert_eq!(computer.values()?.last(), Some(&value(1, model, "low")));
     }
+    Ok(())
+}
+
+/// Otherwise the list would show old values as the ones that the agent works with in place of the chosen.
+#[tokio::test]
+async fn what_the_agent_works_with_is_unknown_until_it_tells_it_again() -> TestResult {
+    let before = choices(Mode::Auto, "gpt-small", "low");
+    let (_computer, host, id) = answered("say one", before.clone()).await?;
+    choose(&host, &id, &choices(Mode::Auto, "gpt-large", "low")).await??;
+    say(&host, &id, "refuse").await?;
+    until(&host, &id, SessionState::Failed, false).await?;
+    assert_eq!(summary(&host).await?.uses, Uses::default());
+
+    let (computer, host, id) = answered("say one", before).await?;
+    host.stop(&id).await;
+    let thread = computer
+        .codex_home()
+        .join("threads")
+        .join(computer.first_thread()?);
+    fs::remove_file(thread)?;
+    say(&host, &id, "say two").await?;
+    until(&host, &id, SessionState::Failed, false).await?;
+    assert_eq!(summary(&host).await?.uses, Uses::default());
     Ok(())
 }
 

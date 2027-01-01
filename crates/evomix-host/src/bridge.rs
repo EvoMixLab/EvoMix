@@ -99,7 +99,7 @@ impl ClaudeCode {
     /// prompt and no work of its own is left, and a dropped text silences the texts after it.
     fn close(&mut self, mut step: Step) -> Step {
         self.dropped |= step.start_again;
-        if self.prompts.is_empty() && !self.own_work {
+        if !self.is_at_work() {
             step.events.push(Event::Waiting);
         }
         step
@@ -161,6 +161,10 @@ impl Agent for ClaudeCode {
         } else {
             Counts::AfterNewStart
         }
+    }
+
+    fn is_at_work(&self) -> bool {
+        self.own_work || !self.prompts.is_empty()
     }
 
     fn receive(&mut self, line: &str) -> Step {

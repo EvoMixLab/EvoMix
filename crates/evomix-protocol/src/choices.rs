@@ -47,7 +47,7 @@ impl Mode {
     }
 }
 
-/// What an agent has told since its last start.
+/// What an agent has told since its last start, and since it got a message with another choice.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Uses {
     pub mode: Option<UsedMode>,

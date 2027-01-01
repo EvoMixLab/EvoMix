@@ -70,6 +70,10 @@ impl Agent for Lines {
         Counts::Already
     }
 
+    fn is_at_work(&self) -> bool {
+        false
+    }
+
     fn receive(&mut self, line: &str) -> Step {
         let event = match line {
             "end" => Event::Waiting,

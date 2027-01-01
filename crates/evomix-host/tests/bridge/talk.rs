@@ -60,6 +60,9 @@ impl Talk {
     pub fn choose(&mut self, choices: &Choices) -> Counts {
         self.bridge.choose(choices)
     }
+    pub fn is_at_work(&self) -> bool {
+        self.bridge.is_at_work()
+    }
     pub fn receive(&mut self, line: impl ToString) {
         let step = self.bridge.receive(&line.to_string());
         self.apply(step);

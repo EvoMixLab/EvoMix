@@ -52,6 +52,10 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         Counts::Already
     }
 
+    fn is_at_work(&self) -> bool {
+        false
+    }
+
     fn receive(&mut self, _line: &str) -> Step {
         self.steps.try_recv().unwrap_or_default()
     }

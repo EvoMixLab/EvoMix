@@ -65,6 +65,10 @@ impl Talk {
         self.codex.choose(choices)
     }
 
+    pub fn is_at_work(&self) -> bool {
+        self.codex.is_at_work()
+    }
+
     pub fn receive(&mut self, line: &str) {
         let step = self.codex.receive(line);
         self.apply(step);

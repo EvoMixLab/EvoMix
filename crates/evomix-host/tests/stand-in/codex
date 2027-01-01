@@ -154,17 +154,18 @@ sub take_text {
         exit 3;
     }
     end_turn(status => 'completed') if $text ne 'wait';
-    go_on_when_told() if $text eq 'go on when told';
+    go_on_when_told($1 eq 'think') if $text =~ /^(go on|think) when told\z/;
 }
 
-# Begins a turn by itself as soon as a test has made this file, and does not end it.
+# Begins a turn by itself as soon as a test has made this file, and does not end it. It can say nothing in it.
 sub go_on_when_told {
+    my ($is_silent) = @_;
     for (1 .. 3000) {
         last if -e "$home/go-on";
         select undef, undef, undef, 0.01;
     }
     begin_turn();
-    say_text('one more thing');
+    say_text('one more thing') if !$is_silent;
 }
 
 # A command, and what it prints.

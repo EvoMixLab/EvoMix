@@ -241,7 +241,8 @@ impl Journal {
             summary.requests = standing.requests();
             summary.waits_since = standing.waits_since();
             summary.running = running;
-            if begins {
+            if begins || (has_message && summary.choice_waits) {
+                // The agent tells it again as soon as it works with what was chosen.
                 summary.uses = Uses::default();
             }
             // What was chosen counts for it.

@@ -86,6 +86,10 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
         Counts::Already
     }
 
+    fn is_at_work(&self) -> bool {
+        !self.open.is_empty()
+    }
+
     fn receive(&mut self, output: &str) -> Step {
         match output.split_once(' ') {
             Some(("ready", session)) => {

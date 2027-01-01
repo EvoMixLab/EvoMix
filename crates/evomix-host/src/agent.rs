@@ -54,6 +54,10 @@ pub trait Agent: Send + 'static {
     /// Takes what a person has chosen. The host calls it only while the agent waits.
     fn choose(&mut self, choices: &Choices) -> Counts;
 
+    /// Whether it works on something. It can begin by itself, and think for a long time before its
+    /// first event.
+    fn is_at_work(&self) -> bool;
+
     /// Reads a line that the agent wrote.
     fn receive(&mut self, line: &str) -> Step;
 }

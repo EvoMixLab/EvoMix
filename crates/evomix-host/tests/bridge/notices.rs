@@ -49,11 +49,14 @@ fn problem(talk: &mut Talk, kind: &str, detail: &str) {
 #[test]
 fn waiting_is_held_back_while_work_that_claude_code_started_itself_runs() -> TestResult {
     let mut talk = ready()?;
+    assert!(!talk.is_at_work());
     own_work(&mut talk, "started");
+    assert!(talk.is_at_work(), "it has not said anything yet");
     talk.update(chunk(Some("m1"), "Background"));
     assert_eq!(talk.take_events(), [text("Background")]);
     ended(&mut talk);
     assert_eq!(talk.take_events(), [Event::Waiting]);
+    assert!(!talk.is_at_work());
     Ok(())
 }
 

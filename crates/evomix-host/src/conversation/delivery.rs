@@ -80,7 +80,12 @@ impl<A: Agent> Delivery<A> {
 
     /// Whether the agent has something to do, or will have it in a moment.
     pub fn is_at_work(&self) -> bool {
-        !self.is_ready || self.is_working || !self.waiting.is_empty()
+        !self.is_ready || self.works() || !self.waiting.is_empty()
+    }
+
+    /// Whether it works, also on something of its own that it has not said anything about.
+    fn works(&self) -> bool {
+        self.is_working || self.agent.is_at_work()
     }
 
     /// Takes what a person has chosen, while the agent waits. Returns whether it has to wait for the next
@@ -95,7 +100,7 @@ impl<A: Agent> Delivery<A> {
     pub fn takes_next(&self) -> Result<bool, SendError> {
         match self.choice {
             Counts::Already => Ok(true),
-            _ if self.is_working => Err(SendError::AtWork),
+            _ if self.works() => Err(SendError::AtWork),
             choice => Ok(choice == Counts::WithNextText),
         }
     }
@@ -254,11 +259,14 @@ impl<A: Agent> Delivery<A> {
     }
 
     /// An agent whose turn fails is about to wait, or to go. What a person has chosen for a text does
-    /// not count in a turn that runs already.
+    /// not count in a turn that runs already, even if the agent has not said anything in it.
     fn takes_messages(&self) -> bool {
-        let joins = !self.has_failed && self.choice == Counts::Already;
-        let while_working = A::TAKES_MESSAGES_WHILE_WORKING && joins;
-        self.is_ready && !self.is_over && (while_working || !self.is_working)
+        let joins = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
+        let is_free = match self.choice {
+            Counts::Already => joins || !self.is_working,
+            _ => !self.works(),
+        };
+        self.is_ready && !self.is_over && is_free
     }
 
     /// How many of the messages that wait fit into one text, and the attachments of each different

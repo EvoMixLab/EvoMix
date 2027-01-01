@@ -29,6 +29,10 @@ fn a_person_can_choose_only_while_the_agent_waits() {
     assert!(delivery.is_at_work(), "it answers");
     delivery.receive("waiting");
     assert!(!delivery.is_at_work());
+    delivery.receive("thinks");
+    assert!(delivery.is_at_work(), "it has begun something by itself");
+    delivery.receive("waiting");
+    assert!(!delivery.is_at_work());
 
     delivery.message(2, message_with("b", &["f"]));
     assert!(delivery.is_at_work(), "somebody looks at the files");
@@ -52,11 +56,16 @@ fn a_choice_waits_until_the_agent_gets_a_message() {
 
 #[test]
 fn a_message_after_a_choice_does_not_join_what_the_agent_does_by_itself() {
-    for (name, takes_it_then) in [("next", true), ("later", false)] {
+    for (name, begins, takes_it_then) in [
+        ("next", "y", true),
+        ("later", "y", false),
+        ("next", "thinks", true),
+        ("later", "thinks", false),
+    ] {
         let mut delivery = answered();
         delivery.choose(&model(name));
 
-        delivery.receive("y");
+        delivery.receive(begins);
 
         let refused = delivery.takes_next();
         assert!(matches!(refused, Err(SendError::AtWork)), "{refused:?}");
@@ -72,15 +81,27 @@ fn a_message_after_a_choice_does_not_join_what_the_agent_does_by_itself() {
 /// While somebody looks at its files, the agent can begin to work by itself.
 #[test]
 fn a_text_with_other_values_begins_an_answer_of_its_own() {
-    let mut delivery = answered();
-    delivery.choose(&model("next"));
-    delivery.message(2, message_with("b", &["f"]));
-    delivery.receive("y");
+    for begins in ["y", "thinks"] {
+        let mut delivery = answered();
+        delivery.choose(&model("next"));
+        delivery.message(2, message_with("b", &["f"]));
+        delivery.receive(begins);
 
-    let given = delivery.found(found(&[&["f"]]));
+        let given = delivery.found(found(&[&["f"]]));
 
-    assert_eq!(given, Reaction::default());
-    assert_eq!(delivery.receive("waiting"), looks(&[&["f"]], []));
-    let given = delivery.found(found(&[&["f"]]));
-    assert_eq!(given, reaction(["file /f", "b"], []));
+        assert_eq!(given, Reaction::default(), "{begins}");
+        assert_eq!(delivery.receive("waiting"), looks(&[&["f"]], []));
+        let given = delivery.found(found(&[&["f"]]));
+        assert_eq!(given, reaction(["file /f", "b"], []));
+    }
+}
+
+/// Only a choice makes a message wait for that.
+#[test]
+fn a_message_without_a_choice_goes_to_an_agent_that_has_not_said_anything() {
+    let mut delivery = asked::<false>("a");
+    delivery.receive("taken, x, waiting");
+    delivery.receive("thinks");
+
+    assert_eq!(delivery.message(2, message("b")), reaction(["b"], []));
 }

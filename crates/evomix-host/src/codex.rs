@@ -193,6 +193,10 @@ impl Agent for Codex {
         self.settings.choose(choices)
     }
 
+    fn is_at_work(&self) -> bool {
+        self.turns.is_at_work()
+    }
+
     fn receive(&mut self, line: &str) -> Step {
         let step = self.read(line);
         self.turns.answer.end_at(&step);

@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::replay::Talk;
-use crate::thread::{accept, notify, ready, start_turn};
+use crate::thread::{accept, end_turn, notify, ready, start_turn};
 
 fn choices(mode: Mode, model: &str, effort: &str) -> Choices {
     Choices {
@@ -118,6 +118,21 @@ fn another_model_can_give_one_answer() -> TestResult {
     let models = ["example-model", "other-model", "example-model"];
     let told = models.map(|model| uses(Mode::ReadOnly, model, None));
     assert_eq!(talk.uses, told);
+    Ok(())
+}
+
+/// It can begin a turn by itself, and think for a long time before it says anything.
+#[test]
+fn codex_is_at_work_as_long_as_a_turn_runs() -> TestResult {
+    let mut talk = ready()?;
+    assert!(!talk.is_at_work());
+
+    start_turn(&mut talk, "turn-1");
+
+    assert!(talk.is_at_work());
+    assert_eq!(talk.take_events(), []);
+    end_turn(&mut talk, "turn-1");
+    assert!(!talk.is_at_work());
     Ok(())
 }
 
