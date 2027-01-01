@@ -46,7 +46,8 @@ impl OpenRequest {
 
     fn approval(approval: Approval, whole: bool) -> Self {
         Self {
-            details: fields(&approval.details, whole),
+            // They show in lines, which cannot say that something is missing.
+            details: fields(&approval.details, true),
             offers: approval.grants.iter().map(Offer::from).collect(),
             only_subagent: approval.only_subagent,
             ..Self::action(approval.action, whole)
@@ -161,8 +162,9 @@ fn unknown() -> Problem {
     Problem::new(ProblemCode::Database, None, Some(reason))
 }
 
+/// It has no gap, because the panel has no place to say so.
 pub(super) fn name(text: &str) -> Exact {
-    Exact::new(text, Role::Name, false)
+    Exact::new(text, Role::Name, true)
 }
 
 fn names(texts: &[String]) -> Vec<Exact> {

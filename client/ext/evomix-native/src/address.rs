@@ -31,7 +31,6 @@ impl Address {
         // A host alone has neither a name in front of it nor a path.
         let is_host = whole.host.original.as_deref() == Some(host);
         let technical = whole.technical.filter(|_| is_host);
-        let part = |text| Exact::new(text, Role::Name, false);
         Self {
             start: part(""),
             host: part(host),
@@ -50,7 +49,6 @@ impl Address {
         });
         let place = place.unwrap_or(address.len()..address.len());
         let (start, host) = (&address[..place.start], &address[place.clone()]);
-        let part = |text| Exact::new(text, Role::Name, false);
         Self {
             start: part(start),
             host: part(host),
@@ -58,6 +56,11 @@ impl Address {
             technical: technical.filter(|technical| !technical.eq_ignore_ascii_case(host)),
         }
     }
+}
+
+/// It has no gap, because the panel has no place to say so.
+fn part(text: &str) -> Exact {
+    Exact::new(text, Role::Name, true)
 }
 
 /// The host as a browser understands it.

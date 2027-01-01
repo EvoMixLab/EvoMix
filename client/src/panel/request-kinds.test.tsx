@@ -47,7 +47,8 @@ describe("a request", () => {
     expect(inside.has("src")).toBe(true);
     expect(inside.has("Outside web-shop")).toBe(false);
 
-    for (const path of ["/etc/hosts", "/code/web-shop/../notes", "/code/web-shop-old/a"]) {
+    const others = ["/etc/hosts", "/code/web-shop/../notes", "/code/web-shop-old/a", "~/.ssh"];
+    for (const path of others) {
       const { has } = await openOne(asks("read", { text: exact(path) }));
       expect(has(path)).toBe(true);
       expect(has("Outside web-shop")).toBe(true);

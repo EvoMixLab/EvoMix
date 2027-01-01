@@ -93,6 +93,13 @@ fn a_host_that_people_could_mistake_has_its_technical_form() {
 }
 
 #[test]
+fn a_long_address_shows_to_its_end() {
+    let (start, end) = ("https://example.com", format!("/?{}", "a".repeat(100_000)));
+
+    assert_eq!(parts(&format!("{start}{end}")).2, end);
+}
+
+#[test]
 fn what_is_no_address_stays_in_one_piece() {
     for address in ["example.com", "", "mailto:a@example.com"] {
         let expected = (address.to_owned(), String::new(), String::new(), None);

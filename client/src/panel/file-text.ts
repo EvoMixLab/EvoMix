@@ -14,10 +14,10 @@ export function pathPieces({ pieces }: Exact, folder: string): ExactPiece[] {
   return [{ ...first, text }, ...others];
 }
 
-/** Whether a path leads out of the folder of the session. One without a folder begins in there. */
+/** Whether a path leads out of the folder of the session. One like "src/a.ts" begins in there. */
 export function isOutside(path: Exact, folder: string): boolean {
   const text = plain(path);
-  const isInside = !text.startsWith("/") || text === folder || text.startsWith(`${folder}/`);
+  const isInside = !/^[/~]/.test(text) || text === folder || text.startsWith(`${folder}/`);
   return !isInside || text.split("/").includes("..");
 }
 

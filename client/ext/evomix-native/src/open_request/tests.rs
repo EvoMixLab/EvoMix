@@ -316,6 +316,26 @@ fn a_plan_says_if_markdown_would_hide_a_part_of_it() {
 }
 
 #[test]
+fn nothing_is_left_out_where_the_panel_could_not_say_so() {
+    let long = "a".repeat(100_000);
+    let mut asked = request(npm_test(Vec::new()));
+    if let About::Approval(approval) = &mut asked.about {
+        approval.details = vec![protocol::Detail {
+            name: "prompt".to_owned(),
+            value: long.clone(),
+        }];
+        approval.grants = vec![Grant::Rules(vec![long.clone()])];
+    }
+
+    let opened = open(asked);
+
+    let detail = opened.details.first().map(|detail| &detail.value);
+    assert_eq!(original(detail).len(), long.len());
+    let rule = opened.offers.first().and_then(|offer| offer.texts.first());
+    assert_eq!(original(rule).len(), long.len());
+}
+
+#[test]
 fn offers_name_what_they_cover() {
     let text = |text: &str| text.to_owned();
     let mut asked = request(npm_test(Vec::new()));
