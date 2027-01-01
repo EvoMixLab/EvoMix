@@ -1,4 +1,4 @@
-use std::ffi::OsStr;
+use std::ffi::{OsStr, OsString};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::{env, fmt, io};
@@ -16,8 +16,23 @@ use crate::{Environment, Version};
 /// What macOS has in the place of Git until somebody installs the developer tools.
 const PLACEHOLDER: &str = "/usr/bin/git";
 
-pub(super) async fn path_of(environment: &Environment, root: &Path) -> Result<PathBuf, GitError> {
-    let folders = environment.get("PATH").unwrap_or_default();
+/// The folders in the `PATH` of the person whose programs count. An agent could have written those in the
+/// folder of the session, and one such as `bin` would be there, too, because Git works there.
+pub(super) async fn outside(environment: &Environment, root: &Path) -> Result<OsString, GitError> {
+    let folders = environment.get("PATH").unwrap_or_default().to_owned();
+    let root = root.to_owned();
+    let asked = spawn_blocking(move || {
+        // One that leads in circles has no programs.
+        let is_outside = |folder: &PathBuf| {
+            folder.is_absolute() && matches!(leads_through(folder, &root), Ok(false))
+        };
+        env::join_paths(env::split_paths(&folders).filter(is_outside)).unwrap_or_default()
+    });
+    let asked = asked.await;
+    asked.map_err(|error| GitError::from_system("--version", &error.into()))
+}
+
+pub(super) async fn path_of(folders: &OsStr, root: &Path) -> Result<PathBuf, GitError> {
     for folder in env::split_paths(folders) {
         if let Some(git) = find_outside(root, folder.as_os_str(), "git").await?
             && !is_placeholder(&git, folders, root).await?
@@ -69,8 +84,8 @@ async fn is_placeholder(git: &Path, folders: &OsStr, root: &Path) -> Result<bool
     Ok(!are_there)
 }
 
-pub(super) async fn version_of(git: &Path, environment: &Environment) -> Result<Version, GitError> {
-    let mut command = without_variables(git, environment);
+pub(super) async fn version_of(git: &Path, folders: &OsStr) -> Result<Version, GitError> {
+    let mut command = without_variables(git, folders);
     command.arg("--version");
     let printed = match run("--version", command, Vec::new()).await {
         Err(GitError::Failed { reason, .. }) => return Err(no_version(git, &reason)),

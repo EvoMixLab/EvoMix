@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs;
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 
 use evomix_host::Environment;
@@ -117,7 +118,6 @@ async fn passes_on_nothing_else() -> TestResult {
     for (name, value) in [
         ("core.fsmonitor", "program"),
         ("core.hooksPath", "hooks"),
-        ("core.worktree", "/another"),
         ("core.trustctime", "false"),
         ("core.checkStat", "minimal"),
         ("core.ignoreStat", "true"),
@@ -225,15 +225,23 @@ async fn a_repository_around_a_folder_has_no_say() -> TestResult {
 #[tokio::test]
 async fn settings_for_some_folders_count_as_in_git() -> TestResult {
     let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
+    let shop = lab.repository("work/shop")?;
+    // Git compares the path of the link and the one to which it leads.
+    let linked = lab.repository("work/linked")?;
+    let elsewhere = lab.place.join("linked.git");
+    fs::rename(linked.join(".git"), &elsewhere)?;
+    symlink(&elsewhere, linked.join(".git"))?;
     let of_the_person = lab.home.join(".gitconfig");
     fs::write(lab.home.join("for-some"), "[core]\neol = crlf\n")?;
     let git = git(&[("HOME", &lab.home)]).await?;
-    for condition in ["gitdir", "worktree"] {
+    for (condition, shop) in ["gitdir", "worktree"]
+        .iter()
+        .flat_map(|condition| [(*condition, &shop), (*condition, &linked)])
+    {
         let place = lab.place.display();
-        let settings = format!("[includeIf \"{condition}:{place}/\"]\npath = for-some\n");
+        let settings = format!("[includeIf \"{condition}:{place}/work/\"]\npath = for-some\n");
         fs::write(&of_the_person, settings)?;
-        let mut asked = lab.git_command(&shop);
+        let mut asked = lab.git_command(shop);
         asked.env("GIT_CONFIG_GLOBAL", &of_the_person);
         let answer = asked
             .args(["config", "--default=none", "core.eol"])
@@ -241,10 +249,11 @@ async fn settings_for_some_folders_count_as_in_git() -> TestResult {
         let of_git = String::from_utf8(answer.stdout)?;
         assert!(condition == "worktree" || of_git == "crlf\n", "{of_git:?}");
 
-        let options = passed_on(&git, &shop).await?;
+        let options = passed_on(&git, shop).await?;
 
         let passed_on = options.get("core.eol").map_or("none", String::as_str);
-        assert_eq!(passed_on, of_git.trim_end(), "{condition}");
+        let case = format!("{condition} {}", shop.display());
+        assert_eq!(passed_on, of_git.trim_end(), "{case}");
     }
     Ok(())
 }
@@ -360,6 +369,30 @@ async fn a_repository_without_files_is_an_error() -> TestResult {
         let worktree = passed_on(&git, &trees.join("main")).await?;
         assert_eq!(worktree["core.symlinks"], "true");
     }
+    Ok(())
+}
+
+/// In a snapshot, all of them would be missing.
+#[tokio::test]
+async fn a_repository_with_its_files_elsewhere_is_an_error() -> TestResult {
+    let lab = Lab::new()?;
+    let (library, shop) = (lab.repository("library")?, lab.repository("shop")?);
+    let other = lab.place.join("other ");
+    fs::create_dir(&other)?;
+    let git = git(&[("HOME", &lab.home)]).await?;
+    let library = library.display().to_string();
+    lab.git(&shop, &["submodule", "--quiet", "add", &library, "inner"])?;
+    // The settings of a submodule name its own folder.
+    let inner = shop.join("inner");
+    assert!(!lab.git(&inner, &["config", "core.worktree"])?.is_empty());
+    assert_eq!(passed_on(&git, &inner).await?["core.symlinks"], "true");
+
+    lab.git(&shop, &["config", "core.worktree", "../../other "])?;
+    let error = Settings::read(&git, &root(&shop).await?).await.err();
+
+    let reason = format!("the files of this repository are in {}", other.display());
+    let words = format!("git rev-parse failed: {reason}");
+    assert_eq!(error.ok_or("they are elsewhere")?.to_string(), words);
     Ok(())
 }
 

@@ -6,9 +6,7 @@ use std::{env, fs};
 use evomix_host::changes::{Git, GitError};
 
 use crate::TestResult;
-#[cfg(target_os = "macos")]
-use crate::support::Lab;
-use crate::support::{program, with_path};
+use crate::support::{Lab, program, with_path};
 
 /// Where an agent works, if that does not matter. None of the programs is there.
 const SESSION: &str = "/var/empty";
@@ -189,5 +187,25 @@ async fn the_git_of_macos_counts_with_its_tools() -> TestResult {
     let words = "No such file or directory (os error 2)";
     let words = format!("git --version failed: {}: {words}", select.display());
     assert_eq!(error.to_string(), words);
+    Ok(())
+}
+
+/// A `git` that is a script finds its own programs in the `PATH`.
+#[tokio::test]
+async fn nothing_from_the_folder_of_the_session_is_started() -> TestResult {
+    let lab = Lab::new()?;
+    let (shop, tools) = (lab.place.join("shop"), lab.home.join("tools"));
+    let started = lab.place.join("started").display().to_string();
+    program(&shop.join("bin"), "helper", &format!("echo > '{started}'"))?;
+    program(&tools, "helper", "echo 'git version 9.0.0'")?;
+    let outside = program(&tools, "git", "exec helper")?;
+    symlink(shop.join("bin"), lab.home.join("link"))?;
+
+    for inside in [shop.join("bin"), lab.home.join("link")] {
+        let folders = [inside, tools.clone()];
+        let git = Git::find(with_path(folders)?, &shop).await;
+        assert!(!Path::new(&started).exists());
+        assert_eq!(git?.path(), outside);
+    }
     Ok(())
 }
