@@ -19,6 +19,8 @@ export interface ConversationRowProps {
   isBusy: boolean;
   /** Whether the agent still writes this answer. */
   isGrowing: boolean;
+  /** Whether a text is on its way to the host. */
+  isSending: boolean;
   /** Only where sending the last message again can help. */
   onSendAgain?: () => void;
 }
@@ -49,7 +51,12 @@ export function ConversationRow(props: ConversationRowProps) {
         <ToolRow row={row()} calls={props.conversation.calls} />
       </If>
       <If when={isTrouble(kind())}>
-        <Trouble row={row()} agent={props.agent} onSendAgain={props.onSendAgain} />
+        <Trouble
+          row={row()}
+          agent={props.agent}
+          isSending={props.isSending}
+          onSendAgain={props.onSendAgain}
+        />
       </If>
       <If when={kind() === "stopped"}>
         <Text class="text-center text-xs text-muted-foreground">{t("session.stopped")}</Text>

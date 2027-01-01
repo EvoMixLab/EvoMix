@@ -20,6 +20,8 @@ export interface TroubleProps {
   /** Its kind is "problem", "ended" or "interrupted". */
   row: Row;
   agent: string;
+  /** Whether a text is on its way to the host. The next one waits. */
+  isSending: boolean;
   onSendAgain?: () => void;
 }
 
@@ -27,7 +29,9 @@ export interface TroubleProps {
 export function Trouble(props: TroubleProps) {
   const actions = () => {
     const onPress = props.onSendAgain;
-    return onPress ? [{ label: t("session.sendAgain"), icon: RotateCcw, onPress }] : [];
+    if (!onPress) return [];
+    const label = t("session.sendAgain");
+    return [{ label, icon: RotateCcw, loading: props.isSending, onPress }];
   };
   return (
     <Notice

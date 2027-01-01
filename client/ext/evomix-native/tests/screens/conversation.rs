@@ -3,7 +3,7 @@
 use std::fs;
 use std::os::unix::fs::symlink;
 
-use nsh_core::{Point, Points};
+use nsh_core::{Command, Point, Points};
 use nsh_testing::Headless;
 
 use crate::TestResult;
@@ -14,6 +14,7 @@ const SEND: &str = "role:button[Send]";
 const SEND_AGAIN: &str = "role:button[Send Again]";
 const STOP: &str = "role:button[Stop]";
 const LIST: &str = "id:conversation";
+const TO_END: &str = "role:button[Go to the End]";
 
 /// The app with the session that began with this text.
 fn open(world: &World, text: &str) -> TestResult<Headless> {
@@ -32,6 +33,17 @@ fn send(app: &mut Headless, text: &str) -> TestResult {
         screen.enabled(SEND) == Ok(true)
     })?;
     app.press(SEND)?;
+    Ok(())
+}
+
+/// Waits for the button, which is busy until the host has answered the last send.
+fn send_again(app: &mut Headless) -> TestResult {
+    app.wait_until("a way to send again", PATIENCE, |screen| {
+        screen
+            .accessibility_state(SEND_AGAIN)
+            .is_ok_and(|state| !state.busy)
+    })?;
+    app.press(SEND_AGAIN)?;
     Ok(())
 }
 
@@ -71,6 +83,47 @@ fn scrolling_up_reads_the_beginning() -> TestResult {
     }
 
     Err("the beginning does not come".into())
+}
+
+/// Scrolls up, and forgets every scroll until now.
+fn leave_the_end(app: &mut Headless) -> TestResult {
+    app.wheel(LIST, Point::new(Points(0.0), Points(-5_000.0)))?;
+    app.expect(TO_END)?;
+    app.clear_commands();
+    Ok(())
+}
+
+fn has_glided(app: &Headless) -> bool {
+    app.screen().commands().iter().any(|(_, command)| {
+        matches!(
+            command,
+            Command::ScrollTo { animated: true, .. } | Command::ScrollToEnd { animated: true }
+        )
+    })
+}
+
+#[test]
+fn the_end_comes_without_a_glide_for_people_who_want_less_motion() -> TestResult {
+    let world = World::new(&[])?;
+    world.work_before("work 40")?;
+    let mut app = open(&world, "work 40")?;
+    app.expect("text:The last words.")?;
+
+    for wants_less in [false, true] {
+        app.set_environment("motion", |environment| {
+            environment.reduce_motion = wants_less;
+        })?;
+        leave_the_end(&mut app)?;
+        app.press(TO_END)?;
+        app.wait_for_gone(TO_END, PATIENCE)?;
+        let after_press = has_glided(&app);
+        leave_the_end(&mut app)?;
+        send(&mut app, "say more")?;
+        app.wait_for_gone(TO_END, PATIENCE)?;
+
+        assert_eq!([after_press, has_glided(&app)], [!wants_less; 2]);
+    }
+    Ok(())
 }
 
 #[test]
@@ -178,8 +231,7 @@ fn send_again_shows_only_when_nothing_has_happened() -> TestResult {
     let mut app = open(&world, "say hello")?;
 
     send(&mut app, "fail Out of credit")?;
-    app.expect(SEND_AGAIN)?;
-    app.press(SEND_AGAIN)?;
+    send_again(&mut app)?;
     app.wait_until("a second failure", PATIENCE, |screen| {
         screen.count("text:Out of credit") == Ok(2)
     })?;

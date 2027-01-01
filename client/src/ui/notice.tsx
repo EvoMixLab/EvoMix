@@ -9,6 +9,8 @@ export type NoticeTone = "neutral" | "warning" | "destructive";
 export interface NoticeAction {
   label: string;
   icon?: IconNode;
+  /** It is under way, so a press does nothing. */
+  loading?: boolean;
   onPress: () => void;
 }
 
@@ -47,13 +49,14 @@ export function Notice(props: NoticeProps) {
         </View>
         <If when={props.actions?.length}>
           <View class="flex-row flex-wrap gap-2">
-            <Each of={props.actions} key="index">
+            <Each of={props.actions} key={({ label }) => label}>
               {(action) => (
                 <Button
                   label={action().label}
                   icon={action().icon}
                   variant="outline"
                   size="small"
+                  loading={action().loading}
                   onPress={() => action().onPress()}
                 />
               )}

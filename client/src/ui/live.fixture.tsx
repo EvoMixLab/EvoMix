@@ -65,6 +65,8 @@ function Finishing() {
         onSend={() => sent.set("agent sent")}
         working={working()}
         onStop={finishLater}
+        // Keys that go elsewhere have to let Return send, too.
+        onPage={() => {}}
       />
       <Text>{sent()}</Text>
     </View>
