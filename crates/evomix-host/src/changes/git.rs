@@ -4,6 +4,7 @@ use std::{env, fmt, io};
 
 use tokio::process::Command;
 
+use super::Root;
 use crate::output::{Ended, answer_to};
 use crate::{Environment, Version};
 
@@ -97,9 +98,9 @@ impl Git {
         command
     }
 
-    /// With the settings of the person, and of the repository with this folder. Only for `config --list`
+    /// With the settings of the person, and of the repository in this folder. Only for `config --list`
     /// and `rev-parse`, which never start a program.
-    pub(super) fn reading(&self, repository: Option<&Path>) -> Command {
+    pub(super) fn reading(&self, root: &Root) -> Command {
         let mut command = without_variables(&self.path, &self.environment);
         command.envs([
             ("GIT_OPTIONAL_LOCKS", "0"),
@@ -118,11 +119,12 @@ impl Git {
                 command.env(name, value);
             }
         }
+        // Some settings count only for files in certain folders.
+        command.arg("-C").arg(&root.folder);
         // Without this, Git would also look for a repository in the folders around.
-        command.arg(with_path(
-            "--git-dir=",
-            repository.unwrap_or(Path::new("/dev/null")),
-        ));
+        let own = root.git.as_ref().map(|git| git.own.as_path());
+        let own = own.unwrap_or(Path::new("/dev/null"));
+        command.arg(with_path("--git-dir=", own));
         command
     }
 }
@@ -201,7 +203,8 @@ impl fmt::Display for GitError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Missing => {
-                formatter.write_str("git is not in the PATH, or only in the folder of the session")
+                let places = "not in the PATH, or only in the folder of the session";
+                write!(formatter, "git is not installed, {places}")
             }
             Self::TooOld { path, found } => write!(
                 formatter,

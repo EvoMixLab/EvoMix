@@ -43,14 +43,13 @@ pub struct Settings {
 impl Settings {
     /// Asks the person's Git, and the disk about a folder without a repository.
     pub async fn read(git: &Git, root: &Root) -> Result<Self, GitError> {
-        let own = root.git.as_ref().map(|git| git.own.as_path());
-        let mut command = git.reading(own);
+        let mut command = git.reading(root);
         command.args(["config", "--list", "-z"]);
-        let (sha256, list) = join!(uses_sha256(git, own), run("config", command, Vec::new()));
+        let (sha256, list) = join!(uses_sha256(git, root), run("config", command, Vec::new()));
         // First, because without a repository that Git can use, the list would lack its settings.
         let sha256 = sha256?;
         let mut known = Known::from(list?.output.as_slice());
-        if own.is_none() {
+        if root.git.is_none() {
             let folder = root.folder.clone();
             let asked = spawn_blocking(move || ignores_capitals(&folder)).await;
             let asked = asked.map_err(|error| GitError::from_system("config", &error.into()))?;
@@ -76,11 +75,11 @@ impl Settings {
 
 /// Asks Git itself, because it does not take the format, or whether there are files, from every place that
 /// `config --list` lists.
-async fn uses_sha256(git: &Git, repository: Option<&Path>) -> Result<bool, GitError> {
-    if repository.is_none() {
+async fn uses_sha256(git: &Git, root: &Root) -> Result<bool, GitError> {
+    if root.git.is_none() {
         return Ok(false);
     }
-    let mut command = git.reading(repository);
+    let mut command = git.reading(root);
     command.args(["rev-parse", "--show-object-format", "--is-bare-repository"]);
     let printed = run("rev-parse", command, Vec::new()).await?.output;
     let reason = match printed.as_slice() {

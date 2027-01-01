@@ -221,6 +221,34 @@ async fn a_repository_around_a_folder_has_no_say() -> TestResult {
     Ok(())
 }
 
+/// The second condition came with 2.56. Before that, it is never true.
+#[tokio::test]
+async fn settings_for_some_folders_count_as_in_git() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let of_the_person = lab.home.join(".gitconfig");
+    fs::write(lab.home.join("for-some"), "[core]\neol = crlf\n")?;
+    let git = git(&[("HOME", &lab.home)]).await?;
+    for condition in ["gitdir", "worktree"] {
+        let place = lab.place.display();
+        let settings = format!("[includeIf \"{condition}:{place}/\"]\npath = for-some\n");
+        fs::write(&of_the_person, settings)?;
+        let mut asked = lab.git_command(&shop);
+        asked.env("GIT_CONFIG_GLOBAL", &of_the_person);
+        let answer = asked
+            .args(["config", "--default=none", "core.eol"])
+            .output()?;
+        let of_git = String::from_utf8(answer.stdout)?;
+        assert!(condition == "worktree" || of_git == "crlf\n", "{of_git:?}");
+
+        let options = passed_on(&git, &shop).await?;
+
+        let passed_on = options.get("core.eol").map_or("none", String::as_str);
+        assert_eq!(passed_on, of_git.trim_end(), "{condition}");
+    }
+    Ok(())
+}
+
 /// Without a repository nobody has asked the disk yet, which `git init` does.
 #[tokio::test]
 async fn a_folder_without_a_repository_is_read_as_after_git_init() -> TestResult {

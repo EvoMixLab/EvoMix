@@ -96,10 +96,14 @@ async fn nothing_of_the_person_reaches_a_command() -> TestResult {
 async fn only_the_places_of_the_settings_reach_reading() -> TestResult {
     let (folder, git) = stand_in("exec /usr/bin/env")?;
 
-    let command = git.reading(None);
+    let root = Root {
+        folder: folder.path().to_owned(),
+        git: None,
+    };
+    let command = git.reading(&root);
     assert_eq!(command.as_std().get_current_dir(), Some(Path::new("/")));
     assert_eq!(
-        variables(git.reading(Some(folder.path()))).await?,
+        variables(command).await?,
         expected(&[
             "PATH=/usr/bin:/bin",
             "HOME=/home/person",
@@ -213,8 +217,12 @@ async fn a_program_that_never_ends_takes_too_long() -> TestResult {
     pause();
 
     let error = run("status", command, Vec::new()).await.err();
-
     assert_eq!(error, Some(GitError::TimedOut));
+
+    // Before it is known to be Git, the error names it.
+    let error = find::version_of(&git.path, &git.environment).await.err();
+    let reason = format!("{}: it took too long", git.path.display());
+    assert_eq!(error, Some(failed("--version", reason)));
     Ok(())
 }
 

@@ -59,7 +59,7 @@ async fn is_placeholder(git: &Path, folders: &OsStr, root: &Path) -> Result<bool
         return Ok(true);
     };
     let mut command = Command::new(&select);
-    // With the variables of `Git::command`, because others can lead to other tools.
+    // Without other variables, because they can lead to other tools.
     command.env_clear().env("PATH", folders).arg("-p");
     let ended = answer_to(&mut command, Vec::new()).await;
     let ended = ended.map_err(|error| no_version(&select, &error))?;
@@ -74,6 +74,7 @@ pub(super) async fn version_of(git: &Path, environment: &Environment) -> Result<
     command.arg("--version");
     let printed = match run("--version", command, Vec::new()).await {
         Err(GitError::Failed { reason, .. }) => return Err(no_version(git, &reason)),
+        Err(GitError::TimedOut) => return Err(no_version(git, &"it took too long")),
         printed => printed?.output,
     };
     let text = String::from_utf8_lossy(&printed);

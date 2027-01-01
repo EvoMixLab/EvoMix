@@ -240,7 +240,7 @@ async fn a_repository_is_what_git_takes_for_one() -> TestResult {
 }
 
 /// From a closed one Git goes on to the folders around, also from the folder itself. There, nobody would know
-/// why its repository does not count. At everything else that cannot be read, Git stops.
+/// why its repository does not count. At these other ones, Git stops.
 #[tokio::test]
 async fn what_cannot_be_read_is_an_error() -> TestResult {
     let lab = Lab::new()?;

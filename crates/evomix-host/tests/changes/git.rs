@@ -139,7 +139,7 @@ async fn a_git_from_the_folder_of_the_session_does_not_count() -> TestResult {
         .await?
         .err()
         .ok_or("all are inside")?;
-    let words = "git is not in the PATH, or only in the folder of the session";
+    let words = "git is not installed, not in the PATH, or only in the folder of the session";
     assert_eq!(error.to_string(), words);
     let found = find([&tools, &links, &other], &other).await??;
     assert_eq!(found.path(), inner);
