@@ -24,6 +24,8 @@ pub enum AttachError {
     Damaged,
     /// The copy cannot be written.
     Copy(io::Error),
+    /// The folder of the copies is a symbolic link. EvoMix does not change what a link points to.
+    Link,
     /// The record cannot be written.
     Store(StoreError),
 }
@@ -40,6 +42,7 @@ impl fmt::Display for AttachError {
             Self::LargeData => "the data is too large",
             Self::Damaged => "the picture is damaged",
             Self::Copy(reason) => return write!(formatter, "cannot write a copy: {reason}"),
+            Self::Link => "the folder of the copies is a symbolic link",
             Self::Store(failure) => return failure.fmt(formatter),
         };
         formatter.write_str(text)
