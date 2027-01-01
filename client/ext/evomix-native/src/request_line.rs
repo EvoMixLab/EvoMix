@@ -82,6 +82,8 @@ pub enum RequestOutcome {
     Refused,
     /// The person has answered the questions.
     Replied,
+    /// The answer does not fit the request.
+    Misfit,
     /// Somebody has answered it somewhere else.
     Elsewhere,
     /// The agent did not need the answer any more.
@@ -167,7 +169,7 @@ impl From<protocol::RequestLine> for RequestLine {
             Some(Outcome::Replied(replies)) => {
                 shown.replies = replies.into_iter().map(Reply::from).collect();
             }
-            Some(Outcome::Withdrawn(_) | Outcome::NotAnswered) | None => {}
+            Some(Outcome::Withdrawn(_) | Outcome::NotAnswered | Outcome::Misfit) | None => {}
         }
         shown
     }
@@ -179,6 +181,7 @@ impl From<&Outcome> for RequestOutcome {
             Outcome::Allowed { .. } => Self::Allowed,
             Outcome::Refused { .. } => Self::Refused,
             Outcome::Replied(_) => Self::Replied,
+            Outcome::Misfit => Self::Misfit,
             Outcome::Withdrawn(Why::Elsewhere) => Self::Elsewhere,
             Outcome::Withdrawn(Why::Over) => Self::Over,
             Outcome::Withdrawn(Why::Expired) => Self::Expired,

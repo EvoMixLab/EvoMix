@@ -108,7 +108,8 @@
     "elsewhere": "This was answered outside EvoMix.",
     "over": "%{agent} did not need an answer any more.",
     "expired": "The agent's own time limit has passed.",
-    "notAnswered": "Not answered"
+    "notAnswered": "Not answered",
+    "misfit": "The answer does not fit the request."
   },
   "permission": {
     "fileChanges": "all changes to files in %{folders}",

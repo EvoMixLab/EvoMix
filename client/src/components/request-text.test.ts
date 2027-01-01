@@ -122,6 +122,7 @@ describe("every decision has its text", () => {
     [{ outcome: "over", subagent: "Explore" }, "Explore did not need an answer any more."],
     [{ outcome: "expired" }, "The agent's own time limit has passed."],
     [{ outcome: "notAnswered" }, "Not answered"],
+    [{ outcome: "misfit" }, "The answer does not fit the request."],
   ];
   for (const [change, expected] of decisions) {
     test(expected, () => expect(decision(line(1, change), CODEX)).toBe(expected));
@@ -142,7 +143,15 @@ describe("every decision has its text", () => {
     for (const change of [{ outcome: "refused" as const, reason }, allowedFor(same)]) {
       expect(saysMore(line(1, change))).toBe(true);
     }
-    for (const outcome of ["allowed", "refused", "over", "expired", "notAnswered", null] as const) {
+    for (const outcome of [
+      "allowed",
+      "refused",
+      "over",
+      "expired",
+      "notAnswered",
+      "misfit",
+      null,
+    ] as const) {
       expect(saysMore(line(1, { outcome }))).toBe(false);
     }
   });

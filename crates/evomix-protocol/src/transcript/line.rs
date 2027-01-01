@@ -59,6 +59,8 @@ pub enum Outcome {
     },
     /// Each question with its answer.
     Replied(Vec<(String, Reply)>),
+    /// The answer does not fit the request, so none of it is shown.
+    Misfit,
     Withdrawn(Why),
     /// Its agent has gone before anybody answered.
     NotAnswered,
@@ -168,47 +170,66 @@ fn place(right: &Right) -> Option<&str> {
 pub fn outcome(asked: Asked, answer: Answer) -> Outcome {
     match answer {
         Answer::Allow { grants } => {
-            let places = grants.into_iter();
-            Outcome::Allowed {
-                grants: places
-                    .filter_map(|place| asked.grants.get(place).cloned())
-                    .collect(),
-                only_subagent: asked.only_subagent,
+            let chosen: Option<Vec<Grant>> = grants
+                .into_iter()
+                .map(|place| asked.grants.get(place).cloned())
+                .collect();
+            match chosen {
+                Some(grants) => Outcome::Allowed {
+                    grants,
+                    only_subagent: asked.only_subagent,
+                },
+                None => Outcome::Misfit,
             }
         }
         Answer::Refuse { reason, .. } => Outcome::Refused { reason },
-        Answer::Reply(values) => {
-            let values = values.into_iter().chain(iter::repeat(None));
-            let answered = asked.questions.into_iter().zip(values);
-            let replies = answered.map(|(question, value)| {
-                let reply = value.map_or(Reply::Nothing, |value| reply(&question.input, value));
-                (question.text, reply)
-            });
-            Outcome::Replied(replies.collect())
-        }
+        Answer::Reply(values) => replies(asked.questions, values),
     }
 }
 
-fn reply(input: &Input, value: Value) -> Reply {
+/// Each question with its answer. Fewer values than questions leave the rest unanswered, and more values do not fit.
+fn replies(questions: Vec<Question>, values: Vec<Option<Value>>) -> Outcome {
+    if values.len() > questions.len() {
+        return Outcome::Misfit;
+    }
+    let values = values.into_iter().chain(iter::repeat(None));
+    let replies: Option<Vec<(String, Reply)>> = questions
+        .into_iter()
+        .zip(values)
+        .map(|(question, value)| {
+            let reply = match value {
+                Some(value) => reply(&question.input, value)?,
+                None => Reply::Nothing,
+            };
+            Some((question.text, reply))
+        })
+        .collect();
+    replies.map_or(Outcome::Misfit, Outcome::Replied)
+}
+
+/// None when a chosen option is not among the options of the question.
+fn reply(input: &Input, value: Value) -> Option<Reply> {
     let words = match value {
         Value::Choice { places, own } => {
             let options = match input {
                 Input::Choice { options, .. } => options.as_slice(),
                 _ => &[],
             };
-            let chosen = places.iter().filter_map(|place| options.get(*place));
-            let labels = chosen.map(|option| option.label.as_str());
-            let words: Vec<_> = labels.chain(own.as_deref()).collect();
+            let labels: Vec<&str> = places
+                .iter()
+                .map(|place| options.get(*place).map(|option| option.label.as_str()))
+                .collect::<Option<_>>()?;
+            let words: Vec<&str> = labels.into_iter().chain(own.as_deref()).collect();
             words.join(", ")
         }
         Value::Text(text) => text,
         Value::Number(number) => number.to_string(),
-        Value::YesNo(yes) => return Reply::YesNo(yes),
-        Value::Hidden => return Reply::Hidden,
+        Value::YesNo(yes) => return Some(Reply::YesNo(yes)),
+        Value::Hidden => return Some(Reply::Hidden),
     };
     if words.is_empty() {
-        Reply::Nothing
+        Some(Reply::Nothing)
     } else {
-        Reply::Words(words)
+        Some(Reply::Words(words))
     }
 }

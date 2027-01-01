@@ -47,6 +47,7 @@ fn every_way_to_end_a_request_has_its_name() {
         (Outcome::Withdrawn(Why::Over), RequestOutcome::Over),
         (Outcome::Withdrawn(Why::Expired), RequestOutcome::Expired),
         (Outcome::NotAnswered, RequestOutcome::NotAnswered),
+        (Outcome::Misfit, RequestOutcome::Misfit),
     ] {
         let expected = RequestLine {
             outcome: Some(expected),
