@@ -19,6 +19,8 @@ struct MadeUp {
     events: Vec<Event>,
     /// The identifiers of the tool calls without a result.
     running: Vec<String>,
+    /// The identifiers of the tool calls that are over, which a request can still name.
+    finished: Vec<String>,
     /// The identifiers of the open requests, and who asks.
     requests: Vec<(&'static str, Asker)>,
     /// The first and the last message that the agent has not taken.
@@ -32,6 +34,7 @@ impl MadeUp {
             random: Rng::with_seed(seed),
             events: Vec::new(),
             running: Vec::new(),
+            finished: Vec::new(),
             requests: Vec::new(),
             open: None,
             has_agent: false,
@@ -123,30 +126,37 @@ impl MadeUp {
             _ => format!("again{}", self.random.u8(..3)),
         };
         self.running.retain(|running| *running != id);
+        self.finished.push(id.clone());
         finished(&id, self.random.bool())
     }
 
-    /// A subagent and a server can still wait for an answer afterwards.
+    /// Only a subagent can still wait for an answer after the turn has ended.
     fn end_the_turn(&mut self) {
-        let (over, open) = mem::take(&mut self.requests)
+        let (subagents, over): (Vec<_>, Vec<_>) = mem::take(&mut self.requests)
             .into_iter()
-            .partition(|(_, asker)| *asker == Asker::Agent);
-        self.requests = open;
-        let over: Vec<(&str, Asker)> = over;
+            .partition(|(_, asker)| *asker == Asker::Subagent);
+        self.requests = subagents;
         self.events.extend(over.iter().map(|(id, _)| withdrawn(id)));
         self.events.push(Event::Waiting);
     }
 
-    /// Asks for a tool call that runs, or for none.
+    /// Asks for a tool call that runs or is over, or for none.
     fn ask(&mut self) {
         let id = ["r", "s", "q", "p"][self.random.usize(..4)];
         if let Some(place) = self.requests.iter().position(|(open, _)| *open == id) {
             self.requests.remove(place);
             self.events.push(withdrawn(id));
         }
-        let call = self.random.choice(&self.running);
+        let calls: Vec<String> = self.running.iter().chain(&self.finished).cloned().collect();
+        let call = self.random.choice(&calls);
         let call = call.filter(|_| self.random.u8(..5) < 3);
-        let askers = [Asker::Agent, Asker::Agent, Asker::Subagent, Asker::Server];
+        let askers = [
+            Asker::Agent,
+            Asker::Agent,
+            Asker::Subagent,
+            Asker::Server,
+            Asker::Form,
+        ];
         let asker = askers[self.random.usize(..askers.len())];
         self.events.push(asked(id, call.map(String::as_str), asker));
         self.requests.push((id, asker));
@@ -173,6 +183,7 @@ impl MadeUp {
     fn end(&mut self) -> Event {
         self.has_agent = false;
         self.running.clear();
+        self.finished.clear();
         self.requests.clear();
         match self.random.u8(..3) {
             0 => Event::Stopped,

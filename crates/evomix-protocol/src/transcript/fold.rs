@@ -77,8 +77,11 @@ impl Fold {
                 self.push(number, content);
             }
             Event::ToolFinished { id, failed, .. } => {
-                let event = number;
-                self.step(Step::Finished { id, failed, event });
+                self.step(Step::Finished {
+                    id,
+                    failed,
+                    event: number,
+                });
             }
             Event::Asked { id, request } => self.ask(number, id, *request),
             Event::Answered { id, answer } => self.step(Step::Answered { id, answer }),

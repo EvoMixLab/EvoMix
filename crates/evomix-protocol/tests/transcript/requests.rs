@@ -127,6 +127,9 @@ fn only_a_row_of_the_agent_itself_ends_an_answer() {
         (Asker::Agent, Some("t"), &["12"]),
         (Asker::Subagent, None, &["12"]),
         (Asker::Server, None, &["12"]),
+        (Asker::Server, Some("t"), &["12"]),
+        (Asker::Form, None, &["12"]),
+        (Asker::Form, Some("t"), &["12"]),
     ] {
         let events = [
             started("t", "ls"),
@@ -161,4 +164,67 @@ fn a_request_does_not_say_that_the_agent_is_at_work() {
         rows(&[started("t", "ls")]),
         [tool("ls", ToolStatus::Running, None)]
     );
+}
+
+#[test]
+fn a_request_about_a_finished_call_stands_at_its_row() {
+    let mut events = vec![
+        started("t", "ls"),
+        finished("t", false),
+        asked("r", Some("t"), Asker::Agent),
+    ];
+    let waits = asking_tool("ls", ToolStatus::Waiting, Some(2), &[line(3, None)]);
+    assert_eq!(rows(&events), [waits]);
+
+    events.push(allowed("r"));
+    let done = asking_tool("ls", ToolStatus::Done, Some(2), &[line(3, ALLOWED)]);
+    assert_eq!(rows(&events), [done]);
+}
+
+#[test]
+fn a_call_that_finishes_while_its_request_is_open_waits_for_the_answer() {
+    let mut events = vec![
+        started("t", "ls"),
+        asked("r", Some("t"), Asker::Agent),
+        finished("t", false),
+    ];
+    let waits = asking_tool("ls", ToolStatus::Waiting, Some(3), &[line(2, None)]);
+    assert_eq!(rows(&events), [waits]);
+
+    events.push(allowed("r"));
+    let done = asking_tool("ls", ToolStatus::Done, Some(3), &[line(2, ALLOWED)]);
+    assert_eq!(rows(&events), [done]);
+}
+
+#[test]
+fn a_finished_call_is_judged_by_its_requests_as_a_running_one_is() {
+    for (failed, answer, status, outcome) in [
+        (true, refused("r"), ToolStatus::Refused, REFUSED),
+        (false, refused("r"), ToolStatus::Done, REFUSED),
+        (true, allowed("r"), ToolStatus::Failed, ALLOWED),
+    ] {
+        let events = [
+            started("t", "ls"),
+            finished("t", failed),
+            asked("r", Some("t"), Asker::Agent),
+            answer,
+        ];
+        let expected = asking_tool("ls", status, Some(2), &[line(3, outcome)]);
+        assert_eq!(rows(&events), [expected]);
+    }
+}
+
+#[test]
+fn a_call_that_is_over_keeps_its_status_when_its_agent_goes() {
+    let events = [
+        started("t", "ls"),
+        finished("t", false),
+        asked("r", Some("t"), Asker::Agent),
+        Event::Stopped,
+    ];
+    let expected = [
+        asking_tool("ls", ToolStatus::Done, Some(2), &[line(3, NOT_ANSWERED)]),
+        Content::Stopped,
+    ];
+    assert_eq!(rows(&events), expected);
 }

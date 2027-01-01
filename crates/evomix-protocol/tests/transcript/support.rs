@@ -59,7 +59,10 @@ pub fn ended() -> Event {
 pub enum Asker {
     Agent,
     Subagent,
+    /// An MCP server that asks the person to do something on a web page.
     Server,
+    /// An MCP server that asks with a form.
+    Form,
 }
 
 /// A request for this tool call, or for none.
@@ -69,6 +72,11 @@ pub fn asked(id: &str, call: Option<&str>, asker: Asker) -> Event {
             server: "github".to_owned(),
             message: String::new(),
             address: String::new(),
+        },
+        Asker::Form => About::Questions {
+            server: Some("github".to_owned()),
+            message: None,
+            questions: Vec::new(),
         },
         Asker::Agent | Asker::Subagent => About::Terminal,
     };

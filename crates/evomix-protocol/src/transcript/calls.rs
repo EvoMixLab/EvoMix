@@ -7,8 +7,9 @@ use crate::{Answer, Why};
 /// The tool calls and requests of some events that follow each other.
 #[derive(Default)]
 pub struct Calls {
-    /// The calls that still run, the latest last.
-    running: Vec<Call>,
+    /// The calls that these events began, the latest last, also those that have ended, because a
+    /// request can still name them.
+    calls: Vec<Call>,
     /// The requests that nobody has answered yet, the latest last.
     open: Vec<OpenRequest>,
     /// What is about something further up, the oldest first.
@@ -22,6 +23,16 @@ struct Call {
     id: String,
     /// Somebody has refused one of its requests.
     is_refused: bool,
+    /// None while it runs.
+    end: Option<End>,
+}
+
+#[derive(Clone, Copy)]
+enum End {
+    /// Its agent has gone before it was over.
+    Stopped,
+    /// `event` is the number of the event with the output.
+    Finished { failed: bool, event: u64 },
 }
 
 struct OpenRequest {
@@ -57,13 +68,35 @@ pub enum Step {
     },
 }
 
+impl Call {
+    /// The status of the call while none of its requests is open.
+    fn status(&self) -> ToolStatus {
+        match self.end {
+            None if self.is_refused => ToolStatus::Refused,
+            None => ToolStatus::Running,
+            Some(End::Stopped) if self.is_refused => ToolStatus::Refused,
+            Some(End::Stopped) => ToolStatus::Stopped,
+            Some(End::Finished { failed: false, .. }) => ToolStatus::Done,
+            Some(End::Finished { failed: true, .. }) if self.is_refused => ToolStatus::Refused,
+            Some(End::Finished { failed: true, .. }) => ToolStatus::Failed,
+        }
+    }
+
+    fn output(&self) -> Option<u64> {
+        match self.end {
+            Some(End::Finished { event, .. }) => Some(event),
+            _ => None,
+        }
+    }
+}
+
 impl Calls {
     pub fn start(&mut self, row: u64, id: String) {
-        let is_refused = false;
-        self.running.push(Call {
+        self.calls.push(Call {
             row,
             id,
-            is_refused,
+            is_refused: false,
+            end: None,
         });
     }
 
@@ -90,9 +123,11 @@ impl Calls {
     /// Where the latest call or request is that this can be about.
     fn place(&self, step: &Step) -> Option<usize> {
         match step {
-            Step::Finished { id, .. } | Step::Asked { call: id, .. } => {
-                self.running.iter().rposition(|call| call.id == *id)
-            }
+            Step::Finished { id, .. } => self
+                .calls
+                .iter()
+                .rposition(|call| call.end.is_none() && call.id == *id),
+            Step::Asked { call: id, .. } => self.calls.iter().rposition(|call| call.id == *id),
             Step::Answered { id, .. } | Step::Withdrawn { id, .. } => {
                 self.open.iter().rposition(|request| request.id == *id)
             }
@@ -102,26 +137,21 @@ impl Calls {
     fn apply(&mut self, place: usize, step: Step, news: &mut News) {
         match step {
             Step::Finished { failed, event, .. } => {
-                let call = self.running.remove(place);
-                let status = match (failed, call.is_refused) {
-                    (false, _) => ToolStatus::Done,
-                    (true, false) => ToolStatus::Failed,
-                    (true, true) => ToolStatus::Refused,
-                };
-                news.change_call(call.row, status, Some(event));
+                self.calls[place].end = Some(End::Finished { failed, event });
+                self.show(place, news);
             }
             Step::Asked {
                 id, line, asked, ..
             } => {
-                let row = self.running[place].row;
+                let row = self.calls[place].row;
                 news.change_line(row, line.clone());
-                news.change_call(row, ToolStatus::Waiting, None);
                 self.open.push(OpenRequest {
                     id,
                     row,
                     line,
                     asked,
                 });
+                self.show(place, news);
             }
             Step::Answered { answer, .. } => {
                 let request = self.open.remove(place);
@@ -135,39 +165,46 @@ impl Calls {
         }
     }
 
+    /// Shows the status of a call, which waits while one of its requests is open.
+    fn show(&self, place: usize, news: &mut News) {
+        let call = &self.calls[place];
+        let is_waiting = self.open.iter().any(|request| request.row == call.row);
+        let status = if is_waiting {
+            ToolStatus::Waiting
+        } else {
+            call.status()
+        };
+        news.change_call(call.row, status, call.output());
+    }
+
     fn close(&mut self, row: u64, mut line: RequestLine, outcome: Outcome, news: &mut News) {
         let is_refused = matches!(outcome, Outcome::Refused { .. });
         line.outcome = Some(outcome);
         news.change_line(row, line);
-        // The call can be over already, and then keeps its state.
-        let Some(call) = self.running.iter_mut().find(|call| call.row == row) else {
+        // A request without a call has a row of its own, and no call has that row.
+        let Some(place) = self.calls.iter().rposition(|call| call.row == row) else {
             return;
         };
-        call.is_refused |= is_refused;
-        let status = if self.open.iter().any(|request| request.row == row) {
-            ToolStatus::Waiting
-        } else if call.is_refused {
-            ToolStatus::Refused
-        } else {
-            ToolStatus::Running
-        };
-        news.change_call(row, status, None);
+        self.calls[place].is_refused |= is_refused;
+        self.show(place, news);
     }
 
     /// The agent has gone, and everything that it began is over.
     pub fn stop(&mut self, news: &mut News) {
         self.has_end = true;
-        for call in mem::take(&mut self.running) {
-            let status = if call.is_refused {
-                ToolStatus::Refused
-            } else {
-                ToolStatus::Stopped
-            };
-            news.change_call(call.row, status, None);
-        }
+        let mut waiting = Vec::new();
         for mut request in mem::take(&mut self.open) {
             request.line.outcome = Some(Outcome::NotAnswered);
+            waiting.push(request.row);
             news.change_line(request.row, request.line);
+        }
+        for mut call in mem::take(&mut self.calls) {
+            if call.end.is_none() {
+                call.end = Some(End::Stopped);
+            } else if !waiting.contains(&call.row) {
+                continue;
+            }
+            news.change_call(call.row, call.status(), call.output());
         }
     }
 
@@ -179,7 +216,7 @@ impl Calls {
         if self.has_end {
             earlier.stop(news);
         }
-        earlier.running.append(&mut self.running);
+        earlier.calls.append(&mut self.calls);
         earlier.open.append(&mut self.open);
         *self = earlier;
     }
