@@ -46,7 +46,12 @@ pub(super) struct Passed {
 impl Filter {
     pub(super) fn read(&mut self, bytes: &[u8]) -> Passed {
         let bytes = self.shortener.read(bytes);
-        self.parser.advance(&mut self.writer, &bytes);
+        // If the last read has cut a letter, the parser can lose what stands behind it. So it gets
+        // the rest of that letter alone.
+        let rest = bytes.iter().take_while(|&&byte| byte & 0xc0 == 0x80);
+        let (rest, others) = bytes.split_at(rest.count());
+        self.parser.advance(&mut self.writer, rest);
+        self.parser.advance(&mut self.writer, others);
         std::mem::take(&mut self.writer.passed)
     }
 }

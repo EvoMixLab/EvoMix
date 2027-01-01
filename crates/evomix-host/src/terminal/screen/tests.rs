@@ -60,6 +60,13 @@ const DRAWN: &[(&str, &str, &[&str], u16)] = &[
         &["\u{250c}\u{2500}\u{2510}"],
         3,
     ),
+    // The parser once lost the blank when a read ended inside of the letter before it.
+    (
+        "letters of two bytes",
+        "\u{44f} \u{438}x\r\n\u{e9}\r\n\u{e9}",
+        &["\u{44f} \u{438}x", "\u{e9}", "\u{e9}"],
+        1,
+    ),
     ("repeat", "ab\x1b[3bc", &["abbbbc"], 6),
     (
         "insert and delete",
@@ -144,6 +151,20 @@ fn attributes_become_runs() {
             ..Style::default()
         }
     );
+}
+
+#[test]
+fn every_kind_of_underline_counts() {
+    let mut screen = Screen::new(40, 4, 0);
+    read(
+        &mut screen,
+        b"\x1b[4:2ma\x1b[4:3mb\x1b[4:4mc\x1b[4:5md\x1b[4:0me",
+    );
+    let runs = screen.line(0).runs;
+    let shown = runs
+        .iter()
+        .map(|run| (run.text.as_str(), run.style.underlined));
+    assert!(shown.eq([("abcd", true), ("e", false)]));
 }
 
 #[test]

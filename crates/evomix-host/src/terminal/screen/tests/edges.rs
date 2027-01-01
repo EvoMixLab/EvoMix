@@ -40,6 +40,18 @@ fn the_same_size_changes_no_number() {
 }
 
 #[test]
+fn a_new_size_behind_the_second_screen_gives_new_numbers_only_once() {
+    let mut screen = Screen::new(20, 4, 1000);
+    read(&mut screen, "x\r\n".repeat(50).as_bytes());
+    read(&mut screen, b"\x1b[?1049h");
+    assert!(screen.resize(30, 4).is_ok());
+    read(&mut screen, b"\x1b[?1049l");
+    let above = screen.above();
+    read(&mut screen, b"x\r\n");
+    assert_eq!(screen.above(), above.start..above.end + 1);
+}
+
+#[test]
 fn a_marked_screen_that_is_too_long_is_shown() {
     let mut screen = Screen::new(20, 4, 0);
     read(&mut screen, b"\x1b[?2026h");
