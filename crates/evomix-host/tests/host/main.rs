@@ -18,6 +18,7 @@ mod support;
 mod terminal;
 mod terminal_input;
 mod terminal_views;
+mod terminal_writing;
 mod watcher;
 mod window;
 

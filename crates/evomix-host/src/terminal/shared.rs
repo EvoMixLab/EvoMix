@@ -4,11 +4,12 @@ use std::ops::Range;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use evomix_protocol::terminal::{Frame, Line};
+use tokio::select;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
 use super::frames::{Frames, microseconds};
-use super::program::Running;
+use super::program::{Running, reached};
 use super::size::Size;
 use super::{Ended, Options, Screen};
 
@@ -24,6 +25,8 @@ pub(super) struct State {
     pub size: Size,
     running: Option<Running>,
     dark: bool,
+    /// The keys that are not passed on.
+    pub blocked: &'static [&'static str],
     /// The emulator of the last program has crashed.
     pub has_crashed: bool,
     /// How many programs have run so far. Each one is known by its number.
@@ -41,6 +44,7 @@ impl Shared {
             size,
             running: None,
             dark: false,
+            blocked: &[],
             has_crashed: false,
             programs: 0,
             next_line: 0,
@@ -65,6 +69,37 @@ impl Shared {
 
     pub(super) fn changed(&self) {
         self.changes.send_replace(());
+    }
+
+    #[cfg(test)]
+    pub(super) fn listeners(&self) -> usize {
+        self.changes.receiver_count()
+    }
+
+    /// Reads the finished screens of this program from now on, until `read` gives an answer.
+    pub(super) async fn watch<T>(
+        &self,
+        number: u64,
+        mut read: impl FnMut(&Screen) -> Option<T>,
+    ) -> Result<T, Ended> {
+        let mut changes = self.changes();
+        loop {
+            let redraws_until = {
+                let mut state = self.state();
+                let screen = &state.program(number)?.screen;
+                let until = screen.redraws_until();
+                if until.is_none()
+                    && let Some(answer) = read(screen)
+                {
+                    return Ok(answer);
+                }
+                until
+            };
+            select! {
+                changed = changes.changed() => changed.map_err(|_| Ended)?,
+                () = reached(redraws_until) => {}
+            }
+        }
     }
 }
 
@@ -105,11 +140,20 @@ impl State {
         (running.number == number).then_some(running).ok_or(Ended)
     }
 
-    /// Gives the screen of this program a new size, if one counts by now.
-    pub(super) fn resize(&mut self, number: u64) -> Result<Option<(u16, u16)>, Ended> {
-        // The task of an earlier program must not take the size away from the one that runs.
-        self.program(number)?;
-        let size = self.size.take(Instant::now());
+    /// When `time_has_come` has something to do for this program.
+    pub(super) fn next_time(&mut self, number: u64) -> Result<Option<Instant>, Ended> {
+        let notice_at = self.program(number)?.keyboard.notice_at();
+        let times = [notice_at, self.size.counts_at()];
+        Ok(times.into_iter().flatten().min())
+    }
+
+    /// Lets the views say that text waits, and gives the screen a new size. The program has to hear
+    /// about the size that this returns.
+    pub(super) fn time_has_come(&mut self, number: u64) -> Result<Option<(u16, u16)>, Ended> {
+        let now = Instant::now();
+        // This also keeps the task of an earlier program from taking the size away.
+        self.program(number)?.keyboard.notice(now);
+        let size = self.size.take(now);
         if let Some((columns, rows)) = size {
             self.program(number)?.screen.resize(columns, rows)?;
         }
@@ -119,7 +163,8 @@ impl State {
     /// What is newer than this revision.
     pub(super) fn after(&mut self, revision: u64) -> Option<Frame> {
         if let Some(running) = &mut self.running {
-            self.frames.take(&mut running.screen, false);
+            let text_waits = running.keyboard.text_waits();
+            self.frames.take(&mut running.screen, text_waits);
         }
         self.frames.after(revision)
     }

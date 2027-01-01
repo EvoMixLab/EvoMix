@@ -6,6 +6,7 @@ mod error;
 mod filter;
 mod frames;
 pub(crate) mod input;
+mod keyboard;
 mod lines;
 #[cfg(test)]
 mod made_up;
@@ -16,11 +17,8 @@ mod screen;
 mod shared;
 mod size;
 mod view;
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "no message goes in yet (issue #60)")
-)]
 mod waiting;
+mod writing;
 
 use std::sync::Arc;
 
@@ -30,6 +28,7 @@ pub use error::{Ended, InputError};
 pub use reports::{BlockedBy, Reported, ReportedState};
 pub use screen::Screen;
 pub use view::View;
+pub use writing::Writing;
 
 use crate::pty::Pty;
 use program::Task;
@@ -62,7 +61,8 @@ impl Terminal {
 
     /// Shows this program from now on, until it ends, and passes on what it reports about its
     /// state. The program got the other end of its terminal when it was started. If another one
-    /// still runs, its terminal is closed.
+    /// still runs, its terminal is closed. The screen can be seen a moment before a report that
+    /// came with it, so wait for a report with `changed` or `wait_for`.
     pub fn run(&self, program: Pty) -> watch::Receiver<Reported> {
         self.start(program, Screen::new)
     }
@@ -96,18 +96,26 @@ impl Terminal {
         View::new(Arc::clone(&self.shared))
     }
 
+    /// Waits for its turn in the queue and takes the keyboard. As long as the `Writing` exists, what
+    /// people type waits. Answers of the terminal to its program still go in, but never in the
+    /// middle of `bytes`.
+    pub async fn take(&self) -> Writing {
+        Writing::begin(Arc::clone(&self.shared)).await
+    }
+
+    /// The keys that are not passed on from now on, in place of those of the last call: `Ctrl+Z`
+    /// for an agent, and also `Ctrl+S` while a text lies aside that EvoMix has put there.
+    pub fn block(&self, keys: &'static [&'static str]) {
+        self.shared.state().blocked = keys;
+    }
+
     /// Reads the screen now and after every change, until `read` gives an answer or the program
-    /// ends. It only sees finished screens. `read` must not use the terminal, which waits for it.
-    pub async fn watch<T>(&self, mut read: impl FnMut(&Screen) -> Option<T>) -> Result<T, Ended> {
-        let mut changes = self.shared.changes();
+    /// ends. It only sees finished screens. So after a new size it waits until the program has drawn
+    /// again, but at most for a second. `read` must not use the terminal or look at its reports,
+    /// because both can wait for it.
+    pub async fn watch<T>(&self, read: impl FnMut(&Screen) -> Option<T>) -> Result<T, Ended> {
         let number = self.shared.state().running()?.number;
-        loop {
-            let answer = read(&self.shared.state().program(number)?.screen);
-            if let Some(answer) = answer {
-                return Ok(answer);
-            }
-            changes.changed().await.map_err(|_| Ended)?;
-        }
+        self.shared.watch(number, read).await
     }
 
     /// Light or dark, for programs that ask for the colors of the terminal.
