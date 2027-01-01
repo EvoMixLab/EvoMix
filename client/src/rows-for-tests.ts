@@ -1,4 +1,4 @@
-import type { GrantLine, Part, RequestLine, Row, ToolText } from "evomix-native";
+import type { Attachment, GrantLine, Part, RequestLine, Row, ToolText } from "evomix-native";
 import { problem } from "./open-screens";
 
 export const DISK_FULL = problem("database", null, "disk is full");
@@ -15,6 +15,7 @@ function row(number: number, change: Partial<Row>): Row {
     output: null,
     exit: null,
     requests: [],
+    attachments: [],
     ...change,
   };
 }
@@ -24,6 +25,10 @@ export const message = (number: number, text: string, mark: Row["mark"] = null) 
   row(number, { kind: "message", text, message: `m${number}`, mark });
 
 export const answer = (number: number, text: string) => row(number, { text });
+
+/** A message that the person sent with these attachments. */
+export const sent = (number: number, text: string, attachments: readonly Attachment[]) =>
+  row(number, { kind: "message", text, message: `m${number}`, attachments: [...attachments] });
 
 /** A call of "shell" that has ended, with its output in the next event. */
 export const tool = (number: number, change: Partial<Row> = {}) =>
