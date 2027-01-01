@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::SessionId;
 use axum::Router;
+use axum::middleware::from_fn;
 use axum::routing::post;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -228,6 +229,7 @@ fn serve_hooks(
     let app = Router::new()
         .route("/hook/{token}/{event}", post(hook_endpoint))
         .fallback(not_found)
+        .layer(from_fn(limits::close_after_response))
         .with_state(route_state);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let task = tokio::spawn(async move {

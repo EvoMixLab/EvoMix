@@ -366,6 +366,44 @@ async fn a_connection_that_ends_waits_for_the_prompt_answer_before_it_closes_the
 }
 
 #[tokio::test]
+async fn a_transport_failure_closes_the_driver_before_serve_returns() -> TestResult {
+    let (release_tx, release_rx) = tokio::sync::watch::channel(false);
+    let driver = MockDriver::with_prompt(move |mut ctx, _index, _blocks| {
+        let mut release = release_rx.clone();
+        Box::pin(async move {
+            let _ = ctx.cancel_rx.changed().await;
+            let _ = release.wait_for(|done| *done).await;
+            Ok(TurnOutcome::cancelled())
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let _pending = session.start_prompt("work", 1).await?;
+    // A line longer than the server reads fails its transport, so the connection ends with an error.
+    let oversized = "a".repeat(64 * 1024 * 1024 + 1);
+    let _ = tokio::time::timeout(
+        Duration::from_secs(2),
+        session.client.send_text_line(&oversized),
+    )
+    .await;
+    eventually(|| session.record.cancel_count() == 1).await?;
+    let _release_later = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        release_tx.send_replace(true);
+    });
+    let served = session.client.join_server().await?;
+    assert!(
+        served.is_err(),
+        "the transport failure ends the connection: {served:?}"
+    );
+    assert_eq!(
+        session.record.close_count(),
+        1,
+        "serve returns only once the driver is closed"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_driver_that_panics_while_closing_reports_close_failed_and_still_closes() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
     session.record.panic_close();

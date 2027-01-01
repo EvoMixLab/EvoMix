@@ -303,26 +303,6 @@ impl ConnectionState {
         }
     }
 
-    /// Stops every session's turn as a client cancel does and spawns bounded driver closes;
-    /// without a runtime it closes them synchronously.
-    pub fn shutdown_sync(&self) {
-        self.closed.store(true, Ordering::SeqCst);
-        self.outbound.close();
-        let drained = self.drain_sessions();
-        if tokio::runtime::Handle::try_current().is_err() {
-            for entry in &drained {
-                entry.close_sync();
-            }
-            return;
-        }
-        for entry in drained {
-            entry.hooks.close();
-            entry.cancel_if_turn_active();
-            let deadline = self.config.close_deadline;
-            tokio::spawn(async move { close_and_log(&entry, deadline).await });
-        }
-    }
-
     fn drain_sessions(&self) -> Vec<Arc<SessionEntry>> {
         let mut map = lock(&self.sessions);
         map.drain().map(|(_, entry)| entry).collect()

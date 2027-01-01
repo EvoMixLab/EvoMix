@@ -16,10 +16,9 @@ fn file_uri_spaces_and_utf8_escapes_decode_to_plain_path() {
 }
 
 #[test]
-fn malformed_escapes_and_invalid_utf8_keep_the_text_as_written() {
+fn malformed_escapes_keep_the_text_as_written() {
     assert_eq!(link_text("file:///tmp/%ZZ.md"), "/tmp/%ZZ.md");
     assert_eq!(link_text("file:///tmp/a%2"), "/tmp/a%2");
-    assert_eq!(link_text("file:///tmp/%FF.md"), "/tmp/%FF.md");
 }
 
 #[test]

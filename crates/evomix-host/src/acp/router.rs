@@ -91,11 +91,12 @@ impl AcpServer {
                 },
             )
             .await;
+        // A transport failure drops the closing callback above, so the sessions close here, before the writer ends.
+        state.shutdown_async().await;
         state
             .outbound
             .finish_writer(writer_task, close_deadline)
             .await;
-        state.shutdown_sync();
         result
     }
 

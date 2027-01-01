@@ -8,6 +8,7 @@ use evomix_host::acp::permissions::{INVALID_REQUEST_MESSAGE, PERMISSION_UNREADAB
 use evomix_host::acp::settings::{HOOK_EVENTS, build_settings_json};
 use evomix_host::acp::{HookEvent, HookReceiver};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
 use crate::TestResult;
@@ -84,6 +85,27 @@ async fn settings_and_urls_use_128_bit_token_loopback_and_private_file() -> Test
     assert_eq!(first.hook_url("Stop"), format!("{base}/Stop"));
     assert_only_owner_has_access(first.settings_path())?;
     assert_settings_name_every_url(&first, &base)
+}
+
+#[tokio::test]
+async fn a_hook_connection_is_closed_after_its_response() -> TestResult {
+    let setup = ReceiverSetup::start("s-close", LONG_EXPIRY).await?;
+    let wrong_token = "c".repeat(32);
+    let mut stream = TcpStream::connect(("127.0.0.1", setup.receiver.port())).await?;
+    let request = format!(
+        "POST /hook/{wrong_token}/PreToolUse HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{{}}"
+    );
+    stream.write_all(request.as_bytes()).await?;
+    let mut reply = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(3), stream.read_to_end(&mut reply)).await;
+    let Ok(read) = read else {
+        return Err("the hook connection stayed open after its response".into());
+    };
+    read?;
+    let text = String::from_utf8_lossy(&reply).to_ascii_lowercase();
+    assert!(text.starts_with("http/1.1 404"), "{text}");
+    assert!(text.contains("connection: close"), "{text}");
+    Ok(())
 }
 
 #[tokio::test]

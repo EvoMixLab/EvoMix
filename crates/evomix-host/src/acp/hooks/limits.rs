@@ -8,6 +8,10 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::extract::Request;
+use axum::http::{HeaderValue, header::CONNECTION};
+use axum::middleware::Next;
+use axum::response::Response;
 use axum::serve::Listener;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
@@ -16,7 +20,7 @@ use tokio::time::Sleep;
 
 /// The most hook connections open at once; a connection beyond it is closed as soon as it is accepted.
 pub(crate) const MAX_HOOK_CONNECTIONS: usize = 64;
-/// How long a hook connection may take to send the head of its first request.
+/// How long a hook connection may take to send the head of its request.
 pub(crate) const HOOK_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// A listener that bounds how many connections are served at once and how long each may take to send its request head.
@@ -139,6 +143,15 @@ fn head_complete(matched: &mut usize, bytes: &[u8]) -> bool {
         }
     }
     false
+}
+
+/// Ends each hook connection after its response, so the head deadline applies to every request.
+pub(crate) async fn close_after_response(request: Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response
+        .headers_mut()
+        .insert(CONNECTION, HeaderValue::from_static("close"));
+    response
 }
 
 #[cfg(test)]

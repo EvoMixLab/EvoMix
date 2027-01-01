@@ -2,8 +2,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::{
-    CloseSessionRequest, CloseSessionResponse, ContentBlock, LoadSessionRequest, NewSessionRequest,
-    PromptRequest, PromptResponse, ResumeSessionRequest, StopReason,
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, LoadSessionRequest, McpServer,
+    NewSessionRequest, PromptRequest, PromptResponse, ResumeSessionRequest, StopReason,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{Client, Error as AcpError};
@@ -23,7 +23,9 @@ use crate::acp::session::ConnectionState;
 use crate::acp::session_entry::SessionEntry;
 use crate::acp::session_parts::SessionParts;
 use crate::acp::session_setup::{StartAnswer, start_session};
-use crate::acp::turn::{foreign_resource_host, format_prompt_text, has_control_character};
+use crate::acp::turn::{
+    foreign_resource_host, format_prompt_text, has_control_character, has_unreadable_resource_path,
+};
 
 /// Queues the response. Requests are admitted only while the output budget has room, which bounds the responses they make.
 pub(crate) fn respond(
@@ -124,6 +126,33 @@ fn fill_stdio_defaults(params: &Value) -> Value {
     patched
 }
 
+/// Decodes session parameters, and names the `mcpServers` entry that is wrong by its position.
+fn decode_session_params<T: DeserializeOwned>(params: &Value, what: &str) -> Result<T, AcpError> {
+    let filled = fill_stdio_defaults(params);
+    check_mcp_servers(&filled, what)?;
+    decode_params(&filled, what)
+}
+
+fn check_mcp_servers(params: &Value, what: &str) -> Result<(), AcpError> {
+    let Some(servers) = params.get("mcpServers") else {
+        return Ok(());
+    };
+    let Some(list) = servers.as_array() else {
+        return Err(invalid_params(&format!(
+            "Invalid {what} parameters: mcpServers must be a list of servers"
+        )));
+    };
+    for (index, server) in list.iter().enumerate() {
+        if let Err(error) = serde_json::from_value::<McpServer>(server.clone()) {
+            return Err(invalid_params(&format!(
+                "Invalid {what} parameters: mcpServers[{index}]: {}",
+                describe_decode_error(&error)
+            )));
+        }
+    }
+    Ok(())
+}
+
 fn spawn_session_start(
     state: &Arc<ConnectionState>,
     cx: &ConnectionTo<Client>,
@@ -196,6 +225,8 @@ fn prompt_refusal(blocks: &[ContentBlock]) -> Option<String> {
     }
     let reason = if has_control_character(blocks) {
         "the path of a linked file has a line break or another control character"
+    } else if has_unreadable_resource_path(blocks) {
+        "the path of a linked file is not text, because its escapes do not decode to UTF-8; rename the file to a UTF-8 name, or paste its text into the message"
     } else if let Some(host) = foreign_resource_host(blocks) {
         return Some(format!(
             "prompt refused: the linked file is on another computer ({host}); only files on this computer can be linked"
@@ -330,22 +361,17 @@ pub(crate) fn route_session_method(
     match method {
         "session/new" => {
             let parts =
-                decode_params::<NewSessionRequest>(&fill_stdio_defaults(params), "session/new")
-                    .map(Into::into);
+                decode_session_params::<NewSessionRequest>(params, "session/new").map(Into::into);
             spawn_session_start(state, cx, responder, parts);
         }
         "session/load" => {
             let parts =
-                decode_params::<LoadSessionRequest>(&fill_stdio_defaults(params), "session/load")
-                    .map(Into::into);
+                decode_session_params::<LoadSessionRequest>(params, "session/load").map(Into::into);
             spawn_session_start(state, cx, responder, parts);
         }
         "session/resume" => {
-            let parts = decode_params::<ResumeSessionRequest>(
-                &fill_stdio_defaults(params),
-                "session/resume",
-            )
-            .map(Into::into);
+            let parts = decode_session_params::<ResumeSessionRequest>(params, "session/resume")
+                .map(Into::into);
             spawn_session_start(state, cx, responder, parts);
         }
         "session/close" => handle_close(state, params, responder),

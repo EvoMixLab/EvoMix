@@ -76,6 +76,24 @@ async fn assert_refused_prompts_are_rejected_with_the_reason(session: &WireSessi
     Ok(())
 }
 
+/// A path whose escapes do not decode to UTF-8 has no text to name it with, so the prompt is refused.
+async fn assert_links_with_unreadable_paths_are_refused(session: &WireSession) -> TestResult {
+    for uri in ["file:///tmp/%FF.md", "file:///tmp/a%C3.md"] {
+        let blocks = json!([{"type": "resource_link", "uri": uri, "name": "a"}]);
+        let reply = session
+            .client
+            .call(
+                "session/prompt",
+                json!({"sessionId": session.id, "prompt": blocks}),
+            )
+            .await?;
+        assert_eq!(error_code(&reply), Some(-32602), "{uri:?}: {reply}");
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("is not text"), "{uri:?}: {reply}");
+    }
+    Ok(())
+}
+
 /// The driver would remove such a character, and then the line would name another file.
 async fn assert_links_with_control_characters_are_refused(session: &WireSession) -> TestResult {
     for uri in ["file:///tmp/a%0Ab.txt", "file:///tmp/a%1Bb.txt", "a\tb"] {
@@ -161,6 +179,7 @@ async fn prompt_passes_text_and_resource_link_blocks_and_rejects_unsupported() -
     assert_unsupported_blocks_are_rejected(&session).await?;
     assert_refused_prompts_are_rejected_with_the_reason(&session).await?;
     assert_links_with_control_characters_are_refused(&session).await?;
+    assert_links_with_unreadable_paths_are_refused(&session).await?;
     assert_links_on_another_computer_are_refused(&session).await?;
     assert_eq!(
         lock(&captured).len(),

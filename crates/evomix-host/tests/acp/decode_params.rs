@@ -28,6 +28,34 @@ async fn a_missing_field_is_named_in_the_error() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_wrong_mcp_servers_value_names_the_field() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let not_a_list = session
+        .client
+        .call("session/new", json!({"cwd": "/tmp", "mcpServers": "fs"}))
+        .await?;
+    assert_eq!(error_code(&not_a_list), Some(-32602), "{not_a_list}");
+    assert!(
+        message_of(&not_a_list).contains("mcpServers"),
+        "{not_a_list}"
+    );
+    let wrong_entry = session
+        .client
+        .call(
+            "session/new",
+            json!({"cwd": "/tmp", "mcpServers": [{"name": 5, "command": "/bin/true"}]}),
+        )
+        .await?;
+    assert_eq!(error_code(&wrong_entry), Some(-32602), "{wrong_entry}");
+    assert!(
+        message_of(&wrong_entry).contains("mcpServers[0]"),
+        "{wrong_entry}"
+    );
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_wrong_value_is_named_by_its_kind_and_never_repeated() -> TestResult {
     let session = WireSession::start(MockDriver::new()).await?;
     let private = format!("private-{}", "x".repeat(4096));

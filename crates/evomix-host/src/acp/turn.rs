@@ -155,7 +155,8 @@ fn resource_line(uri: &str) -> String {
     let (path, is_file) = match parse_resource_uri(uri) {
         ResourceUri::Local(path) => (path, true),
         ResourceUri::Other(text) => (text, false),
-        ResourceUri::Foreign(_) => return uri.to_owned(),
+        // prompt_refusal turns these two away before any prompt text is formatted.
+        ResourceUri::Foreign(_) | ResourceUri::Unreadable => return uri.to_owned(),
     };
     if !has_mention(&path) {
         return path;
@@ -186,6 +187,16 @@ pub(crate) fn has_control_character(blocks: &[ContentBlock]) -> bool {
     })
 }
 
+/// Whether a linked file's escapes do not decode to UTF-8, so its path has no text to name it with.
+pub(crate) fn has_unreadable_resource_path(blocks: &[ContentBlock]) -> bool {
+    blocks.iter().any(|block| match block {
+        ContentBlock::ResourceLink(link) => {
+            matches!(parse_resource_uri(&link.uri), ResourceUri::Unreadable)
+        }
+        _ => false,
+    })
+}
+
 /// The address of the first linked resource that names another computer, if there is one.
 pub(crate) fn foreign_resource_host(blocks: &[ContentBlock]) -> Option<String> {
     blocks.iter().find_map(|block| match block {
@@ -202,6 +213,8 @@ const FILE_SCHEME: &str = "file://";
 /// What a `resource_link` names: a file on this computer, a file on another computer, or text.
 enum ResourceUri {
     Local(String),
+    /// A file on this computer whose escapes do not decode to UTF-8, so its path has no text.
+    Unreadable,
     Foreign(String),
     Other(String),
 }
@@ -231,7 +244,10 @@ fn parse_resource_uri(uri: &str) -> ResourceUri {
         return ResourceUri::Other(uri.to_owned());
     }
     let path_end = path.find(['?', '#']).unwrap_or(path.len());
-    ResourceUri::Local(percent_decode(&path[..path_end]))
+    match percent_decode(&path[..path_end]) {
+        Some(path) => ResourceUri::Local(path),
+        None => ResourceUri::Unreadable,
+    }
 }
 
 /// The authorities that name this computer: `localhost` and the loopback addresses.
@@ -246,11 +262,12 @@ fn resource_path(uri: &str) -> String {
     match parse_resource_uri(uri) {
         ResourceUri::Local(path) => path,
         ResourceUri::Other(text) | ResourceUri::Foreign(text) => text,
+        ResourceUri::Unreadable => uri.to_owned(),
     }
 }
 
-/// Decodes `%XX` escapes as UTF-8; malformed escapes stay as written, and invalid UTF-8 keeps the input.
-fn percent_decode(input: &str) -> String {
+/// Decodes `%XX` escapes as UTF-8; malformed escapes stay as written, and `None` when the result is not UTF-8.
+fn percent_decode(input: &str) -> Option<String> {
     let bytes = input.as_bytes();
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
@@ -272,7 +289,7 @@ fn percent_decode(input: &str) -> String {
             }
         }
     }
-    String::from_utf8(decoded).unwrap_or_else(|_| input.to_owned())
+    String::from_utf8(decoded).ok()
 }
 
 fn hex_value(digit: u8) -> Option<u8> {
