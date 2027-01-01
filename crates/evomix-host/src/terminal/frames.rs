@@ -36,11 +36,10 @@ pub(super) struct Frames {
 }
 
 impl Frames {
-    /// An empty screen without a program. The numbers begin with the time in microseconds, or a
-    /// view that has slept over a restart of the host could know one that is handed out again.
+    /// An empty screen without a program. The numbers begin with the time, or a view that has slept
+    /// over a restart of the host could know one that is handed out again.
     pub(super) fn new(columns: u16, rows: u16) -> Self {
-        let now = SystemTime::now().duration_since(UNIX_EPOCH);
-        let first = now.unwrap_or_default().as_micros().max(1) as u64;
+        let first = microseconds().max(1);
         let shape = Frame {
             revision: 0,
             columns,
@@ -152,6 +151,12 @@ impl Frames {
             self.shape_revision = self.revision;
         }
     }
+}
+
+/// The time since 1970. Numbers that begin with it are higher than all from before.
+pub(super) fn microseconds() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH);
+    now.unwrap_or_default().as_micros() as u64
 }
 
 #[cfg(test)]

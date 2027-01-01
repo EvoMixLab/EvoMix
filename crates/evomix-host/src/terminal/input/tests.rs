@@ -192,6 +192,25 @@ fn moves_are_sent_only_as_the_program_asks() {
 }
 
 #[test]
+fn the_keys_that_are_held_count_for_a_release_and_a_move() {
+    let held = |action| Input::Mouse {
+        action,
+        at: at(4, 9),
+        shift: true,
+        option: true,
+        control: true,
+    };
+    let release = held(MouseAction::Release(Button::Right));
+    assert!(sent(TEXT_FORM, &release) == b"\x1b[<30;5;10m");
+    assert!(
+        sent("\x1b[?1000h", &release) == b"\x1b[M?%*",
+        "in the old form"
+    );
+    let moves = held(MouseAction::Move(None));
+    assert!(sent("\x1b[?1003h\x1b[?1006h", &moves) == b"\x1b[<63;5;10M");
+}
+
+#[test]
 fn clicks_in_the_form_with_utf_8() {
     let output = "\x1b[?1000h\x1b[?1005h";
     let far = Input::Mouse {

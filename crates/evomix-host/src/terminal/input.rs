@@ -45,7 +45,7 @@ pub(crate) fn paste(text: &str, marked: bool) -> Vec<u8> {
     }
 }
 
-/// Text that cannot press a key or end a paste.
+/// Text that cannot end a paste or press a key other than Return and Tab.
 pub(crate) fn clean(text: &str) -> String {
     let mut cleaned = String::with_capacity(text.len());
     let mut letters = text.chars().peekable();

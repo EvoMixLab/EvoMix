@@ -39,6 +39,8 @@ pub(super) struct Passed {
     /// For the program, before anything that the emulator answers.
     pub answers: Vec<u8>,
     pub reports: Vec<ReportedState>,
+    /// The program wants to know whether somebody understands its reports.
+    pub was_asked: bool,
     /// A marked screen (mode 2026) has ended in this output.
     pub finished_one: bool,
 }
@@ -191,6 +193,7 @@ impl Writer {
     /// A report is a list such as `state=blocked:kind=question`, in any order.
     fn report(&mut self, body: &[u8]) {
         if body == b"?" {
+            self.passed.was_asked = true;
             if !self.was_idle {
                 self.passed.answers.extend_from_slice(REPORTS_ANSWER);
             }

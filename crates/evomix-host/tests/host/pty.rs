@@ -58,6 +58,15 @@ async fn the_terminal_has_the_size_it_was_opened_with() -> TestResult {
     Ok(())
 }
 
+#[tokio::test]
+async fn a_new_size_reaches_the_program() -> TestResult {
+    let (pty, slave) = Pty::open(50, 200)?;
+    pty.resize(40, 120)?;
+    let size = tcgetwinsize(&slave)?;
+    assert_eq!((size.ws_row, size.ws_col), (40, 120));
+    Ok(())
+}
+
 /// A session leader without a terminal must not get the slave as its controlling terminal.
 #[tokio::test]
 #[ignore = "runs in a session of its own"]
