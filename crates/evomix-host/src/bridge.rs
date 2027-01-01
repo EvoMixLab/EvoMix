@@ -18,7 +18,7 @@ use self::message::Incoming;
 use self::open::Stage;
 use self::prompts::Prompt;
 use crate::answer::Answer;
-use crate::{Agent, AgentKind, Event, Setup, Step, Version};
+use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
 /// Claude Code, as the client of one session of the ACP server.
 #[derive(Default)]
@@ -140,13 +140,13 @@ impl Agent for ClaudeCode {
         self.begin(setup)
     }
 
-    fn send(&mut self, messages: RangeInclusive<u64>, text: &str) -> Step {
+    fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step {
         let session = match &self.stage {
             Stage::Open(session) => Some(session.clone()),
             _ => None,
         };
         match session {
-            Some(session) => self.prompt(session, messages, text),
+            Some(session) => self.prompt(session, messages, &prompts::text_of(input)),
             None => self.start_again(failures::NOT_OPEN.to_owned()),
         }
     }

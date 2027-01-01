@@ -78,13 +78,11 @@ impl Host {
                 })
             })))
         };
-        Session::run(
-            ClaudeCode::new(),
-            &setup,
-            start,
-            launch.journal,
-            launch.waiting,
-        )
+        let unread = Unread {
+            messages: launch.waiting,
+            files: self.attachments.files().clone(),
+        };
+        Session::run(ClaudeCode::new(), &setup, start, launch.journal, unread)
     }
 
     fn run<A: Agent>(&self, agent: A, launch: Launch) -> Session {

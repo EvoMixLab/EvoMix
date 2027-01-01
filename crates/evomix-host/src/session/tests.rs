@@ -17,10 +17,12 @@ use tokio::net::unix::{OwnedReadHalf, pipe};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
 
-use super::{Session, Start};
+use super::{Session, Start, Unread};
+use crate::attachments::Files;
+use crate::message::Message;
 use crate::store::Journal;
 use crate::{
-    Agent, AgentKind, Event, MessageId, NewSession, SessionId, Setup, Step, Store, Version,
+    Agent, AgentKind, Event, MessageId, NewSession, Part, SessionId, Setup, Step, Store, Version,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -46,9 +48,15 @@ impl Agent for Lines {
         }
     }
 
-    fn send(&mut self, _messages: RangeInclusive<u64>, text: &str) -> Step {
+    fn send(&mut self, _messages: RangeInclusive<u64>, input: &[Part]) -> Step {
+        let pieces: Vec<&str> = input
+            .iter()
+            .map(|part| match part {
+                Part::Text(piece) | Part::Picture(piece) | Part::File(piece) => piece.as_str(),
+            })
+            .collect();
         Step {
-            lines: vec![text.to_owned()],
+            lines: vec![pieces.join("\n")],
             ..Step::default()
         }
     }
@@ -105,15 +113,24 @@ async fn session_with(
         model: None,
         message: MessageId("1".to_owned()),
         text: first.to_owned(),
+        attachments: Vec::new(),
     };
-    let journal = Journal::create(&store, &new).await?;
+    let journal = Journal::create(&store, &new, Vec::new()).await?;
     let setup = Setup {
         folder: new.folder.clone(),
         resume: None,
         model: None,
     };
-    let waiting = vec![(1, first.to_owned())];
-    let session = Session::run(Lines, &setup, start, journal, waiting);
+    let first_message = Message {
+        id: MessageId("1".to_owned()),
+        text: first.to_owned(),
+        attachments: Vec::new(),
+    };
+    let unread = Unread {
+        messages: vec![(1, first_message)],
+        files: Files::new(setup.folder.as_path().into(), [].into()),
+    };
+    let session = Session::run(Lines, &setup, start, journal, unread);
     Ok((folder, session))
 }
 
@@ -187,6 +204,7 @@ fn message(id: &str, text: &str) -> Event {
     Event::Message {
         id: MessageId(id.to_owned()),
         text: text.to_owned(),
+        attachments: Vec::new(),
     }
 }
 
@@ -217,6 +235,7 @@ async fn a_conversation_of_two_messages_goes_to_the_same_server() -> TestResult 
         Event::Message {
             id: MessageId("2".to_owned()),
             text: "two".to_owned(),
+            attachments: Vec::new(),
         },
         Event::Text("echo two".to_owned()),
         Event::Taken { through: 6 },

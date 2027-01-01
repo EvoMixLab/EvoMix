@@ -18,13 +18,12 @@ use tokio::time::{Instant, timeout_at};
 use self::delivery::{Delivery, Reaction};
 use crate::attachments::Files;
 use crate::message::Message;
-use crate::output::last_errors;
-use crate::process::{End, Process, Streams};
+use crate::process::{Process, Streams};
 use crate::running::{Over, Running};
 use crate::server::Server;
 use crate::session::{Unread, number_of};
 use crate::store::Journal;
-use crate::{Agent, AgentKind, Event, MessageId, Part, SendError, Setup, Start};
+use crate::{Agent, AgentKind, Event, Part, SendError, Setup, Start};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.

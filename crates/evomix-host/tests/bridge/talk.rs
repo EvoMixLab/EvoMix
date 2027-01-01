@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use evomix_host::{Agent, ClaudeCode, Event, Setup, Step};
+use evomix_host::{Agent, ClaudeCode, Event, Part, Setup, Step};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -43,7 +43,9 @@ impl Talk {
     pub fn send_together(&mut self, texts: &[&str]) {
         let first = self.sent + 1;
         self.sent += texts.len() as u64;
-        let step = self.bridge.send(first..=self.sent, &texts.join("\n\n"));
+        let step = self
+            .bridge
+            .send(first..=self.sent, &[Part::Text(texts.join("\n\n"))]);
         self.apply(step);
     }
     pub fn receive(&mut self, line: impl ToString) {
