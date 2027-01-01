@@ -1,3 +1,7 @@
+// Copyright © 2025 and 2026 Unicode®, Inc.
+// For terms of use and license, see https://www.unicode.org/terms_of_use.html (SPDX: Unicode-3.0).
+// Modified: transcribed into these tables from Unicode's emoji-sequences, emoji-zwj-sequences,
+// emoji-variation-sequences and emoji-test files, versions 17.0 and 18.0.
 //! What belongs to an emoji, although nobody sees it by itself.
 
 use icu_properties::CodePointSetData;
