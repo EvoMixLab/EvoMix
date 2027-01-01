@@ -1,6 +1,5 @@
 //! Codex through `codex app-server`, which exchanges one JSON message per line.
 
-mod answer;
 mod given;
 mod hook;
 mod items;

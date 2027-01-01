@@ -95,7 +95,7 @@ async fn a_claude_that_is_not_installed_is_reported_with_where_to_get_it() -> Te
     let fake = FakeClaude::new()?;
     let environment = [("PATH", "/nonexistent")].into_iter().collect();
     let client = WireClient::start_with(
-        std::sync::Arc::new(evomix_host::ClaudeCode::new(environment)),
+        std::sync::Arc::new(evomix_host::ClaudeCodeDriver::new(environment)),
         config(),
     );
     client.initialize().await?;

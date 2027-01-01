@@ -45,8 +45,9 @@ pub enum Event {
     Withdrawn { id: String, why: Why },
     /// The agent has taken the messages up to this number into its own conversation.
     Taken { through: u64 },
-    /// A hook in the person's settings of the agent has blocked every message from the first of
-    /// these numbers to the other. The agent never gets them, and the session goes on.
+    /// A hook in the person's settings, or a rule of the agent itself, keeps the text from the agent:
+    /// every message from the first of these numbers to the other. The agent never gets them, and
+    /// the session goes on.
     Blocked {
         first: u64,
         through: u64,

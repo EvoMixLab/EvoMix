@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use crate::{Event, Step};
 
-/// The answer that the conversation shows last. It can consist of several messages of Codex.
+/// The answer that the conversation shows last. It can consist of several messages of the agent.
 #[derive(Default)]
 pub struct Answer {
     /// The messages that arrived in pieces and are not finished yet.

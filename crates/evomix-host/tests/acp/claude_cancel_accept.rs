@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use evomix_host::ClaudeCode;
+use evomix_host::ClaudeCodeDriver as ClaudeCode;
 use serde_json::json;
 
 use crate::TestResult;

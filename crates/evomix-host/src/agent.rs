@@ -21,8 +21,8 @@ use crate::{AgentKind, Event, Version};
 /// - Tool calls that run at the same time have different identifiers.
 /// - [`Event::Taken`] has the last number of a text that the agent has added to its conversation. It
 ///   comes before the first event of the answer.
-/// - [`Event::Blocked`] has the numbers of a text that a hook in the person's settings keeps from
-///   the agent, and a reason like that of `Failed`.
+/// - [`Event::Blocked`] has the numbers of a text that a hook in the person's settings, or a rule of
+///   the agent itself, keeps from the agent, and a reason like that of `Failed`.
 /// - If the agent drops a text for any other reason, it sets [`Step::start_again`]. From then on, it
 ///   tells nothing about the texts after that one.
 pub trait Agent: Send + 'static {
@@ -46,6 +46,32 @@ pub trait Agent: Send + 'static {
 
     /// Reads a line that the agent wrote.
     fn receive(&mut self, line: &str) -> Step;
+}
+
+/// A hook of the person's settings has blocked the messages with these numbers. What it said is
+/// left out when it is empty.
+pub(crate) fn blocked(agent: AgentKind, messages: &RangeInclusive<u64>, said: &str) -> Event {
+    let (first, through) = (*messages.start(), *messages.end());
+    let name = agent.name();
+    let mut reason = if first == through {
+        format!(
+            "A hook in your {name} settings has blocked the message.\nChange the message or the hook."
+        )
+    } else {
+        format!(
+            "A hook in your {name} settings has blocked several messages.\n\
+             {name} got them as one text. Send them one by one, or change the hook."
+        )
+    };
+    if !said.is_empty() {
+        reason.push('\n');
+        reason.push_str(said);
+    }
+    Event::Blocked {
+        first,
+        through,
+        reason,
+    }
 }
 
 /// Where an agent works, which earlier session it goes on with, and its model.
