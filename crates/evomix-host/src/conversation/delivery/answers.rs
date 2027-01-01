@@ -7,9 +7,7 @@ use crate::Agent;
 use crate::message::Message;
 
 impl<A: Agent> Delivery<A> {
-    /// Passes on the answer to the request with this identifier. The reason of a refusal goes to the
-    /// agent as a message first, with its number. A refusal that ends the turn holds new messages until
-    /// the agent waits.
+    /// Passes on the answer, after a refusal's reason has gone to the agent as a message first.
     pub fn answer(
         &mut self,
         id: &str,
