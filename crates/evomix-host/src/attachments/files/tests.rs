@@ -405,6 +405,76 @@ fn the_longer_path_counts() -> Tried {
     Ok(())
 }
 
+#[test]
+fn a_file_counts_its_line_break_and_its_path_and_nothing_more() -> Tried {
+    let disk = Disk::new()?;
+    let file = disk.only_the_path(AttachmentKind::File, "own/a.pdf");
+    let length = disk.text("own/a.pdf").chars().count();
+    assert_eq!(disk.files.characters(&file), 1 + length);
+    Ok(())
+}
+
+#[test]
+fn a_path_counts_as_the_address_that_the_agent_reads() -> Tried {
+    let disk = Disk::new()?;
+    let file = disk.only_the_path(AttachmentKind::File, "own/x @y.pdf");
+    let address = format!("file://{}", disk.text("own/x @y.pdf").replace('@', "%40"));
+    assert_eq!(disk.files.characters(&file), 1 + address.chars().count());
+    Ok(())
+}
+
+#[test]
+fn a_folder_counts_the_slash_that_the_agent_gets() -> Tried {
+    let disk = Disk::new()?;
+    let folder = disk.only_the_path(AttachmentKind::Folder, "own");
+    let length = disk.text("own").chars().count();
+    assert_eq!(disk.files.characters(&folder), 1 + length + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_messages_keep_their_order_when_a_disk_does_not_answer() -> Tried {
+    static ANSWERS: AtomicBool = AtomicBool::new(false);
+    /// Otherwise a failed test would wait for the disk.
+    struct Answer;
+    impl Drop for Answer {
+        fn drop(&mut self) {
+            ANSWERS.store(true, Ordering::Relaxed);
+        }
+    }
+    let disk = Disk::new()?;
+    let _answer = Answer;
+    let files = Files {
+        look: |path| {
+            let is_slow = path.file_stem().is_some_and(|name| name == "slow");
+            while is_slow && !ANSWERS.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(1));
+            }
+            fs::metadata(path)
+        },
+        ..disk.files.clone()
+    };
+    let messages = vec![
+        vec![disk.picture("own/slow.png")?],
+        vec![disk.only_the_path(AttachmentKind::File, "own/2.pdf")],
+    ];
+    pause();
+
+    let choosing = tokio::spawn(files.choose(messages));
+    // The timer rounds its deadline up, so the choice is still waiting at exactly two seconds.
+    for (after, is_over) in [(0, false), (1_900, false), (200, true)] {
+        advance(Duration::from_millis(after)).await;
+        for _ in 0..50 {
+            thread::sleep(Duration::from_millis(1));
+            yield_now().await;
+        }
+        assert_eq!(choosing.is_finished(), is_over, "after {after} ms more");
+    }
+    let expected = [vec![disk.copy()], vec![Part::File(disk.text("own/2.pdf"))]];
+    assert_eq!(choosing.await?, expected);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_file_in_a_closed_folder_cannot_be_sent() -> Tried {
     let disk = Disk::new()?;

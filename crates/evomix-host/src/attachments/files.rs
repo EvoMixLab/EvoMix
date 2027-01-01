@@ -19,6 +19,7 @@ use super::path::arrives;
 use super::take::{closed, modified};
 use super::{AttachError, Unsendable};
 use crate::Part;
+use crate::acp::prompt_rules::plain_or_address;
 
 /// How long a message waits for the disks of its files.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -66,14 +67,20 @@ impl Files {
 
     /// The most characters that this one adds to a text, whichever file the agent gets.
     pub fn characters(&self, attachment: &Attachment) -> usize {
-        let length = |path: Option<&str>| path.map_or(0, |path| path.chars().count() + 1);
-        let own = length(attachment.path.as_deref());
-        let copy = length(self.copy(attachment).as_deref());
-        // The one is for the slash of a folder.
-        1 + if is_converted(attachment) {
-            own + copy
+        let own = attachment.path.as_deref().map_or(0, |path| {
+            let line = match attachment.kind {
+                AttachmentKind::Folder => format!("{path}/"),
+                AttachmentKind::Picture | AttachmentKind::File => path.to_owned(),
+            };
+            read_length(&line)
+        });
+        let copy = self.copy(attachment).map_or(0, |path| read_length(&path));
+        if is_converted(attachment) {
+            // The copy goes as a picture, and the person's own file as a file, each on a line of its own.
+            2 + own + copy
         } else {
-            own.max(copy)
+            // Of the two paths only one goes, and it has a line of its own.
+            1 + own.max(copy)
         }
     }
 
@@ -162,6 +169,11 @@ impl Files {
         // The app keeps its data in a folder of macOS, where every path is valid UTF-8.
         Some(path.to_string_lossy().into_owned())
     }
+}
+
+/// The characters of a path as the agent reads it in a text.
+fn read_length(path: &str) -> usize {
+    plain_or_address(path).chars().count()
 }
 
 /// Whether the copy has another format than the person's own picture.

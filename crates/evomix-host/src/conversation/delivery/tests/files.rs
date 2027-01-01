@@ -186,7 +186,8 @@ fn what_is_too_much_together_goes_into_the_next_text() {
 fn paths_take_room_in_the_text() {
     for (last, fits) in [("1234", true), ("12345", false)] {
         let messages = vec![(1, message_with("a", &["f"])), (2, message(last))];
-        let mut delivery = begun_with::<true, 11>(messages);
+        // "/f\na\n\n1234" is the longest text that fits, and "12345" makes it one character longer.
+        let mut delivery = begun_with::<true, 10>(messages);
 
         let looked_up = delivery.receive("ready").wanted.len();
 
