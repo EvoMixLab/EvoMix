@@ -23,10 +23,6 @@ mod running;
 mod server;
 mod session;
 mod store;
-#[expect(
-    dead_code,
-    reason = "the agents do not use the terminal yet (issue #60)"
-)]
 pub mod terminal;
 mod watcher;
 
