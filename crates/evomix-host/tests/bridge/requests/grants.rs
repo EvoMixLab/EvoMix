@@ -225,14 +225,14 @@ fn all_changes_and_a_folder_are_offered_besides_the_rules() -> TestResult {
     let request = offering(request, "allow-folder", folders(&["/home", "/home/a"]));
     let expected = [
         Grant::Rules(vec!["Bash(npm test)".to_owned()]),
-        changes(&["/work/client"]),
+        changes(&["/work"]),
         Grant::Folders(vec!["/home".to_owned(), "/home/a".to_owned()]),
     ];
     assert_eq!(shown_approval(request)?.grants, expected);
 
     let plan = permission("ExitPlanMode", json!({"plan": "a"}));
     let seen = shown_approval(offering(plan, "allow-edits", edits()))?.grants;
-    assert_eq!(seen, [changes(&["/work/client"])]);
+    assert_eq!(seen, [changes(&["/work"])]);
     Ok(())
 }
 
@@ -251,7 +251,7 @@ fn all_changes_to_files_name_every_folder_that_was_added() -> TestResult {
     let About::Approval(approval) = only_request(&mut talk)?.about else {
         return Err("something to allow".into());
     };
-    assert_eq!(approval.grants, [changes(&["/work/client", "/home"])]);
+    assert_eq!(approval.grants, [changes(&["/work", "/home"])]);
     Ok(())
 }
 
