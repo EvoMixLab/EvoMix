@@ -22,6 +22,7 @@ use crate::acp::tool_format::tool_kind_and_title;
 
 const UNNAMED_SUBAGENT_MESSAGE: &str =
     "The subagent that asked for this permission has no id or type";
+const SUBAGENT_WAITS_FULL_MESSAGE: &str = "EvoMix denied this subagent action: too many subagent questions are open in this session. Answer them, then try again.";
 
 /// Subagent hooks carry a non-null `agent_id`, which is the only origin this path takes.
 pub(crate) fn is_subagent_request(hook: &PermissionRequestHook) -> bool {
@@ -80,9 +81,16 @@ pub(crate) async fn run_subagent_permission(
         }
     };
     let context = subagent_context_of(&hook);
-    let ended = flow
+    let Some(ended) = flow
         .tools
-        .watch_subagent_call_end(&subagent.id, &tool_use_id);
+        .watch_subagent_call_end(&subagent.id, &tool_use_id)
+    else {
+        tracing::warn!(
+            "denied a subagent permission request: the session has no room to follow its call"
+        );
+        guard.finished = true;
+        return permission_hook_reply(deny_decision(SUBAGENT_WAITS_FULL_MESSAGE, false));
+    };
     let request = subagent_request(&flow, &context, &hook, &subagent, tool_use_id);
     let outcome =
         run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard, ended).await;

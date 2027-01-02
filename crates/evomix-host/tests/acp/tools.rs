@@ -1,8 +1,6 @@
 use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{
-    ContentBlock, SessionId, SessionUpdate, ToolCallStatus, ToolKind,
-};
+use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCallStatus, ToolKind};
 use evomix_host::acp::UpdateSender;
 use evomix_host::acp::tools::{ToolHandle, tool_kind_and_title, tool_response_text};
 use serde_json::{Value, json};
@@ -183,22 +181,29 @@ async fn sweep_closes_open_tools_with_valid_wire_status() -> TestResult {
 }
 
 #[tokio::test]
-async fn orphan_failed_tool_emits_tool_call_then_update_in_order() -> TestResult {
+async fn a_call_refused_before_it_runs_is_pending_then_failed_once() -> TestResult {
     let (tools, mut receiver) = make_tools();
+    let input = json!({"command": "bad"});
     let id = tools
-        .fail_orphan_tool(
-            "toolu_orphan",
-            "Bash",
-            &json!({"command": "bad"}),
-            ("Unknown tool", None),
-        )
+        .bind_tool_use("toolu_refused", "Bash", &input, None)
         .await;
-    assert_eq!(id.0.as_ref(), "toolu_orphan");
+    assert_eq!(id.0.as_ref(), "toolu_refused");
+    assert!(
+        tools
+            .complete_tool("toolu_refused", true, "Unknown tool", None)
+            .await
+    );
+    assert!(
+        !tools
+            .complete_tool("toolu_refused", true, "Unknown tool", None)
+            .await,
+        "a second tool_result must not fail the call again"
+    );
 
     let updates = collect_updates(&mut receiver);
     assert_eq!(updates.len(), 2);
     assert!(
-        matches!(&updates[0], SessionUpdate::ToolCall(tool_call) if tool_call.tool_call_id == id && tool_call.status == ToolCallStatus::Failed)
+        matches!(&updates[0], SessionUpdate::ToolCall(tool_call) if tool_call.tool_call_id == id && tool_call.status == ToolCallStatus::Pending)
     );
     assert!(
         matches!(&updates[1], SessionUpdate::ToolCallUpdate(tool_update) if tool_update.tool_call_id == id && tool_update.fields.status == Some(ToolCallStatus::Failed))
@@ -207,7 +212,6 @@ async fn orphan_failed_tool_emits_tool_call_then_update_in_order() -> TestResult
     let _ = tools
         .bind_tool_use("toolu_bound", "Bash", &json!({}), None)
         .await;
-    let _ = tools.lookup_tool_id("toolu_bound");
     assert_eq!(
         tools
             .lookup_tool_id("toolu_bound")
@@ -218,6 +222,5 @@ async fn orphan_failed_tool_emits_tool_call_then_update_in_order() -> TestResult
         tools.lookup_tool_id("missing").map(|id| id.0.to_string()),
         None
     );
-    let _ = ContentBlock::Text(agent_client_protocol::v1::schema::TextContent::new("x"));
     Ok(())
 }

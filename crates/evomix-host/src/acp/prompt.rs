@@ -12,11 +12,12 @@ use tokio::sync::watch;
 
 use crate::acp::agent_end::IGNORED_CANCEL_DETAIL;
 use crate::acp::driver::{DriverError, DriverErrorKind, TurnOutcome};
-use crate::acp::error::{agent_end_detail, from_driver_error, hook_fault};
+use crate::acp::error::{agent_end_detail, from_driver_error_naming, hook_fault};
 use crate::acp::outbound_budget::OutboundBudget;
 use crate::acp::router::AcpServerConfig;
 use crate::acp::router_requests::respond;
-use crate::acp::session_entry::{SessionEntry, TurnControl};
+use crate::acp::session_entry::{SessionEntry, lock};
+use crate::acp::turn_control::TurnControl;
 
 pub(crate) struct PromptJob {
     pub entry: Arc<SessionEntry>,
@@ -94,23 +95,69 @@ pub(crate) fn spawn_prompt(
     outbound: OutboundBudget,
 ) {
     tokio::spawn(async move {
+        // Clears the turn if this task is dropped or panics before it answers, so the session is not blocked.
+        let slot_guard = TurnSlotGuard {
+            entry: job.entry.clone(),
+            slot: job.slot.clone(),
+        };
         let EndedTurn {
             phase, agent_end, ..
         } = run_turn(&job, &config).await;
-        job.entry.finish_turn(&job.slot);
-        // Read only now, because the client can stop the turn until it is finished.
-        let stopped = job.stopped_by_client();
-        // A turn the client stopped is answered `cancelled`, so no answer has said the fault and its notice must follow.
-        let said_fault = !stopped && matches!(phase, TurnPhase::Faulted(_));
-        let says_end = !stopped && matches!(phase, TurnPhase::Finished(_));
-        if let Some(detail) = agent_end.filter(|_| !says_end) {
-            job.entry.say_agent_end(&detail).await;
-        }
-        let response =
-            turn_result(phase, stopped, &job.entry.session_id.0).and_then(encode_prompt_outcome);
-        respond(&outbound, responder, response);
+        let said_fault = answer_turn(&job, phase, agent_end, &outbound, responder).await;
         job.entry.prompt_answered(said_fault).await;
+        drop(slot_guard);
     });
+}
+
+/// Clears the turn of a prompt task that ends without an answer.
+struct TurnSlotGuard {
+    entry: Arc<SessionEntry>,
+    slot: Arc<TurnControl>,
+}
+
+impl Drop for TurnSlotGuard {
+    fn drop(&mut self) {
+        self.entry.finish_turn(&self.slot);
+    }
+}
+
+/// Sends the answer of a turn. The turn stays registered until the answer is queued, so a stop that
+/// the client sends in the last moment still counts, and a stop that arrives after the answer does not.
+async fn answer_turn(
+    job: &PromptJob,
+    phase: TurnPhase,
+    agent_end: Option<String>,
+    outbound: &OutboundBudget,
+    responder: Responder<Value>,
+) -> bool {
+    let mut stopped = job.stopped_by_client();
+    let mut notice_sent = false;
+    let mut turn = loop {
+        let says_end = !stopped && matches!(phase, TurnPhase::Finished(_));
+        if !notice_sent
+            && !says_end
+            && let Some(detail) = agent_end.as_deref()
+        {
+            job.entry.say_agent_end(detail).await;
+            notice_sent = true;
+        }
+        let guard = lock(&job.entry.turn);
+        let now = job.stopped_by_client();
+        if now == stopped {
+            break guard;
+        }
+        stopped = now;
+    };
+    // A turn the client stopped is answered `cancelled`, so no answer has said the fault and its notice must follow.
+    let said_fault = !stopped && matches!(phase, TurnPhase::Faulted(_));
+    // Read after the notices above were flushed, so the loss of the last updates is settled by now.
+    let updates_lost = job.entry.loss.lost_by_now();
+    let response = turn_result(phase, stopped, &job.entry.session_id.0, updates_lost)
+        .and_then(encode_prompt_outcome);
+    respond(outbound, responder, response);
+    job.entry.finish_turn_holding(&mut turn, &job.slot);
+    drop(turn);
+    said_fault
 }
 
 /// Returns once the last updates of the turn have gone out.
@@ -142,13 +189,14 @@ async fn run_driver_phase(
         return ended;
     }
     let session = job.entry.driver_session.clone();
-    let Some(prompt) = job
+    let blocks = job.blocks.clone();
+    // On a task of its own, so a panic of the driver becomes an error instead of a turn that never answers.
+    let Some(mut prompt) = job
         .slot
-        .start_driver_prompt(|| session.prompt(job.blocks.clone()))
+        .start_driver_prompt(|| tokio::spawn(async move { session.prompt(blocks).await }))
     else {
         return TurnPhase::Cancelled.into();
     };
-    let mut prompt = Box::pin(prompt);
 
     let phase = select_turn_phase(job, cancel_rx, &mut prompt).await;
     let (healthy, late_result) = if matches!(phase, TurnPhase::Finished(_)) {
@@ -160,7 +208,13 @@ async fn run_driver_phase(
             settle_driver_cancel(job, config.cancel_fallback),
             tokio::time::timeout(config.cancel_fallback, &mut prompt),
         );
-        (cancel_settled && prompt_ended.is_ok(), prompt_ended.ok())
+        if prompt_ended.is_err() {
+            prompt.abort();
+        }
+        (
+            cancel_settled && prompt_ended.is_ok(),
+            prompt_ended.ok().map(prompt_result),
+        )
     };
     let result = match &phase {
         TurnPhase::Finished(result) => Some(result),
@@ -170,7 +224,11 @@ async fn run_driver_phase(
     let mut agent_end = result.and_then(|result| reported_end(job, result));
     if !healthy {
         tracing::warn!("driver ignored cancel past the fallback; closing its session");
-        let is_said = job.entry.end_after_ignored_cancel(result.is_some()).await;
+        let detail = agent_end.as_deref().unwrap_or(IGNORED_CANCEL_DETAIL);
+        let is_said = job
+            .entry
+            .end_after_ignored_cancel(result.is_some(), detail)
+            .await;
         agent_end = agent_end.filter(|_| !is_said);
     }
     EndedTurn {
@@ -187,7 +245,9 @@ async fn settle_own_work_cancels(job: &PromptJob, cancel_fallback: Duration) -> 
         return None;
     }
     tracing::warn!("driver ignored cancel past the fallback; closing its session");
-    job.entry.end_after_ignored_cancel(false).await;
+    job.entry
+        .end_after_ignored_cancel(false, IGNORED_CANCEL_DETAIL)
+        .await;
     let error = DriverError::new(
         DriverErrorKind::General,
         IGNORED_CANCEL_DETAIL.to_owned(),
@@ -223,13 +283,28 @@ async fn settle_driver_cancel(job: &PromptJob, cancel_fallback: Duration) -> boo
     true
 }
 
+/// The answer of the driver's prompt task; a panic of the driver becomes an error the prompt can report.
+fn prompt_result(
+    result: Result<Result<TurnOutcome, DriverError>, tokio::task::JoinError>,
+) -> Result<TurnOutcome, DriverError> {
+    match result {
+        Ok(result) => result,
+        Err(error) if error.is_panic() => Err(DriverError::general(
+            "The driver panicked while answering the prompt, so the turn ended without an answer.",
+        )),
+        Err(error) => Err(DriverError::general(format!(
+            "The driver's prompt task ended before it answered: {error}"
+        ))),
+    }
+}
+
 async fn select_turn_phase<F>(
     job: &PromptJob,
     cancel_rx: &mut watch::Receiver<bool>,
     prompt_future: &mut F,
 ) -> TurnPhase
 where
-    F: Future<Output = Result<TurnOutcome, DriverError>> + Unpin,
+    F: Future<Output = Result<Result<TurnOutcome, DriverError>, tokio::task::JoinError>> + Unpin,
 {
     let mut fault_rx = job.entry.hook_faults.clone();
     tokio::select! {
@@ -248,7 +323,7 @@ where
             job.entry.trigger_cancel(&job.slot);
             TurnPhase::Faulted(reason)
         }
-        result = prompt_future => TurnPhase::Finished(result),
+        result = prompt_future => TurnPhase::Finished(prompt_result(result)),
     }
 }
 
@@ -287,6 +362,7 @@ fn turn_result(
     phase: TurnPhase,
     stopped_by_client: bool,
     session_id: &str,
+    updates_lost: bool,
 ) -> Result<TurnOutcome, AcpError> {
     if stopped_by_client {
         return Ok(TurnOutcome::cancelled());
@@ -296,7 +372,9 @@ fn turn_result(
         TurnPhase::Finished(Err(err)) if err.kind == DriverErrorKind::Cancelled => {
             Ok(TurnOutcome::cancelled())
         }
-        TurnPhase::Finished(Err(err)) => Err(from_driver_error(&err, session_id)),
+        TurnPhase::Finished(Err(err)) => {
+            Err(from_driver_error_naming(&err, session_id, updates_lost))
+        }
         TurnPhase::Faulted(reason) => Err(hook_fault(&reason, session_id)),
         TurnPhase::Cancelled => Ok(TurnOutcome::cancelled()),
     }

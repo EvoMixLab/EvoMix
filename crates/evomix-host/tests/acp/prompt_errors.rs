@@ -176,3 +176,24 @@ async fn driver_refusal_with_invalid_params_is_32602_and_keeps_the_session() -> 
     session.client.shutdown_and_join().await??;
     Ok(())
 }
+
+#[tokio::test]
+async fn a_driver_that_panics_during_a_prompt_answers_and_the_session_goes_on() -> TestResult {
+    let driver = MockDriver::with_prompt(|_ctx, index, _blocks| {
+        Box::pin(async move {
+            if index == 0 {
+                panic!("the driver panicked in its prompt");
+            }
+            Ok(TurnOutcome::end_turn())
+        })
+    });
+    let session = WireSession::start(driver).await?;
+    let failed = session.prompt("first").await?;
+    assert_eq!(error_code(&failed), Some(-31000), "{failed}");
+    let message = failed["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("panicked"), "{failed}");
+    let next = session.prompt("second").await?;
+    assert_eq!(next["result"]["stopReason"], json!("end_turn"), "{next}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}

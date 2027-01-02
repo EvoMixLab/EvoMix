@@ -208,7 +208,22 @@ async fn a_cancel_while_a_prompt_runs_does_not_stop_own_work_too() -> TestResult
         1,
         "the cancel stopped the prompt, not the work beside it"
     );
-    session.client.shutdown_and_join().await??;
+    // The close asks the work to stop once. Claude Code reports that the stopped work has ended.
+    session.client.close_write().await?;
+    eventually(|| session.record.cancel_count() == 2).await?;
+    session
+        .record
+        .updates
+        .own_work_ended(OwnWorkEnd::Stopped {
+            stop_reason: StopReason::Cancelled,
+        })
+        .await?;
+    session.client.join_server().await??;
+    assert_eq!(
+        session.record.cancel_count(),
+        2,
+        "the close asked the work of Claude Code to stop, once"
+    );
     Ok(())
 }
 
@@ -244,6 +259,14 @@ async fn a_prompt_after_a_cancel_of_own_work_waits_for_that_cancel_to_end() -> T
         1,
         "the prompt reached the driver only after the cancel of own work ended"
     );
+    // Claude Code reports that the stopped work has ended, so the close has nothing to wait for.
+    session
+        .record
+        .updates
+        .own_work_ended(OwnWorkEnd::Stopped {
+            stop_reason: StopReason::Cancelled,
+        })
+        .await?;
     session.client.shutdown_and_join().await??;
     Ok(())
 }

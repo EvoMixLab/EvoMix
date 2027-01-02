@@ -1,9 +1,16 @@
-use agent_client_protocol::v1::schema::{ContentBlock, Meta, StopReason};
+use agent_client_protocol::v1::schema::{Meta, StopReason};
 use serde_json::{Value, json};
 
 use crate::acp::driver::DriverError;
 use crate::acp::hook_types::HookEvent;
-use crate::acp::prompt_rules::{FILE_SCHEME, has_mention, plain_or_address};
+
+mod resource;
+
+pub use resource::format_prompt_text;
+pub(crate) use resource::{
+    foreign_resource_host, has_empty_resource_path, has_removed_path_character,
+    has_unreadable_resource_path,
+};
 
 /// Successful end of one prompt turn.
 #[derive(Debug, Clone, PartialEq)]
@@ -132,91 +139,6 @@ pub fn map_turn_end(
 
 fn first_non_empty(values: [Option<&str>; 2]) -> Option<&str> {
     values.into_iter().flatten().find(|value| !value.is_empty())
-}
-
-/// Joins `text` blocks with newlines and appends `resource_link` file reference lines.
-pub fn format_prompt_text(blocks: &[ContentBlock]) -> String {
-    let parts: Vec<String> = blocks
-        .iter()
-        .filter_map(|block| match block {
-            ContentBlock::Text(text) => Some(text.text.clone()),
-            // Plain path, never `@path`, so Claude Code does not expand a Read of the file.
-            ContentBlock::ResourceLink(link) => Some(resource_line(&link.uri)),
-            _ => None,
-        })
-        .collect();
-    parts.join("\n")
-}
-
-/// The line that names a linked resource: its plain path, or its address if the path would mention another file.
-///
-/// Claude Code reads the file behind an `@` that follows white space, and it asks nobody.
-fn resource_line(uri: &str) -> String {
-    let path = resource_path(uri);
-    if uri.starts_with(FILE_SCHEME) {
-        return plain_or_address(&path).into_owned();
-    }
-    if has_mention(&path) {
-        return path.replace('@', "%40");
-    }
-    path
-}
-
-/// Whether a linked resource has a line break or another control character in its path.
-pub(crate) fn has_control_character(blocks: &[ContentBlock]) -> bool {
-    blocks.iter().any(|block| match block {
-        ContentBlock::ResourceLink(link) => resource_path(&link.uri).contains(char::is_control),
-        _ => false,
-    })
-}
-
-/// Turns a `file://` URI into a plain path; other strings pass through unchanged.
-///
-/// Query and fragment are dropped, because a literal `?` or `#` in a file URI is always percent-encoded.
-fn resource_path(uri: &str) -> String {
-    match uri.strip_prefix(FILE_SCHEME) {
-        Some(rest) => {
-            let rest = rest
-                .strip_prefix("localhost")
-                .filter(|path| path.starts_with('/'))
-                .unwrap_or(rest);
-            let path_end = rest.find(['?', '#']).unwrap_or(rest.len());
-            percent_decode(&rest[..path_end])
-        }
-        None => uri.to_owned(),
-    }
-}
-
-/// Decodes `%XX` escapes as UTF-8; malformed escapes stay as written, and invalid UTF-8 keeps the input.
-fn percent_decode(input: &str) -> String {
-    let bytes = input.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        match (bytes[index], bytes.get(index + 1), bytes.get(index + 2)) {
-            (b'%', Some(&high), Some(&low)) => match (hex_value(high), hex_value(low)) {
-                (Some(high), Some(low)) => {
-                    decoded.push((high << 4) | low);
-                    index += 3;
-                }
-                _ => {
-                    decoded.push(bytes[index]);
-                    index += 1;
-                }
-            },
-            (byte, _, _) => {
-                decoded.push(byte);
-                index += 1;
-            }
-        }
-    }
-    String::from_utf8(decoded).unwrap_or_else(|_| input.to_owned())
-}
-
-fn hex_value(digit: u8) -> Option<u8> {
-    char::from(digit)
-        .to_digit(16)
-        .and_then(|value| u8::try_from(value).ok())
 }
 
 /// Metadata helper for rewind interruption info.

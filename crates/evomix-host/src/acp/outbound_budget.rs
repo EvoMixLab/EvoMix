@@ -10,6 +10,8 @@ use tokio::io::{AsyncRead, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::task::JoinHandle;
 
+use crate::acp::notice_tasks::NoticeTasks;
+
 /// Bytes that may be queued for the client before producers wait and reading pauses.
 /// A producer is admitted while any room is left, so one frame can take the total past this cap.
 pub(crate) const OUTBOUND_BYTE_BUDGET: usize = 8 * 1024 * 1024;
@@ -23,6 +25,8 @@ pub(crate) struct OutboundBudget {
 struct Shared {
     capacity: usize,
     state: Mutex<State>,
+    /// Notices still on their way to the client, which the end of the connection waits for.
+    notices: NoticeTasks,
 }
 
 #[derive(Default)]
@@ -70,6 +74,7 @@ impl OutboundBudget {
             shared: Arc::new(Shared {
                 capacity,
                 state: Mutex::new(State::default()),
+                notices: NoticeTasks::default(),
             }),
         }
     }
@@ -100,6 +105,19 @@ impl OutboundBudget {
     /// Waits until the queue has room, or returns `false` once the budget has closed.
     pub(crate) async fn wait_for_room(&self) -> bool {
         std::future::poll_fn(|cx| self.poll_room(cx)).await
+    }
+
+    /// Resolves once the budget has closed, which happens when the client connection ends.
+    pub(crate) async fn closed(&self) {
+        std::future::poll_fn(|cx| {
+            let mut state = self.lock();
+            if state.closed {
+                return Poll::Ready(());
+            }
+            state.register(cx.waker());
+            Poll::Pending
+        })
+        .await
     }
 
     /// Ready with `true` when a producer may queue, `false` once closed; pending while the queue is full.
@@ -181,6 +199,16 @@ impl OutboundBudget {
             state.take_waiters()
         };
         wake_all(waiters);
+    }
+
+    /// Keeps a task that sends a notice, so that the end of the connection can wait for it.
+    pub(crate) fn track_notice(&self, task: JoinHandle<()>) {
+        self.shared.notices.track(task);
+    }
+
+    /// Waits at most `limit` for the notices still on their way, as a connection that ends does before it closes.
+    pub(crate) async fn settle_notices(&self, limit: Duration) {
+        self.shared.notices.settle(limit).await;
     }
 
     /// Closes the budget, then waits up to `deadline` for the writer to deliver what it holds.

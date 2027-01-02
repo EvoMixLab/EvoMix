@@ -78,6 +78,26 @@ async fn cancel_pending_permissions_denies_immediately_with_interrupt_false() ->
 }
 
 #[tokio::test]
+async fn a_cancel_ends_a_question_the_client_never_takes_when_there_is_no_expiry() -> TestResult {
+    let mock = MockPermissionChannel::with_stalled_room();
+    let setup = ReceiverSetup::start_with(
+        mock,
+        receiver_config("acp-live", Duration::ZERO),
+        AMPLE_QUEUE,
+    )
+    .await?;
+    let hook = setup.post_bash_permission(json!({"command": "pwd"}));
+    // The count rises before the question waits for the client's room, so the cancel comes after that wait starts.
+    eventually(|| setup.receiver.pending_permission_count() == 1).await?;
+    setup.receiver.cancel_pending_permissions();
+    let reply = hook.reply_within(Duration::from_secs(5)).await?;
+    assert_eq!(decision_of(&reply)?, denied(CANCELLED_MESSAGE));
+    eventually(|| setup.receiver.pending_permission_count() == 0).await?;
+    setup.receiver.close();
+    Ok(())
+}
+
+#[tokio::test]
 async fn expiry_denies_http_sends_cancel_request_and_ignores_late_reply() -> TestResult {
     let setup = ReceiverSetup::start("acp-live", Duration::from_millis(80)).await?;
     let hook = setup.post_bash_permission(json!({"command": "sleep 1"}));

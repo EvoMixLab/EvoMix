@@ -260,11 +260,11 @@ async fn a_turn_the_client_closes_after_a_fault_gets_no_notice() -> TestResult {
     let pending = session.start_prompt("work", 1).await?;
     lose_an_event(&session).await?;
     eventually(|| session.record.cancel_count() == 1).await?;
+    // The close waits for the prompt's answer, which needs the driver to stop first.
     let closed = session
         .client
-        .call("session/close", json!({"sessionId": session.id}))
+        .start_call("session/close", json!({"sessionId": session.id}))
         .await?;
-    assert!(closed.get("error").is_none(), "{closed}");
     release.send_replace(true);
 
     let answer = pending.wait_within(Duration::from_secs(5)).await?;
@@ -273,6 +273,8 @@ async fn a_turn_the_client_closes_after_a_fault_gets_no_notice() -> TestResult {
         json!("cancelled"),
         "{answer}"
     );
+    let closed = closed.wait().await?;
+    assert!(closed.get("error").is_none(), "{closed}");
     // The refusal comes after the answer; a closed session writes nothing more.
     let refused = session.prompt("after close").await?;
     assert_eq!(error_code(&refused), Some(-32002), "{refused}");
@@ -363,5 +365,33 @@ async fn a_connection_that_ends_releases_its_driver_sessions() -> TestResult {
     let record = session.record.clone();
     session.client.shutdown_and_join().await??;
     eventually(|| record.session_dropped()).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_lost_event_does_not_replace_the_first_report() -> TestResult {
+    let session = asking_session(MockDriver::new(), fast_config()).await?;
+    lose_an_event(&session).await?;
+    eventually(|| problem_written(&session)).await?;
+    let first = problems(&session)?;
+    assert_eq!(first.len(), 1, "{first:?}");
+    let detail = first[0]["params"]["detail"].clone();
+
+    let other = session.record.hook_url("PreToolUse")?;
+    assert_eq!(post_url(&other, &json!("not an object")).await?.status, 400);
+    let refused = session.prompt("after").await?;
+    assert_eq!(error_code(&refused), Some(HOOK_FAULT_CODE), "{refused}");
+    assert_eq!(
+        refused["error"]["data"]["detail"], detail,
+        "the first reason stays: {refused}"
+    );
+    let reason = detail.as_str().unwrap_or_default();
+    assert!(reason.contains("PostToolUse"), "{detail}");
+    assert_eq!(
+        problems(&session)?.len(),
+        1,
+        "a lost event is reported once per session"
+    );
+    session.client.shutdown_and_join().await??;
     Ok(())
 }

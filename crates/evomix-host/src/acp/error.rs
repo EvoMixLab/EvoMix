@@ -1,5 +1,5 @@
 use agent_client_protocol::{Error as AcpError, ErrorCode};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
 use crate::acp::driver::{DriverError, DriverErrorKind};
 
@@ -67,15 +67,31 @@ fn kind_and_expected(rest: &str) -> Option<String> {
     Some(format!("{}{wanted}", &found[..value_starts]))
 }
 
+/// What a client can do when it names a session that is not open: open one, or load the conversation.
+const OPEN_SESSION_ADVICE: &str =
+    "Open a session with session/new, or load an existing one with session/load or session/resume.";
+
 pub fn session_not_found(session_id: &str) -> AcpError {
-    AcpError::new(ErrorCode::RESOURCE_NOT_FOUND, "Session not found")
-        .data(Some(json!({"sessionId": session_id})))
+    AcpError::new(
+        ErrorCode::RESOURCE_NOT_FOUND,
+        format!("Session not found. {OPEN_SESSION_ADVICE}"),
+    )
+    .data(Some(json!({"sessionId": session_id})))
 }
 
 pub fn session_already_open(session_id: &str) -> AcpError {
     AcpError::new(
         ErrorCode::INVALID_REQUEST,
         "This session is already open. Send prompts to it, or close it before loading it again.",
+    )
+    .data(Some(json!({"sessionId": session_id})))
+}
+
+/// The start that holds the id has not answered yet, or it stopped while its program still runs.
+pub fn session_still_starting(session_id: &str) -> AcpError {
+    AcpError::new(
+        ErrorCode::INVALID_REQUEST,
+        "This session is still starting. Wait for the answer to the request that started it; if that start failed or was cancelled, try again once its program has ended.",
     )
     .data(Some(json!({"sessionId": session_id})))
 }
@@ -90,12 +106,15 @@ pub fn session_still_closing(session_id: &str) -> AcpError {
 }
 
 /// The session has ended, so no prompt reaches the driver; `session/load` or `session/resume` goes on with the conversation.
-pub(crate) fn agent_ended(session_id: &str, detail: &str) -> AcpError {
-    AcpError::new(
-        ErrorCode::RESOURCE_NOT_FOUND,
-        "Claude Code has ended, so this session takes no more prompts. session/load or session/resume goes on with the conversation.",
-    )
-    .data(Some(json!({
+/// When `updates_lost` is set, the answer also says that the last updates were dropped, as the notice of that does.
+pub(crate) fn agent_ended(session_id: &str, detail: &str, updates_lost: bool) -> AcpError {
+    let said = "Claude Code has ended, so this session takes no more prompts. session/load or session/resume goes on with the conversation.";
+    let message = if updates_lost {
+        sentence_with_advice(said, &updates_lost_text())
+    } else {
+        said.to_owned()
+    };
+    AcpError::new(ErrorCode::RESOURCE_NOT_FOUND, message).data(Some(json!({
         "sessionId": session_id,
         "kind": AGENT_ENDED,
         "detail": redact_hook_urls(detail),
@@ -135,13 +154,66 @@ pub(crate) fn hook_fault_text(reason: &str) -> String {
     ))
 }
 
+/// Said after the driver's reason when the client did not take the last updates of a close, which the driver's failure joins.
+const LAST_UPDATES_DROPPED: &str =
+    "Its last updates were also dropped, because the client did not take them in time.";
+
+/// The kind of a `close_failed` error and of its problem notice.
+pub(crate) const CLOSE_FAILED: &str = "close_failed";
+
+/// The kind of an `updates_lost` error and of its problem notice.
+pub(crate) const UPDATES_LOST: &str = "updates_lost";
+
+const UPDATES_LOST_SAID: &str = "The session is closed, but its last updates were dropped because the client did not take them in time.";
+const UPDATES_LOST_ADVICE: &str = "session/load shows everything that Claude Code has saved.";
+
 /// The session is closed in EvoMix even when this error is returned, so a repeated close answers success.
-pub(crate) fn close_failed(error: &DriverError) -> AcpError {
-    AcpError::new(
-        ErrorCode::new(MODEL_FAILURE_CODE),
-        non_empty_message(&error.message, "Closing the session failed"),
-    )
-    .data(Some(model_data("close_failed", error)))
+/// When the last updates were dropped as well, the message and the detail both name it.
+pub(crate) fn close_failed(error: &DriverError, updates_lost: bool) -> AcpError {
+    let reason = non_empty_message(&error.message, "the driver gave no reason");
+    let mut said = format!("Closing the session failed: {reason}");
+    if updates_lost {
+        said = sentence_with_advice(&said, LAST_UPDATES_DROPPED);
+    }
+    let message = sentence_with_advice(
+        &said,
+        "Send session/close again to free its identifier, and check that no Claude Code process of this session is still running before you open it again.",
+    );
+    AcpError::new(ErrorCode::new(MODEL_FAILURE_CODE), message).data(Some(kind_data(
+        CLOSE_FAILED,
+        &close_failed_detail(error, updates_lost),
+    )))
+}
+
+/// The detail of a failed close, which names the lost updates as well when the client did not take them.
+pub(crate) fn close_failed_detail(error: &DriverError, updates_lost: bool) -> String {
+    let detail = first_non_empty([&error.detail, &error.message]);
+    if updates_lost {
+        sentence_with_advice(&detail, LAST_UPDATES_DROPPED)
+    } else {
+        detail
+    }
+}
+
+/// The session is closed, but the client did not take its last updates in time, so they were dropped.
+pub(crate) fn updates_lost() -> AcpError {
+    AcpError::new(ErrorCode::new(MODEL_FAILURE_CODE), updates_lost_text())
+        .data(Some(kind_data(UPDATES_LOST, UPDATES_LOST_SAID)))
+}
+
+/// The same sentence for the error and for the notice that says the last updates were lost.
+pub(crate) fn updates_lost_text() -> String {
+    sentence_with_advice(UPDATES_LOST_SAID, UPDATES_LOST_ADVICE)
+}
+
+/// Joins what happened with what to do, with one full stop between them.
+fn sentence_with_advice(said: &str, advice: &str) -> String {
+    let said = said.trim_end();
+    if said.ends_with('.') {
+        format!("{said} {advice}")
+    } else {
+        format!("{said}. {advice}")
+    }
 }
 
 fn first_non_empty(values: [&str; 2]) -> String {
@@ -200,13 +272,12 @@ pub(crate) fn agent_end_detail(error: &DriverError) -> Option<String> {
 }
 
 fn model_data(kind: &str, error: &DriverError) -> Value {
-    let mut data = Map::new();
-    data.insert("kind".to_owned(), Value::String(kind.to_owned()));
-    data.insert(
-        "detail".to_owned(),
-        Value::String(first_non_empty([&error.detail, &error.message])),
-    );
-    Value::Object(data)
+    kind_data(kind, &first_non_empty([&error.detail, &error.message]))
+}
+
+/// The `data` of an error that the client branches on by its `kind`, with the reason in words.
+fn kind_data(kind: &str, detail: &str) -> Value {
+    json!({"kind": kind, "detail": detail})
 }
 
 fn kind_label(error: &DriverError, default: &str) -> String {
@@ -220,6 +291,15 @@ fn kind_label(error: &DriverError, default: &str) -> String {
 
 /// Maps a non-cancel driver failure onto its JSON-RPC error (`error` objects never carry `_meta`).
 pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
+    from_driver_error_naming(error, session_id, false)
+}
+
+/// As `from_driver_error`; when `updates_lost` is set, the end of Claude Code also says that its last updates were dropped.
+pub(crate) fn from_driver_error_naming(
+    error: &DriverError,
+    session_id: &str,
+    updates_lost: bool,
+) -> AcpError {
     match error.kind {
         DriverErrorKind::SessionNotFound => {
             let base = non_empty_message(&error.message, "Session not found");
@@ -228,8 +308,11 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
             } else {
                 redact_hook_urls(&format!("{base}: {}", error.detail.trim()))
             };
-            AcpError::new(ErrorCode::RESOURCE_NOT_FOUND, message)
-                .data(Some(json!({"sessionId": session_id})))
+            AcpError::new(
+                ErrorCode::RESOURCE_NOT_FOUND,
+                sentence_with_advice(&message, OPEN_SESSION_ADVICE),
+            )
+            .data(Some(json!({"sessionId": session_id})))
         }
         DriverErrorKind::RateLimit => AcpError::new(
             ErrorCode::new(RATE_LIMIT_CODE),
@@ -255,7 +338,7 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
         }
         DriverErrorKind::General => AcpError::new(
             ErrorCode::new(MODEL_FAILURE_CODE),
-            non_empty_message(&error.message, "Model API error"),
+            model_failure_message(error, updates_lost),
         )
         .data(Some(model_data(&kind_label(error, "model_error"), error))),
         DriverErrorKind::Cancelled => AcpError::new(
@@ -265,6 +348,16 @@ pub fn from_driver_error(error: &DriverError, session_id: &str) -> AcpError {
         DriverErrorKind::InvalidParams => {
             invalid_params(&non_empty_message(&error.message, "Invalid params"))
         }
+    }
+}
+
+/// The message of a failed prompt. The end of Claude Code also says that its last updates were dropped, when they were.
+fn model_failure_message(error: &DriverError, updates_lost: bool) -> String {
+    let message = non_empty_message(&error.message, "Model API error");
+    if updates_lost && error.hook_kind.as_deref() == Some(AGENT_ENDED) {
+        sentence_with_advice(&message, &updates_lost_text())
+    } else {
+        message
     }
 }
 
@@ -305,6 +398,58 @@ mod tests {
         assert_eq!(
             wrong_value.as_deref(),
             Some("invalid type: string, expected a boolean")
+        );
+    }
+
+    #[test]
+    fn errors_that_name_a_session_or_a_failed_close_say_what_to_do() {
+        let missing = session_not_found("session-1");
+        assert!(
+            missing.message.contains("Session not found"),
+            "{}",
+            missing.message
+        );
+        assert!(
+            missing.message.contains("session/new"),
+            "{}",
+            missing.message
+        );
+
+        let failed = close_failed(&DriverError::general("claude did not stop in time."), false);
+        assert!(
+            failed.message.contains("claude did not stop in time."),
+            "{}",
+            failed.message
+        );
+        assert!(
+            failed.message.contains("session/close again"),
+            "{}",
+            failed.message
+        );
+        assert!(
+            !failed.message.contains(".."),
+            "one full stop: {}",
+            failed.message
+        );
+
+        let from_driver = from_driver_error(
+            &DriverError::session_not_found("Claude Code has no conversation with session ID x."),
+            "session-2",
+        );
+        assert!(
+            from_driver.message.contains("no conversation"),
+            "{}",
+            from_driver.message
+        );
+        assert!(
+            from_driver.message.contains("session/new"),
+            "{}",
+            from_driver.message
+        );
+        assert!(
+            !from_driver.message.contains(".."),
+            "one full stop: {}",
+            from_driver.message
         );
     }
 

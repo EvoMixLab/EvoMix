@@ -25,6 +25,7 @@ use std::pin::Pin;
 use agent_client_protocol::v1::schema::{
     ContentBlock, McpServerStdio, Meta, SessionId, SessionUpdate,
 };
+use tokio::sync::oneshot;
 
 use crate::acp::agent_end::AgentEnd;
 use crate::acp::hook_types::HookEventStream;
@@ -176,6 +177,9 @@ pub struct SessionSpec {
     pub terminal_questions: TerminalQuestions,
     /// Tells the server that Claude Code has ended; see [`AgentEnd::ended`].
     pub agent_end: AgentEnd,
+    /// Held by the driver for as long as the program of this start runs. A start that the server stops keeps its
+    /// session id held until this sender is dropped, so a driver must drop it once its program has ended.
+    pub program_end: oneshot::Sender<()>,
 }
 
 /// A session that the driver has created or resumed, with what its response says about it.

@@ -4,16 +4,17 @@ use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
 use serde_json::Value;
-use tokio::sync::{oneshot, watch};
+use tokio::sync::watch;
 
+use crate::acp::driver::DriverError;
 use crate::acp::hook_types::PermissionRequestHook;
-use crate::acp::permission_race::{RaceResult, race_request};
+use crate::acp::permission_race::{RaceResult, ShowResult, race_request, race_show};
 use crate::acp::permissions::{
     CANCELLED_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionChannel, PermissionContext,
     PermissionTicket, TicketOutcome, deny_decision, is_unsupported_ask_user,
     multi_question_deny_reply, permission_hook_reply, permission_options, withdrawn_reply,
 };
-use crate::acp::tools::ToolHandle;
+use crate::acp::tools::{CallEnd, ToolHandle};
 
 mod subagent;
 pub(crate) mod terminal;
@@ -134,6 +135,8 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     if subagent::is_subagent_request(&hook) {
         return subagent::run_subagent_permission(flow, hook).await;
     }
+    // Subscribed before the ticket counts as pending, so a cancel that follows that count always wakes the wait.
+    let mut cancel_rx = flow.cancel_epoch.subscribe();
     let shared = Arc::new(SharedTicket::new());
     let mut guard = TicketGuard::new(&flow, shared);
     if flow.closed.load(Ordering::SeqCst) {
@@ -149,17 +152,18 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
 
     let context = permission_context_of(&hook);
 
-    let mut cancel_rx = flow.cancel_epoch.subscribe();
-    let prepared = flow
-        .tools
-        .prepare_permission(&hook)
-        .await
-        .inspect_err(|error| {
-            tracing::warn!(%error, "permission request could not be shown as a tool call");
-        });
-    let Ok((tool_id, tool_update)) = prepared else {
-        guard.finished = true;
-        return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
+    let showing = race_show(
+        flow.approval_expiry,
+        flow.tools.prepare_permission(&hook),
+        &mut cancel_rx,
+    )
+    .await;
+    let (tool_id, tool_update) = match shown_or_reply(&flow, showing) {
+        Ok(shown) => shown,
+        Err(reply) => {
+            guard.finished = true;
+            return reply;
+        }
     };
 
     let request = permission_request(&flow, &context, tool_update);
@@ -170,6 +174,39 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     let http_body = apply_outcome(&flow, &shared, &tool_id, outcome).await;
     guard.finished = true;
     http_body
+}
+
+/// The shown call, or the hook's reply when it was not shown: it failed, the client did not take it in time,
+/// or a cancel or close came first. A cancelled question has no call to complete, because it was never shown.
+fn shown_or_reply(
+    flow: &FlowInner,
+    showing: ShowResult<Result<(String, ToolCallUpdate), DriverError>>,
+) -> Result<(String, ToolCallUpdate), Value> {
+    match showing {
+        ShowResult::Shown(Ok(shown)) => Ok(shown),
+        ShowResult::Shown(Err(error)) => {
+            tracing::warn!(%error, "permission request could not be shown as a tool call");
+            Err(permission_hook_reply(deny_decision(
+                FORWARD_FAILURE_MESSAGE,
+                false,
+            )))
+        }
+        ShowResult::Expired => {
+            tracing::warn!("the client did not take the permission request within its expiry");
+            Err(permission_hook_reply(deny_decision(
+                FORWARD_FAILURE_MESSAGE,
+                false,
+            )))
+        }
+        ShowResult::Cancelled => {
+            let message = if flow.closed.load(Ordering::SeqCst) {
+                CLOSED_DENY_MESSAGE
+            } else {
+                CANCELLED_MESSAGE
+            };
+            Err(permission_hook_reply(deny_decision(message, false)))
+        }
+    }
 }
 
 fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
@@ -232,7 +269,7 @@ async fn run_standard_permission(
     request: RequestPermissionRequest,
     cancel_rx: &mut watch::Receiver<u64>,
     guard: &TicketGuard,
-    mut ended: oneshot::Receiver<()>,
+    mut ended: CallEnd,
 ) -> TicketOutcome {
     if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();

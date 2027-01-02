@@ -35,7 +35,12 @@ impl Fake {
         for folder in [&bin, &home, &transcripts] {
             fs::create_dir_all(folder)?;
         }
-        for name in ["claude", "FakeClaude.pm", "claude_keys.pl"] {
+        for name in [
+            "claude",
+            "FakeClaude.pm",
+            "FakeClaudeRefusals.pm",
+            "claude_keys.pl",
+        ] {
             fs::copy(fake_programs().join(name), bin.join(name))?;
         }
         let record = folder.join("record.jsonl");

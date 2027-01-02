@@ -7,13 +7,16 @@ use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCall};
 use agent_client_protocol::{Client, Result as AcpResult};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::capabilities::ClientNotices;
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::outbound_budget::OutboundBudget;
 
+mod loss;
+use loss::LossReport;
+pub(crate) use loss::{CLOSE_UPDATE_WAIT, UpdateLoss};
 mod notice;
 use notice::MCP_SERVER_FAILED;
 pub use notice::{Notice, OwnWorkEnd};
@@ -25,6 +28,8 @@ pub use notice::{Notice, OwnWorkEnd};
 pub(crate) struct OwnWorkState {
     running: AtomicBool,
     cancel_sent: AtomicBool,
+    /// Woken when the work ends, so that a close can wait for it.
+    ended: Notify,
 }
 
 impl OwnWorkState {
@@ -35,11 +40,24 @@ impl OwnWorkState {
 
     fn ended(&self) {
         self.running.store(false, Ordering::SeqCst);
+        self.ended.notify_waiters();
     }
 
     /// Whether this caller is the first to cancel the work that runs now.
     pub(crate) fn take_cancel(&self) -> bool {
         self.running.load(Ordering::SeqCst) && !self.cancel_sent.swap(true, Ordering::SeqCst)
+    }
+
+    /// Waits until no work that Claude Code started itself runs; returns at once when none runs.
+    pub(crate) async fn wait_ended(&self) {
+        loop {
+            // Created before the check, so an end that comes after the check still wakes this wait.
+            let ended = self.ended.notified();
+            if !self.running.load(Ordering::SeqCst) {
+                return;
+            }
+            ended.await;
+        }
     }
 }
 
@@ -160,6 +178,10 @@ impl UpdateSender {
 /// Encoded bytes of queued updates one session may hold; a producer waits for the client to read before adding more.
 const UPDATE_BYTE_BUDGET: usize = 16 * 1024 * 1024;
 
+/// What a send reports once the session is over and the window for its last updates has ended.
+const AFTER_END_UNSENT: &str =
+    "session update was not sent before the session's last updates were due";
+
 enum QueueItem {
     /// The permit is released when the forwarder has handed the message to the connection.
     Notification(Box<UntypedMessage>, OwnedSemaphorePermit),
@@ -172,64 +194,110 @@ struct ChannelQueueSink {
     budget: Arc<Semaphore>,
     notices: ClientNotices,
     own_work: Arc<OwnWorkState>,
+    loss: Arc<UpdateLoss>,
+}
+
+impl ChannelQueueSink {
+    /// Waits for the budget of `payload`. The wait ends with the close window, and what is refused is counted as lost.
+    async fn charge<T: Serialize + ?Sized>(
+        &self,
+        payload: &T,
+    ) -> Result<OwnedSemaphorePermit, DriverError> {
+        match self
+            .loss
+            .within_window(charge_encoded(&self.budget, payload))
+            .await
+        {
+            Ok(charge) => charge,
+            Err(_elapsed) => {
+                self.loss.dropped();
+                Err(DriverError::cancelled(AFTER_END_UNSENT))
+            }
+        }
+    }
+
+    /// Queues a message whose budget is charged. A message that cannot enter is counted as lost.
+    async fn enqueue(
+        &self,
+        notification: UntypedMessage,
+        charge: OwnedSemaphorePermit,
+    ) -> Result<(), DriverError> {
+        self.loss.queued();
+        let item = QueueItem::Notification(Box::new(notification), charge);
+        match self.loss.within_window(self.sender.send(item)).await {
+            Ok(Ok(())) => Ok(()),
+            Ok(Err(_closed)) => {
+                self.loss.refused();
+                Err(DriverError::cancelled("session update queue closed"))
+            }
+            Err(_elapsed) => {
+                self.loss.refused();
+                Err(DriverError::cancelled(AFTER_END_UNSENT))
+            }
+        }
+    }
 }
 
 impl UpdateSink for ChannelQueueSink {
     fn send_update(&self, update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
-        let session_id = self.session_id.clone();
-        let sender = self.sender.clone();
-        let budget = Arc::clone(&self.budget);
         Box::pin(async move {
-            let notification = encode_update(&session_id, &update)?;
-            let charge = charge_encoded(&budget, &update).await?;
-            sender
-                .send(QueueItem::Notification(Box::new(notification), charge))
-                .await
-                .map_err(|_| DriverError::cancelled("session update queue closed"))
+            let notification = encode_update(&self.session_id, &update)?;
+            let charge = self.charge(&update).await?;
+            self.enqueue(notification, charge).await
         })
     }
 
     fn send_notice(&self, notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
-        let session_id = self.session_id.clone();
-        let sender = self.sender.clone();
-        let budget = Arc::clone(&self.budget);
-        let asked = notice.asked_for(self.notices);
-        let own_work = Arc::clone(&self.own_work);
         Box::pin(async move {
             match &notice {
-                Notice::OwnWorkStarted => own_work.started(),
-                Notice::OwnWorkEnded { .. } => own_work.ended(),
+                Notice::OwnWorkStarted => self.own_work.started(),
+                Notice::OwnWorkEnded { .. } => self.own_work.ended(),
                 _ => {}
             }
-            if !asked {
+            if !notice.asked_for(self.notices) {
                 return Ok(());
             }
-            let message = notice.into_message(&session_id)?;
-            let charge = charge_encoded(&budget, message.params()).await?;
-            sender
-                .send(QueueItem::Notification(Box::new(message), charge))
-                .await
-                .map_err(|_| DriverError::cancelled("session update queue closed"))
+            let message = notice.into_message(&self.session_id)?;
+            let charge = self.charge(message.params()).await?;
+            self.enqueue(message, charge).await
         })
     }
 
     fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
-        let sender = self.sender.clone();
         Box::pin(async move {
             let (done_sender, done_receiver) = oneshot::channel();
-            sender
-                .send(QueueItem::Barrier(done_sender))
+            match self
+                .loss
+                .within_window(self.sender.send(QueueItem::Barrier(done_sender)))
                 .await
-                .map_err(|_| DriverError::cancelled("session update queue closed"))?;
-            done_receiver
-                .await
-                .map_err(|_| DriverError::cancelled("session update forwarder stopped"))
+            {
+                Ok(Ok(())) => {}
+                Ok(Err(_closed)) => {
+                    return Err(DriverError::cancelled("session update queue closed"));
+                }
+                Err(_elapsed) => return Err(DriverError::cancelled(AFTER_END_UNSENT)),
+            }
+            match self.loss.within_window(done_receiver).await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(_stopped)) => {
+                    Err(DriverError::cancelled("session update forwarder stopped"))
+                }
+                Err(_elapsed) => Err(DriverError::cancelled(AFTER_END_UNSENT)),
+            }
         })
     }
 }
 
 /// Single bounded FIFO feeding one session's `session/update` notifications to the ACP writer.
 pub(crate) struct AcpUpdateQueue;
+
+/// The parts of one session's queue: its sender, its forwarder, the release that lets the forwarder write, and its loss.
+pub(crate) struct QueueParts {
+    pub(crate) updates: UpdateSender,
+    pub(crate) forwarder: JoinHandle<()>,
+    pub(crate) release: QueueRelease,
+    pub(crate) loss: Arc<UpdateLoss>,
+}
 
 /// Lets a queue's forwarder write; a release dropped unopened ends the queue without writing anything.
 pub(crate) struct QueueRelease(oneshot::Sender<()>);
@@ -250,22 +318,36 @@ impl AcpUpdateQueue {
         outbound: OutboundBudget,
         notices: ClientNotices,
         own_work: Arc<OwnWorkState>,
-    ) -> (UpdateSender, JoinHandle<()>, QueueRelease) {
+    ) -> QueueParts {
         let (sender, receiver) = mpsc::channel(capacity.max(1));
         let budget = Arc::new(Semaphore::new(UPDATE_BYTE_BUDGET));
+        let loss = Arc::new(UpdateLoss::new(LossReport {
+            session_id: session_id.clone(),
+            connection: connection.clone(),
+            outbound: outbound.clone(),
+            notices,
+        }));
         let (release_sender, release) = oneshot::channel();
-        let handle = tokio::spawn(run_forwarder(connection, receiver, outbound, release));
-        (
-            UpdateSender::new(ChannelQueueSink {
+        let forwarder = tokio::spawn(run_forwarder(
+            connection,
+            receiver,
+            outbound,
+            release,
+            Arc::clone(&loss),
+        ));
+        QueueParts {
+            updates: UpdateSender::new(ChannelQueueSink {
                 session_id,
                 sender,
                 budget,
                 notices,
                 own_work,
+                loss: Arc::clone(&loss),
             }),
-            handle,
-            QueueRelease(release_sender),
-        )
+            forwarder,
+            release: QueueRelease(release_sender),
+            loss,
+        }
     }
 }
 
@@ -274,6 +356,7 @@ async fn run_forwarder(
     mut receiver: mpsc::Receiver<QueueItem>,
     outbound: OutboundBudget,
     release: oneshot::Receiver<()>,
+    loss: Arc<UpdateLoss>,
 ) {
     // A release dropped unopened means the start failed, so the queue is dropped unwritten.
     if release.await.is_err() {
@@ -282,7 +365,11 @@ async fn run_forwarder(
     while let Some(item) = receiver.recv().await {
         match item {
             QueueItem::Notification(notification, _charge) => {
-                if !send_notification_now(&connection, *notification, &outbound).await {
+                let sent = send_notification_now(&connection, *notification, &outbound, || {
+                    loss.handed_over();
+                })
+                .await;
+                if !sent {
                     tracing::debug!("session update forwarder stopped: transport closed");
                     return;
                 }
@@ -347,11 +434,12 @@ fn update_kind(update: &SessionUpdate) -> String {
         .unwrap_or_else(|| "unknown".to_owned())
 }
 
-/// Returns `false` once the transport has closed.
+/// Returns `false` once the transport has closed. `handed` runs once the writer has taken the frame.
 async fn send_notification_now(
     connection: &ConnectionTo<Client>,
     notification: UntypedMessage,
     outbound: &OutboundBudget,
+    handed: impl FnOnce(),
 ) -> bool {
     if !outbound.wait_for_room().await {
         return false;
@@ -365,7 +453,11 @@ async fn send_notification_now(
     }
     // Waiting for the writer to take this frame keeps one update in the SDK queue at a time,
     // so the cap is overshot by at most one frame.
-    outbound.wait_past(mark).await
+    let taken = outbound.wait_past(mark).await;
+    if taken {
+        handed();
+    }
+    taken
 }
 
 fn build_session_notification(

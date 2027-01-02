@@ -77,7 +77,8 @@ async fn a_hook_of_work_claude_code_started_does_not_count_as_acceptance() -> Te
         1,
         "the key was pressed again after the hook of another prompt"
     );
-    client.shutdown_and_join().await??;
+    // The stray prompt's work never stops in the fake, so the close waits out the stop window.
+    client.shutdown_with_work_that_does_not_stop().await??;
     Ok(())
 }
 

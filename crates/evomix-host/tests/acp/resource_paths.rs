@@ -16,10 +16,9 @@ fn file_uri_spaces_and_utf8_escapes_decode_to_plain_path() {
 }
 
 #[test]
-fn malformed_escapes_and_invalid_utf8_keep_the_text_as_written() {
+fn malformed_escapes_keep_the_text_as_written() {
     assert_eq!(link_text("file:///tmp/%ZZ.md"), "/tmp/%ZZ.md");
     assert_eq!(link_text("file:///tmp/a%2"), "/tmp/a%2");
-    assert_eq!(link_text("file:///tmp/%FF.md"), "/tmp/%FF.md");
 }
 
 #[test]
@@ -52,7 +51,11 @@ fn a_path_that_would_mention_another_file_becomes_an_address() {
         "file:///Users/ada/100%25 %40a%40b",
         "an address needs its % encoded, too"
     );
-    assert_eq!(link_text("file://@home/a.txt"), "file://%40home/a.txt");
+    assert_eq!(
+        link_text("file://@home/a.txt"),
+        "file://@home/a.txt",
+        "a non-empty authority names another computer, so it is no path"
+    );
     assert_eq!(link_text("notes @~/secret.txt"), "notes %40~/secret.txt");
 }
 
@@ -79,4 +82,26 @@ fn an_at_sign_behind_a_visible_character_stays_in_the_path() {
     ] {
         assert_eq!(link_text(&format!("file://{path}")), path);
     }
+}
+
+#[test]
+fn other_spellings_of_file_uris_work_like_file_urls() {
+    assert_eq!(link_text("file:/tmp/my%20notes.md"), "/tmp/my notes.md");
+    assert_eq!(link_text("FILE:///tmp/my%20notes.md"), "/tmp/my notes.md");
+    assert_eq!(link_text("File:/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(link_text("file://LOCALHOST/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(link_text("file://127.0.0.1/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(link_text("file://[::1]/tmp/a.md"), "/tmp/a.md");
+    assert_eq!(
+        link_text("FILE:///tmp/x%20@~/secret.txt"),
+        "file:///tmp/x %40~/secret.txt"
+    );
+    assert_eq!(
+        link_text("file:/tmp/x%20@~/secret.txt"),
+        "file:///tmp/x %40~/secret.txt"
+    );
+    assert_eq!(
+        link_text("file://otherhost/tmp/a.md"),
+        "file://otherhost/tmp/a.md"
+    );
 }

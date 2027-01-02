@@ -1,7 +1,7 @@
 //! JSONL, orphan and permission bindings for `ToolHandle`; state transitions stay in `tools.rs`.
 
 use agent_client_protocol::v1::schema::{
-    SessionUpdate, ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
+    ToolCallId, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
 use serde_json::Value;
 
@@ -90,45 +90,6 @@ impl ToolHandle {
             return Some(ToolCallId::new(synthetic));
         }
         None
-    }
-
-    /// Announces a `failed` tool for a `tool_result` that arrived before any `tool_call`, then completes it.
-    pub async fn fail_orphan_tool(
-        &self,
-        tool_use_id: &str,
-        tool_name: &str,
-        input: &Value,
-        failure: (&str, Option<Value>),
-    ) -> ToolCallId {
-        let _order = self.inner.order.lock().await;
-        let (error_text, raw_output) = failure;
-        if let Some(existing) = self.lookup_tool_id(tool_use_id) {
-            self.complete_tool_locked(&existing.0, true, error_text, raw_output)
-                .await;
-            return existing;
-        }
-        if let Some(mut tool_call) =
-            self.reserve_tool(tool_use_id, tool_name, input, ToolCallStatus::Pending, None)
-        {
-            tool_call = tool_call
-                .status(ToolCallStatus::Failed)
-                .content(text_content_blocks(error_text));
-            let raw = raw_output
-                .clone()
-                .unwrap_or_else(|| Value::String(error_text.to_owned()));
-            tool_call = tool_call.raw_output(raw);
-            if let Err(error) = self
-                .inner
-                .updates
-                .send(SessionUpdate::ToolCall(tool_call))
-                .await
-            {
-                tracing::warn!(%error, "failed tool call update was not delivered");
-            }
-        }
-        self.complete_tool_locked(tool_use_id, true, error_text, raw_output)
-            .await;
-        ToolCallId::new(tool_use_id.to_owned())
     }
 
     /// Pairs a `PermissionRequest` with its tool call and flushes the `tool_call` before the ACP request goes out.

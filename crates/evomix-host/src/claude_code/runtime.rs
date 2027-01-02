@@ -4,7 +4,7 @@ use std::io;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{oneshot, watch};
 use tokio::task::JoinHandle;
 use tokio::time::error::Elapsed;
 
@@ -33,7 +33,12 @@ pub(crate) struct Runtime {
 }
 
 impl Runtime {
-    pub(crate) fn new(process: Process, running: Running, tasks: Vec<JoinHandle<()>>) -> Self {
+    pub(crate) fn new(
+        process: Process,
+        running: Running,
+        tasks: Vec<JoinHandle<()>>,
+        program_end: oneshot::Sender<()>,
+    ) -> Self {
         let (stop_tx, stop_rx) = watch::channel(false);
         let (done, done_watch) = watch::channel(false);
         let outcome = Arc::new(Mutex::new(None));
@@ -45,6 +50,7 @@ impl Runtime {
             tasks: Arc::new(Mutex::new(tasks)),
             outcome: outcome.clone(),
             done,
+            _program_end: program_end,
         };
         tokio::spawn(supervised.run(stop_rx));
         Self {
@@ -85,6 +91,8 @@ struct Supervised {
     tasks: Arc<Mutex<Vec<JoinHandle<()>>>>,
     outcome: Arc<Mutex<Option<Result<(), DriverError>>>>,
     done: watch::Sender<bool>,
+    /// Held until the supervisor ends, which is after Claude Code has stopped.
+    _program_end: oneshot::Sender<()>,
 }
 
 impl Supervised {

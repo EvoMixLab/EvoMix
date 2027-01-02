@@ -4,13 +4,11 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::task::{Context, Poll, Waker};
 
+use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
     PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SessionId, ToolCallUpdate,
     ToolCallUpdateFields, ToolKind,
-};
-use agent_client_protocol::{
-    Error as AcpError, is_connection_terminated, is_incoming_transport_closed,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -18,7 +16,7 @@ use tokio::sync::watch;
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::permission_flow::FlowInner;
-use crate::acp::permissions::{PermissionChannel, is_request_cancelled};
+use crate::acp::permissions::{PermissionChannel, is_lost_connection, is_request_cancelled};
 use crate::acp::token;
 
 const STOP_OPTION: &str = "stop";
@@ -204,11 +202,6 @@ fn answer_of(result: Result<RequestPermissionResponse, AcpError>) -> TerminalAns
             error.message
         )),
     }
-}
-
-/// The SDK reports a lost connection with its own origin; an error that the client sent never has it.
-fn is_lost_connection(error: &AcpError) -> bool {
-    is_incoming_transport_closed(error) || is_connection_terminated(error)
 }
 
 /// Its own call with a fresh id and a title, one `stop` option, and a mark that tells clients what it is.

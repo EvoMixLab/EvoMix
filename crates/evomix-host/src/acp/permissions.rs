@@ -1,6 +1,8 @@
-use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
     PermissionOption, RequestPermissionRequest, RequestPermissionResponse,
+};
+use agent_client_protocol::{
+    Error as AcpError, is_connection_terminated, is_incoming_transport_closed,
 };
 use serde_json::{Value, json};
 
@@ -24,6 +26,7 @@ pub const DEFAULT_DENY_MESSAGE: &str = "The user declined this tool use.";
 pub const CANCELLED_MESSAGE: &str = "Cancelled by user";
 pub const INVALID_OPTION_MESSAGE: &str = "Invalid permission option";
 pub const INVALID_OUTCOME_MESSAGE: &str = "Invalid permission outcome";
+pub const CONNECTION_LOST_MESSAGE: &str = "The connection to the client ended before the question was answered, so this tool use was denied. Reconnect and load the session again.";
 pub const INVALID_REQUEST_MESSAGE: &str = "Invalid permission request";
 pub const EXPIRED_MESSAGE: &str = "Permission request expired before the user answered.";
 pub const PERMISSION_UNREADABLE_MESSAGE: &str = "EvoMix denied this action: the permission request could not be read in full (it is over 32 MiB, or the connection was interrupted).";
@@ -155,6 +158,10 @@ impl PermissionTicket {
         let decision = match result {
             Ok(response) => decision_from_response(response, context),
             Err(error) if is_request_cancelled(error) => deny_decision(CANCELLED_MESSAGE, false),
+            Err(error) if is_lost_connection(error) => {
+                tracing::warn!(code = %error.code, message = %error.message, "the client connection ended during a permission question");
+                deny_decision(CONNECTION_LOST_MESSAGE, false)
+            }
             Err(error) => {
                 tracing::warn!(code = %error.code, message = %error.message, "client failed a permission request");
                 deny_decision(INVALID_OUTCOME_MESSAGE, false)
@@ -190,4 +197,9 @@ impl PermissionTicket {
 
 pub(crate) fn is_request_cancelled(error: &AcpError) -> bool {
     error.code.value() == -32800
+}
+
+/// The SDK reports a lost connection with its own origin; an error that the client sent never has it.
+pub(crate) fn is_lost_connection(error: &AcpError) -> bool {
+    is_incoming_transport_closed(error) || is_connection_terminated(error)
 }

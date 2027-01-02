@@ -41,6 +41,14 @@ pub(crate) fn is_invisible(character: char) -> bool {
             .any(|&(first, last)| (first..=last).contains(&u32::from(character)))
 }
 
+/// The marks of writing direction. Claude Code holds a message that has one, so the driver takes them out before the paste.
+pub(crate) fn is_direction_mark(character: char) -> bool {
+    matches!(
+        character,
+        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
+    )
+}
+
 /// The text that Claude Code reads for a path: a blank before an `@` makes it read the file that the
 /// `@` names, so such a path goes as a `file://` address with `%` and `@` encoded.
 pub(crate) fn plain_or_address(path: &str) -> Cow<'_, str> {

@@ -23,6 +23,11 @@ use FindBin;
 use lib $FindBin::Bin;
 use FakeClaude qw(user_prompt_row turn_duration_row error_row interrupt_row assistant_row user_result_row);
 
+# FAKE_CLAUDE_IGNORE_STOP keeps the program running through the hang-up and terminate signals that its watcher
+# sends to stop it, so that a test can look at what happens while the program still runs.
+$SIG{HUP} = "IGNORE" if $ENV{FAKE_CLAUDE_IGNORE_STOP};
+$SIG{TERM} = "IGNORE" if $ENV{FAKE_CLAUDE_IGNORE_STOP};
+
 my $PASTE_START = "\x1b[200~";
 my $PASTE_END = "\x1b[201~";
 my $TRUE = JSON::PP::true;

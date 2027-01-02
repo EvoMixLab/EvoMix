@@ -5,6 +5,7 @@ use strict;
 use warnings;
 use Exporter 'import';
 use JSON::PP ();
+use FakeClaudeRefusals ();
 
 our @EXPORT_OK = qw(
     user_prompt_row turn_duration_row error_row interrupt_row assistant_row user_result_row
@@ -151,6 +152,7 @@ my %SCENARIOS = (
         main::write_rows(turn_duration_row());
         main::done_report();
     },
+    FakeClaudeRefusals::scenarios(),
     "rate limit" => sub {
         my ($c) = @_;
         main::stop_failure($c->{prompt_id}, "rate_limit", "API Error: Rate limit reached", undef);

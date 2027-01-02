@@ -1,29 +1,38 @@
 //! Unfinished calls of subagents. They pair a subagent's permission request with its own tool use id, so no
 //! `tool_call` is announced for them.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::VecDeque;
+use std::collections::hash_map::RandomState;
 use std::time::Duration;
 
 use serde_json::Value;
 
 use super::changed_input::closest;
-use super::{PairingPool, canonical_json, lock_unpoison};
+use super::digest::InputDigest;
+use super::{PairingPool, lock_unpoison};
 
-/// Bounds the calls kept per session; the oldest call goes first, and a later request for it gets a `call_` id.
+/// Bounds the unfinished calls and the ended ids that subagents keep per session. The oldest of each goes first, and
+/// a later request for an evicted unfinished call gets a `call_` id of its own.
 const SUBAGENT_CALL_CAPACITY: usize = 1024;
 
 #[derive(Debug, Default)]
 pub(super) struct SubagentCalls {
     calls: VecDeque<SubagentCall>,
-    /// The tool use ids that each subagent has ended, so `forget` can release them from the pool's ended set.
-    ended_by_agent: HashMap<String, Vec<String>>,
+    /// The ids that subagents have ended, oldest first, so `forget` and the capacity release them from the pool's ended set.
+    ended: VecDeque<EndedCall>,
+}
+
+#[derive(Debug)]
+struct EndedCall {
+    agent_id: String,
+    tool_use_id: String,
 }
 
 #[derive(Debug)]
 struct SubagentCall {
     agent_id: String,
     tool_name: String,
-    input: String,
+    input: InputDigest,
     tool_use_id: String,
 }
 
@@ -31,6 +40,7 @@ impl SubagentCalls {
     /// Calls stay in arrival order, so the oldest call of a bucket pairs first.
     pub(super) fn record(
         &mut self,
+        hasher: &RandomState,
         agent_id: &str,
         tool_name: &str,
         input: &Value,
@@ -49,7 +59,7 @@ impl SubagentCalls {
         self.calls.push_back(SubagentCall {
             agent_id: agent_id.to_owned(),
             tool_name: tool_name.to_owned(),
-            input: canonical_json(input),
+            input: InputDigest::of(hasher, input),
             tool_use_id: tool_use_id.to_owned(),
         });
     }
@@ -57,13 +67,14 @@ impl SubagentCalls {
     /// Takes the oldest unfinished call of the same subagent, tool and input.
     pub(super) fn take(
         &mut self,
+        hasher: &RandomState,
         agent_id: &str,
         tool_name: &str,
         input: &Value,
     ) -> Option<String> {
-        let canonical = canonical_json(input);
+        let digest = InputDigest::of(hasher, input);
         let position = self.calls.iter().position(|call| {
-            call.agent_id == agent_id && call.tool_name == tool_name && call.input == canonical
+            call.agent_id == agent_id && call.tool_name == tool_name && call.input == digest
         })?;
         self.calls.remove(position).map(|call| call.tool_use_id)
     }
@@ -71,6 +82,7 @@ impl SubagentCalls {
     /// Takes the unfinished call of the same subagent and tool with the closest input, because a hook can have changed it.
     pub(super) fn take_closest(
         &mut self,
+        hasher: &RandomState,
         agent_id: &str,
         tool_name: &str,
         input: &Value,
@@ -78,24 +90,61 @@ impl SubagentCalls {
         let calls = self.calls.iter().enumerate();
         let same = calls
             .filter(|(_, call)| call.agent_id == agent_id && call.tool_name == tool_name)
-            .map(|(position, call)| (position, call.input.as_str()));
-        let position = closest(input, same)?;
+            .map(|(position, call)| (position, &call.input));
+        let position = closest(hasher, input, same)?;
         self.calls.remove(position).map(|call| call.tool_use_id)
     }
 
     /// A finished call never answers a later permission request, and its subagent remembers that it ended.
-    pub(super) fn end(&mut self, agent_id: &str, tool_use_id: &str) {
+    ///
+    /// Returns the ids that left the record and that no other remaining entry holds, so the pool can forget them.
+    pub(super) fn end(&mut self, agent_id: &str, tool_use_id: &str) -> Vec<String> {
         self.calls.retain(|call| call.tool_use_id != tool_use_id);
-        self.ended_by_agent
-            .entry(agent_id.to_owned())
-            .or_default()
-            .push(tool_use_id.to_owned());
+        let recorded = self
+            .ended
+            .iter()
+            .any(|ended| ended.agent_id == agent_id && ended.tool_use_id == tool_use_id);
+        if recorded {
+            return Vec::new();
+        }
+        self.ended.push_back(EndedCall {
+            agent_id: agent_id.to_owned(),
+            tool_use_id: tool_use_id.to_owned(),
+        });
+        let mut left = Vec::new();
+        if self.ended.len() > SUBAGENT_CALL_CAPACITY
+            && let Some(oldest) = self.ended.pop_front()
+        {
+            left.push(oldest.tool_use_id);
+        }
+        self.unheld(left)
     }
 
-    /// Forgets a subagent's unfinished calls, and returns the tool use ids that it ended.
+    /// Forgets a subagent's unfinished calls and ended ids, and returns the ids that no other subagent still holds.
     pub(super) fn forget(&mut self, agent_id: &str) -> Vec<String> {
         self.calls.retain(|call| call.agent_id != agent_id);
-        self.ended_by_agent.remove(agent_id).unwrap_or_default()
+        let mut left = Vec::new();
+        self.ended.retain(|ended| {
+            if ended.agent_id != agent_id {
+                return true;
+            }
+            left.push(ended.tool_use_id.clone());
+            false
+        });
+        self.unheld(left)
+    }
+
+    /// Keeps the ids that no remaining ended call holds.
+    fn unheld(&self, tool_use_ids: Vec<String>) -> Vec<String> {
+        tool_use_ids
+            .into_iter()
+            .filter(|tool_use_id| {
+                !self
+                    .ended
+                    .iter()
+                    .any(|ended| ended.tool_use_id == *tool_use_id)
+            })
+            .collect()
     }
 }
 
@@ -111,9 +160,13 @@ impl PairingPool {
         if agent_id.is_empty() || tool_use_id.is_empty() {
             return;
         }
-        lock_unpoison(&self.state)
-            .subagents
-            .record(agent_id, tool_name, input, tool_use_id);
+        lock_unpoison(&self.state).subagents.record(
+            &self.hasher,
+            agent_id,
+            tool_name,
+            input,
+            tool_use_id,
+        );
         self.changed
             .send_modify(|generation| *generation = generation.wrapping_add(1));
     }
@@ -133,8 +186,10 @@ impl PairingPool {
             let waited = tokio::time::Instant::now() >= deadline;
             let taken = {
                 let subagents = &mut lock_unpoison(&self.state).subagents;
-                match subagents.take(agent_id, tool_name, input) {
-                    None if waited => subagents.take_closest(agent_id, tool_name, input),
+                match subagents.take(&self.hasher, agent_id, tool_name, input) {
+                    None if waited => {
+                        subagents.take_closest(&self.hasher, agent_id, tool_name, input)
+                    }
                     exact => exact,
                 }
             };
@@ -150,7 +205,9 @@ impl PairingPool {
 
     pub(crate) fn end_subagent_call(&self, agent_id: &str, tool_use_id: &str) {
         let mut state = lock_unpoison(&self.state);
-        state.subagents.end(agent_id, tool_use_id);
+        for left in state.subagents.end(agent_id, tool_use_id) {
+            state.ended.remove(&left);
+        }
         state.ended.insert(tool_use_id.to_owned());
     }
 
@@ -164,69 +221,110 @@ impl PairingPool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::hash_map::RandomState;
+
     use serde_json::json;
 
     use super::{PairingPool, SUBAGENT_CALL_CAPACITY, SubagentCalls};
 
     #[test]
     fn takes_the_oldest_call_of_the_same_subagent_tool_and_input() {
+        let hasher = RandomState::new();
         let mut calls = SubagentCalls::default();
         let input = json!({"command": "ls"});
-        calls.record("agent-2", "Bash", &input, "toolu_two");
-        calls.record("agent-1", "Bash", &input, "toolu_one");
+        calls.record(&hasher, "agent-2", "Bash", &input, "toolu_two");
+        calls.record(&hasher, "agent-1", "Bash", &input, "toolu_one");
         assert_eq!(
-            calls.take("agent-1", "Bash", &input),
+            calls.take(&hasher, "agent-1", "Bash", &input),
             Some("toolu_one".to_owned())
         );
-        assert_eq!(calls.take("agent-1", "Bash", &input), None);
+        assert_eq!(calls.take(&hasher, "agent-1", "Bash", &input), None);
         assert_eq!(
-            calls.take("agent-2", "Bash", &input),
+            calls.take(&hasher, "agent-2", "Bash", &input),
             Some("toolu_two".to_owned())
         );
     }
 
     #[test]
     fn input_matches_whatever_its_key_order() {
+        let hasher = RandomState::new();
         let mut calls = SubagentCalls::default();
-        calls.record("agent-1", "Edit", &json!({"a": 1, "b": 2}), "toolu_edit");
+        calls.record(
+            &hasher,
+            "agent-1",
+            "Edit",
+            &json!({"a": 1, "b": 2}),
+            "toolu_edit",
+        );
         assert_eq!(
-            calls.take("agent-1", "Edit", &json!({"b": 2, "a": 1})),
+            calls.take(&hasher, "agent-1", "Edit", &json!({"b": 2, "a": 1})),
             Some("toolu_edit".to_owned())
         );
     }
 
     #[test]
+    fn a_changed_input_still_finds_the_call_with_the_most_unchanged_fields() {
+        let hasher = RandomState::new();
+        let mut calls = SubagentCalls::default();
+        calls.record(
+            &hasher,
+            "agent-1",
+            "Bash",
+            &json!({"command": "ls", "description": "list"}),
+            "toolu_edited",
+        );
+        assert_eq!(
+            calls.take_closest(
+                &hasher,
+                "agent-1",
+                "Bash",
+                &json!({"command": "ls -la", "description": "list"})
+            ),
+            Some("toolu_edited".to_owned())
+        );
+    }
+
+    #[test]
     fn an_ended_call_is_no_longer_taken() {
+        let hasher = RandomState::new();
         let mut calls = SubagentCalls::default();
         let input = json!({"command": "ls"});
-        calls.record("agent-1", "Bash", &input, "toolu_done");
+        calls.record(&hasher, "agent-1", "Bash", &input, "toolu_done");
         calls.end("agent-1", "toolu_done");
-        assert_eq!(calls.take("agent-1", "Bash", &input), None);
+        assert_eq!(calls.take(&hasher, "agent-1", "Bash", &input), None);
     }
 
     #[test]
     fn forgetting_one_subagent_keeps_the_others_calls() {
+        let hasher = RandomState::new();
         let mut calls = SubagentCalls::default();
         let input = json!({"command": "ls"});
-        calls.record("agent-1", "Bash", &input, "toolu_one");
-        calls.record("agent-2", "Bash", &input, "toolu_two");
+        calls.record(&hasher, "agent-1", "Bash", &input, "toolu_one");
+        calls.record(&hasher, "agent-2", "Bash", &input, "toolu_two");
         calls.forget("agent-1");
-        assert_eq!(calls.take("agent-1", "Bash", &input), None);
+        assert_eq!(calls.take(&hasher, "agent-1", "Bash", &input), None);
         assert_eq!(
-            calls.take("agent-2", "Bash", &input),
+            calls.take(&hasher, "agent-2", "Bash", &input),
             Some("toolu_two".to_owned())
         );
     }
 
     #[test]
     fn the_oldest_call_is_evicted_at_the_capacity() {
+        let hasher = RandomState::new();
         let mut calls = SubagentCalls::default();
         let input = json!({"command": "ls"});
         for number in 0..=SUBAGENT_CALL_CAPACITY {
-            calls.record("agent-1", "Bash", &input, &format!("toolu_{number}"));
+            calls.record(
+                &hasher,
+                "agent-1",
+                "Bash",
+                &input,
+                &format!("toolu_{number}"),
+            );
         }
         assert_eq!(
-            calls.take("agent-1", "Bash", &input),
+            calls.take(&hasher, "agent-1", "Bash", &input),
             Some("toolu_1".to_owned())
         );
     }
@@ -246,5 +344,33 @@ mod tests {
             "another subagent keeps its ended call"
         );
         assert_eq!(pool.ended_count(), 1);
+    }
+
+    #[test]
+    fn the_oldest_ended_call_leaves_the_pool_at_the_capacity() {
+        let pool = PairingPool::new();
+        for number in 0..=SUBAGENT_CALL_CAPACITY {
+            pool.end_subagent_call("agent-1", &format!("toolu_{number}"));
+        }
+        assert!(
+            !pool.is_ended("toolu_0"),
+            "the oldest ended call leaves the pool's set, as the oldest open call does"
+        );
+        assert!(pool.is_ended(&format!("toolu_{SUBAGENT_CALL_CAPACITY}")));
+        assert_eq!(pool.ended_count(), SUBAGENT_CALL_CAPACITY);
+    }
+
+    #[test]
+    fn an_id_that_two_subagents_ended_stays_until_the_second_one_stops() {
+        let pool = PairingPool::new();
+        pool.end_subagent_call("agent-1", "toolu_shared");
+        pool.end_subagent_call("agent-2", "toolu_shared");
+        pool.forget_subagent("agent-1");
+        assert!(
+            pool.is_ended("toolu_shared"),
+            "the second subagent still holds the id"
+        );
+        pool.forget_subagent("agent-2");
+        assert!(!pool.is_ended("toolu_shared"));
     }
 }

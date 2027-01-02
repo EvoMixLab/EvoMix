@@ -6,6 +6,7 @@ use icu_properties::props::{DefaultIgnorableCodePoint, GeneralCategory};
 use icu_properties::{CodePointMapData, CodePointSetData};
 
 use crate::acp::driver::DriverError;
+use crate::acp::prompt_rules::is_direction_mark;
 use crate::acp::turn::format_prompt_text;
 
 /// What opens and closes the wrapper around a long pasted text.
@@ -196,15 +197,6 @@ fn clean(raw: &str) -> String {
         }
     }
     text
-}
-
-/// Marks of writing direction that Claude Code takes out itself, and then holds the message for
-/// review instead of sending it.
-fn is_direction_mark(character: char) -> bool {
-    matches!(
-        character,
-        '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}'
-    )
 }
 
 /// Characters that cannot be seen: those of the category `Cf` and those with the property

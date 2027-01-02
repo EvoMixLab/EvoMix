@@ -76,6 +76,25 @@ async fn assert_refused_prompts_are_rejected_with_the_reason(session: &WireSessi
     Ok(())
 }
 
+/// A path whose escapes do not decode to UTF-8 has no text to name it with, so the prompt is refused.
+async fn assert_links_with_unreadable_paths_are_refused(session: &WireSession) -> TestResult {
+    for uri in ["file:///tmp/%FF.md", "file:///tmp/a%C3.md"] {
+        let blocks = json!([{"type": "resource_link", "uri": uri, "name": "a"}]);
+        let reply = session
+            .client
+            .call(
+                "session/prompt",
+                json!({"sessionId": session.id, "prompt": blocks}),
+            )
+            .await?;
+        assert_eq!(error_code(&reply), Some(-32602), "{uri:?}: {reply}");
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("is not text"), "{uri:?}: {reply}");
+        assert!(message.contains("rename the file"), "{uri:?}: {reply}");
+    }
+    Ok(())
+}
+
 /// The driver would remove such a character, and then the line would name another file.
 async fn assert_links_with_control_characters_are_refused(session: &WireSession) -> TestResult {
     for uri in ["file:///tmp/a%0Ab.txt", "file:///tmp/a%1Bb.txt", "a\tb"] {
@@ -90,6 +109,66 @@ async fn assert_links_with_control_characters_are_refused(session: &WireSession)
         assert_eq!(error_code(&reply), Some(-32602), "{uri:?}: {reply}");
         let message = reply["error"]["message"].as_str().unwrap_or_default();
         assert!(message.contains("control character"), "{uri:?}: {reply}");
+    }
+    Ok(())
+}
+
+/// A mark of writing direction is taken out before the paste, so the line would name another file.
+async fn assert_links_with_direction_marks_are_refused(session: &WireSession) -> TestResult {
+    for uri in ["file:///tmp/a%E2%80%8Eb.md", "file:///tmp/a%E2%80%AEb.md"] {
+        let blocks = json!([{"type": "resource_link", "uri": uri, "name": "a"}]);
+        let reply = session
+            .client
+            .call(
+                "session/prompt",
+                json!({"sessionId": session.id, "prompt": blocks}),
+            )
+            .await?;
+        assert_eq!(error_code(&reply), Some(-32602), "{uri:?}: {reply}");
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        assert!(
+            message.contains("mark of writing direction"),
+            "{uri:?}: {reply}"
+        );
+    }
+    Ok(())
+}
+
+/// A link with an empty path names no file, and its line would vanish from the prompt.
+async fn assert_links_without_a_path_are_refused(session: &WireSession) -> TestResult {
+    for uri in ["file:", "file://localhost"] {
+        let blocks = json!([{"type": "resource_link", "uri": uri, "name": "a"}]);
+        let reply = session
+            .client
+            .call(
+                "session/prompt",
+                json!({"sessionId": session.id, "prompt": blocks}),
+            )
+            .await?;
+        assert_eq!(error_code(&reply), Some(-32602), "{uri:?}: {reply}");
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("has no path"), "{uri:?}: {reply}");
+    }
+    Ok(())
+}
+
+async fn assert_links_on_another_computer_are_refused(session: &WireSession) -> TestResult {
+    for (uri, host) in [
+        ("file://otherhost/tmp/a.md", "otherhost"),
+        ("file://192.168.1.20/tmp/a.md", "192.168.1.20"),
+    ] {
+        let blocks = json!([{"type": "resource_link", "uri": uri, "name": "a"}]);
+        let reply = session
+            .client
+            .call(
+                "session/prompt",
+                json!({"sessionId": session.id, "prompt": blocks}),
+            )
+            .await?;
+        assert_eq!(error_code(&reply), Some(-32602), "{uri}: {reply}");
+        let message = reply["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("another computer"), "{uri}: {reply}");
+        assert!(message.contains(host), "{uri}: {reply}");
     }
     Ok(())
 }
@@ -140,6 +219,10 @@ async fn prompt_passes_text_and_resource_link_blocks_and_rejects_unsupported() -
     assert_unsupported_blocks_are_rejected(&session).await?;
     assert_refused_prompts_are_rejected_with_the_reason(&session).await?;
     assert_links_with_control_characters_are_refused(&session).await?;
+    assert_links_with_unreadable_paths_are_refused(&session).await?;
+    assert_links_with_direction_marks_are_refused(&session).await?;
+    assert_links_without_a_path_are_refused(&session).await?;
+    assert_links_on_another_computer_are_refused(&session).await?;
     assert_eq!(
         lock(&captured).len(),
         1,

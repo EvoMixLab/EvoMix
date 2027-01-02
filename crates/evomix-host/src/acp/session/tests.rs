@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
-    ContentBlock, RequestPermissionRequest, RequestPermissionResponse, SessionId,
+    ContentBlock, RequestPermissionRequest, RequestPermissionResponse, SessionId, SessionUpdate,
 };
 use serde_json::Value;
 use tokio::runtime::Handle;
@@ -20,10 +20,11 @@ use crate::acp::driver::{
 use crate::acp::fault_notice::FaultNotice;
 use crate::acp::hook_event_channel;
 use crate::acp::hooks::{HookReceiver, HookReceiverConfig};
-use crate::acp::outgoing::{OwnWorkState, UpdateSender};
+use crate::acp::outgoing::{Notice, OwnWorkState, UpdateLoss, UpdateSender, UpdateSink};
 use crate::acp::permissions::{PermissionChannel, PermissionRequestHandle};
 use crate::acp::router::AcpServerConfig;
 use crate::acp::session::ConnectionState;
+use crate::acp::session_close::close_driver_entry;
 use crate::acp::session_entry::SessionEntry;
 use crate::acp::tools::ToolHandle;
 
@@ -97,9 +98,17 @@ async fn build_entry() -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> 
 async fn build_entry_with(
     driver_session: Arc<dyn DriverSession>,
 ) -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> {
-    let session_id = SessionId::new("session-without-runtime");
     let (updates_sender, _updates_receiver) = mpsc::channel(8);
     let updates = UpdateSender::from_channel(updates_sender);
+    build_entry_with_updates(driver_session, updates, None).await
+}
+
+async fn build_entry_with_updates(
+    driver_session: Arc<dyn DriverSession>,
+    updates: UpdateSender,
+    forwarder: Option<tokio::task::JoinHandle<()>>,
+) -> Result<Arc<SessionEntry>, Box<dyn std::error::Error>> {
+    let session_id = SessionId::new("session-without-runtime");
     let tools = ToolHandle::new(session_id.clone(), updates.clone(), Duration::ZERO);
     let (hook_events, hook_stream) = hook_event_channel(8);
     let config = HookReceiverConfig {
@@ -119,10 +128,11 @@ async fn build_entry_with(
         hooks,
         tools,
         updates,
+        loss: Arc::new(UpdateLoss::untracked()),
         own_work: Arc::new(OwnWorkState::default()),
         own_work_cancels: Mutex::new(Vec::new()),
         driver_session,
-        forwarder_task: Mutex::new(None),
+        forwarder_task: Mutex::new(forwarder),
         turn: Mutex::new(None),
         closed: AtomicBool::new(false),
         close_started: AtomicBool::new(false),
@@ -133,6 +143,10 @@ async fn build_entry_with(
         end: Arc::new(EndState::new(Handle::current(), Duration::ZERO)),
         notice: Arc::new(FaultNotice::new(hook_stream.fault_watch())),
         closing: watch::channel(false).0,
+        ready: watch::channel(true).0,
+        turn_ended: watch::channel(0).0,
+        client_cancels: watch::channel(0).0,
+        waiting_prompt: AtomicBool::new(false),
     }))
 }
 
@@ -330,11 +344,117 @@ async fn closing_a_session_waits_for_close_deadline_not_cancel_fallback()
     let state = ConnectionState::new(Arc::new(UnusedDriver), config);
     state.register_session(entry);
 
-    state.close_session(&session_id).await?;
+    state
+        .close_session(&session_id)
+        .await
+        .map_err(|failure| format!("{failure:?}"))?;
 
     assert!(
         closed.load(Ordering::SeqCst),
         "close runs to completion within close_deadline; cancel_fallback does not bound it"
+    );
+    Ok(())
+}
+
+/// A sink that takes one update and then never delivers another, as a client that stops reading.
+struct StalledUpdates {
+    taken: AtomicBool,
+}
+
+impl UpdateSink for StalledUpdates {
+    fn send_update(&self, _update: SessionUpdate) -> BoxFuture<'_, Result<(), DriverError>> {
+        let first = !self.taken.swap(true, Ordering::SeqCst);
+        Box::pin(async move {
+            if first {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+            Ok(())
+        })
+    }
+
+    fn send_notice(&self, _notice: Notice) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(std::future::pending())
+    }
+
+    fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_a_session_is_bounded_when_its_client_stops_reading()
+-> Result<(), Box<dyn std::error::Error>> {
+    let updates = UpdateSender::new(StalledUpdates {
+        taken: AtomicBool::new(false),
+    });
+    let forwarder = tokio::spawn(std::future::pending::<()>());
+    let entry = build_entry_with_updates(Arc::new(IdleSession), updates, Some(forwarder)).await?;
+    entry
+        .tools
+        .bind_tool_use("toolu_open", "Bash", &serde_json::json!({}), None)
+        .await;
+
+    let started = tokio::time::Instant::now();
+    let failure = close_driver_entry(&entry, Duration::from_secs(15))
+        .await
+        .err()
+        .ok_or("the close answered without reporting the dropped updates")?;
+
+    let elapsed = started.elapsed();
+    assert!(
+        failure.driver.is_none() && failure.updates_lost,
+        "the dropped updates are reported, and the driver did not fail: {failure:?}"
+    );
+    assert!(
+        elapsed >= Duration::from_secs(5) && elapsed < Duration::from_secs(60),
+        "the close waits for the update limit, and is bounded although the client takes no more updates: {elapsed:?}"
+    );
+    Ok(())
+}
+
+/// A turn that ignored cancel keeps its answer back while its notice waits for a client that reads nothing, so in this
+/// test it never answers.
+#[tokio::test(start_paused = true)]
+async fn a_close_of_a_stopped_turn_does_not_wait_for_an_answer_that_never_comes()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = build_entry().await?;
+    let (_control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    entry.close_stopped_turn(Duration::from_secs(15)).await;
+
+    let started = tokio::time::Instant::now();
+    tokio::time::timeout(
+        Duration::from_secs(60),
+        entry.close_unawaited(Duration::from_secs(15)),
+    )
+    .await
+    .map_err(|_| "the close kept waiting for a stopped turn that never answers")?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "the close waits for the stopped turn at most PROMPT_STOP_WAIT, then for its window: {elapsed:?}"
+    );
+    Ok(())
+}
+
+/// The same wait, seen from a connection that ends while its only session is stopped like that.
+#[tokio::test(start_paused = true)]
+async fn a_connection_that_ends_does_not_wait_for_a_stopped_turn_that_never_answers()
+-> Result<(), Box<dyn std::error::Error>> {
+    let entry = build_entry().await?;
+    let (_control, _cancel_rx) = entry.start_turn().ok_or("turn did not start")?;
+    entry.close_stopped_turn(Duration::from_secs(15)).await;
+    let state = ConnectionState::new(Arc::new(UnusedDriver), AcpServerConfig::default());
+    state.register_session(entry);
+
+    let started = tokio::time::Instant::now();
+    tokio::time::timeout(Duration::from_secs(60), state.shutdown_async())
+        .await
+        .map_err(|_| "the connection end kept waiting for a stopped turn that never answers")?;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed < Duration::from_secs(10),
+        "the connection end waits for the stopped turn at most PROMPT_STOP_WAIT, then for its window: {elapsed:?}"
     );
     Ok(())
 }

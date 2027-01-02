@@ -116,3 +116,67 @@ fn large_update() -> SessionUpdate {
     let text = TextContent::new("x".repeat(PAYLOAD_BYTES));
     SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(text)))
 }
+
+/// More text than a reading client takes in the cancel fallback, so the turn's updates still go out when its
+/// session is started again.
+const SLOW_PAYLOAD_BYTES: usize = 48 * 1024;
+/// Short enough that the updates are still going out when the server closes the session.
+const SLOW_CANCEL_FALLBACK: Duration = Duration::from_millis(10);
+
+fn slow_update() -> SessionUpdate {
+    let text = TextContent::new("x".repeat(SLOW_PAYLOAD_BYTES));
+    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(text)))
+}
+
+/// A driver that sends its updates and then ignores the cancel of a lost event, so the server closes it.
+fn driver_ignoring_cancel(sent: Arc<AtomicUsize>) -> Arc<MockDriver> {
+    MockDriver::with_prompt(move |mut ctx, _index, _blocks| {
+        let sent = sent.clone();
+        Box::pin(async move {
+            for _ in 0..UPDATES {
+                ctx.record.updates.send(slow_update()).await?;
+                sent.fetch_add(1, Ordering::SeqCst);
+            }
+            let _ = ctx.cancel_rx.changed().await;
+            std::future::pending().await
+        })
+    })
+}
+
+#[tokio::test]
+async fn a_prompt_whose_session_is_started_again_keeps_its_own_error() -> TestResult {
+    let sent = Arc::new(AtomicUsize::new(0));
+    let config = AcpServerConfig {
+        update_queue_capacity: UPDATES,
+        cancel_fallback: SLOW_CANCEL_FALLBACK,
+        ..fast_config()
+    };
+    let driver = driver_ignoring_cancel(sent.clone());
+    let session = asking_session(driver.clone(), config).await?;
+    let pending = session.start_prompt("go", 1).await?;
+    eventually_within(PATIENCE, || sent.load(Ordering::SeqCst) == UPDATES).await?;
+    let url = session.record.hook_url("PostToolUse")?;
+    assert_eq!(post_url(&url, &json!("not an object")).await?.status, 400);
+    eventually_within(PATIENCE, || session.record.close_count() == 1).await?;
+
+    // The client starts the same session again while the last updates of the prompt still go out.
+    let resumed = session
+        .client
+        .start_call(
+            "session/resume",
+            json!({"sessionId": session.id, "cwd": "/tmp", "mcpServers": []}),
+        )
+        .await?;
+    eventually_within(PATIENCE, || driver.count() == 2).await?;
+
+    let answer = pending.wait_within(PATIENCE).await?;
+    assert_eq!(
+        answer["error"]["data"]["kind"],
+        json!("hook_fault"),
+        "the prompt keeps the error of its own turn: {answer}"
+    );
+    let resumed = resumed.wait_within(PATIENCE).await?;
+    assert!(resumed.get("result").is_some(), "{resumed}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}

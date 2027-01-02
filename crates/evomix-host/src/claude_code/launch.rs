@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
@@ -165,13 +165,20 @@ pub(crate) struct Running {
 pub(crate) struct Guard {
     process: Option<Process>,
     tasks: Vec<JoinHandle<()>>,
+    /// Dropped once the process has stopped, which is when the program of the start has ended.
+    program_end: Option<oneshot::Sender<()>>,
 }
 
 impl Guard {
-    pub(crate) fn new(process: Process, reader: JoinHandle<()>) -> Self {
+    pub(crate) fn new(
+        process: Process,
+        reader: JoinHandle<()>,
+        program_end: oneshot::Sender<()>,
+    ) -> Self {
         Self {
             process: Some(process),
             tasks: vec![reader],
+            program_end: Some(program_end),
         }
     }
 
@@ -182,9 +189,10 @@ impl Guard {
     /// Hands everything to the running session; nothing is cleaned up when the guard drops after this.
     pub(crate) fn disarm(mut self, mut running: Running) -> Result<Arc<Runtime>, DriverError> {
         let process = self.process.take().ok_or_else(lost_process)?;
+        let program_end = self.program_end.take().ok_or_else(lost_process)?;
         let mut tasks = std::mem::take(&mut self.tasks);
         tasks.append(&mut running.tasks);
-        Ok(Arc::new(Runtime::new(process, running, tasks)))
+        Ok(Arc::new(Runtime::new(process, running, tasks, program_end)))
     }
 
     /// Ends the process of a start that did not become ready and waits until it is gone.
@@ -198,6 +206,8 @@ impl Guard {
                 task.abort();
             }
         }
+        // The process has stopped, or CLOSE_TIMEOUT has passed, so the program of the start has ended.
+        drop(self.program_end.take());
         close_end(outcome)
     }
 }
@@ -205,6 +215,7 @@ impl Guard {
 impl Drop for Guard {
     fn drop(&mut self) {
         let tasks = std::mem::take(&mut self.tasks);
+        let program_end = self.program_end.take();
         let Some(process) = self.process.take() else {
             for task in tasks {
                 task.abort();
@@ -218,6 +229,8 @@ impl Drop for Guard {
                     for task in tasks {
                         task.abort();
                     }
+                    // The process has stopped, or CLOSE_TIMEOUT has passed, so the program of the start has ended.
+                    drop(program_end);
                 });
             }
             Err(_) => {

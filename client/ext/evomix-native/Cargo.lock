@@ -1432,6 +1432,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "serde_path_to_error",
  "shlex 2.0.1",
  "sqlx",
  "tempfile",

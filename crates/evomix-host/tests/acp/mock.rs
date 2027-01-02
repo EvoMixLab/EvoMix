@@ -55,6 +55,7 @@ fn update_tag(update: &SessionUpdate) -> String {
 struct RecordingUpdateSink {
     order_log: Arc<Mutex<Vec<String>>>,
     updates: Arc<Mutex<Vec<SessionUpdate>>>,
+    stall_flush: bool,
 }
 
 impl UpdateSink for RecordingUpdateSink {
@@ -77,6 +78,10 @@ impl UpdateSink for RecordingUpdateSink {
     }
 
     fn flush_updates(&self) -> BoxFuture<'_, Result<(), DriverError>> {
+        if self.stall_flush {
+            // A client that never takes the announcement keeps the flush waiting, as a full room does.
+            return Box::pin(std::future::pending::<Result<(), DriverError>>());
+        }
         Box::pin(async { Ok(()) })
     }
 }
@@ -103,11 +108,21 @@ pub struct MockPermissionChannel {
 
 impl MockPermissionChannel {
     pub fn new(_supports_form: bool) -> Arc<Self> {
+        Self::build(false)
+    }
+
+    /// A channel whose client never takes the tool calls, so a question waits for the client's room.
+    pub fn with_stalled_room() -> Arc<Self> {
+        Self::build(true)
+    }
+
+    fn build(stall_flush: bool) -> Arc<Self> {
         let order_log = Arc::new(Mutex::new(Vec::new()));
         let updates = Arc::new(Mutex::new(Vec::new()));
         let updates_sender = UpdateSender::new(RecordingUpdateSink {
             order_log: order_log.clone(),
             updates: updates.clone(),
+            stall_flush,
         });
         let (permissions_out, permissions_in) = mpsc::unbounded_channel();
         Arc::new(Self {

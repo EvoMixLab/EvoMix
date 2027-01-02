@@ -7,6 +7,7 @@ use evomix_host::acp::DriverError;
 use serde_json::{Value, json};
 
 use crate::TestResult;
+use crate::mock::eventually;
 use crate::mock_driver::{MockDriver, MockSessionRecord};
 use crate::mock_session::lock;
 use crate::startup_settings::{assert_removed, last_attempted};
@@ -217,5 +218,78 @@ async fn session_startup_readiness_timeout_answers_error_and_cleans_hooks_withou
         assert_removed(&last_attempted(&driver)?, method);
     }
     client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn wrong_mcp_servers_name_the_entry_and_field_that_is_wrong() -> TestResult {
+    let driver = MockDriver::new();
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+    let reply = client
+        .call(
+            "session/new",
+            json!({
+                "cwd": "/tmp",
+                "mcpServers": [
+                    {"name": "plain", "command": "/bin/mcp2"},
+                    {"type": "http", "name": "h", "url": "http://127.0.0.1:1/mcp", "headers": []}
+                ]
+            }),
+        )
+        .await?;
+    assert_eq!(error_code(&reply), Some(-32602), "{reply}");
+    let message = reply
+        .pointer("/error/message")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    assert!(
+        message.contains("mcpServers[1].type is \"http\""),
+        "{message}"
+    );
+    assert!(message.contains("stdio"), "{message}");
+    assert_eq!(driver.count(), 0, "no driver session for a refused request");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_driver_that_panics_while_starting_answers_an_error() -> TestResult {
+    let driver = MockDriver::new();
+    driver.on_create(|_record| Box::pin(async { panic!("the driver panicked while starting") }));
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+    let reply = client
+        .call("session/new", json!({"cwd": "/tmp", "mcpServers": []}))
+        .await?;
+    assert_eq!(error_code(&reply), Some(-31000), "{reply}");
+    let message = reply["error"]["message"].as_str().unwrap_or_default();
+    assert!(message.contains("panicked"), "{reply}");
+    client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_stops_when_its_connection_ends() -> TestResult {
+    let driver = MockDriver::new();
+    let release = driver.hold_startups();
+    let client = WireClient::start(driver.clone());
+    client.initialize().await?;
+    let _load = client
+        .start_call(
+            "session/load",
+            json!({"sessionId": "load-stops", "cwd": "/tmp", "mcpServers": []}),
+        )
+        .await?;
+    eventually(|| driver.load_entries() == 1).await?;
+    client.close_write().await?;
+    client.join_server().await??;
+    release.send_replace(true);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(
+        driver.count(),
+        0,
+        "the start was stopped when its connection ended"
+    );
     Ok(())
 }

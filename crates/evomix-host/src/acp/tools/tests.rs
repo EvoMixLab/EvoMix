@@ -8,6 +8,7 @@ use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCallStatus
 use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 
+use super::waits::SUBAGENT_WAIT_CAPACITY;
 use super::{ToolHandle, lock_states};
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::hook_types::PermissionRequestHook;
@@ -203,6 +204,45 @@ async fn ten_thousand_permission_first_calls_keep_a_bounded_late_window()
         CALLS + 1,
         "one announcement per permission, plus the evicted orphan"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_released_session_keeps_no_call_or_pairing_id() -> Result<(), Box<dyn std::error::Error>>
+{
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-released"), updates, Duration::ZERO);
+    let input = json!({"command": "ls"});
+    handle
+        .record_pre_tool("hook-session", "toolu_open", "Bash", &input)
+        .await;
+    handle
+        .record_pre_tool(
+            "hook-session",
+            "toolu_queued",
+            "Bash",
+            &json!({"command": "pwd"}),
+        )
+        .await;
+    assert_ne!(
+        tracker_counts(&handle),
+        TrackerCounts::default(),
+        "the calls are tracked before the release"
+    );
+    assert_eq!(handle.inner.pool.counts().queued, 2);
+
+    handle.sweep_open("Not completed").await;
+    handle.release();
+
+    assert_eq!(tracker_counts(&handle), TrackerCounts::default());
+    let pool = handle.inner.pool.counts();
+    assert_eq!(
+        (pool.known, pool.queued, pool.orphans, pool.aliases),
+        (0, 0, 0, 0),
+        "the pairing ids leave with the session: {pool:?}"
+    );
+    drop(handle);
+    drain.await?;
     Ok(())
 }
 
@@ -410,4 +450,35 @@ async fn a_turn_end_waits_for_a_failed_status_that_is_still_being_queued() {
         saw_failure,
         "the turn end passed the failed status before it was queued"
     );
+}
+
+#[tokio::test]
+async fn a_subagent_wait_ends_with_its_call_and_the_list_is_bounded()
+-> Result<(), Box<dyn std::error::Error>> {
+    let (updates, _announced, drain) = spawn_announce_counter();
+    let handle = ToolHandle::new(SessionId::new("session-waits"), updates, Duration::ZERO);
+    let mut first = handle
+        .watch_subagent_call_end("agent-1", "toolu_first")
+        .ok_or("the first wait has no room")?;
+    handle.end_subagent_call("agent-1", "toolu_first");
+    assert!(
+        tokio::time::timeout(Duration::from_secs(1), &mut first)
+            .await
+            .is_ok(),
+        "the call's end ends its wait"
+    );
+    assert!(lock_states(&handle.inner).subagent_waits.is_empty());
+
+    for number in 0..SUBAGENT_WAIT_CAPACITY {
+        drop(handle.watch_subagent_call_end("agent-1", &format!("toolu_{number}")));
+    }
+    let beyond = handle.watch_subagent_call_end("agent-1", "toolu_beyond");
+    assert!(beyond.is_none(), "a wait past the capacity is not kept");
+    assert_eq!(
+        lock_states(&handle.inner).subagent_waits.len(),
+        SUBAGENT_WAIT_CAPACITY
+    );
+    drop(handle);
+    drain.await?;
+    Ok(())
 }
