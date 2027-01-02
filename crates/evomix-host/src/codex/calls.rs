@@ -10,63 +10,85 @@ const CHANGE: &str = "fileChange";
 const TOOL: &str = "mcpToolCall";
 
 /// What Codex says about a call when it begins, and again when it ends.
-const LASTING: [&str; 4] = ["changes", "server", "tool", "arguments"];
+const LASTING: [&str; 5] = ["command", "changes", "server", "tool", "arguments"];
 
 /// What Codex reports in place of a secret in a command. When it asks for the command, it does not hide
 /// the secret.
 const SECRET: &str = "[REDACTED_SECRET]";
 
-/// The tool calls that Codex has begun, also those of its subagents, as it has reported them. When it
-/// asks for something, it often only names the call, or not even that. Codex takes this name from the
-/// server of the model, so several calls can have the same one.
+/// The tool calls that run, also those of subagents. When Codex asks for something, it often only names the
+/// call, or not even that. It takes this name from the server of the model, so several calls can have the
+/// same one.
 #[derive(Default)]
-pub struct Calls(HashMap<Call, Vec<Value>>);
+pub struct Calls(HashMap<Name, Vec<Call>>);
 
 #[derive(PartialEq, Eq, Hash)]
-struct Call {
+struct Name {
     thread: String,
     item: String,
     kind: String,
+}
+
+struct Call {
+    item: Value,
+    /// Whether Codex has reported that it begins. Otherwise only its request is known.
+    is_reported: bool,
+    is_asked: bool,
 }
 
 impl Calls {
     /// Reads `item/started`. If a command runs, Codex does not report that a second one with the same name
     /// begins in this turn. It does ask for it, if a person has to allow it.
     pub fn begin(&mut self, params: &Value) {
-        let call = Call::of(params);
-        if let Some(call) = call.filter(|call| [PROGRAM, CHANGE, TOOL].contains(&&*call.kind)) {
-            let item = &params["item"];
-            let known = self.0.entry(call).or_default();
-            if !known.iter().any(|known| is_same(known, item)) {
-                known.push(item.clone());
-            }
+        let name = Name::of(params);
+        if let Some(name) = name.filter(|name| [PROGRAM, CHANGE, TOOL].contains(&&*name.kind)) {
+            self.0.entry(name).or_default().push(Call {
+                item: params["item"].clone(),
+                is_reported: true,
+                is_asked: false,
+            });
         }
     }
 
     /// Codex asks for a command. Other requests in this form are about a program that runs already.
     pub fn ask(&mut self, params: &Value) {
-        if params["approvalId"].is_null() && params["networkApprovalContext"].is_null() {
-            let item = json!({
-                "id": params["itemId"],
-                "type": PROGRAM,
-                "command": params["command"],
-            });
-            self.begin(&json!({ "threadId": params["threadId"], "item": item }));
+        if !(params["approvalId"].is_null() && params["networkApprovalContext"].is_null()) {
+            return;
+        }
+        let item = json!({"id": params["itemId"], "type": PROGRAM, "command": params["command"]});
+        let named = json!({"threadId": params["threadId"], "item": item});
+        let Some(name) = Name::of(&named) else {
+            return;
+        };
+        let known = self.0.entry(name).or_default();
+        let waits = |call: &&mut Call| {
+            !call.is_asked && call.process().is_none() && hides(&call.item, &item)
+        };
+        match known.iter_mut().find(waits) {
+            Some(call) => call.is_asked = true,
+            None => known.push(Call {
+                item,
+                is_reported: false,
+                is_asked: true,
+            }),
         }
     }
 
-    /// Reads `item/completed`, which Codex reports of every command.
+    /// Reads `item/completed`, which Codex reports of every command. If nobody can tell which call this
+    /// is, all of them stay, and [`Self::program`] knows none of them any more.
     pub fn end(&mut self, params: &Value) {
-        let Some(call) = Call::of(params) else {
+        let Some(Entry::Occupied(mut known)) = Name::of(params).map(|name| self.0.entry(name))
+        else {
             return;
         };
-        if let Entry::Occupied(mut known) = self.0.entry(call) {
-            known
-                .get_mut()
-                .retain(|known| !is_same(known, &params["item"]));
-            if known.get().is_empty() {
-                known.remove();
-            }
+        let ended = &params["item"];
+        let calls = known.get_mut();
+        let process = ended["processId"].as_str();
+        if let Some(place) = place_of(calls, process, |call| call.can_be(ended)) {
+            calls.remove(place);
+        }
+        if calls.is_empty() {
+            known.remove();
         }
     }
 
@@ -80,26 +102,25 @@ impl Calls {
         });
     }
 
-    /// The changes to files of this call. Null if Codex has not reported them, or has two with this name.
+    /// The changes to files of this call. Null if Codex has not reported them, or has different ones with
+    /// this name.
     pub fn changes(&self, thread: &str, item: &str) -> Value {
-        self.item(thread, item, CHANGE)
+        let change = self.find(thread, item, CHANGE, None);
+        change.cloned().unwrap_or_default()
     }
 
-    /// The program that this call runs. Null if Codex has not reported it, or has two with this name.
-    pub fn program(&self, thread: &str, item: &str) -> Value {
-        self.item(thread, item, PROGRAM)
+    /// The command of this call that runs as this process. `None` if nobody can tell.
+    pub fn program(&self, thread: &str, item: &str, process: &str) -> Option<&str> {
+        self.find(thread, item, PROGRAM, Some(process))?["command"].as_str()
     }
 
-    fn item(&self, thread: &str, item: &str, kind: &str) -> Value {
-        let call = Call {
+    fn find(&self, thread: &str, item: &str, kind: &str, process: Option<&str>) -> Option<&Value> {
+        let calls = self.0.get(&Name {
             thread: thread.to_owned(),
             item: item.to_owned(),
             kind: kind.to_owned(),
-        };
-        match self.0.get(&call).map(Vec::as_slice) {
-            Some([known]) => known.clone(),
-            _ => Value::Null,
-        }
+        })?;
+        Some(&calls[place_of(calls, process, |_| true)?].item)
     }
 
     /// The running calls of a tool with this input. Without a name, any tool fits. Fails if another tool of
@@ -119,7 +140,8 @@ impl Calls {
             if call.thread != thread || call.kind != TOOL {
                 continue;
             }
-            let here = known.iter().filter(|item| item["server"] == server);
+            let items = known.iter().map(|call| &call.item);
+            let here = items.filter(|item| item["server"] == server);
             if let Some(item) = here.clone().find(fits) {
                 if here.count() > 1 {
                     return Err(Unclear::Double);
@@ -131,29 +153,7 @@ impl Calls {
     }
 }
 
-fn is_same(one: &Value, other: &Value) -> bool {
-    let is_command = match (one["command"].as_str(), other["command"].as_str()) {
-        (Some(one), Some(other)) => hides(one, other) || hides(other, one),
-        (one, other) => one == other,
-    };
-    is_command && LASTING.iter().all(|field| one[*field] == other[*field])
-}
-
-/// Whether Codex can have reported this command with these words.
-fn hides(reported: &str, command: &str) -> bool {
-    let Some((begin, end)) = reported.rsplit_once(SECRET) else {
-        return reported == command;
-    };
-    let mut parts = begin.split(SECRET);
-    let mut rest = command.strip_suffix(end);
-    rest = rest.and_then(|rest| rest.strip_prefix(parts.next()?));
-    for part in parts {
-        rest = rest.and_then(|rest| Some(rest.split_once(part)?.1));
-    }
-    rest.is_some()
-}
-
-impl Call {
+impl Name {
     fn of(params: &Value) -> Option<Self> {
         let item = &params["item"];
         Some(Self {
@@ -162,4 +162,67 @@ impl Call {
             kind: item["type"].as_str()?.to_owned(),
         })
     }
+}
+
+impl Call {
+    fn process(&self) -> Option<&str> {
+        self.item["processId"].as_str()
+    }
+
+    /// Whether Codex can have reported the end of this call like this.
+    fn can_be(&self, ended: &Value) -> bool {
+        if self.is_reported {
+            is_same(&self.item, ended)
+        } else {
+            hides(ended, &self.item)
+        }
+    }
+}
+
+/// Where the call is that runs as this process. Codex only says which process a program is if nobody had to
+/// allow it. Among the others, all that fit have to do the same.
+fn place_of(calls: &[Call], process: Option<&str>, fits: impl Fn(&Call) -> bool) -> Option<usize> {
+    let is_known = |call: &Call| process.is_some() && call.process() == process;
+    let known = calls.iter().position(is_known);
+    known.or_else(|| {
+        let calls = calls.iter().enumerate();
+        let mut others = calls.filter(|(_, call)| call.process().is_none() && fits(call));
+        let (place, first) = others.next()?;
+        let are_same = others.all(|(_, call)| is_same(&call.item, &first.item));
+        are_same.then_some(place)
+    })
+}
+
+fn is_same(one: &Value, other: &Value) -> bool {
+    LASTING.iter().all(|field| one[*field] == other[*field])
+}
+
+/// Whether Codex can have reported the command in this request like this.
+fn hides(reported: &Value, asked: &Value) -> bool {
+    let (Some(reported), Some(asked)) = (reported["command"].as_str(), asked["command"].as_str())
+    else {
+        return false;
+    };
+    if !reported.contains(SECRET) {
+        return reported == asked;
+    }
+    let mut real = asked.split_whitespace();
+    let mut words = reported.split_whitespace();
+    words.all(|word| real.next().is_some_and(|real| hides_in(word, real))) && real.next().is_none()
+}
+
+/// A secret is never longer than a word. In front of some, Codex writes `Bearer`, whatever the case was.
+fn hides_in(word: &str, real: &str) -> bool {
+    let Some((begin, end)) = word.rsplit_once(SECRET) else {
+        let front = word.strip_suffix("Bearer").unwrap_or(word);
+        let rest = real.strip_prefix(front);
+        return rest.is_some_and(|rest| rest.eq_ignore_ascii_case(&word[front.len()..]));
+    };
+    let mut parts = begin.split(SECRET);
+    let mut rest = real.strip_suffix(end);
+    rest = rest.and_then(|rest| rest.strip_prefix(parts.next()?));
+    for part in parts {
+        rest = rest.and_then(|rest| Some(rest.split_once(part)?.1));
+    }
+    rest.is_some()
 }

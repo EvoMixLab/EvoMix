@@ -20,29 +20,31 @@ fn ask_for_tool(talk: &mut Talk, id: u64, params: &Value) {
 }
 
 /// Codex finds a waiting tool by its server and by the name of its call. So a person could allow a
-/// harmless one, and Codex would run the other.
+/// harmless one, and Codex would run the other. If both have the same input, this could be a third one.
 #[test]
 fn two_tools_with_the_same_name_are_both_refused() -> TestResult {
-    let (small, large) = (json!({"amount": 1}), json!({"amount": 1000}));
+    let small = json!({"amount": 1});
     let declined = |id: u64| json!({"id": id, "result": {"action": "decline", "content": null, "_meta": null}});
-    let mut talk = ready()?;
-    call(&mut talk, "item/started", "call-1", &small);
-    ask_for_tool(&mut talk, 0, &tool(small.clone()));
-    only_approval(&mut talk)?;
+    for second in [json!({"amount": 1000}), small.clone()] {
+        let mut talk = ready()?;
+        call(&mut talk, "item/started", "call-1", &small);
+        ask_for_tool(&mut talk, 0, &tool(small.clone()));
+        only_approval(&mut talk)?;
 
-    call(&mut talk, "item/started", "call-1", &large);
-    ask_for_tool(&mut talk, 1, &tool(large.clone()));
+        call(&mut talk, "item/started", "call-1", &second);
+        ask_for_tool(&mut talk, 1, &tool(second.clone()));
 
-    assert_eq!(talk.take_lines()?, [declined(0), declined(1)]);
-    assert_eq!(
-        talk.take_events(),
-        [withdrawn(0), Event::Failed(DOUBLE.to_owned())]
-    );
+        assert_eq!(talk.take_lines()?, [declined(0), declined(1)], "{second}");
+        assert_eq!(
+            talk.take_events(),
+            [withdrawn(0), Event::Failed(DOUBLE.to_owned())]
+        );
 
-    // Once one of them has ended, the answer can only reach the other.
-    call(&mut talk, "item/completed", "call-1", &small);
-    ask_for_tool(&mut talk, 2, &tool(large));
-    only_approval(&mut talk)?;
+        // Once one of them has ended, the answer can only reach the other.
+        call(&mut talk, "item/completed", "call-1", &small);
+        ask_for_tool(&mut talk, 2, &tool(second));
+        only_approval(&mut talk)?;
+    }
     Ok(())
 }
 
@@ -99,6 +101,25 @@ fn a_program_is_known_again_once_only_it_has_the_name() -> TestResult {
     is_refused(&mut talk, NO_PROGRAM)
 }
 
+/// The end of one of them says nothing about the other.
+#[test]
+fn two_programs_with_the_same_words_are_still_two() -> TestResult {
+    let mut talk = ready()?;
+    begin_program(&mut talk, "ssh one");
+    end_turn(&mut talk, "turn-1");
+    begin_program(&mut talk, "ssh one");
+    assert_eq!(program(&mut talk)?, "ssh one", "whichever it is");
+
+    end_program(&mut talk, "ssh one");
+    begin_program(&mut talk, "cat");
+    ask_for_input(&mut talk, 7);
+    is_refused(&mut talk, NO_PROGRAM)?;
+
+    end_program(&mut talk, "cat");
+    assert_eq!(program(&mut talk)?, "ssh one");
+    Ok(())
+}
+
 /// A person allows this command of `call-1`.
 fn allow(talk: &mut Talk, line: &str) -> TestResult {
     ask(talk, 0, COMMAND, command(line));
@@ -137,14 +158,54 @@ fn a_program_with_secrets_is_the_one_that_was_asked_for() -> TestResult {
     Ok(())
 }
 
+/// Nothing but the secrets is hidden.
+#[test]
+fn a_program_with_a_hidden_secret_is_not_every_longer_one() -> TestResult {
+    let (one, other) = (
+        "mysql --password=[REDACTED_SECRET]",
+        "mysql --password=[REDACTED_SECRET] -h shop",
+    );
+    let mut talk = ready()?;
+    begin_program(&mut talk, one);
+    end_turn(&mut talk, "turn-1");
+    begin_program(&mut talk, other);
+    ask_for_input(&mut talk, 7);
+    is_refused(&mut talk, NO_PROGRAM)?;
+    end_program(&mut talk, other);
+    assert_eq!(program(&mut talk)?, one);
+
+    allow(&mut talk, "mysql --password=12345678 -h shop")?;
+    ask_for_input(&mut talk, 7);
+    is_refused(&mut talk, NO_PROGRAM)?;
+    end_program(&mut talk, other);
+    assert_eq!(program(&mut talk)?, one);
+    Ok(())
+}
+
 /// Codex says which process it is if a command did not need a yes.
 #[test]
-fn an_input_for_another_process_than_the_known_one_is_refused() -> TestResult {
+fn a_known_process_tells_programs_with_the_same_name_apart() -> TestResult {
+    let cat = |status: &str| {
+        json!({"type": "commandExecution", "id": "call-1", "command": "cat", "processId": "7",
+            "status": status})
+    };
     let mut talk = ready()?;
-    let begun = json!({"type": "commandExecution", "id": "call-1", "command": "cat",
-        "processId": "7", "status": "inProgress"});
-    item(&mut talk, "item/started", begun);
+    item(&mut talk, "item/started", cat("inProgress"));
     assert_eq!(program(&mut talk)?, "cat");
+    ask_for_input(&mut talk, 8);
+    is_refused(&mut talk, NO_PROGRAM)?;
+
+    begin_program(&mut talk, "ssh one");
+    assert_eq!(program(&mut talk)?, "cat");
+    ask_for_input(&mut talk, 8);
+    let action = only_approval(&mut talk)?.action;
+    let is_ssh = matches!(&action, Action::Input { program, .. } if program == "ssh one");
+    assert!(is_ssh, "{action:?}");
+    talk.answer("0", &GO_ON);
+    talk.take_lines()?;
+
+    begin_program(&mut talk, "cat");
+    item(&mut talk, "item/completed", cat("completed"));
     ask_for_input(&mut talk, 8);
     is_refused(&mut talk, NO_PROGRAM)
 }
