@@ -92,9 +92,15 @@ fn is_blank(letter: char) -> bool {
 /// Where an absolute pattern says to search. Then Claude Code leaves the path aside. With a blank in front it
 /// is a relative one.
 fn folder_of(pattern: &str) -> Option<&str> {
-    let before_signs = pattern.split(SIGNS).next().unwrap_or_default();
-    let end = before_signs.rfind('/')?;
-    pattern.starts_with('/').then(|| &pattern[..=end])
+    if !pattern.starts_with('/') {
+        return None;
+    }
+    let before_signs = pattern.find(SIGNS).map(|sign| &pattern[..sign]);
+    // Without a sign, Claude Code looks for the last name in the folder above, also if a slash follows.
+    let name = before_signs.unwrap_or(pattern.trim_end_matches('/'));
+    let (folder, _) = name.rsplit_once('/').unwrap_or_default();
+    let folder = folder.trim_end_matches('/');
+    Some(if folder.is_empty() { "/" } else { folder })
 }
 
 /// Claude Code does that before it follows links, so `..` removes the part before it, even if that is one.

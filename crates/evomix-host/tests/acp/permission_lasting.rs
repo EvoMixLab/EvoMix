@@ -2,7 +2,9 @@
 
 use agent_client_protocol::v1::schema::{PermissionOptionKind, RequestPermissionResponse};
 use evomix_host::acp::hook_types::PermissionRequestHook;
-use evomix_host::acp::permissions::{INVALID_OPTION_MESSAGE, decision_from_response};
+use evomix_host::acp::permissions::{
+    DEFAULT_DENY_MESSAGE, INVALID_OPTION_MESSAGE, decision_from_response, deny_decision,
+};
 use serde_json::{Map, Value, json};
 
 use crate::TestResult;
@@ -67,6 +69,19 @@ fn everything_that_claude_code_suggests_has_its_option() {
         let hook = asking("Bash", json!({"command": "ls"}), suggestions.clone());
         assert_eq!(lasting(hook), offered, "{suggestions:?}");
     }
+}
+
+/// Some clients show nothing else of it.
+#[test]
+fn the_option_for_folders_names_them() {
+    let two = json!({"type": "addDirectories", "directories": ["/home/notes", "/tmp"]});
+    let context = context_of(asking("Read", json!({}), vec![two]));
+    let mut names = context.options.iter().map(|option| option.name.as_str());
+    assert!(
+        names.any(|name| name == "Allow /home/notes and /tmp for this session"),
+        "{:?}",
+        context.options
+    );
 }
 
 /// In auto mode, for example, Claude Code would ask more than before.
@@ -152,11 +167,31 @@ fn one_wrong_name_refuses_the_whole_answer() {
         json!("allow-edits"),
         json!({"allow-edits": true}),
     ] {
-        for option in ["allow-once", "allow-edits", "reject-once"] {
+        for option in ["allow-once", "allow-edits"] {
             let decision = decision_from_response(&answer(option, others.clone()), &context);
             assert_eq!(
                 decision,
                 denied(INVALID_OPTION_MESSAGE),
+                "{option}, {others}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_refusal_stays_as_it_is() {
+    let context = context_for("Write", json!({}), vec![edits()]);
+    for others in [json!(["allow-edits"]), json!(["allow-folder"])] {
+        for (option, message, ends_turn) in [
+            ("reject-once", DEFAULT_DENY_MESSAGE, false),
+            ("reject-with-reason", "Use pnpm", false),
+            ("reject-and-stop", "Use pnpm", true),
+        ] {
+            let meta = json!({"evomix/alsoAllow": others, "evomix/reason": "Use pnpm"});
+            let response = selected_response(option).meta(meta.as_object().cloned());
+            assert_eq!(
+                decision_from_response(&response, &context),
+                deny_decision(message, ends_turn),
                 "{option}, {others}"
             );
         }

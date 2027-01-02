@@ -94,11 +94,17 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
             ),
             root.join("outside"),
         ),
+        // Without a sign, it looks for the last name in the folder above.
         (
             ("Glob", json!({"pattern": work.join("notes.txt")})),
             work.clone(),
         ),
+        (
+            ("Glob", json!({"pattern": work.join("folder/")})),
+            work.clone(),
+        ),
         (("Glob", json!({"pattern": "/*.txt"})), "/".into()),
+        (("Glob", json!({"pattern": "/"})), "/".into()),
         (
             ("Glob", json!({"pattern": work.join("folder/../*.txt")})),
             work.clone(),
@@ -138,6 +144,7 @@ async fn a_place_that_nobody_can_tell_is_not_named() -> TestResult {
         // Without the blank this is another place.
         ("Grep", json!({"path": " /etc"})),
         ("Glob", json!({"path": "\u{feff}/etc"})),
+        ("Glob", json!({"pattern": "/etc /*.txt"})),
     ];
     // The first ones are on another computer or are other names of macOS for any file. And the last one is
     // something else for each program.
