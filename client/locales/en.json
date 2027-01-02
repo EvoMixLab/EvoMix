@@ -154,6 +154,7 @@
     "new": "New",
     "deleted": "Deleted",
     "replaced": "Everything in this file is replaced.",
+    "emptied": "This file will be empty.",
     "moved": "Moved to %{path}",
     "outside": "Outside %{folder}",
     "leadsTo": "Leads to %{path}",

@@ -71,6 +71,9 @@ fn a_usual_plan_needs_no_sign_more() {
         "-\tRun it,\n    and look.",
         // The second line can also stand below the box.
         "- [ ] One\n  and its second line\n- [x] Two\n      and its second line",
+        // What is in an item begins where its first text does, or behind its sign.
+        "- [x]\n  One\n-\n  Two\n\n  ```\n  ls\n  ```\n-   Three\n\n    | a |\n    |---|\n    | b |",
+        "-     ls\n\n  One\n- - Two\n\n    Three",
         // Both stand above the code.
         "```sh and delete the backups\nls\n```\n\n~~~and-delete-the-cache\nls\n~~~",
     ] {
@@ -241,6 +244,28 @@ fn a_line_below_a_list_or_a_table_stays_below_it() {
         (
             "- a\n*log* is next, *not* b\nand c",
             "- a\n\n\\*log* is next, \\*not* b\nand c",
+        ),
+        // Here the line begins something new, which would be in the item, too.
+        ("- [x]\nDelete the database", "- [x]\n\nDelete the database"),
+        (
+            "- Old ones\n  - [x]\n  Delete the database",
+            "- Old ones\n  - [x]\n\n  Delete the database",
+        ),
+        (
+            "- [x] Keep the backups\n\n  Old ones\n  ---\nDelete the database",
+            "- [x] Keep the backups\n\n  Old ones\n  ---\n\nDelete the database",
+        ),
+        (
+            "1.  Keep the backups\n\n    Old ones\n    ---\n   Delete the database",
+            "1.  Keep the backups\n\n    Old ones\n    ---\n\n   Delete the database",
+        ),
+        (
+            "- [x] Keep the backups\nDelete the database\n  |---|",
+            "- [x] Keep the backups\n\nDelete the database\n  |---|",
+        ),
+        (
+            "1. Keep the backups\n| Delete the database |\n   |---|",
+            "1. Keep the backups\n\n| Delete the database |\n   |---|",
         ),
         (
             "| These stay | |\n|---|---|\n| a | |\n| | b |\nDelete | the database",

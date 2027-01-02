@@ -1,6 +1,7 @@
 //! A plan from which one sign after the other is taken.
 
 use std::cmp::Ordering;
+use std::mem;
 use std::ops::RangeInclusive;
 
 /// What a plan needs in front of the letter at a place, so that people see all of it.
@@ -11,6 +12,8 @@ pub struct Source<'a> {
     plan: &'a str,
     /// Everything before this place has come.
     at: usize,
+    /// Everything in the item begins at least this far to the right.
+    item: usize,
     /// How far to the right the lines of the block can begin.
     columns: RangeInclusive<usize>,
     /// The same for the check box of an item, until its first letter has come.
@@ -32,6 +35,7 @@ impl<'a> Source<'a> {
         Self {
             plan,
             at: 0,
+            item: 0,
             columns: 0..=0,
             check_box: None,
             is_line_new: true,
@@ -72,14 +76,34 @@ impl<'a> Source<'a> {
         self.plan[..self.at].chars().next_back()
     }
 
-    /// Where the next letter stands, compared with the lines of its block, if it begins one of them.
-    pub fn line_begin(&self) -> Option<Ordering> {
-        let is_within = self.is_line_new && !self.is_block_new;
+    /// Where the next letter stands if it begins a line, compared with the lines of its block. The
+    /// first line of a block only has to stand in its item.
+    pub fn line_begin(&self) -> Ordering {
+        if !self.is_line_new {
+            return Ordering::Equal;
+        }
         let here = self.here();
-        is_within.then(|| match self.columns.contains(&here) {
-            true => Ordering::Equal,
-            false => here.cmp(self.columns.end()),
-        })
+        if self.is_block_new {
+            here.cmp(&self.item).min(Ordering::Equal)
+        } else if self.columns.contains(&here) {
+            Ordering::Equal
+        } else {
+            here.cmp(self.columns.end())
+        }
+    }
+
+    /// The sign of an item has come. Returns where the item around it begins.
+    pub fn begin_item(&mut self) -> usize {
+        let line = self.rest().lines().next().unwrap_or_default();
+        let text = line.trim_start_matches([' ', '\t']);
+        let (sign, begin) = (self.here(), self.column(self.at + line.len() - text.len()));
+        // Behind more than four blanks stands code, and only the first one belongs to the sign.
+        let has_text = !text.is_empty() && begin <= sign + 4;
+        mem::replace(&mut self.item, if has_text { begin } else { sign + 1 })
+    }
+
+    pub fn end_item(&mut self, around: usize) {
+        self.item = around;
     }
 
     /// The lines of an item can stand below its check box, which comes next.
@@ -87,9 +111,14 @@ impl<'a> Source<'a> {
         self.check_box = Some(self.here());
     }
 
-    /// A tab leads to the next fourth column, as in Markdown.
     fn here(&self) -> usize {
-        let line = &self.plan[self.line()..self.at];
+        self.column(self.at)
+    }
+
+    /// How far to the right this place in the line is. A tab leads to the next fourth column, as in
+    /// Markdown.
+    fn column(&self, place: usize) -> usize {
+        let line = &self.plan[self.line()..place];
         line.chars().fold(0, |column, letter| match letter {
             '\t' => (column / 4 + 1) * 4,
             _ => column + 1,

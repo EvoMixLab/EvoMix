@@ -288,6 +288,21 @@ describe("changes to files", () => {
     }
     // Nobody knows how many lines go, and a new one alone would look like a small change.
     expect(shows(app, "+1")).toBe(false);
+    expect(app.count("role:group[src/cookie.ts, new text]")).toBe(1);
+  });
+
+  test("say that a file will be empty if nobody can compare it", async () => {
+    const change = file({
+      kind: "replace",
+      difference: exact(""),
+      added: 0,
+      removed: 0,
+      notCompared: "tooBig",
+    });
+    const { app } = await openPanel({ 2: files([change]) });
+
+    expect(shows(app, "This file is too large to compare.")).toBe(true);
+    expect(shows(app, "This file will be empty.")).toBe(true);
   });
 
   test("say where the place that a file is moved to leads", async () => {

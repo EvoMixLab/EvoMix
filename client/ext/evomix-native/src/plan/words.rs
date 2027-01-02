@@ -163,13 +163,13 @@ impl Source<'_> {
         Ok(())
     }
 
-    fn begin_line(&self) -> Seen {
+    pub fn begin_line(&self) -> Seen {
         match self.line_begin() {
             // Markdown also takes a line below an item for a part of it.
-            Some(Ordering::Less) => Err(Lost::Line),
+            Ordering::Less => Err(Lost::Line),
             // It leaves out these blanks, and with them that the line belongs to the one above.
-            Some(Ordering::Greater) => Err(Lost::Form),
-            _ => Ok(()),
+            Ordering::Greater => Err(Lost::Form),
+            Ordering::Equal => Ok(()),
         }
     }
 }
