@@ -41,7 +41,7 @@ async fn wanted(host: &Host, session: &SessionId, number: u64) -> TestResult<Act
 #[tokio::test]
 async fn a_command_of_claude_code_runs_only_after_a_yes() -> TestResult {
     let fake = Fake::new(&[])?;
-    let host = fake.computer.host().await?;
+    let host = fake.computer.trusting_host().await?;
     let folder = fs::canonicalize(fake.computer.project())?;
     let refusal = Answer::Refuse {
         reason: Some("Not yet".to_owned()),
@@ -76,7 +76,7 @@ async fn a_command_of_claude_code_runs_only_after_a_yes() -> TestResult {
 #[tokio::test]
 async fn claude_code_searches_in_its_own_home_folder() -> TestResult {
     let fake = Fake::new(&[])?;
-    let host = fake.computer.host().await?;
+    let host = fake.computer.trusting_host().await?;
     let new = fake.claude_session("s", "ask to search: ~/notes");
     host.start(new.clone()).await?;
     let request = asked_after(&host, &new.id, 0).await?;
@@ -94,7 +94,7 @@ async fn claude_code_searches_in_its_own_home_folder() -> TestResult {
 #[tokio::test]
 async fn an_edit_shows_where_it_is_and_all_that_goes() -> TestResult {
     let fake = Fake::new(&[])?;
-    let host = fake.computer.host().await?;
+    let host = fake.computer.trusting_host().await?;
     let place = fs::canonicalize(fake.computer.project())?.join("notes.txt");
     fs::write(&place, "1\n2\n3\n4\n5 five\n6\n7\n8\n9\n")?;
     let new = fake.claude_session("s", "ask to cut: five");
@@ -146,9 +146,9 @@ async fn what_is_allowed_for_the_session_ends_with_claude_code() -> TestResult {
     let decided = json!({"event": "decided", "limit": 2_000_000, "decision": decision});
     assert_eq!(fake.recorded("decided"), [decided]);
 
-    for _ in 0..2 {
+    for words in ["say hi", "think"] {
         host.stop(&new.id).await;
-        say(&host, &new.id, "say hi").await?;
+        say(&host, &new.id, words).await?;
         until(&host, &new.id, SessionState::Finished, true).await?;
     }
     let starts = fake.starts();
