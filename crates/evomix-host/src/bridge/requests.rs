@@ -5,6 +5,8 @@ mod change;
 mod grant;
 mod marks;
 
+use std::path::Path;
+
 use agent_client_protocol::v1::schema::{
     Meta, PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
@@ -115,12 +117,18 @@ impl ClaudeCode {
         let found = action::Found {
             folder: marks.folder.as_deref(),
             reads: marks.reads,
-            file_after: marks::file_after(asked),
+            files: marks::files(asked),
             not_compared: marks.not_compared,
         };
         let (action, details) = action::read(&tool, input, found, marks.server)?;
         let mut folders = vec![self.folder.display().to_string()];
         folders.extend_from_slice(&self.requests.folders);
+        // In a worktree, Claude Code works in another place, and all that it may do counts there.
+        let place = marks.folder.as_deref().filter(|place| {
+            let mut known = folders.iter();
+            !known.any(|folder| Path::new(place).starts_with(folder))
+        });
+        folders.extend(place.map(str::to_owned));
         let offers = grant::read(&asked.options, &tool, &action, &folders);
         let has = |id: &str| asked.options.iter().any(|option| is(option, id));
         let call = call.tool_call_id.0.to_string();

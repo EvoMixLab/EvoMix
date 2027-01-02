@@ -268,6 +268,24 @@ fn all_changes_to_files_name_every_folder_that_was_added() -> TestResult {
     Ok(())
 }
 
+/// In a worktree, the permission counts there. Claude Code goes back to the folder of the session later.
+#[test]
+fn all_changes_to_files_name_the_worktree_in_which_claude_code_works() -> TestResult {
+    for (place, named) in [
+        ("/work/.claude/worktrees/a", &["/work"][..]),
+        ("/worktree", &["/work", "/worktree"]),
+    ] {
+        let write = permission("Write", json!({"file_path": "/a", "content": "a"}));
+        let mut request = offering(write, "allow-edits", edits());
+        request["params"]["_meta"]["evomix/cwd"] = json!(place);
+        assert_eq!(shown_approval(request)?.grants, [changes(named)], "{place}");
+    }
+    let mut request = offering(bash("touch a"), "allow-folder", folders(&["/worktree"]));
+    request["params"]["_meta"]["evomix/cwd"] = json!("/worktree");
+    assert_eq!(shown_approval(request)?.grants, []);
+    Ok(())
+}
+
 /// Claude Code suggests the folder of the session for commands such as `touch a`, where it changes nothing.
 #[test]
 fn only_a_folder_that_is_new_is_offered() -> TestResult {

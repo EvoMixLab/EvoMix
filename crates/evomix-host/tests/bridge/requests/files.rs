@@ -57,7 +57,9 @@ fn an_empty_new_text_is_a_detail() -> TestResult {
     let input = json!({"notebook_path": "/work/a.txt", "cell_id": "c1", "new_source": ""});
     let (file, details) = change("NotebookEdit", input)?;
     assert_eq!(file.difference, "");
-    assert_eq!(details, [detail("cell_id", "c1"), detail("new_source", "")]);
+    let replaced = detail("edit_mode", "replace");
+    let expected = [detail("cell_id", "c1"), detail("new_source", ""), replaced];
+    assert_eq!(details, expected);
     Ok(())
 }
 
@@ -152,7 +154,7 @@ fn a_change_has_the_whole_new_file_if_the_server_knows_it() -> TestResult {
             json!({"file_path": "/work/a.txt", "old_string": " b", "new_string": ""}),
         ),
     ] {
-        let request = becoming(permission(tool, input), "\u{feff}a\n");
+        let request = becoming(permission(tool, input), "a b\n", "\u{feff}a\n");
         let difference = "@@ -0,0 +1 @@\n+\u{feff}a\n";
         let expected = (file(EditKind::Create, difference), Vec::new());
         assert_eq!(change_of(request)?, expected, "{tool}");
@@ -160,9 +162,9 @@ fn a_change_has_the_whole_new_file_if_the_server_knows_it() -> TestResult {
     Ok(())
 }
 
-/// The same request, and the server knows that the file then has this text.
-fn becoming(mut request: Value, text: &str) -> Value {
-    let diff = json!({"type": "diff", "path": "/work/a.txt", "oldText": "a b\n", "newText": text});
+/// The same request, and the server knows the file before and after the change.
+fn becoming(mut request: Value, before: &str, after: &str) -> Value {
+    let diff = json!({"type": "diff", "path": "/work/a.txt", "oldText": before, "newText": after});
     request["params"]["toolCall"]["content"] = json!([diff]);
     request
 }
@@ -172,17 +174,19 @@ fn becoming(mut request: Value, text: &str) -> Value {
 fn an_edit_that_is_hard_to_find_keeps_its_two_texts() -> TestResult {
     let texts = [detail("old_string", "b"), detail("new_string", "")];
     let everywhere = [&texts[..], &[detail("replace_all", "true")]].concat();
-    for (is_everywhere, length, details) in [
-        (false, 2_000, Vec::new()),
-        (false, 2_001, texts.to_vec()),
-        (true, 1, everywhere),
+    for (is_everywhere, before, after, details) in [
+        (false, 2_000, 2_000, Vec::new()),
+        (false, 2_000, 2_001, texts.to_vec()),
+        (false, 2_001, 2_000, texts.to_vec()),
+        (true, 1, 1, everywhere),
     ] {
         let input = json!({"file_path": "/work/a.txt", "old_string": "b", "new_string": "",
             "replace_all": is_everywhere});
-        let request = becoming(permission("Edit", input), &"a".repeat(length));
-        let (file, seen) = change_of(request)?;
+        let [before, after] = [before, after].map(|length| "a".repeat(length));
+        let (file, seen) = change_of(becoming(permission("Edit", input), &before, &after))?;
         assert_eq!(file.kind, EditKind::Create);
-        assert_eq!(seen, details, "{is_everywhere} {length}");
+        let lengths = (before.len(), after.len());
+        assert_eq!(seen, details, "{is_everywhere} {lengths:?}");
     }
     Ok(())
 }
@@ -208,13 +212,15 @@ fn a_change_that_the_server_cannot_work_out_has_its_texts_and_the_reason() -> Te
     Ok(())
 }
 
-/// Nobody works out its whole file. Of a cell that goes, Claude also sends a text, which means nothing.
+/// Nobody works out its whole file. Of a cell that goes, Claude also sends a text, which means nothing. Without
+/// a mode, the new text takes the place of what the cell has now.
 #[test]
 fn a_notebook_has_the_new_text_of_its_cell() -> TestResult {
     let [cell, text] = [detail("cell_id", "c1"), detail("new_source", "one\ntwo")];
-    for (mode, difference, others) in [
-        ("insert", "+one\n+two\n", vec![cell.clone()]),
-        ("delete", "", vec![cell, text]),
+    for (mode, shown, difference, others) in [
+        (Some("insert"), "insert", "+one\n+two\n", vec![cell.clone()]),
+        (Some("delete"), "delete", "", vec![cell.clone(), text]),
+        (None, "replace", "+one\n+two\n", vec![cell]),
     ] {
         let input = json!({"notebook_path": "/work/a.txt", "cell_id": "c1", "new_source": "one\ntwo",
             "edit_mode": mode});
@@ -222,7 +228,7 @@ fn a_notebook_has_the_new_text_of_its_cell() -> TestResult {
             not_compared: Some(NotCompared::Unclear),
             ..file(EditKind::Change, difference)
         };
-        let details = [others, vec![detail("edit_mode", mode)]].concat();
+        let details = [others, vec![detail("edit_mode", shown)]].concat();
         assert_eq!(change("NotebookEdit", input)?, (expected, details));
     }
     Ok(())

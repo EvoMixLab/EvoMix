@@ -1,6 +1,6 @@
 //! What the server says about a request besides the fields that ACP has for everybody.
 
-use agent_client_protocol::v1::schema::{RequestPermissionRequest, ToolCallContent};
+use agent_client_protocol::v1::schema::{Diff, RequestPermissionRequest, ToolCallContent};
 use evomix_protocol::NotCompared;
 use serde::Deserialize;
 use serde_json::Value;
@@ -44,11 +44,11 @@ impl Marks {
     }
 }
 
-/// The whole file after the change, if somebody knows it.
-pub fn file_after(asked: &RequestPermissionRequest) -> Option<String> {
+/// The whole file before and after the change, if somebody knows it.
+pub fn files(asked: &RequestPermissionRequest) -> Option<&Diff> {
     let content = asked.tool_call.fields.content.as_deref();
     content.into_iter().flatten().find_map(|item| match item {
-        ToolCallContent::Diff(diff) => Some(diff.new_text.clone()),
+        ToolCallContent::Diff(diff) => Some(diff),
         _ => None,
     })
 }
