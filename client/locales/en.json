@@ -150,6 +150,7 @@
     "grantRoot": "Wants to write everywhere in %{value}",
     "environmentId": "Runs in another environment: %{value}",
     "detail": "%{name}: %{value}",
+    "emptyDetail": "%{name} is empty",
     "allowOnce": "Allow Once",
     "allowSession": "Allow for This Session",
     "allowKeys": "⌥⌘↩",

@@ -7,6 +7,9 @@ use super::change::replaced;
 use crate::difference::whole;
 use crate::fields::{Fields, Unclear};
 
+/// In a longer line, nobody finds what is different.
+const LONG_LINE: usize = 2_000;
+
 /// These only say something if they are on.
 const FLAGS: [&str; 3] = [
     "replace_all",
@@ -80,24 +83,16 @@ pub fn read(
 fn file(tool: &str, input: &mut Fields, found: Found) -> Result<FileEdit, Unclear> {
     let path = whole_path(input, "file_path")?;
     let (kind, difference) = if tool == "Write" {
-        let text: String = input.need("content")?;
+        let text = new_text(input, "content")?;
+        let text = found.file_after.unwrap_or(text);
+        (EditKind::Create, whole(&text, '+'))
+    } else if let Some(text) = found.file_after {
+        if is_easy_to_find(input, &text) {
+            input.leave_out(&["old_string", "new_string"]);
+        }
         (EditKind::Create, whole(&text, '+'))
     } else {
-        let mut old: String = input.need("old_string")?;
-        let new: String = input.need("new_string")?;
-        if old.is_empty() {
-            (EditKind::Create, whole(&new, '+'))
-        } else {
-            // Then Claude Code removes the line break behind the old text too, if there is one.
-            if new.is_empty() && !old.ends_with('\n') {
-                old.push('\n');
-            }
-            (EditKind::Change, replaced(&old, &new))
-        }
-    };
-    let (kind, difference) = match found.file_after {
-        Some(text) => (EditKind::Create, whole(&text, '+')),
-        None => (kind, difference),
+        edited(input)?
     };
     Ok(FileEdit {
         path,
@@ -109,16 +104,47 @@ fn file(tool: &str, input: &mut Fields, found: Found) -> Result<FileEdit, Unclea
     })
 }
 
+fn edited(input: &mut Fields) -> Result<(EditKind, String), Unclear> {
+    let mut old: String = input.need("old_string")?;
+    let new: String = input.need("new_string")?;
+    if old.is_empty() {
+        return Ok((EditKind::Create, whole(&new, '+')));
+    }
+    // Then Claude Code removes the line break behind the old text too, if there is one.
+    if new.is_empty() && !old.ends_with('\n') {
+        old.push('\n');
+    }
+    Ok((EditKind::Change, replaced(&old, &new)))
+}
+
+/// Otherwise the two texts of the edit stay as details, next to the difference of the whole file.
+fn is_easy_to_find(edit: &Fields, file: &str) -> bool {
+    *edit.get("replace_all") != true && file.lines().all(|line| line.len() <= LONG_LINE)
+}
+
+/// The difference shows it. But no line says that it is empty, so then it stays as a detail.
+fn new_text(input: &mut Fields, name: &str) -> Result<String, Unclear> {
+    if *input.get(name) == "" {
+        return Ok(String::new());
+    }
+    input.need(name)
+}
+
 /// The person sees the new text of the cell, because nobody works out the whole file. Which cell it is stays
 /// as a detail.
 fn notebook(input: &mut Fields) -> Result<FileEdit, Unclear> {
-    let source: Option<String> = input.take("new_source")?;
+    let is_deleted = *input.get("edit_mode") == "delete";
+    let source = if is_deleted {
+        String::new()
+    } else {
+        new_text(input, "new_source")?
+    };
     Ok(FileEdit {
         path: whole_path(input, "notebook_path")?,
         leads_to: None,
         is_outside: false,
         kind: EditKind::Change,
-        difference: replaced("", source.as_deref().unwrap_or_default()),
+        difference: replaced("", &source),
         not_compared: Some(NotCompared::Unclear),
     })
 }
