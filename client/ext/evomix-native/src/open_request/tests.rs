@@ -1,3 +1,6 @@
+mod kinds;
+mod long;
+
 use evomix_protocol::{
     self as protocol, About, Action, Approval, EditKind, FileEdit, Grant, Place, Request,
 };
@@ -231,23 +234,52 @@ fn details_and_offers_keep_their_order() {
 }
 
 #[test]
-fn what_the_panel_cannot_show_is_a_problem() {
-    let plan = Action::Plan {
-        text: "First this.".to_owned(),
-        file: None,
-    };
-    let terminal = Request {
-        about: About::Terminal,
-        ..request(npm_test(Vec::new()))
-    };
-    let mut wide = request(npm_test(Vec::new()));
-    if let About::Approval(approval) = &mut wide.about {
-        approval.grants = vec![Grant::Rules(vec!["Bash(npm *)".to_owned()])];
+fn offers_name_what_they_cover() {
+    let text = |text: &str| text.to_owned();
+    let mut asked = request(npm_test(Vec::new()));
+    if let About::Approval(approval) = &mut asked.about {
+        approval.grants = vec![
+            Grant::SameAddress,
+            Grant::SameTool,
+            Grant::SameRights,
+            Grant::Rules(vec![text("Bash(npm *)"), text("Bash(ls)")]),
+            Grant::FileChanges {
+                folders: vec![text("/code")],
+                commands: vec![text("mkdir"), text("rm")],
+            },
+            Grant::Folders(vec![text("/notes")]),
+        ];
     }
 
-    for request in [request(plan), terminal, wide] {
-        assert!(OpenRequest::read(request, false).is_err());
-    }
+    let opened = open(asked);
+
+    let short = |offer: &'_ Offer| (offer.kind, joined(&offer.texts), joined(&offer.commands));
+    let offers: Vec<_> = opened.offers.iter().map(short).collect();
+    let expected = [
+        (OfferKind::SameAddress, "", ""),
+        (OfferKind::SameTool, "", ""),
+        (OfferKind::SameRights, "", ""),
+        (OfferKind::Rules, "Bash(npm *)|Bash(ls)", ""),
+        (OfferKind::FileChanges, "/code", "mkdir|rm"),
+        (OfferKind::Folders, "/notes", ""),
+    ];
+    let expected = expected.map(|(kind, texts, commands)| (kind, text(texts), text(commands)));
+    assert_eq!(offers, expected);
+}
+
+#[test]
+fn what_the_panel_cannot_show_is_a_problem() {
+    let page = About::Page {
+        server: "github".to_owned(),
+        message: "Sign in".to_owned(),
+        address: "https://github.com".to_owned(),
+    };
+    let asked = Request {
+        about: page,
+        ..request(npm_test(Vec::new()))
+    };
+
+    assert!(OpenRequest::read(asked, false).is_err());
 }
 
 #[test]

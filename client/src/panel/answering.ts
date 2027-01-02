@@ -28,10 +28,12 @@ export function useAnswers(props: Answering) {
   const isLaidOut = signal(false);
   const isInFront = () => lifecycle() === "active" && !isCovered() && !isBehindPicture();
   const isCalm = hasLasted(() => isLaidOut() && isInFront());
-  // Refuse comes back to where Back was, so a double click on that would refuse.
+  // Refuse comes back to where Back was, and the field comes back with what was written in it. So a
+  // press that comes twice would answer.
   const hasButtons = hasLasted(() => asked.reason() === null);
+  const hasField = hasLasted(() => asked.reason() !== null);
   const isOn = computed(() => {
-    const isInPlace = hasButtons() || asked.reason() !== null;
+    const isInPlace = hasButtons() || hasField();
     return isCalm() && isInPlace && !isStopping(session().id);
   });
   const give = async (answer: Answer, hasKeys: boolean) => {
@@ -50,15 +52,21 @@ export function useAnswers(props: Answering) {
     const reason = untracked(asked.reason)?.trim();
     if (reason) void give({ ...NO, reason }, true);
   };
-  const allowLabel = () =>
-    asked.checked().length > 0 ? t("panel.allowSession") : t("panel.allowOnce");
-  const goBack = () => asked.reason.set(null);
+  const topic = () => asked.content()?.topic;
+  const allowLabel = () => {
+    if (topic() === "plan") return t("panel.approve");
+    return asked.checked().length > 0 ? t("panel.allowSession") : t("panel.allowOnce");
+  };
+  const sendLabel = () => (topic() === "plan" ? t("ui.send") : t("panel.goOn"));
+  const goBack = () => asked.leaveReason();
 
   const offer = offerDecision(() => {
     if (isBehindPicture()) return null;
+    // Stopping does more than refusing, and has a key of its own.
+    if (topic() === "terminal") return null;
     if (asked.reason() !== null) {
-      const [goOn, back] = [t("panel.goOn"), t("panel.back")];
-      return { allow: goOn, refuse: back, onAllow: sendReason, onRefuse: goBack };
+      const [send, back] = [sendLabel(), t("panel.back")];
+      return { allow: send, refuse: back, onAllow: sendReason, onRefuse: goBack };
     }
     return {
       allow: allowLabel(),
@@ -70,6 +78,7 @@ export function useAnswers(props: Answering) {
   return {
     isOn,
     allowLabel,
+    sendLabel,
     allow,
     refuse,
     letGoOn: () => void give(NO, false),
