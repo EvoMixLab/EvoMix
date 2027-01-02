@@ -115,6 +115,7 @@ fn changes_to_files_are_allowed_and_refused() -> TestResult {
     let gone = "@@ -1,2 +0,0 @@\n-first\n-second\n\\ No newline at end of file\n";
     let to = EditKind::Move {
         to: "/work/moved.txt".to_owned(),
+        leads_to: None,
     };
     let two = [
         ("/work/new.txt", EditKind::Change, second),

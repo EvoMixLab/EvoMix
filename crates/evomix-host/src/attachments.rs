@@ -2,7 +2,7 @@
 //! folder next to the database.
 
 mod convert;
-mod disks;
+pub(crate) mod disks;
 mod error;
 mod files;
 mod format;

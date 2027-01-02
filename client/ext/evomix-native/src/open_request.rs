@@ -111,6 +111,9 @@ pub struct FileChange {
     /// Where it is moved.
     #[prop(nullable)]
     pub to: Option<Exact>,
+    /// Where the place it is moved to really leads, if there is a symbolic link on the way.
+    #[prop(nullable)]
+    pub to_leads_to: Option<Exact>,
     /// Where the path really leads, if there is a symbolic link on the way.
     #[prop(nullable)]
     pub leads_to: Option<Exact>,
@@ -149,6 +152,8 @@ pub enum NotCompared {
     NotText,
     /// The text that should be replaced is not in the file.
     NotFound,
+    /// The file could not be read.
+    NotReadable,
 }
 
 /// Something that the agent passes on with what it wants to do.

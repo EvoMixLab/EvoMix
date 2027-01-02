@@ -38,7 +38,7 @@ fn edit(mut change: Fields, details: &mut Vec<Detail>) -> Result<FileEdit, Uncle
                 // Codex adds this to the difference.
                 let end = format!("\n\nMoved to: {to}");
                 let text = text.strip_suffix(&end).unwrap_or(&text);
-                (EditKind::Move { to }, separated(text))
+                (EditKind::Move { to, leads_to: None }, separated(text))
             }
         },
         _ => return Err(Unclear::Unknown(format!("a change of the kind {kind}"))),
