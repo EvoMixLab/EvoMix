@@ -1,7 +1,7 @@
 use evomix_protocol::{Action, Detail, Place, Right};
 use serde_json::{Value, json};
 
-use super::{COMMAND, ask, command, is_refused, only_approval, with};
+use super::{COMMAND, ask, command, detail, is_refused, only_approval, with};
 use crate::TestResult;
 use crate::thread::ready;
 
@@ -48,6 +48,10 @@ fn every_place_has_its_own_name() -> TestResult {
         (special(json!({"kind": "minimal"})), Place::SystemFiles),
         (special(json!({"kind": "project_roots"})), project(None)),
         (
+            special(json!({"kind": "project_roots", "subpath": ""})),
+            project(None),
+        ),
+        (
             special(json!({"kind": "project_roots", "subpath": "docs"})),
             project(Some("docs")),
         ),
@@ -60,6 +64,23 @@ fn every_place_has_its_own_name() -> TestResult {
         (
             special(json!({"kind": "unknown", "path": ":cloud", "subpath": "a"})),
             other(":cloud/a"),
+        ),
+        (
+            special(json!({"kind": "project_roots", "subpath": "docs/new"})),
+            project(Some("docs/new")),
+        ),
+        // These lead out of the project.
+        (
+            special(json!({"kind": "project_roots", "subpath": "~/.ssh"})),
+            other(r#"{"kind":"project_roots","subpath":"~/.ssh"}"#),
+        ),
+        (
+            special(json!({"kind": "project_roots", "subpath": "docs/../../other"})),
+            other(r#"{"kind":"project_roots","subpath":"docs/../../other"}"#),
+        ),
+        (
+            special(json!({"kind": "project_roots", "subpath": "/etc"})),
+            other(r#"{"kind":"project_roots","subpath":"/etc"}"#),
         ),
         // What a later version adds shows as it came.
         (
@@ -107,10 +128,6 @@ fn what_is_no_right_is_a_detail() -> TestResult {
     let files = json!({"globScanMaxDepth": 3, "read": null, "write": null, "entries": null});
     let network = json!({"enabled": false, "hosts": ["example.com"]});
     let profile = json!({"fileSystem": files, "network": network, "camera": true});
-    let detail = |name: &str, value: &str| Detail {
-        name: name.to_owned(),
-        value: value.to_owned(),
-    };
     let expected = vec![
         detail("globScanMaxDepth", "3"),
         detail("hosts", r#"["example.com"]"#),

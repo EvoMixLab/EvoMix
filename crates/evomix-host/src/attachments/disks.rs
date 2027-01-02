@@ -1,4 +1,4 @@
-//! The threads that wait for the disks of attachments.
+//! The threads that wait for disks.
 
 use std::panic::resume_unwind;
 use std::sync::Arc;

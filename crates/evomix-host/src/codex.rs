@@ -18,7 +18,7 @@ use std::path::PathBuf;
 use evomix_protocol::Answer;
 use serde_json::{Value, json};
 
-use self::asks::{Asks, INTERRUPT};
+use self::asks::{Asks, Form, INTERRUPT};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
@@ -105,10 +105,10 @@ impl Codex {
     }
 
     fn asked(&mut self, method: &str, message: Message) -> Step {
-        if asks::can_be_shown(method, &message.params) {
-            self.asks.asked(method, message, self.thread.as_deref())
-        } else {
-            request::refuse(method, &message)
+        let thread = self.thread.as_deref();
+        match Form::of(method, &message.params) {
+            Some(form) => self.asks.asked(method, form, message, thread),
+            None => request::refuse(method, &message),
         }
     }
 
@@ -253,9 +253,13 @@ impl Agent for Codex {
     }
 
     fn receive(&mut self, line: &str) -> Step {
-        let step = self.read(line);
+        let mut step = self.read(line);
         self.asks.told(&step);
         self.turns.answer.end_at(&step);
+        let begins = |event: &Event| matches!(event, Event::ToolStarted { .. });
+        if step.events.iter().any(begins) {
+            step.events.extend(self.turns.waiting_after_turn());
+        }
         step
     }
 }

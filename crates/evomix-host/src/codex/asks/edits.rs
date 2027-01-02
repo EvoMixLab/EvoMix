@@ -2,7 +2,8 @@
 
 use evomix_protocol::{Detail, EditKind, FileEdit};
 
-use super::fields::{Fields, Unclear};
+use crate::difference::whole;
+use crate::fields::{Fields, Unclear};
 
 /// What changes nothing about what the person allows.
 const NOT_SHOWN: &[&str] = &["type", "id", "status", "startedAtMs", "completedAtMs"];
@@ -54,34 +55,11 @@ fn edit(mut change: Fields, details: &mut Vec<Detail>) -> Result<FileEdit, Uncle
     })
 }
 
-/// The difference between nothing and this text, or the other way round.
-fn whole(text: &str, sign: char) -> String {
-    if text.is_empty() {
-        return String::new();
-    }
-    let lines = match text.split_inclusive('\n').count() {
-        1 => "1".to_owned(),
-        count => format!("1,{count}"),
-    };
-    let mut difference = match sign {
-        '+' => format!("@@ -0,0 +{lines} @@\n"),
-        _ => format!("@@ -{lines} +0,0 @@\n"),
-    };
-    for line in text.split_inclusive('\n') {
-        difference.push(sign);
-        difference.push_str(line);
-    }
-    if !text.ends_with('\n') {
-        difference.push_str("\n\\ No newline at end of file\n");
-    }
-    difference
-}
-
 /// For Codex a line also ends with a carriage return alone, and the next one comes right behind it.
-/// Without a line of its own, its sign would look like a part of the text. Without the symbol, nobody
-/// could see that another line end takes its place.
+/// Without a line of its own, its sign would look like a part of the text. Without the symbol, it would
+/// look like a line end of Windows. A file can contain the symbol, but not behind a carriage return.
 fn separated(difference: &str) -> String {
     let pieces = difference.split("\r\n");
-    let pieces: Vec<_> = pieces.map(|piece| piece.replace('\r', "␍\n")).collect();
+    let pieces: Vec<_> = pieces.map(|piece| piece.replace('\r', "\r␍\n")).collect();
     pieces.join("\r\n")
 }

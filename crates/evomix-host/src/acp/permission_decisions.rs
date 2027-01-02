@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 use crate::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, CANCELLED_MESSAGE, CHOICE_PREFIX, DEFAULT_DENY_MESSAGE,
     INVALID_OPTION_MESSAGE, INVALID_OUTCOME_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionContext,
-    REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON,
+    REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON, SUGGESTION_META_KEY,
 };
 
 pub fn permission_options(
@@ -35,12 +35,15 @@ pub fn permission_options(
         "Allow once",
         PermissionOptionKind::AllowOnce,
     )];
-    if tool_name != "ExitPlanMode" && allow_session_updates(suggestions).is_some() {
-        options.push(option(
+    let updates = allow_session_updates(suggestions);
+    if let Some(updates) = updates.filter(|_| tool_name != "ExitPlanMode") {
+        let meta = Meta::from_iter([(SUGGESTION_META_KEY.to_owned(), json!(updates))]);
+        let allow = option(
             ALLOW_SESSION,
             "Allow for this session",
             PermissionOptionKind::AllowAlways,
-        ));
+        );
+        options.push(allow.meta(meta));
     }
     options.push(option(
         REJECT_ONCE,
@@ -117,10 +120,17 @@ pub fn allow_session_updates(suggestions: &[Value]) -> Option<Vec<Value>> {
     }
 }
 
-pub fn allow_decision(tool_input: &Value, updated_permissions: Option<Vec<Value>>) -> Value {
+/// With an input, even the same one, Claude Code goes through its rules again. If one says to ask, it asks
+/// once more, but only in its terminal, and waits there.
+pub fn allow_decision(
+    updated_input: Option<&Value>,
+    updated_permissions: Option<Vec<Value>>,
+) -> Value {
     let mut decision = Map::new();
     decision.insert("behavior".to_owned(), json!("allow"));
-    decision.insert("updatedInput".to_owned(), tool_input.clone());
+    if let Some(input) = updated_input {
+        decision.insert("updatedInput".to_owned(), input.clone());
+    }
     if let Some(updates) = updated_permissions {
         decision.insert("updatedPermissions".to_owned(), json!(updates));
     }
@@ -148,12 +158,11 @@ pub fn decision_for_option(
     reason: Option<&str>,
     context: &PermissionContext,
 ) -> Value {
+    // Claude Code takes a yes to a plan only with its input.
+    let input = (context.tool_name == "ExitPlanMode").then_some(&context.tool_input);
     match option_id {
-        ALLOW_ONCE => allow_decision(&context.tool_input, None),
-        ALLOW_SESSION => allow_decision(
-            &context.tool_input,
-            allow_session_updates(&context.suggestions),
-        ),
+        ALLOW_ONCE => allow_decision(input, None),
+        ALLOW_SESSION => allow_decision(input, allow_session_updates(&context.suggestions)),
         REJECT_ONCE => deny_decision(DEFAULT_DENY_MESSAGE, false),
         REJECT_WITH_REASON => deny_decision(
             reason
@@ -188,7 +197,7 @@ fn choice_decision(option_id: &str, tool_input: &Value) -> Value {
         answers.insert(question_text.to_owned(), Value::String(label.to_owned()));
         object.insert("answers".to_owned(), Value::Object(answers));
     }
-    allow_decision(&updated_input, None)
+    allow_decision(Some(&updated_input), None)
 }
 
 fn resolve_choice<'a>(option_id: &'a str, tool_input: &'a Value) -> Option<(&'a str, &'a str)> {

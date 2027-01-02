@@ -36,7 +36,7 @@ async fn assert_allow_session_passes_rule_on(session: &WireSession) -> TestResul
         "behavior": "allow",
         "destination": "localSettings"
     }]);
-    let hook = session.post_permission("Bash", input.clone(), suggestions)?;
+    let hook = session.post_permission("Bash", input, suggestions)?;
     let permission = session.client.next_permission_request().await?;
     assert_eq!(
         offered_option_ids(&permission)?,
@@ -53,7 +53,6 @@ async fn assert_allow_session_passes_rule_on(session: &WireSession) -> TestResul
 
     let decision = hook.decision().await?;
     assert_eq!(decision["behavior"], json!("allow"));
-    assert_eq!(decision["updatedInput"], input);
     let rule_update = &decision["updatedPermissions"][0];
     assert_eq!(rule_update["destination"], json!("session"));
     assert_eq!(

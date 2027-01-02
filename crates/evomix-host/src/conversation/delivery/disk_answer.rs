@@ -4,7 +4,7 @@
 use evomix_protocol::{About, Action, Answer, Approval, Request};
 
 use super::Delivery;
-use crate::agent::{LARGEST_REQUEST, stored_len};
+use crate::agent::{LARGEST_REQUEST, NOT_SHOWN, stored_len};
 use crate::disk::{Refusal, UNCHECKED};
 use crate::{Agent, Event, Step};
 
@@ -40,7 +40,7 @@ impl<A: Agent> Delivery<A> {
     /// that cannot take the refusal waits for it, so the host stops it instead.
     fn refused(&mut self, id: &str, headline: &str) -> (Event, Option<Step>) {
         let refusal = Answer::Refuse {
-            reason: None,
+            reason: A::TAKES_REASONS.then(|| NOT_SHOWN.to_owned()),
             goes_on: true,
         };
         let step = self.agent.answer(id, &refusal);

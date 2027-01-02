@@ -106,6 +106,7 @@ async fn build_entry_with(
         session_id: session_id.clone(),
         approval_expiry: Duration::from_secs(30),
         pairing_wait: Duration::ZERO,
+        home: None,
     };
     let hooks = HookReceiver::start(
         config,

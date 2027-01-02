@@ -103,7 +103,7 @@ describe("a tool call with a request", () => {
     const { app } = await openSession(part([asking("done", line(2, allowedFor(rules)))]));
 
     expect(shown(app, "shell").at(-1)).toBe(
-      "You allowed this for the session: Bash(npm test *)",
+      'You allowed this for the session: "Bash(npm test *)"',
     );
   });
 

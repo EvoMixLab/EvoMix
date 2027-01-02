@@ -20,22 +20,27 @@ fn fake_programs() -> PathBuf {
 
 /// The fake `claude` of one computer: its program first in the PATH, with a home folder, a
 /// transcript folder and a record of what it was asked to do.
-struct Fake {
-    computer: Computer,
-    home: PathBuf,
+pub struct Fake {
+    pub computer: Computer,
+    pub home: PathBuf,
     transcripts: PathBuf,
     record: PathBuf,
 }
 
 impl Fake {
-    fn new(variables: &[(&str, &str)]) -> TestResult<Self> {
+    pub fn new(variables: &[(&str, &str)]) -> TestResult<Self> {
         let computer = Computer::new(&[])?;
         let folder = computer.folder.join("claude");
         let (bin, home, transcripts) = (folder.join("bin"), folder.join("home"), folder.join("t"));
         for folder in [&bin, &home, &transcripts] {
             fs::create_dir_all(folder)?;
         }
-        for name in ["claude", "FakeClaude.pm", "claude_keys.pl"] {
+        for name in [
+            "claude",
+            "FakeClaude.pm",
+            "claude_keys.pl",
+            "claude_asks.pl",
+        ] {
             fs::copy(fake_programs().join(name), bin.join(name))?;
         }
         let record = folder.join("record.jsonl");
@@ -65,7 +70,7 @@ impl Fake {
         })
     }
 
-    fn claude_session(&self, id: &str, words: &str) -> NewSession {
+    pub fn claude_session(&self, id: &str, words: &str) -> NewSession {
         NewSession {
             agent: AgentKind::ClaudeCode,
             model: None,

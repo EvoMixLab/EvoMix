@@ -1,12 +1,14 @@
 //! What an agent waits for, for TypeScript. Objects cannot be unions there, so a request has every
 //! field.
 
+mod files;
 mod read;
 #[cfg(test)]
 mod tests;
 
 use nsh_core::prelude::*;
 
+use crate::address::Address;
 use crate::exact::Exact;
 use crate::problem::Problem;
 use crate::request_line::RequestTopic;
@@ -24,16 +26,39 @@ pub struct OpenRequest {
     pub reason: Option<Exact>,
     /// The ways to refuse.
     pub refusals: Refusals,
-    /// The command.
+    /// The command, the input for a program, the files to read, or the plan.
     #[prop(nullable)]
     pub text: Option<Exact>,
+    /// The plan as Markdown, if that hides and changes nothing of it.
+    #[prop(nullable)]
+    pub markdown: Option<String>,
     /// Where a command runs.
     #[prop(nullable)]
     pub folder: Option<Exact>,
     /// The shell that runs a command.
     #[prop(nullable)]
     pub shell: Option<Exact>,
-    /// What a command could do beyond what the agent may do anyway.
+    /// The program that gets an input, or the file of a plan.
+    #[prop(nullable)]
+    pub target: Option<Exact>,
+    /// The web page, or the computer to connect to.
+    #[prop(nullable)]
+    pub address: Option<Address>,
+    /// How a connection is made, such as "https".
+    #[prop(nullable)]
+    pub protocol: Option<Exact>,
+    /// The MCP server that has the tool.
+    #[prop(nullable)]
+    pub server: Option<Exact>,
+    /// The name of a tool.
+    #[prop(nullable)]
+    pub tool: Option<Exact>,
+    /// What the server says about its tool.
+    #[prop(nullable)]
+    pub about: Option<Exact>,
+    /// What a tool gets.
+    pub input: Vec<Detail>,
+    /// What the agent could do beyond what it may do anyway.
     pub rights: Vec<Right>,
     /// The changes to files.
     pub files: Vec<FileChange>,
@@ -137,6 +162,8 @@ pub enum FileKind {
     Create,
     /// Its content changes.
     Change,
+    /// All of its content goes, and nobody could compare the two.
+    Replace,
     /// It is deleted.
     Delete,
     /// It gets another path.
@@ -170,8 +197,10 @@ pub struct Detail {
 pub struct Offer {
     /// What it covers.
     pub kind: OfferKind,
-    /// For the same command, the only folder where it counts.
+    /// The rules or the folders. For the same command, the only folder where it counts.
     pub texts: Vec<Exact>,
+    /// The commands that belong to all changes of files.
+    pub commands: Vec<Exact>,
 }
 
 /// What an offer covers.
@@ -181,6 +210,18 @@ pub enum OfferKind {
     SameCommand,
     /// More changes to these files.
     SameFiles,
+    /// The same computer or site.
+    SameAddress,
+    /// This tool with any input.
+    SameTool,
+    /// These rights.
+    SameRights,
+    /// Everything that matches these rules.
+    Rules,
+    /// All changes to files in these folders.
+    FileChanges,
+    /// Reading in these folders.
+    Folders,
 }
 
 /// One request, or why it cannot be read.

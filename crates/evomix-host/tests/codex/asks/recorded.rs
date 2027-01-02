@@ -12,9 +12,9 @@ use crate::TestResult;
 use crate::recorded::{changed, finished, ready, started, with_approval};
 use crate::replay::Talk;
 
-const OUTSIDE: &str = "May I run this outside of the sandbox?";
+pub(super) const OUTSIDE: &str = "May I run this outside of the sandbox?";
 
-fn command(line: &str, rights: Vec<Right>) -> Approval {
+pub(super) fn command(line: &str, rights: Vec<Right>) -> Approval {
     let folder = "/work".to_owned();
     let same = Grant::SameCommand {
         folder: Some(folder.clone()),
@@ -41,7 +41,7 @@ fn files(files: &[(&str, EditKind, &str)]) -> Approval {
     approval(Action::Files(files), vec![Grant::SameFiles])
 }
 
-fn asks(id: u64, call: &str, reason: Option<&str>, approval: Approval) -> Event {
+pub(super) fn asks(id: u64, call: &str, reason: Option<&str>, approval: Approval) -> Event {
     let request = Request {
         call: Some(call.to_owned()),
         reason: reason.map(ToOwned::to_owned),

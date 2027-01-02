@@ -4,6 +4,7 @@
 use std::collections::VecDeque;
 
 use evomix_host::{Agent, ClaudeCode, Event, Part, Setup, Step};
+use evomix_protocol::Answer;
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -56,6 +57,11 @@ impl Talk {
     }
     pub fn receive(&mut self, line: impl ToString) {
         let step = self.bridge.receive(&line.to_string());
+        self.apply(step);
+    }
+    /// The person decides about a request.
+    pub fn decide(&mut self, request: &str, answer: &Answer) {
+        let step = self.bridge.answer(request, answer);
         self.apply(step);
     }
     fn apply(&mut self, step: Step) {

@@ -41,8 +41,8 @@ fn assert_plain_bash_request(received: &ReceivedPermission, tool_use_id: &str) {
     );
 }
 
-fn assert_exact_allow_reply(reply: &HttpReply, input: &Value) -> TestResult {
-    let decision = json!({"behavior": "allow", "updatedInput": input});
+fn assert_exact_allow_reply(reply: &HttpReply) -> TestResult {
+    let decision = json!({"behavior": "allow"});
     assert_eq!(decision_of(reply)?, decision);
     assert_eq!(
         reply.json()?,
@@ -82,11 +82,11 @@ async fn allow_once_satisfies_strict_tool_ordering_and_hook_nesting() -> TestRes
     assert_eq!(pre_reply.status, 200);
     assert_eq!(pre_reply.json()?, json!({}));
 
-    let hook = setup.post_bash_permission(input.clone());
+    let hook = setup.post_bash_permission(input);
     let received = setup.mock.next_permission().await?;
     assert_plain_bash_request(&received, "toolu_1");
     setup.select_option(&received, "allow-once");
-    assert_exact_allow_reply(&hook.reply().await?, &input)?;
+    assert_exact_allow_reply(&hook.reply().await?)?;
     assert_eq!(
         setup.mock.order_summary(),
         vec![
@@ -173,7 +173,7 @@ async fn a_call_that_another_hook_has_changed_stays_one_call() -> TestResult {
         "the person sees what will run"
     );
     setup.select_option(&received, "allow-once");
-    assert_exact_allow_reply(&hook.reply().await?, &changed)?;
+    assert_exact_allow_reply(&hook.reply().await?)?;
 
     post_bash_completed(&setup, &changed, "toolu_changed").await?;
     assert_eq!(
@@ -373,7 +373,7 @@ async fn ended_call_from_a_swept_turn_does_not_capture_a_later_permission() -> T
     post_bash_completed(&setup, &input, "toolu_old").await?;
     setup.tools.sweep_open("Turn ended").await;
 
-    let hook = setup.post_bash_permission(input.clone());
+    let hook = setup.post_bash_permission(input);
     let received = setup.mock.next_permission().await?;
     assert!(
         tool_call_id(&received).starts_with("call_"),
@@ -381,7 +381,7 @@ async fn ended_call_from_a_swept_turn_does_not_capture_a_later_permission() -> T
         tool_call_id(&received)
     );
     setup.select_option(&received, "allow-once");
-    assert_exact_allow_reply(&hook.reply().await?, &input)?;
+    assert_exact_allow_reply(&hook.reply().await?)?;
     setup.receiver.close();
     Ok(())
 }

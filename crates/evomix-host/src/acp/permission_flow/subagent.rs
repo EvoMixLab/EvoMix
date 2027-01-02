@@ -130,12 +130,12 @@ fn subagent_request(
         .tools
         .permission_update_fields(&hook.tool_name, &hook.tool_input)
         .title(Some(format!("{}: {title}", subagent.kind)));
-    let mut meta = serde_json::Map::new();
-    meta.insert(
+    let mut request = permission_request(flow, context, ToolCallUpdate::new(tool_use_id, fields));
+    request.meta.get_or_insert_default().insert(
         "evomix/subagent".to_owned(),
         json!({"id": subagent.id, "type": subagent.kind}),
     );
-    permission_request(flow, context, ToolCallUpdate::new(tool_use_id, fields)).meta(meta)
+    request
 }
 
 /// Only the hook reply is produced here: no session tool is marked in progress or completed for a subagent.

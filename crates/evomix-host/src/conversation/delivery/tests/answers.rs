@@ -71,6 +71,37 @@ fn a_refusal_that_ends_the_turn_holds_new_messages_until_the_agent_waits() {
     assert_eq!(delivery.receive("waiting"), reaction(["more"], [taken(1)]));
 }
 
+/// The reason is the last word in the conversation then, and nothing else says that the agent missed it.
+#[test]
+fn a_refusal_reason_after_an_error_is_missed() {
+    let mut delivery = asked::<true>("go");
+    delivery.receive("taken, ask a");
+    delivery.message(2, message("more"));
+    delivery.receive("failed, again");
+
+    let refusal = Answer::Refuse {
+        reason: None,
+        goes_on: true,
+    };
+    delivery.answer("a", &refusal, Some((3, message("not now"))), false);
+
+    let end = delivery.receive("waiting");
+    let expected = vec![missed(), Event::Waiting];
+    assert_eq!((end.events, end.stop), (expected, true));
+}
+
+/// It gets the text again after the next start, so a refusal can end the turn.
+#[test]
+fn a_text_that_the_agent_has_refused_is_not_open() {
+    let mut delivery = asked::<true>("go");
+    delivery.receive("taken, ask a");
+    delivery.message(2, message("more"));
+    assert!(delivery.has_open_text());
+
+    delivery.receive("failed, again");
+    assert!(!delivery.has_open_text());
+}
+
 #[test]
 fn a_text_is_open_until_the_agent_takes_it() {
     let mut delivery = asked::<true>("go");

@@ -1,0 +1,119 @@
+//! What a person can allow for the session: the rules that Claude Code suggests.
+
+use std::path::Path;
+
+use agent_client_protocol::v1::schema::PermissionOption;
+use evomix_protocol::{Action, Grant};
+use serde::Deserialize;
+
+use crate::acp::permissions::SUGGESTION_META_KEY;
+
+/// Claude Code reads paths in a rule like the lines of `.gitignore`, where these have a meaning.
+const SIGNS: [char; 5] = ['*', '?', '[', ']', '\\'];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Update {
+    #[serde(rename = "type")]
+    kind: String,
+    behavior: String,
+    destination: String,
+    rules: Vec<Rule>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Rule {
+    tool_name: String,
+    rule_content: Option<String>,
+}
+
+/// `None` if there is anything that EvoMix cannot show. `tool` is the one that Claude Code wants to use.
+pub fn read(option: &PermissionOption, tool: &str, action: &Action) -> Option<Grant> {
+    let suggestion = option.meta.as_ref()?.get(SUGGESTION_META_KEY)?;
+    let updates = Vec::<Update>::deserialize(suggestion).ok()?;
+    if !updates.iter().all(Update::allows_for_the_session) {
+        return None;
+    }
+    let rules: Vec<Rule> = updates
+        .into_iter()
+        .flat_map(|update| update.rules)
+        .collect();
+    // Claude Code also goes by where a link leads, so it would ask for the same place again.
+    if let Action::Read(place) = action
+        && rules.iter().all(|rule| rule.misses(place))
+    {
+        return None;
+    }
+    let in_words = match rules.as_slice() {
+        [] => return None,
+        [rule] => rule.in_words(tool, action),
+        _ => None,
+    };
+    Some(in_words.unwrap_or_else(|| Grant::Rules(rules.iter().map(Rule::text).collect())))
+}
+
+impl Update {
+    fn allows_for_the_session(&self) -> bool {
+        self.kind == "addRules" && self.behavior == "allow" && self.destination == "session"
+    }
+}
+
+impl Rule {
+    /// As people write it in the settings of Claude Code.
+    fn text(&self) -> String {
+        match &self.rule_content {
+            Some(content) => format!("{}({content})", self.tool_name),
+            None => self.tool_name.clone(),
+        }
+    }
+
+    /// Only if it is certain that the rule does not cover the place.
+    fn misses(&self, place: &str) -> bool {
+        let folder = self.rule_content.as_deref().and_then(folder_of);
+        folder.is_some_and(|folder| !Path::new(place).starts_with(folder))
+    }
+
+    /// Only if it is certain what the rule covers.
+    fn in_words(&self, tool: &str, action: &Action) -> Option<Grant> {
+        match (
+            self.tool_name.as_str(),
+            self.rule_content.as_deref(),
+            action,
+        ) {
+            ("Bash", Some(content), Action::Command { command, .. }) => {
+                let is_same = content == command && !content.contains('*');
+                is_same.then_some(Grant::SameCommand { folder: None })
+            }
+            (name, None, Action::Tool { .. }) => (name == tool).then_some(Grant::SameTool),
+            ("Read", Some(content), _) => {
+                folder_of(content).map(|folder| Grant::Folders(vec![folder]))
+            }
+            ("WebFetch", Some(content), Action::Fetch { address }) => {
+                let host = content.strip_prefix("domain:")?;
+                is_host_of(host, address).then_some(Grant::SameAddress)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// `//home/notes/**` is everything in `/home/notes`.
+fn folder_of(content: &str) -> Option<String> {
+    let folder = content.strip_prefix("//")?.strip_suffix("/**")?;
+    (!folder.is_empty() && !folder.contains(SIGNS)).then(|| format!("/{folder}"))
+}
+
+/// Only for plain addresses. The rule covers every port, and programs do not agree on the host of other
+/// addresses.
+fn is_host_of(host: &str, address: &str) -> bool {
+    let schemes = ["https://", "http://"];
+    let rest = schemes
+        .iter()
+        .find_map(|scheme| address.strip_prefix(scheme));
+    let named = rest.and_then(|rest| rest.split(['/', '?', '#']).next());
+    let is_plain = |letter: char| letter.is_ascii_alphanumeric() || letter == '-' || letter == '.';
+    !host.is_empty()
+        && host.chars().all(is_plain)
+        && named.is_some_and(|named| named.eq_ignore_ascii_case(host))
+}

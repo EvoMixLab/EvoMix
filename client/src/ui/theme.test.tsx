@@ -1,5 +1,5 @@
 import { describe, expect, test } from "nsh/test";
-import { LOOKS } from "./exact-text";
+import { LOOKS } from "./exact-box";
 import theme from "./theme.json";
 
 interface Color {

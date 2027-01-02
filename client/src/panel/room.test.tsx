@@ -2,21 +2,26 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import {
   ALLOW,
+  asks,
   calm,
   command,
   COMPOSER,
   exact,
+  offer,
   openPanel,
   PANEL,
   reachAllow,
   REFUSE,
   sameCommand,
   shows,
+  tool,
 } from "../requests-for-tests";
+import { request } from "../rows-for-tests";
 
 const BOX = "role:checkbox[Allow exactly this command for this session]";
 const MORE_BELOW = "role:button[More Below]";
 const ROOM = "id:conversation-room";
+const AFTER_ANSWER = "Codex gets this after your answer.";
 
 const lines = (count: number) =>
   exact(Array.from({ length: count }, (_, index) => `echo line ${index + 1}`).join("\n"));
@@ -68,6 +73,29 @@ describe("the panel", () => {
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
   });
 
+  test("shows its buttons also below long names in the smallest window", async () => {
+    const name = (start: string) => exact(`${start}${"_and_more".repeat(12)}`);
+    const none = exact("");
+    const address = { start: none, host: name("d"), end: none, technical: null };
+    const connect = { address, protocol: exact("https"), offers: [offer("sameAddress")] };
+    const plan = { text: exact("Read it."), subagent: name("a") };
+    for (const [asked, allow] of [
+      [tool({ subagent: name("a"), server: name("b"), tool: name("c") }), ALLOW],
+      [asks("connect", { ...connect, subagent: name("a") }), ALLOW],
+      [asks("connect", connect), ALLOW],
+      [asks("plan", plan), "role:button[Approve Plan]"],
+    ] as const) {
+      for (const open of [[2], [2, 3]]) {
+        const { app } = await openPanel({ 2: asked, 3: asked }, { width: 720, open });
+        await app.setViewport(720, 480);
+        await app.waitFor(allow);
+
+        for (const part of [REFUSE, allow]) expect(isInPanel(app, part)).toBe(true);
+        expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+      }
+    }
+  });
+
   test("shows its buttons also beside a long message in the smallest window", async () => {
     const text = Array.from({ length: 8 }, (_, line) => `line ${line + 1}`).join("\n");
     const storage = { "draft.s1": JSON.stringify({ text, message: "m9" }) };
@@ -78,6 +106,15 @@ describe("the panel", () => {
 
     for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+
+    await calm(app);
+    await app.press("role:button[More Ways to Refuse]");
+    await app.press("role:menuitem[Refuse with a Reason…]");
+    await app.waitFor("label:What should Codex do instead?");
+    await app.type("label:What should Codex do instead?", "one\ntwo\nthree");
+    for (const part of ["role:button[Back]", "role:button[Refuse and Go On]"]) {
+      expect(isInPanel(app, part)).toBe(true);
+    }
   });
 
   test("has room for a reason in the smallest window", async () => {
@@ -129,12 +166,25 @@ describe("the panel", () => {
 
 test("the composer says when the agent gets its text", async () => {
   const { app, wait } = await openPanel({ 2: command() });
-  const LINE = "Codex gets this after your answer.";
 
-  expect(shows(app, LINE)).toBe(false);
+  expect(shows(app, AFTER_ANSWER)).toBe(false);
   await app.type(COMPOSER, "And then");
-  expect(shows(app, LINE)).toBe(true);
+  expect(shows(app, AFTER_ANSWER)).toBe(true);
   await wait([]);
 
-  expect(shows(app, LINE)).toBe(false);
+  expect(shows(app, AFTER_ANSWER)).toBe(false);
+});
+
+test("the composer says nothing while only a subagent asks, because the agent goes on", async () => {
+  const explore = command({ subagent: exact("Explore") });
+  const { app, report, wait } = await openPanel({ 2: explore, 3: command() }, { open: [2] });
+
+  await app.type(COMPOSER, "And then");
+  await app.waitUntil(() => shows(app, "Explore, a subagent of Codex, wants to run a command"));
+  expect(shows(app, AFTER_ANSWER)).toBe(false);
+  await report("s1", { rows: [request(3)] });
+  await wait([2, 3]);
+
+  // The panel still shows the request of the subagent.
+  expect(shows(app, "1 of 2") && shows(app, AFTER_ANSWER)).toBe(true);
 });
