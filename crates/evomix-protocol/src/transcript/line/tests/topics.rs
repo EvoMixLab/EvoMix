@@ -63,6 +63,7 @@ fn a_line_names_the_files_that_would_change() {
     for (edits, topic, summary) in [
         (vec![("/a", EditKind::Create)], Topic::Create, "/a"),
         (vec![("/a", EditKind::Change)], Topic::Change, "/a"),
+        (vec![("/a", EditKind::Replace)], Topic::Change, "/a"),
         (vec![("/a", EditKind::Delete)], Topic::Delete, "/a"),
         (vec![("/a", moved())], Topic::Move, "/a"),
         (

@@ -101,10 +101,24 @@ fn line_ends(text: &str, purpose: Purpose, layout: Layout) -> &'static [char] {
     }
 }
 
-/// Whether every line feed and every carriage return belongs to a CR LF.
+/// Whether every line feed and every carriage return belongs to a CR LF. In a difference, the lines that begin
+/// with `@@` and `\` are not from the file, and neither is the line feed in front of a `\`.
 fn is_from_windows(text: &str) -> bool {
-    let mut lines = text.split("\r\n");
-    lines.all(|line| !line.contains(['\r', '\n']))
+    let mut lines = text.split_inclusive('\n').peekable();
+    while let Some(line) = lines.next() {
+        let is_from_file = !line.starts_with("@@ ") && !line.starts_with("\\ ");
+        let has_end = lines.peek().is_none_or(|next| !next.starts_with("\\ "));
+        let end = if is_from_file && has_end {
+            "\r\n"
+        } else {
+            "\n"
+        };
+        let content = line.strip_suffix(end).unwrap_or(line);
+        if content.contains(['\r', '\n']) {
+            return false;
+        }
+    }
+    true
 }
 
 fn category(character: char) -> GeneralCategory {

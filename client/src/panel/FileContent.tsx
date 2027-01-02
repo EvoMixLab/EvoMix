@@ -20,12 +20,16 @@ export interface FileContentProps {
 /** What should happen to one file. */
 export function FileContent(props: FileContentProps) {
   const path = () => pathPieces(props.file.path, props.folder);
-  const changes = () =>
-    t("panel.changes", {
+  // Nobody knows then how many lines go, and the new ones alone would look like a small change.
+  const isReplaced = () => props.file.kind === "replace";
+  const changes = () => {
+    if (isReplaced()) return t("panel.newText", { path: spokenText(path()) });
+    return t("panel.changes", {
       path: spokenText(path()),
       added: formatCount(props.file.added),
       removed: formatCount(props.file.removed),
     });
+  };
   const notCompared = () => {
     const reason = props.file.notCompared;
     return reason && t(`panel.${reason}`);
@@ -34,7 +38,9 @@ export function FileContent(props: FileContentProps) {
     <View class="gap-1.5">
       <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <MarkedText pieces={path()} />
-        <Count file={props.file} />
+        <If when={!isReplaced()}>
+          <Count file={props.file} />
+        </If>
         <If when={props.file.kind === "create"}>
           <Line>{t("panel.new")}</Line>
         </If>

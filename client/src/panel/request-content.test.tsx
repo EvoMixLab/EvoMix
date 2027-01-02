@@ -269,6 +269,27 @@ describe("changes to files", () => {
     expect(shows(app, "The old text is not in this file.")).toBe(true);
   });
 
+  test("say that all of a file goes if nobody can compare it", async () => {
+    const change = file({
+      kind: "replace",
+      difference: exact("+new\n"),
+      added: 1,
+      removed: 0,
+      notCompared: "tooBig",
+    });
+    const { app } = await openPanel({ 2: files([change]) });
+
+    for (const shown of [
+      "This file is too large to compare.",
+      "Everything in this file is replaced.",
+      "+new\n",
+    ]) {
+      expect(shows(app, shown)).toBe(true);
+    }
+    // Nobody knows how many lines go, and a new one alone would look like a small change.
+    expect(shows(app, "+1")).toBe(false);
+  });
+
   test("say where the place that a file is moved to leads", async () => {
     const change = file({
       kind: "move",

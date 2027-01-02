@@ -185,6 +185,7 @@ fn one_file_decides_the_topic() {
     for (kind, topic) in [
         (EditKind::Create, RequestTopic::Create),
         (EditKind::Change, RequestTopic::Change),
+        (EditKind::Replace, RequestTopic::Change),
         (EditKind::Delete, RequestTopic::Delete),
         (EditKind::Move { to, leads_to: None }, RequestTopic::Move),
     ] {

@@ -9,6 +9,7 @@ use super::Refusal;
 use super::compare::{added_text, compare};
 use super::lead::{Location, Session};
 use crate::agent::LARGEST_REQUEST;
+use crate::difference::without_place;
 
 impl Session {
     /// Where each change goes, and what it would replace if a file is there already. The changes are
@@ -41,15 +42,18 @@ impl Session {
             EditKind::Create if is_file(&from.real) => {
                 // Codex calls a new file `add`, even if one is there already. Then the change is to
                 // that file, and the difference is to the text it would lose. If that cannot be
-                // compared, the difference that the agent gave stays, so the text still shows.
-                entry.kind = EditKind::Change;
-                if edit.not_compared.is_none() {
-                    let new = added_text(&edit.difference);
-                    let (difference, not_compared) = compare(&from.real, &new);
-                    entry.not_compared = not_compared;
-                    if not_compared.is_none() {
-                        entry.difference = difference;
-                    }
+                // compared, the new text still shows, but not as if it were all that changes.
+                let (difference, not_compared) = match edit.not_compared {
+                    None => compare(&from.real, &added_text(&edit.difference)),
+                    given => (String::new(), given),
+                };
+                entry.not_compared = not_compared;
+                if not_compared.is_none() {
+                    entry.kind = EditKind::Change;
+                    entry.difference = difference;
+                } else {
+                    entry.kind = EditKind::Replace;
+                    entry.difference = without_place(&edit.difference).to_owned();
                 }
                 Ok(vec![entry])
             }

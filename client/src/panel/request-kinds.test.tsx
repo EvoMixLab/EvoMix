@@ -142,13 +142,14 @@ describe("a request", () => {
         input: [
           { name: exact("owner"), value: exact("ada") },
           { name: exact("title"), value: hidden },
+          { name: exact("body"), value: exact("") },
         ],
       }),
     );
 
     expect(title).toBe("Codex wants to use \"create_issue\" of \"github\"");
     expect(has("github: \"Creates a new issue in a repository\"")).toBe(true);
-    for (const shown of ["owner", "ada", "title", "Sessions⟨U+200B⟩", MARKS]) {
+    for (const shown of ["owner", "ada", "title", "Sessions⟨U+200B⟩", "body is empty", MARKS]) {
       expect(has(shown)).toBe(true);
     }
     expect(fields(app)).toContain("Sessions hidden character U+200B ");

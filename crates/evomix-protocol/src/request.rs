@@ -152,6 +152,8 @@ pub struct FileEdit {
 pub enum EditKind {
     Create,
     Change,
+    /// All that is in the file goes, and nobody could compare the two.
+    Replace,
     Delete,
     Move {
         to: String,

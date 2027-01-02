@@ -13,6 +13,7 @@ impl FileChange {
         let (kind, to, to_leads_to) = match &edit.kind {
             EditKind::Create => (FileKind::Create, None, None),
             EditKind::Change => (FileKind::Change, None, None),
+            EditKind::Replace => (FileKind::Replace, None, None),
             EditKind::Delete => (FileKind::Delete, None, None),
             EditKind::Move { to, leads_to } => (
                 FileKind::Move,
@@ -57,7 +58,7 @@ impl From<FileKind> for RequestTopic {
     fn from(kind: FileKind) -> Self {
         match kind {
             FileKind::Create => Self::Create,
-            FileKind::Change => Self::Change,
+            FileKind::Change | FileKind::Replace => Self::Change,
             FileKind::Delete => Self::Delete,
             FileKind::Move => Self::Move,
         }
