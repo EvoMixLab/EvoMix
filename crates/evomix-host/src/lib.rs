@@ -6,6 +6,8 @@ mod agent;
 mod answer;
 mod attachments;
 mod bridge;
+#[doc(hidden)]
+pub mod changes;
 mod claude_code;
 #[doc(hidden)]
 pub mod claude_pty;
@@ -41,8 +43,8 @@ pub use evomix_protocol::{
     SessionId, SessionState, SessionSummary,
 };
 pub use host::{
-    AgentReport, AgentStatus, AnswerError, Host, Model, ModelsError, NotTrusted, SendError,
-    StartError, TrustError,
+    AgentReport, AgentStatus, AnswerError, Host, Model, ModelsError, NotTrusted, RenameError,
+    SendError, StartError, TrustError,
 };
 #[doc(hidden)]
 pub use process::Process;

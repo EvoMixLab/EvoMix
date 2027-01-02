@@ -61,8 +61,8 @@ impl Program {
     }
 }
 
-async fn find_in(folders: &OsStr, name: &str) -> Option<PathBuf> {
-    // The agent starts in another folder, where a relative path would lead elsewhere.
+pub(crate) async fn find_in(folders: &OsStr, name: &str) -> Option<PathBuf> {
+    // The program starts in another folder, where a relative path would lead elsewhere.
     for folder in env::split_paths(folders).filter(|folder| folder.is_absolute()) {
         let path = folder.join(name);
         if let Ok(file) = tokio::fs::metadata(&path).await
