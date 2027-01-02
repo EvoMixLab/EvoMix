@@ -34,15 +34,17 @@ export function writeTitle(title: string) {
   current.update((asked) => asked && { ...asked, title });
 }
 
-/** The session keeps its title. */
-export const leaveTitle = () => current.set(null);
+/** The session keeps its title. Nobody can take back one that the host is saving. */
+export const leaveTitle = () => current.update((asked) => (asked?.isSaving ? asked : null));
 
 export async function saveTitle() {
   const asked = untracked(current);
   if (!asked || asked.isSaving) return;
   // Stored as the person's own, an automatic title could not change any more.
-  if (asked.title === asked.before) return leaveTitle();
+  if (asked.title.trim() === asked.before) return leaveTitle();
   current.set({ ...asked, isSaving: true, problem: null });
   const problem = await Host.rename(asked.session, asked.title).catch(mistake);
-  current.set(problem ? { ...asked, problem } : null);
+  // Somebody can have gone on writing.
+  const now = untracked(current) ?? asked;
+  current.set(problem ? { ...now, isSaving: false, problem } : null);
 }

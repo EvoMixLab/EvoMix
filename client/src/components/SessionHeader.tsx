@@ -16,6 +16,11 @@ export function SessionHeader(props: { session: SessionSummary }) {
     const { agent, model, folder } = props.session;
     return [t(`agents.${agent}`), model, shortPath(folder)].filter(Boolean).join(t("separator"));
   };
+  const rename = () => {
+    const { id } = props.session;
+    // The dialog gives the focus back to what has it now, and that is an item that goes away.
+    setTimeout(() => askForTitle(id));
+  };
   return (
     <TitleBar class="h-14 border-b border-border">
       <View class="flex-1 flex-row items-center gap-4 px-6">
@@ -46,7 +51,7 @@ export function SessionHeader(props: { session: SessionSummary }) {
             onSelect={() => void stopAgent(props.session.id)}
           />
           <MenuSeparator />
-          <MenuItem label={t("rename.ask")} onSelect={() => askForTitle(props.session.id)} />
+          <MenuItem label={t("rename.ask")} onSelect={rename} />
         </Menu>
       </View>
     </TitleBar>

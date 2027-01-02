@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { Problem, SessionSummary } from "evomix-native";
 import { openScreens, problem, session } from "../open-screens";
+import { calm } from "../requests-for-tests";
 
 const MORE = "role:button[More]";
 const ASK = "role:menuitem[Rename…]";
@@ -89,8 +90,10 @@ describe("a new title for a session", () => {
   });
 
   test("that is the same as before leaves the automatic one in place", async () => {
-    const { app, asked } = await openDialog();
+    const { app, asked, write } = await openDialog();
 
+    // The host takes the blank away.
+    await write("Fix the login ");
     await app.press(RENAME);
     await app.waitFor(DIALOG, { state: "gone" });
 
@@ -140,14 +143,111 @@ describe("a new title for a session", () => {
 
     expect(asked).toEqual([["s1", "The login page"]]);
   });
+
+  test("that grows while it is being saved loses nothing if that fails", async () => {
+    let finish = (_: Problem) => {};
+    const answer = () => new Promise<Problem>((resolve) => (finish = resolve));
+    const { app, write } = await openDialog({ answer });
+
+    await write("The login");
+    await app.submit(FIELD);
+    await app.type(FIELD, " page");
+    finish(FULL);
+    await app.waitFor("text:EvoMix could not save the title.");
+
+    expect(app.value(FIELD)).toBe("The login page");
+  });
+
+  test("that is being saved stays open also for New Session", async () => {
+    let finish = (_: Problem) => {};
+    const answer = () => new Promise<Problem>((resolve) => (finish = resolve));
+    const { app } = await openDialog({ answer });
+    await app.keyboard.press("x");
+    await app.keyboard.press("enter");
+
+    await app.keyboard.press("mod+n");
+    await app.keyboard.press("y");
+    finish(FULL);
+    await app.waitFor("text:EvoMix could not save the title.");
+
+    expect(app.value(FIELD)).toBe("xy");
+  });
+
+  test("goes on after another question has stood in front of it", async () => {
+    const { app } = await openDialog({ change: { state: "working", running: true } });
+    await app.keyboard.press("x");
+
+    await app.quitRequest();
+    await app.press("role:dialog[An agent is still working] >> role:button[Cancel]");
+    await app.waitFor("role:dialog[An agent is still working]", { state: "gone" });
+    await app.keyboard.press("y");
+
+    expect(app.value(FIELD)).toBe("xy");
+  });
+
+  test("that the menu bar asks for once more keeps what is in the field", async () => {
+    const { app } = await openDialog();
+    await app.keyboard.press("x");
+
+    await app.host.send("rename", "s1");
+    await app.keyboard.press("y");
+
+    expect(app.value(FIELD)).toBe("xy");
+  });
 });
 
-test("the button More has the focus again after the dialog", async () => {
-  const { app } = await openDialog();
+describe("after the dialog, the focus goes back", () => {
+  /** Opens a session, and uses only the keyboard from then on. */
+  async function openWithKeys() {
+    const sent: string[] = [];
+    const send = (_session: string, _message: string, text: string) => {
+      sent.push(text);
+      return null;
+    };
+    const answers = { "Host.send": send };
+    const { app } = await openScreens({ sessions: [session()], answers });
+    const keys = async (...all: string[]) => {
+      for (const key of all) await app.keyboard.press(key);
+    };
+    await app.press("role:treeitem[/^Fix the login, /]");
+    return { app, keys, sent };
+  }
 
-  await app.keyboard.press("escape");
-  await app.waitFor(DIALOG, { state: "gone" });
-  await app.keyboard.press("enter");
+  test("to the button More, if the keyboard has pressed it", async () => {
+    const { app, keys } = await openWithKeys();
+    /** In an open menu, only the item with the focus has a background. */
+    const hasFocus = (item: string) => Boolean(app.viewStyle(item)?.backgroundColor);
+    // After the list of sessions come Server and More.
+    await keys("tab", "tab", "enter");
+    await app.waitUntil(() => hasFocus("role:menuitem[Show in Finder]"));
+    await keys("end");
+    await app.waitUntil(() => hasFocus(ASK));
+    await keys("enter");
+    await app.waitFor(DIALOG);
 
-  await app.waitFor(ASK);
+    await keys("escape");
+    await app.waitFor(DIALOG, { state: "gone" });
+    await app.waitFor(ASK, { state: "gone" });
+    await keys("enter");
+
+    await app.waitFor(ASK);
+  });
+
+  test("to the composer, and a second Return does not send what waits there", async () => {
+    const { app, keys, sent } = await openWithKeys();
+    // New Session stands before the list, and the text field at the end of the window.
+    await keys("shift+tab", "shift+tab", "h", "i");
+    await app.host.send("rename", "s1");
+    await app.waitFor(DIALOG);
+
+    await keys("x", "enter");
+    await app.waitFor(DIALOG, { state: "gone" });
+    await keys("enter");
+    expect(sent).toEqual([]);
+    await calm(app);
+    await keys("enter");
+
+    await app.waitUntil(() => sent.length > 0);
+    expect(sent).toEqual(["hi"]);
+  });
 });

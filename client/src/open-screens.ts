@@ -38,7 +38,7 @@ export const NO_HOST = {
   "Host.send": null,
   "Host.request": { request: null, problem: null },
   "Host.answer": null,
-  "Host.rename": null,
+  "Host.rename": async () => null,
   "Host.stop": null,
   "Host.close": async () => null,
 };

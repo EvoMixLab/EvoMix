@@ -43,7 +43,8 @@ export function RenameDialog(props: { asked: Renaming | null }) {
         placeholder={session(shown()?.session ?? "")?.automaticTitle}
         maxLength={LONGEST_TITLE}
         autoFocus
-        selectsOnFocus
+        // After another question, people go on with what they have begun.
+        selectsOnFocus={shown()?.title === shown()?.before}
         onChange={writeTitle}
         onSubmit={() => void saveTitle()}
       />

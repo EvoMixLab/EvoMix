@@ -3,7 +3,9 @@ import { Text, View } from "nsh";
 import type { InputRef } from "nsh";
 import { t } from "nsh/i18n";
 import type { AgentKind, SessionState } from "evomix-native";
+import { hasJustEnded } from "../patience";
 import type { DraftBox } from "../store/drafts";
+import { isCovered } from "../store/requests";
 import { isAtWork } from "../store/sessions";
 import { Composer } from "../ui/composer";
 import { Icon } from "../ui/icon";
@@ -34,6 +36,8 @@ export function SessionComposer(props: SessionComposerProps) {
   const label = () => t("session.message", { agent: agent() });
   const placeholder = () =>
     props.isToldToWait ? t("panel.tellInstead", { agent: agent() }) : label();
+  // The focus is back then, and a second Return would still be meant for the question.
+  const wasCovered = hasJustEnded(isCovered);
   return (
     <Column>
       <View class="gap-2 pb-5 pt-1">
@@ -62,7 +66,7 @@ export function SessionComposer(props: SessionComposerProps) {
               value={draft().text}
               onChange={(text) => props.box.change({ text })}
               onSend={props.onSend}
-              canSend={!props.box.isSending()}
+              canSend={!props.box.isSending() && !wasCovered()}
               working={isAtWork(props.state) || props.isStopping}
               stopping={props.isStopping}
               stopHint={t("session.stopHint")}

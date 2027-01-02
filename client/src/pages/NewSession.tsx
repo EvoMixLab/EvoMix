@@ -6,8 +6,10 @@ import { DraftNotices } from "../components/DraftNotices";
 import { FolderMenu } from "../components/FolderMenu";
 import { ModelMenu } from "../components/ModelMenu";
 import { Readiness } from "../components/Readiness";
+import { hasJustEnded } from "../patience";
 import { storeDrafts } from "../store/drafts";
 import { box, canStart, start } from "../store/new-session";
+import { isCovered } from "../store/requests";
 import { areKnown, session } from "../store/sessions";
 import { Composer } from "../ui/composer";
 
@@ -20,6 +22,8 @@ export function NewSession() {
     queueMicrotask(() => box.settle(hasArrived));
   });
   cleanup(() => void storeDrafts());
+  // As in an open session, a second Return would still be meant for the question.
+  const wasCovered = hasJustEnded(isCovered);
   return (
     <View class="flex-1">
       <TitleBar class="h-12" />
@@ -39,7 +43,7 @@ export function NewSession() {
                 value={draft().text}
                 onChange={(text) => box.change({ text })}
                 onSend={() => void start()}
-                canSend={canStart()}
+                canSend={canStart() && !wasCovered()}
                 leading={
                   <View class="shrink flex-row flex-wrap items-center">
                     <FolderMenu />

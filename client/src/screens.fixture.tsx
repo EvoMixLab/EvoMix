@@ -6,10 +6,13 @@ import { Shell } from "./components/Shell";
 import { showMenus } from "./menu-bar";
 import type { Source } from "./store/conversation";
 import { listenForQuitting } from "./store/quitting";
+import { askForTitle } from "./store/renaming";
 import { openSessions, take } from "./store/sessions";
 import { isWindowOpen, windowClosed } from "./store/window";
 
 host.on<SessionSummary[]>("sessions", take);
+// A test cannot choose Rename… in the menu bar.
+host.on<string>("rename", askForTitle);
 
 const source = (session: string): Source => ({
   earlier: () => host.call<Part>("earlier", session),

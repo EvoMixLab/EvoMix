@@ -53,7 +53,7 @@ test("Stop Agent is on only while the agent of the open session can be stopped",
 });
 
 test("Rename is on while a session is open, and nothing of EvoMix asks first", async () => {
-  const { app, menus } = await openWithMenus([session()]);
+  const { app, menus } = await openWithMenus([session({ state: "working", running: true })]);
   const isOff = () => menus()[1]?.submenu?.at(-1)?.disabled;
   expect(isOff()).toBe(true);
 
@@ -64,9 +64,27 @@ test("Rename is on while a session is open, and nothing of EvoMix asks first", a
   expect(isOff()).toBe(true);
   await app.press("role:button[Cancel]");
   expect(isOff()).toBe(false);
+  await app.quitRequest();
+  expect(isOff()).toBe(true);
+  await app.press("role:button[Cancel]");
+  expect(isOff()).toBe(false);
   await app.press("role:button[Server]");
 
   expect(isOff()).toBe(true);
+});
+
+test("New Session goes on without the title that somebody was about to write", async () => {
+  const { app } = await openScreens({ sessions: [session()] });
+  await app.press("role:treeitem[/^Fix the login/]");
+  await app.press("role:button[More]");
+  await app.press("role:menuitem[Rename…]");
+  await app.waitFor("role:dialog[Rename Session]");
+
+  await app.keyboard.press("mod+n");
+  await app.waitFor("role:dialog[Rename Session]", { state: "gone" });
+  await app.keyboard.press("x");
+
+  expect(app.value("label:What should the agent do?")).toBe("x");
 });
 
 test("New Session opens the window again after somebody has closed it", async () => {

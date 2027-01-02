@@ -31,3 +31,11 @@ export function hasLasted(holds: () => boolean) {
   });
   return () => isHeld() && isCalm();
 }
+
+/** Whether this has ended so recently that a press can still be meant for it. */
+export function hasJustEnded(holds: () => boolean) {
+  const isHeld = computed(holds);
+  const wasHeld = computed<boolean>((before) => Boolean(before) || isHeld());
+  const isLongOver = hasLasted(() => !isHeld());
+  return () => wasHeld() && !isHeld() && !isLongOver();
+}

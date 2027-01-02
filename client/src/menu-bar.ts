@@ -2,7 +2,7 @@ import { cleanup, computed, effect, keymap, lifecycle, untracked } from "nsh";
 import { Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { reopenWindow } from "./store/quitting";
-import { askForTitle } from "./store/renaming";
+import { askForTitle, leaveTitle } from "./store/renaming";
 import { decision, isCovered } from "./store/requests";
 import { canStop, page, session, show, stopAgent } from "./store/sessions";
 
@@ -17,6 +17,7 @@ const fileMenu = () => ({
       label: t("sidebar.newSession"),
       shortcut: "mod+n",
       onSelect: () => {
+        leaveTitle();
         show({ name: "new" });
         reopenWindow();
       },
