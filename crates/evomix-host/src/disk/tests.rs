@@ -1,19 +1,19 @@
 //! What the disk says about paths, moves and changes. Links are made in temporary folders, and the
 //! folders are named by their real places, because the system may have links above them.
 
+mod comparing;
+mod declines;
+
 use std::fs;
-use std::os::unix::fs::{PermissionsExt, symlink};
+use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use evomix_protocol::{
-    About, Action, Approval, EditKind, FileEdit, NotCompared, Refusals, Request,
-};
-use tokio::task::JoinError;
+use evomix_protocol::{About, Action, Approval, EditKind, FileEdit, Refusals, Request};
 
 use super::diff::unified;
 use super::lead::Session;
-use super::{Checked, Disk, TIMED_OUT, within};
+use super::{Disk, TIMED_OUT};
 use crate::{Event, Step};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -196,47 +196,6 @@ fn a_new_file_where_nothing_is_stays_a_new_file() -> TestResult {
 }
 
 #[test]
-fn a_file_that_is_not_text_is_not_compared() -> TestResult {
-    let (_dir, folder) = temp_folder()?;
-    fs::write(folder.join("a.bin"), [0xff, 0xfe, 0x00])?;
-    let creating = edit("a.bin", EditKind::Create, "+one\n");
-    let edits = Session::new(&folder)?.files(vec![creating])?;
-    assert!(matches!(edits[0].kind, EditKind::Change));
-    assert!(matches!(edits[0].not_compared, Some(NotCompared::NotText)));
-    assert_eq!(edits[0].difference, "");
-    Ok(())
-}
-
-#[test]
-fn a_file_larger_than_four_mebibytes_is_not_compared() -> TestResult {
-    let (_dir, folder) = temp_folder()?;
-    fs::write(folder.join("a.txt"), vec![b'a'; 4 * 1024 * 1024 + 1])?;
-    let creating = edit("a.txt", EditKind::Create, "+one\n");
-    let edits = Session::new(&folder)?.files(vec![creating])?;
-    assert!(matches!(edits[0].not_compared, Some(NotCompared::TooBig)));
-    Ok(())
-}
-
-#[test]
-fn a_file_that_cannot_be_read_is_not_readable() -> TestResult {
-    let (_dir, folder) = temp_folder()?;
-    let path = folder.join("a.txt");
-    fs::write(&path, "one\n")?;
-    fs::set_permissions(&path, fs::Permissions::from_mode(0o000))?;
-    // Root reads a file without permissions, so the case cannot happen for it.
-    if fs::read(&path).is_ok() {
-        return Ok(());
-    }
-    let creating = edit("a.txt", EditKind::Create, "+one\n");
-    let edits = Session::new(&folder)?.files(vec![creating])?;
-    assert!(matches!(
-        edits[0].not_compared,
-        Some(NotCompared::NotReadable)
-    ));
-    Ok(())
-}
-
-#[test]
 fn the_smallest_difference_is_taken_within_the_budget() {
     assert_eq!(
         unified("a\nb\nc\n", "a\nc\nb\n", Duration::from_secs(1)),
@@ -280,19 +239,28 @@ async fn a_request_to_change_files_comes_back_with_the_difference_on_the_disk() 
     Ok(())
 }
 
-#[tokio::test]
-async fn a_disk_that_does_not_answer_in_time_gives_each_request_the_reason() {
-    let never = std::future::pending::<Result<Checked, JoinError>>();
-    let answers = within(
-        Duration::from_millis(10),
-        vec!["1".to_owned(), "2".to_owned()],
-        never,
-    )
-    .await;
-    for id in ["1", "2"] {
+#[tokio::test(start_paused = true)]
+async fn a_disk_with_no_free_thread_gives_each_request_the_reason() -> TestResult {
+    let disk = Disk::new(PathBuf::from("/nonexistent"));
+    let free = u32::try_from(disk.disks.threads.available_permits())?;
+    let _busy = disk.disks.threads.clone().acquire_many_owned(free).await?;
+    let step = step_with(vec![
+        asking(
+            "first",
+            Action::Files(vec![edit("a.txt", EditKind::Create, "+one\n")]),
+        ),
+        asking(
+            "second",
+            Action::Files(vec![edit("b.txt", EditKind::Create, "+two\n")]),
+        ),
+    ]);
+    let checked = disk.check(&step).await;
+    for id in ["first", "second"] {
         assert_eq!(
-            answers[id].as_ref().err().map(String::as_str),
-            Some(TIMED_OUT)
+            checked[id].as_ref().err().map(String::as_str),
+            Some(TIMED_OUT),
+            "{id}"
         );
     }
+    Ok(())
 }

@@ -15,9 +15,9 @@ const HANGING: usize = 64;
 pub(super) const LATE: &str = "it did not answer in time";
 
 /// Does work that looks at files. Clones share the threads.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct Disks {
-    pub(super) threads: Arc<Semaphore>,
+    pub(crate) threads: Arc<Semaphore>,
 }
 
 impl Disks {
