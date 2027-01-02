@@ -1,8 +1,17 @@
 use super::*;
 use crate::exact::PieceKind;
+use crate::problem::ProblemCode;
+
+/// Reads a patch that must be readable. It fails the test when the patch cannot be read.
+fn read_all(patch: &str, columns: usize) -> Vec<DifferenceRow> {
+    match read(patch, columns) {
+        Ok(rows) => rows,
+        Err(problem) => panic!("the patch cannot be read: {problem:?}"),
+    }
+}
 
 fn rows_of(patch: &str) -> Vec<DifferenceRow> {
-    read(patch, 100_000)
+    read_all(patch, 100_000)
 }
 
 fn text(row: &DifferenceRow) -> String {
@@ -88,7 +97,7 @@ fn a_line_without_a_line_break_at_its_end_is_followed_by_a_row() {
 #[test]
 fn a_long_line_breaks_and_only_its_first_row_has_numbers() {
     let patch = format!("@@ -0,0 +1 @@\n+{}\n", "a".repeat(25));
-    let rows = read(&patch, 10);
+    let rows = read_all(&patch, 10);
     let widths: Vec<usize> = rows.iter().map(|row| text(row).len()).collect();
     assert_eq!(widths, vec![10, 10, 5]);
     let continued: Vec<bool> = rows.iter().map(|row| row.continued).collect();
@@ -98,7 +107,7 @@ fn a_long_line_breaks_and_only_its_first_row_has_numbers() {
 
 #[test]
 fn a_mark_is_never_split_and_moves_to_the_next_row() {
-    let rows = read("@@ -0,0 +1 @@\n+aaaaaaaaa\u{202e}b\n", 10);
+    let rows = read_all("@@ -0,0 +1 @@\n+aaaaaaaaa\u{202e}b\n", 10);
     assert_eq!(rows.len(), 2);
     assert_eq!(text(&rows[0]), "aaaaaaaaa");
     let kinds: Vec<PieceKind> = rows[1].pieces.iter().map(|piece| piece.kind).collect();
@@ -134,6 +143,133 @@ fn a_carriage_return_before_the_line_break_is_not_a_mark() {
         rows.iter()
             .all(|row| row.pieces.iter().all(|piece| piece.kind == PieceKind::Text))
     );
+}
+
+/// The kind and the text of each piece of a row. A mark shows as its name, such as "U+000D".
+fn shape(row: &DifferenceRow) -> Vec<(PieceKind, &str)> {
+    row.pieces
+        .iter()
+        .map(|piece| (piece.kind, piece.text.as_str()))
+        .collect()
+}
+
+#[test]
+fn a_carriage_return_is_a_mark_when_another_line_of_the_patch_ends_in_a_line_feed_alone() {
+    let rows = rows_of("@@ -1 +1 @@\n-abc\r\n+abd\n");
+    assert_eq!(
+        shape(&rows[0]),
+        vec![(PieceKind::Text, "abc"), (PieceKind::Character, "U+000D")]
+    );
+    assert_eq!(shape(&rows[1]), vec![(PieceKind::Text, "abd")]);
+}
+
+#[test]
+fn a_lone_carriage_return_makes_every_carriage_return_of_the_patch_a_mark() {
+    let rows = rows_of("@@ -1 +1 @@\n-a\rb\r\n+c\r\n");
+    assert_eq!(
+        shape(&rows[0]),
+        vec![
+            (PieceKind::Text, "a"),
+            (PieceKind::Character, "U+000D"),
+            (PieceKind::Text, "b"),
+            (PieceKind::Character, "U+000D"),
+        ]
+    );
+    assert_eq!(
+        shape(&rows[1]),
+        vec![(PieceKind::Text, "c"), (PieceKind::Character, "U+000D")]
+    );
+}
+
+#[test]
+fn a_tab_takes_five_columns_with_the_blank_behind_it() {
+    let rows = read_all("@@ -0,0 +1 @@\n+abcd\tx\n", 9);
+    assert_eq!(rows.len(), 2);
+    assert_eq!(text(&rows[0]), "abcd\t");
+    assert_eq!(text(&rows[1]), "x");
+}
+
+#[test]
+fn a_hunk_header_that_cannot_be_read_is_an_error_and_not_silence() {
+    let problem = read("@@ -x +1 @@\n+a\n", 100_000).err();
+    assert_eq!(
+        problem.map(|problem| problem.code),
+        Some(ProblemCode::Difference)
+    );
+}
+
+#[test]
+fn a_combined_hunk_header_of_a_merge_is_an_error() {
+    let problem = read("@@@ -1 -1 +1 @@@\n a\n", 100_000).err();
+    assert_eq!(
+        problem.map(|problem| problem.code),
+        Some(ProblemCode::Difference)
+    );
+}
+
+#[tokio::test]
+async fn a_hunk_header_that_cannot_be_read_comes_back_as_a_problem_with_no_rows() {
+    let answer = Difference::rows("@@ -x +1 @@\n+a\n".to_owned(), 100_000.0).await;
+    assert!(answer.rows.is_empty());
+    assert_eq!(
+        answer.problem.map(|problem| problem.code),
+        Some(ProblemCode::Difference)
+    );
+}
+
+#[test]
+fn a_line_outside_the_counts_of_its_hunk_is_an_error_and_not_silence() {
+    for patch in [
+        "@@ -1 +1 @@\n-a\n+b\n+c\n",
+        "@@ -1 +1 @@\n a\n-b\n",
+        "@@ -1 +1 @@\n-a\n+b\ndiff --git a/g b/g\n",
+    ] {
+        let problem = read(patch, 100_000).err();
+        assert_eq!(
+            problem.map(|problem| problem.code),
+            Some(ProblemCode::Difference),
+            "{patch}"
+        );
+    }
+}
+
+#[test]
+fn a_hunk_that_ends_before_its_counts_are_full_is_an_error_and_not_silence() {
+    for patch in [
+        "@@ -1,3 +1,3 @@\n a\n",
+        "@@ -1,3 +1,3 @@\n a\n@@ -10 +10 @@\n-x\n",
+    ] {
+        let problem = read(patch, 100_000).err();
+        assert_eq!(
+            problem.map(|problem| problem.code),
+            Some(ProblemCode::Difference),
+            "{patch}"
+        );
+    }
+}
+
+#[test]
+fn a_joiner_or_a_wide_blank_that_reading_keeps_brings_no_mark_in_a_difference() {
+    for line in [
+        "می\u{200c}خواهم",
+        "क्\u{200d}ष",
+        "ක්\u{200d}ය",
+        "\u{5909}\u{3000}x",
+        "변수\u{3000}x",
+        "ｱ\u{3000}x",
+        "ハ\u{309a}\u{3000}x",
+    ] {
+        let rows = rows_of(&format!("@@ -0,0 +1 @@\n+{line}\n"));
+        assert_eq!(rows.len(), 1, "{line}");
+        assert_eq!(text(&rows[0]), line);
+        assert!(
+            rows[0]
+                .pieces
+                .iter()
+                .all(|piece| piece.kind == PieceKind::Text),
+            "{line}"
+        );
+    }
 }
 
 #[test]

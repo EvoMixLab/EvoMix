@@ -90,10 +90,11 @@ impl Breaker {
 }
 
 /// The screen columns that a character takes. Marks, joiners and skin tone modifiers take none,
-/// so that they never start a row. The widths of symbols are approximations.
+/// so that they never start a row. A tab takes five columns, with the blank that the client puts
+/// behind it. The widths of symbols are approximations.
 fn column_width(character: char) -> usize {
     match u32::from(character) {
-        0x09 => 4,
+        0x09 => 5,
         0x0300..=0x036F
         | 0x200D
         | 0xFE00..=0xFE0F

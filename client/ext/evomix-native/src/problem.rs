@@ -61,6 +61,8 @@ pub enum ProblemCode {
     Settled,
     /// The answer does not fit the request.
     Unfit,
+    /// The difference of a file cannot be read, so it cannot be shown.
+    Difference,
 }
 
 impl Problem {

@@ -528,16 +528,5 @@
     "file": "File",
     "megabytes": "%{number} MB",
     "gigabytes": "%{number} GB"
-  },
-  "difference": {
-    "gap": {
-      "one": "One unchanged line",
-      "many": "%{count} unchanged lines"
-    },
-    "cut": {
-      "one": "One more character is not shown",
-      "many": "%{count} more characters are not shown"
-    },
-    "noLineBreak": "The line above has no line break at its end"
   }
 }
