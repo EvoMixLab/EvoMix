@@ -38,7 +38,7 @@ pub use codex::{ApprovalMode, Codex, CodexSettings};
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
     AgentKind, Attachment, AttachmentCopy, AttachmentKind, Event, MessageId, SessionEvent,
-    SessionId, SessionState, SessionSummary,
+    SessionId, SessionNews, SessionState, SessionSummary,
 };
 pub use host::{
     AgentReport, AgentStatus, AnswerError, Host, Model, ModelsError, NotTrusted, RenameError,
@@ -54,4 +54,4 @@ pub use session::NewSession;
 #[doc(hidden)]
 pub use session::Session;
 pub(crate) use session::Start;
-pub use store::{Store, StoreError};
+pub use store::{Store, StoreError, TracesError};

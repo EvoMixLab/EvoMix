@@ -159,7 +159,9 @@ async fn connect(path: &Path) -> sqlx::Result<SqlitePool> {
         .synchronous(SqliteSynchronous::Full)
         // Without this, macOS keeps the last commits in the drive's cache, where a power cut loses
         // them.
-        .pragma("fullfsync", "ON");
+        .pragma("fullfsync", "ON")
+        // Overwrites what is deleted.
+        .pragma("secure_delete", "ON");
     // One connection, so that commits wait for each other and no session can lock out another.
     SqlitePoolOptions::new()
         .max_connections(1)

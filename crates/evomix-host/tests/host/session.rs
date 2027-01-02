@@ -95,7 +95,7 @@ async fn an_agent_that_was_removed_in_the_meantime_is_reported() -> TestResult {
     let reason = format!("Codex does not start.\n{path}: No such file or directory (os error 2)");
     let expected = [said("nothing"), Event::Failed(reason), Event::Waiting];
     assert_eq!(all_events(&session).await?, expected);
-    assert!(!store.sessions_after(0).await[0].running);
+    assert!(!store.sessions_after(0).await.sessions[0].running);
     Ok(())
 }
 

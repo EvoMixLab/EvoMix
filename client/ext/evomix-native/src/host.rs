@@ -172,11 +172,10 @@ async fn tell_sessions(listener: Callback<Vec<SessionSummary>>) {
     let mut revision = 0;
     loop {
         let reader = host.clone();
-        let changed = in_background(async move { reader.sessions_after(revision).await }).await;
-        let newest = changed.iter().map(|session| session.revision).max();
-        // Without any session, the next one gets the revision 2.
-        revision = newest.unwrap_or(1);
-        let changed = changed.into_iter().map(SessionSummary::from).collect();
+        let news = in_background(async move { reader.sessions_after(revision).await }).await;
+        revision = news.revision;
+        let changed = news.sessions.into_iter().map(SessionSummary::from);
+        let changed = changed.collect();
         // The next change waits until the screen has taken this one.
         if listener.call_async(changed).await.is_err() {
             return;

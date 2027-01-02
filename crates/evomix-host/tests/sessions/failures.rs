@@ -138,12 +138,12 @@ async fn a_message_that_cannot_be_stored_changes_nothing_without_an_agent() -> T
     host.start(new.clone()).await?;
     until(&host, &new.id, SessionState::Finished, true).await?;
     host.stop(&new.id).await;
-    let list = host.sessions_after(0).await;
+    let list = host.sessions_after(0).await.sessions;
     run_sql(&computer, NO_MESSAGES).await?;
 
     assert_is_full(send(&host, &new.id, "2", "say two").await?);
 
-    assert_eq!(host.sessions_after(0).await, list);
+    assert_eq!(host.sessions_after(0).await.sessions, list);
     run_sql(&computer, "DROP TRIGGER full").await?;
     assert_eq!(send(&host, &new.id, "2", "say two").await??, 7);
     until(&host, &new.id, SessionState::Finished, true).await?;
@@ -253,6 +253,6 @@ async fn closing_stops_every_agent() -> TestResult {
         let events = events_until(&host, &new.id, SessionState::Stopped, false).await?;
         assert_eq!(events.last(), Some(&Event::Stopped));
     }
-    assert_eq!(host.sessions_after(0).await.len(), 3);
+    assert_eq!(host.sessions_after(0).await.sessions.len(), 3);
     Ok(())
 }

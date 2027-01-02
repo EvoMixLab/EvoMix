@@ -8,6 +8,7 @@ mod runs;
 #[cfg(test)]
 mod tests;
 mod titles;
+mod traces;
 mod trust;
 
 use std::path::Path;
@@ -18,8 +19,8 @@ use tokio::sync::Mutex;
 use crate::attachments::disks::Disks;
 use crate::attachments::{Attachments, Uncleaned};
 use crate::{
-    AttachError, Attachment, Event, SessionEvent, SessionId, SessionSummary, Source, Store,
-    StoreError,
+    AttachError, Attachment, Event, SessionEvent, SessionId, SessionNews, Source, Store,
+    StoreError, TracesError,
 };
 
 use agents::Found;
@@ -27,6 +28,7 @@ pub use agents::{AgentReport, AgentStatus};
 pub use error::{AnswerError, NotTrusted, RenameError, SendError, StartError, TrustError};
 pub use models::{Model, ModelsError};
 use runs::Runs;
+use traces::{SPARE, remove_traces};
 
 /// The sessions on this computer, and the agents that a person can use for them. Clones share it.
 #[derive(Clone)]
@@ -40,26 +42,37 @@ pub struct Host {
     /// Empty before the shell is read, after that has failed, and after an agent was not found.
     found: Arc<Mutex<Option<Arc<Found>>>>,
     runs: Runs,
+    /// Why the last traces of deleted sessions are still there, if they are.
+    traces: Option<Arc<TracesError>>,
 }
 
 impl Host {
     /// Opens the database, and creates it if there is none. Agents get the variables of this login
-    /// shell.
+    /// shell. After sessions were deleted, this also removes their last traces from the files, which
+    /// takes about ten seconds for each GB.
     pub async fn open(database: &Path, shell: &Path) -> Result<Self, StoreError> {
+        Self::open_with(database, shell, SPARE).await
+    }
+
+    /// Like open, but leaves this many bytes free. Tests give more than any disk has.
+    async fn open_with(database: &Path, shell: &Path, spare: u64) -> Result<Self, StoreError> {
         let store = Store::open(database).await?;
+        let attachments = Attachments::open(&store).await?;
+        let traces = remove_traces(&store, &attachments, spare).await.err();
         Ok(Self {
-            attachments: Attachments::open(&store).await?,
-            checks: Disks::new(),
             store,
+            attachments,
+            checks: Disks::new(),
             shell: shell.into(),
             found: Arc::default(),
             runs: Runs::default(),
+            traces: traces.map(Arc::new),
         })
     }
 
-    /// Waits for sessions with a higher revision, and returns them. With 0 it returns all at once.
-    /// Another host counts from the beginning again, so nobody may keep a revision for it.
-    pub async fn sessions_after(&self, revision: u64) -> Vec<SessionSummary> {
+    /// Waits for changes with a higher revision, and returns them. With 0 it returns all sessions at
+    /// once. Another host counts from the beginning again, so nobody may keep a revision for it.
+    pub async fn sessions_after(&self, revision: u64) -> SessionNews {
         self.store.sessions_after(revision).await
     }
 
