@@ -285,27 +285,60 @@ async fn a_folder_with_only_new_files_has_its_new_name() -> TestResult {
     Ok(())
 }
 
-/// With the setting of a disk that ignores capitals, Git says nothing of such a name. So it is after somebody has
-/// copied a repository from macOS to Linux.
+/// A name can change only in its capitals, or in how an accent is written. On many disks, the old name still leads
+/// to the file then, and Git takes the new one for another file. With the setting of such a disk on one that is
+/// different, Git says nothing of the new name.
 #[tokio::test]
-async fn new_capitals_hide_no_file() -> TestResult {
+async fn every_file_has_one_name() -> TestResult {
+    for ignores_capitals in ["true", "false"] {
+        let lab = Lab::new()?;
+        let shop = lab.repository("shop")?;
+        write(&shop, &[("Docs/a.txt", "a"), ("Übungen/b.txt", "b")])?;
+        write(&shop, &[("übersicht.md", "c"), ("gr\u{fc}n.txt", "d")])?;
+        lab.commit(&shop)?;
+        lab.git(&shop, &["config", "core.ignoreCase", ignores_capitals])?;
+        lab.git(&shop, &["config", "core.precomposeUnicode", "false"])?;
+        write(&shop, &[("über.txt", "e")])?;
+        let store = lab.store(&shop).await?;
+        taken(&lab, &store).await?;
+        for (old, new) in [
+            ("file.txt", "File.txt"),
+            ("Docs", "docs"),
+            ("Übungen", "übungen"),
+            ("übersicht.md", "Übersicht.md"),
+            ("gr\u{fc}n.txt", "gru\u{308}n.txt"),
+            ("über.txt", "Über.txt"),
+        ] {
+            fs::rename(shop.join(old), shop.join(new))?;
+        }
+
+        let found = taken(&lab, &store).await?;
+
+        let mut texts: Vec<&str> = found.values().map(String::as_str).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, ["a", "b", "c", "d", "e", "one\n"], "{found:?}");
+        assert_eq!(taken(&lab, &store).await?, found);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_names_for_one_file_can_be_two_files() -> TestResult {
     let lab = Lab::new()?;
     let shop = lab.repository("shop")?;
-    write(&shop, &[("Docs/a.txt", "a")])?;
+    write(&shop, &[("für alle.txt", "text")])?;
     lab.commit(&shop)?;
-    lab.git(&shop, &["config", "core.ignoreCase", "true"])?;
     let store = lab.store(&shop).await?;
-    taken(&lab, &store).await?;
-    fs::rename(shop.join("file.txt"), shop.join("File.txt"))?;
-    fs::rename(shop.join("Docs"), shop.join("docs"))?;
+    fs::hard_link(shop.join("für alle.txt"), shop.join("für mich.txt"))?;
 
     let found = taken(&lab, &store).await?;
 
-    // On a disk that ignores them, the names stay as Git knows them.
-    let mut texts: Vec<&str> = found.values().map(String::as_str).collect();
-    texts.sort_unstable();
-    assert_eq!(texts, ["a", "one\n"], "{found:?}");
-    assert_eq!(taken(&lab, &store).await?, found);
+    let all = [
+        ("file.txt", "one\n"),
+        ("für alle.txt", "text"),
+        ("für mich.txt", "text"),
+    ];
+    assert_eq!(found, expected(&all));
     Ok(())
 }
 

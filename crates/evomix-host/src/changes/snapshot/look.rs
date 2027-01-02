@@ -60,7 +60,7 @@ pub(super) fn look_again(folder: &Path, path: &RepoPath) -> Seen {
     }
 }
 
-fn is_beyond_a_link(folder: &Path, path: &RepoPath) -> bool {
+pub(super) fn is_beyond_a_link(folder: &Path, path: &RepoPath) -> bool {
     let around = path.as_path().ancestors().skip(1);
     around
         .filter(|around| !around.as_os_str().is_empty())

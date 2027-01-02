@@ -1,5 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::os::unix::fs::MetadataExt;
+use std::path::Path;
 
+use super::look::{Seen, is_beyond_a_link};
 use crate::changes::RepoPath;
 
 /// How Git writes the folders that it knows. On a disk that ignores capitals, a folder can have another name.
@@ -35,6 +38,41 @@ impl Spelling {
         }
         RepoPath::new(name).filter(|name| name != path)
     }
+}
+
+/// Finds new names that lead to a file which Git knows under another one. Many disks ignore capitals, and how an
+/// accent is written. Git notices this only for letters without accents, and only if its settings say so.
+pub(super) fn second_names(
+    folder: &Path,
+    files: &[u8],
+    new: &[(RepoPath, Seen)],
+) -> HashSet<RepoPath> {
+    let new = new.iter().map(|(path, _)| path);
+    let small = new.clone().map(|path| path.as_bytes().to_ascii_lowercase());
+    let small: HashSet<Vec<u8>> = small.collect();
+    let has_accents = small.iter().any(|name| !name.is_ascii());
+    let can_be_same = |name: &&[u8]| {
+        small.contains(&name.to_ascii_lowercase()) || has_accents && !name.is_ascii()
+    };
+    let files = files.split(|byte| *byte == 0).filter(can_be_same);
+    let known = files.filter_map(RepoPath::new);
+    let known = known.filter_map(|path| Some((only_file(folder, &path)?, path)));
+    let known: HashMap<(u64, u64), RepoPath> = known.collect();
+    if known.is_empty() {
+        return HashSet::new();
+    }
+    let is_second = |path: &&RepoPath| {
+        let known = only_file(folder, path).and_then(|file| known.get(&file));
+        // A link can have taken the place of a folder that has moved.
+        known.is_some_and(|known| !is_beyond_a_link(folder, known))
+    };
+    new.filter(is_second).cloned().collect()
+}
+
+/// What tells a file from all others. Nothing, if it can stand in several places.
+fn only_file(folder: &Path, path: &RepoPath) -> Option<(u64, u64)> {
+    let about = folder.join(path.as_path()).symlink_metadata().ok()?;
+    (about.nlink() == 1).then(|| (about.dev(), about.ino()))
 }
 
 /// Where the folders around a file end.

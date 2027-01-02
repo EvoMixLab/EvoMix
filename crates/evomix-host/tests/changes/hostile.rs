@@ -7,7 +7,7 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::path::{Path, PathBuf};
 
 use crate::TestResult;
-use crate::support::{Lab, pipe, snapshot_of, taken, write};
+use crate::support::{Lab, copy, pipe, snapshot_of, taken, write};
 
 /// Git itself would wait for somebody who writes into it.
 #[tokio::test]
@@ -87,6 +87,11 @@ async fn leaves_the_repository_as_it_is() -> TestResult {
                 ("lines.txt", "a\r\nb\r\n"),
             ],
         )?;
+        // From 100 on, contents and folders are stored in another way.
+        for number in 0..100 {
+            let path = format!("many/{number}/file.txt");
+            write(&shop, &[(&path, &number.to_string())])?;
+        }
         lab.commit(&shop)?;
         write(&shop, &[("empty.txt", "full"), ("src/main.rs", "two")])?;
         lab.commit(&shop)?;
@@ -111,6 +116,7 @@ async fn leaves_the_repository_as_it_is() -> TestResult {
             ],
         )?;
         write(&shop, &[("lines.txt", "a\r\nb\r\nc\r\n")])?;
+        copy(&shop.join("many"), &shop.join("again"))?;
         taken(&lab, &store).await?;
         fs::remove_file(shop.join("also empty.txt"))?;
         write(

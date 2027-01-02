@@ -7,7 +7,7 @@ use super::Work;
 use super::disk::{is_missing, on_disk};
 use super::index::{Index, set_back};
 use super::look::{Seen, are_same, look, look_again};
-use super::spelling::Spelling;
+use super::spelling::{Spelling, second_names};
 use super::status::Found;
 use crate::changes::git::run;
 use crate::changes::settings::disk_ignores_capitals;
@@ -120,26 +120,28 @@ impl Index {
         .await
     }
 
-    /// `git add` puts a new file into the folder that Git knows, whatever its name is on the disk.
+    /// Gives new files their names in the index. `git add` puts each of them into the folder that Git knows,
+    /// whatever its name is on the disk. A second name for a known file is no new one.
     async fn as_git_writes_them(
         &self,
         new: Vec<(RepoPath, Seen)>,
     ) -> Result<Vec<(RepoPath, Seen)>, GitError> {
-        let is_in_folder = |(path, _): &(RepoPath, Seen)| path.as_bytes().contains(&b'/');
-        if !self.settings.ignores_capitals() || !new.iter().any(is_in_folder) {
+        if new.is_empty() {
             return Ok(new);
         }
         let known = self.ask("ls-files", &["-z"], Vec::new()).await?.output;
         let folder = self.root.folder.clone();
+        let ignores_capitals = self.settings.ignores_capitals();
         on_disk(&self.root.folder, move || {
-            let spelling = Spelling::of(&known);
-            let written = new
-                .into_iter()
-                .map(|(path, seen)| match spelling.known(&path) {
-                    // The setting can be wrong, for example after somebody has copied the repository.
-                    Some(known) if are_same(&folder, [&known, &path]) => (known, seen),
-                    _ => (path, seen),
-                });
+            let second = second_names(&folder, &known, &new);
+            let spelling = ignores_capitals.then(|| Spelling::of(&known));
+            let in_index = |path: &RepoPath| {
+                let known = spelling.as_ref()?.known(path)?;
+                // The setting can be wrong, for example after somebody has copied the repository.
+                are_same(&folder, [&known, path]).then_some(known)
+            };
+            let new = new.into_iter().filter(|(path, _)| !second.contains(path));
+            let written = new.map(|(path, seen)| (in_index(&path).unwrap_or(path), seen));
             Ok(written.collect())
         })
         .await
