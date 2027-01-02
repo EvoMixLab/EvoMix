@@ -12,6 +12,7 @@ pub mod claude_pty;
 mod claude_trust;
 mod codex;
 mod conversation;
+mod disk;
 mod environment;
 mod host;
 mod message;

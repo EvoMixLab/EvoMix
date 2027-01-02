@@ -1,0 +1,74 @@
+//! Gives a request to change files what the disk has said about it. A request that the disk
+//! refused, or did not answer for, is refused here, and the journal gets a failure in its place.
+
+use evomix_protocol::{About, Action, Answer, Approval, Request};
+
+use super::Delivery;
+use crate::disk::UNCHECKED;
+use crate::{Agent, AgentKind, Event, Step};
+
+impl<A: Agent> Delivery<A> {
+    /// A request to change files gets the answer of the disk. One without an answer is
+    /// refused, with the reason in the journal.
+    pub(super) fn with_disk_answer(&mut self, event: Event) -> (Event, Option<Step>) {
+        let Event::Asked { id, mut request } = event else {
+            return (event, None);
+        };
+        let Some(what) = disk_request(&request) else {
+            return (Event::Asked { id, request }, None);
+        };
+        match self.checked.remove(&id) {
+            Some(Ok(action)) => {
+                if let About::Approval(approval) = &mut request.about {
+                    approval.action = action;
+                }
+                (Event::Asked { id, request }, None)
+            }
+            Some(Err(reason)) => self.refused(&id, what, &reason),
+            None => self.refused(&id, what, UNCHECKED),
+        }
+    }
+
+    /// The agent gets a refusal, and the journal gets a failure in its place that says why. An agent
+    /// that cannot take the refusal waits for it, so the host stops it instead.
+    fn refused(&mut self, id: &str, what: &str, reason: &str) -> (Event, Option<Step>) {
+        let refusal = Answer::Refuse {
+            reason: None,
+            goes_on: true,
+        };
+        let step = self.agent.answer(id, &refusal);
+        let name = A::KIND.name();
+        if passed_on(&step) {
+            let failure = format!("{name} wants to {what}, and {reason}.\nEvoMix refused it.");
+            return (Event::Failed(failure), Some(step));
+        }
+        // The agent waits for this answer, so its turn cannot end. The stop follows from this.
+        self.is_over = true;
+        self.is_working = false;
+        let failure = format!(
+            "{name} wants to {what}, and {reason}.\n\
+             EvoMix could not refuse it, so it stopped {name}.\n\
+             Send a message to start {name} again."
+        );
+        (Event::Failed(failure), Some(step))
+    }
+}
+
+/// What a request asks for, in words, if it is a request to change files.
+fn disk_request(request: &Request) -> Option<&'static str> {
+    match &request.about {
+        About::Approval(Approval {
+            action: Action::Files(_),
+            ..
+        }) => Some("change files"),
+        _ => None,
+    }
+}
+
+/// An agent that takes no answers reports a failure, so a failure means the answer was not passed on.
+fn passed_on(step: &Step) -> bool {
+    !step
+        .events
+        .iter()
+        .any(|event| matches!(event, Event::Failed(_)))
+}

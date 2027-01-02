@@ -2,7 +2,7 @@ mod answers;
 mod calls;
 #[cfg(test)]
 mod claude_code;
-mod held_back;
+mod disk_answer;
 #[cfg(test)]
 mod made_up;
 #[cfg(test)]
@@ -13,6 +13,7 @@ use std::mem::take;
 use std::ops::RangeInclusive;
 
 use crate::attachments::Files;
+use crate::disk::Checked;
 use crate::message::{Load, Message};
 use crate::session::Unread;
 use crate::{Agent, AgentKind, Attachment, Event, Part, Setup, Step};
@@ -42,6 +43,9 @@ pub struct Delivery<A> {
     is_over: bool,
     /// The calls of tools that the agent has reported since its start. A request may name only these.
     calls: HashSet<String>,
+    /// What the disk has said about the requests of the step that is taken in. A request without an
+    /// entry has not been looked at.
+    checked: Checked,
 }
 
 /// What follows for the program, the database and the run.
@@ -72,6 +76,7 @@ impl<A: Agent> Delivery<A> {
             refused: false,
             is_over: false,
             calls: HashSet::new(),
+            checked: Checked::new(),
         }
     }
 
@@ -103,10 +108,26 @@ impl<A: Agent> Delivery<A> {
         reaction
     }
 
-    /// Reads a line that the agent wrote.
+    /// Reads a line that the agent wrote, and gives the step that it makes. Before that step is taken
+    /// in, the host looks at the disk for its requests.
+    pub fn parse(&mut self, line: &str) -> Step {
+        self.agent.receive(line)
+    }
+
+    /// Takes in a step, with what the disk has said about its requests.
+    pub fn take(&mut self, step: Step, checked: Checked) -> Reaction {
+        self.checked = checked;
+        let reaction = self.react(step);
+        self.checked.clear();
+        reaction
+    }
+
+    /// Reads a line that the agent wrote, without a look at the disk. A request to change files is
+    /// refused then.
+    #[cfg(test)]
     pub fn receive(&mut self, line: &str) -> Reaction {
-        let step = self.agent.receive(line);
-        self.react(step)
+        let step = self.parse(line);
+        self.take(step, Checked::new())
     }
 
     fn react(&mut self, step: Step) -> Reaction {
@@ -121,7 +142,7 @@ impl<A: Agent> Delivery<A> {
         for event in step.events {
             let event = self.checked(event);
             let event = self.named(event);
-            let (event, refusal) = self.held_back(event);
+            let (event, refusal) = self.with_disk_answer(event);
             match event {
                 Event::Waiting => {
                     self.end_turn(reaction);
