@@ -1449,6 +1449,7 @@ version = "0.1.0"
 dependencies = [
  "evomix-host",
  "evomix-protocol",
+ "fastrand",
  "icu_normalizer",
  "icu_properties",
  "log",
