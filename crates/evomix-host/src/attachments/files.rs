@@ -172,7 +172,7 @@ impl Files {
     }
 
     /// The path of the copy, if EvoMix has one.
-    fn copy(&self, attachment: &Attachment) -> Option<String> {
+    pub fn copy(&self, attachment: &Attachment) -> Option<String> {
         let copy = attachment.copy.as_ref()?;
         let path = self.copies.join(&attachment.id).join(&copy.file);
         // The app keeps its data in a folder of macOS, where every path is valid UTF-8.

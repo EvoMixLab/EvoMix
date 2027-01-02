@@ -166,6 +166,11 @@ impl Turns {
         (self.running.is_empty() && self.given.is_done()).then_some(Event::Waiting)
     }
 
+    /// A script can go on after its turn, and then no turn ends after what it begins.
+    pub fn waiting_after_turn(&self) -> Option<Event> {
+        self.turn.as_ref().and_then(|_| self.waiting())
+    }
+
     fn started(&mut self, params: TurnParams) -> Step {
         self.running.push(Running {
             turn: params.turn.id.clone(),
