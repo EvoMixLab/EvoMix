@@ -64,7 +64,18 @@ describe("the line above the list", () => {
     await app.waitUntil(() => shows(app, "echo s3 7"));
   });
 
-  test("gives the focus to the list when it goes away with it", async () => {
+  test("passes the focus on to the request, also when it goes away itself", async () => {
+    const { app } = await openWaiting([waits("s1", 10, 2)]);
+
+    await app.keyboard.press("shift+tab");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "echo s1 2"));
+
+    expect(app.count(LINE)).toBe(0);
+    expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("gives the focus to the list when nobody has to answer any more", async () => {
     const { app, tell } = await openWaiting([waits("s1", 10, 2)]);
     await app.keyboard.press("shift+tab");
 
