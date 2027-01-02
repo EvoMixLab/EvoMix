@@ -71,7 +71,9 @@ fn params_of(flow: &FlowInner, hook: ElicitationHook) -> Option<Value> {
 /// `None` if nobody has answered.
 async fn ask(flow: &FlowInner, params: Value, guard: &TicketGuard) -> Option<FormAnswer> {
     let mut cancel_rx = flow.cancel_epoch.subscribe();
-    if flow.is_over() {
+    // What was sent before the form has to arrive before it. A cancelled turn can end meanwhile.
+    flow.tools.flush().await.ok()?;
+    if flow.is_over() || cancel_rx.has_changed().unwrap_or(true) {
         return None;
     }
     let mut handle = flow.channel.send_form(params);

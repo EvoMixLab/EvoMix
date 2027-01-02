@@ -121,6 +121,8 @@ pub struct TicketOutcome {
     pub tool_message: String,
     /// The call ended while its question waited, so its status is final and nothing is written to it.
     pub call_ended: bool,
+    /// The refusal stops Claude Code.
+    pub ends_turn: bool,
 }
 
 /// The empty reply that Claude Code takes as no decision, for a question whose call has ended.
@@ -176,6 +178,7 @@ impl PermissionTicket {
                 .unwrap_or(DEFAULT_DENY_MESSAGE)
                 .to_owned()
         };
+        let ends_turn = decision["interrupt"] == json!(true);
         let http_body = Some(permission_hook_reply(decision));
         self.transition(
             next,
@@ -185,6 +188,7 @@ impl PermissionTicket {
                 tool_allowed,
                 tool_message,
                 call_ended: false,
+                ends_turn,
             },
         )
     }
@@ -221,6 +225,7 @@ impl PermissionTicket {
                 tool_allowed: false,
                 tool_message: String::new(),
                 call_ended: true,
+                ends_turn: false,
             },
         )
     }

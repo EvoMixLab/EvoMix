@@ -87,6 +87,64 @@ async fn the_end_of_a_turn_ends_all_its_questions() -> TestResult {
     Ok(())
 }
 
+/// Claude Code stops everything then, and hangs up on the rest of what it asks.
+#[tokio::test]
+async fn a_refusal_that_stops_ends_the_other_questions() -> TestResult {
+    for (refusal, expected) in [
+        ("reject-and-stop", "over"),
+        ("cancel", "over"),
+        ("decline", "elsewhere"),
+    ] {
+        let session = WireSession::with_forms(fast_config()).await?;
+        let (permission, asked) = ask(&session, "Bash").await?;
+        let (question, form) = ask(&session, "AskUserQuestion").await?;
+        let (refused, open, request) = if refusal == "reject-and-stop" {
+            session.select_option(&asked, refusal).await?;
+            (permission, question, form)
+        } else {
+            let answer = json!({ "action": refusal });
+            session.client.respond(form["id"].clone(), answer).await?;
+            (question, permission, asked)
+        };
+        refused.reply().await?;
+        open.hang_up();
+        assert_eq!(why(&session, &request).await?, json!(expected), "{refusal}");
+
+        let (hook, later) = ask(&session, "Bash").await?;
+        hook.hang_up();
+        assert_eq!(why(&session, &later).await?, json!("elsewhere"));
+        session.client.shutdown_and_join().await??;
+    }
+    Ok(())
+}
+
+/// Without a prompt, a cancel stops what Claude Code has begun itself.
+#[tokio::test]
+async fn a_cancel_of_its_own_work_ends_the_questions_of_claude_code() -> TestResult {
+    let session = WireSession::with_forms(fast_config()).await?;
+    session.record.updates.own_work_started().await?;
+    let (hook, request) = ask(&session, "Bash").await?;
+    session.cancel().await?;
+    eventually(|| session.record.cancel_count() == 1).await?;
+    hook.hang_up();
+    assert_eq!(why(&session, &request).await?, json!("over"));
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_end_of_a_session_ends_all_its_questions() -> TestResult {
+    for what in ASKED {
+        let session = WireSession::with_forms(fast_config()).await?;
+        let (_hook, request) = ask(&session, what).await?;
+        let close = json!({"sessionId": session.id});
+        session.client.call("session/close", close).await?;
+        assert_eq!(why(&session, &request).await?, json!("over"), "{what}");
+        session.client.shutdown_and_join().await??;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_question_ends_with_its_call() -> TestResult {
     let session = WireSession::with_forms(fast_config()).await?;

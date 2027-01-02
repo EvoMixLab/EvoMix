@@ -68,6 +68,8 @@ pub(crate) struct FlowInner {
     active_count: AtomicUsize,
     /// Set by a turn cancel and cleared when that turn ends, so its late hooks are denied and later ones are asked.
     turn_cancelled: AtomicBool,
+    /// How often somebody has stopped Claude Code, which then hangs up on everything that it still asks.
+    stops: AtomicUsize,
     pub closed: AtomicBool,
 }
 
@@ -85,6 +87,7 @@ impl FlowInner {
             cancel_epoch,
             active_count: AtomicUsize::new(0),
             turn_cancelled: AtomicBool::new(false),
+            stops: AtomicUsize::new(0),
             closed: AtomicBool::new(false),
         })
     }
@@ -98,6 +101,10 @@ impl FlowInner {
         self.turn_cancelled.store(true, Ordering::SeqCst);
         self.cancel_epoch
             .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+    }
+
+    pub(crate) fn note_stop(&self) {
+        self.stops.fetch_add(1, Ordering::SeqCst);
     }
 
     pub(crate) fn begin_turn(&self) {
@@ -127,6 +134,8 @@ struct TicketGuard {
     finished: bool,
     /// What it means if Claude Code hangs up.
     gone: Why,
+    /// How often somebody had stopped Claude Code before this hook.
+    stops_before: usize,
 }
 
 impl TicketGuard {
@@ -137,6 +146,7 @@ impl TicketGuard {
             shared,
             finished: false,
             gone: Why::Elsewhere,
+            stops_before: flow.stops.load(Ordering::SeqCst),
         }
     }
 }
@@ -147,7 +157,8 @@ impl Drop for TicketGuard {
         if self.finished {
             return;
         }
-        let why = if self.flow.is_over() {
+        let was_stopped = self.flow.stops.load(Ordering::SeqCst) != self.stops_before;
+        let why = if was_stopped || self.flow.is_over() {
             Why::Over
         } else {
             self.gone
@@ -236,6 +247,7 @@ fn fallback_cancel_outcome() -> TicketOutcome {
         tool_allowed: false,
         tool_message: CANCELLED_MESSAGE.to_owned(),
         call_ended: false,
+        ends_turn: false,
     }
 }
 
@@ -299,23 +311,26 @@ async fn run_standard_permission(
     if flow.is_over() {
         return fallback_cancel_outcome();
     }
-    if let Some(questions) = flow.questions_in(&context.tool_name, &context.tool_input) {
-        let handle = flow.channel.send_form(questions.form(&request));
-        return wait
-            .settle(flow, handle, |ticket, result| {
-                ticket.answer(questions.decision(&context.tool_input, result, &request))
-            })
-            .await;
-    }
+    let questions = flow.questions_in(&context.tool_name, &context.tool_input);
     let look_at_disk = async {
-        reads::add_place(&mut request, context, flow.config.home.as_deref()).await;
-        changes::add_difference(&mut request, context).await;
+        if questions.is_none() {
+            reads::add_place(&mut request, context, flow.config.home.as_deref()).await;
+            changes::add_difference(&mut request, context).await;
+        }
     };
     // Asked after that, because a cancelled turn can end while the disk is slow.
     tokio::select! {
         biased;
         _ = wait.cancel_rx.changed() => return fallback_cancel_outcome(),
         () = look_at_disk => {}
+    }
+    if let Some(questions) = questions {
+        let handle = flow.channel.send_form(questions.form(&request));
+        return wait
+            .settle(flow, handle, |ticket, result| {
+                ticket.answer(questions.decision(&context.tool_input, result, &request))
+            })
+            .await;
     }
     let handle = flow.channel.send_permission_request(request);
     wait.settle(flow, handle, |ticket, result| {
@@ -333,6 +348,9 @@ async fn apply_outcome(
 ) -> Value {
     if let Some(why) = outcome.withdraws {
         shared.cancel_outstanding(&*flow.channel, why);
+    }
+    if outcome.ends_turn {
+        flow.note_stop();
     }
     if outcome.call_ended {
         // The call ended on its own, so its status is final and nothing more is written to it.

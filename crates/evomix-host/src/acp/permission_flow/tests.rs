@@ -7,6 +7,7 @@ use serde_json::json;
 use tokio::sync::mpsc;
 
 use super::*;
+use crate::acp::capabilities::ClientForms;
 use crate::acp::outgoing::UpdateSender;
 use crate::acp::permissions::PermissionRequestHandle;
 
@@ -37,23 +38,27 @@ impl PermissionChannel for Silent {
     fn cancel_request(&self, _request_id: &Value, _why: Why) {}
 }
 
-/// A turn can be cancelled and end while the disk still says where a link leads.
-#[tokio::test]
-async fn nobody_is_asked_for_a_turn_that_is_over() {
+/// How often the client is asked for a turn that was cancelled, and has ended, before the request could go out.
+async fn asked_too_late(tool_name: &str, tool_input: Value) -> usize {
     let channel = Arc::new(Silent::default());
     let (updates, _received) = mpsc::channel(1);
     let updates = UpdateSender::from_channel(updates);
     let session = SessionId::new("s");
     let tools = ToolHandle::new(session.clone(), updates, Duration::ZERO);
+    let forms = ClientForms {
+        fields: true,
+        pages: true,
+    };
     let config = HookReceiverConfig {
         session_id: session,
+        forms,
         ..Default::default()
     };
     let flow = FlowInner::new(config, channel.clone(), tools);
     let context = permission_context_of(&PermissionRequestHook {
         cwd: Some("/".to_owned()),
-        tool_name: "Read".to_owned(),
-        tool_input: json!({"file_path": "/notes"}),
+        tool_name: tool_name.to_owned(),
+        tool_input,
         ..Default::default()
     });
     let call = ToolCallUpdate::new("call", ToolCallUpdateFields::new());
@@ -72,5 +77,15 @@ async fn nobody_is_asked_for_a_turn_that_is_over() {
     let outcome = run_standard_permission(&flow, &context, request, wait).await;
 
     assert!(!outcome.tool_allowed);
-    assert_eq!(channel.0.load(Ordering::SeqCst), 0);
+    channel.0.load(Ordering::SeqCst)
+}
+
+/// A turn can be cancelled and end while the disk still says where a link leads.
+#[tokio::test]
+async fn nobody_is_asked_for_a_turn_that_is_over() {
+    let read = json!({"file_path": "/notes"});
+    assert_eq!(asked_too_late("Read", read).await, 0);
+    let question = json!({"question": "Which?", "options": [{"label": "A"}]});
+    let questions = json!({ "questions": [question] });
+    assert_eq!(asked_too_late("AskUserQuestion", questions).await, 0);
 }

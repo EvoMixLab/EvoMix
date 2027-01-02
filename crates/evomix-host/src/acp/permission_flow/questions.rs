@@ -8,6 +8,7 @@ use serde_json::{Map, Value, json};
 
 use super::form::{FormAnswer, read_answer};
 use super::subagent::SUBAGENT_META_KEY;
+use crate::acp::permission_decisions::with_answers;
 use crate::acp::permissions::{
     DEFAULT_DENY_MESSAGE, INVALID_OPTION_MESSAGE, allow_decision, deny_decision,
 };
@@ -90,7 +91,7 @@ impl Questions {
         request: &RequestPermissionRequest,
     ) -> Value {
         let (reason, ends_turn) = match read_answer(result) {
-            Ok(FormAnswer::Accept(content)) => match self.answered(input, &content) {
+            Ok(FormAnswer::Accept(content)) => match self.answered(input, content) {
                 Ok(Some(answered)) => return allow_decision(Some(&answered), None),
                 Ok(None) => (None, false),
                 Err(NotOffered) => return deny_decision(INVALID_OPTION_MESSAGE, false),
@@ -127,16 +128,17 @@ impl Questions {
     fn answered(
         &self,
         input: &Value,
-        content: &Map<String, Value>,
+        mut content: Map<String, Value>,
     ) -> Result<Option<Value>, NotOffered> {
         let (mut answers, mut annotations) = (Map::new(), Map::new());
         for ([name, own_name], question) in self.named() {
-            let own = match content.get(&own_name) {
-                None | Some(Value::Null) => "",
-                Some(own) => own.as_str().ok_or(NotOffered)?.trim(),
+            let own = match content.remove(&own_name) {
+                None | Some(Value::Null) => String::new(),
+                Some(Value::String(own)) => own,
+                Some(_) => return Err(NotOffered),
             };
-            let chosen = question.chosen(content.get(&name))?;
-            let Some(reply) = question.reply(&chosen, own) else {
+            let chosen = question.chosen(content.remove(&name).as_ref())?;
+            let Some(reply) = question.reply(&chosen, &own) else {
                 continue;
             };
             let key = &question.question;
@@ -145,15 +147,11 @@ impl Questions {
                 annotations.insert(key.clone(), json!(reply.notes));
             }
         }
-        if answers.is_empty() {
-            return Ok(None);
+        if !content.is_empty() {
+            return Err(NotOffered);
         }
-        let mut input = input.clone();
-        input["answers"] = json!(answers);
-        if !annotations.is_empty() {
-            input["annotations"] = json!(annotations);
-        }
-        Ok(Some(input))
+        let is_answered = !answers.is_empty();
+        Ok(is_answered.then(|| with_answers(input, answers, annotations)))
     }
 }
 
@@ -188,7 +186,7 @@ impl Question {
 
     /// Several options are one text, as in the terminal.
     fn reply(&self, chosen: &[&Choice], own: &str) -> Option<Reply> {
-        let own = Some(own).filter(|own| !own.is_empty());
+        let own = Some(own).filter(|own| !own.trim().is_empty());
         let mut words: Vec<&str> = chosen.iter().map(|option| option.label.as_str()).collect();
         let mut notes = Map::new();
         match own {

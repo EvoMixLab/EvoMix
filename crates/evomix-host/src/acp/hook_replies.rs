@@ -107,15 +107,16 @@ fn refuse_hook_body(state: &RouteState, event: &str, reason: &str, status: Statu
 }
 
 async fn refused_body_reply(state: &RouteState, event: &str) -> Response {
-    if event == "PermissionRequest" {
-        return refuse_permission(state, PERMISSION_UNREADABLE_MESSAGE).await;
+    match event {
+        "PermissionRequest" => refuse_permission(state, PERMISSION_UNREADABLE_MESSAGE).await,
+        "Elicitation" => left_to_the_terminal(),
+        _ => refuse_hook_body(
+            state,
+            event,
+            "body could not be read in full",
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
     }
-    refuse_hook_body(
-        state,
-        event,
-        "body could not be read in full",
-        StatusCode::PAYLOAD_TOO_LARGE,
-    )
 }
 
 async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
@@ -130,17 +131,20 @@ async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
     (StatusCode::OK, Json(reply)).into_response()
 }
 
-/// With an error status, Claude Code asks in its terminal.
 async fn elicitation_reply(state: &RouteState, body: &[u8]) -> Response {
     match serde_json::from_slice(body) {
         Ok(hook) => Json(run_elicitation(&state.flow, hook).await).into_response(),
-        Err(_) => refuse_hook_body(
-            state,
-            "Elicitation",
-            "body does not match its event schema",
-            StatusCode::BAD_REQUEST,
-        ),
+        Err(error) => {
+            // Only the error class is logged, because serde messages can quote the body.
+            tracing::warn!(category = ?error.classify(), "could not read a form of an MCP server");
+            left_to_the_terminal()
+        }
     }
+}
+
+/// Somebody can still answer there, and the conversation has lost nothing. So this is no fault of the session.
+fn left_to_the_terminal() -> Response {
+    Json(json!({})).into_response()
 }
 
 fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Response {

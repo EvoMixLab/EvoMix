@@ -228,6 +228,7 @@ impl SessionEntry {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(slot);
         } else if self.own_work.take_cancel() {
+            self.hooks.note_stop();
             self.spawn_own_work_cancel();
         }
     }

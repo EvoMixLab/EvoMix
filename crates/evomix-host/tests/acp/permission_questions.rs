@@ -92,6 +92,11 @@ fn ask_user_question_and_exit_plan_mode_options_and_decisions() {
     });
     assert_choices_replace_allow_options(&question);
     assert_choice_answers_question(&question);
+    // Claude can fill in these two as well, and would read them as the words of the person.
+    let mut answered = question.clone();
+    answered["answers"] = json!({"Which framework?": "React", "To production?": "Yes"});
+    answered["annotations"] = json!({"Which framework?": {"notes": "And to production"}});
+    assert_choice_answers_question(&answered);
     assert_only_one_answer_is_supported(&question);
     assert_eq!(
         multi_question_deny_reply().pointer("/hookSpecificOutput/decision"),

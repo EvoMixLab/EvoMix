@@ -1,10 +1,15 @@
 //! What an MCP server of Claude Code asks a person. It comes through a hook of its own.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use evomix_host::acp::{BoxFuture, DriverError};
 use serde_json::{Value, json};
 
 use crate::TestResult;
-use crate::mock_driver::MockDriver;
+use crate::mock_driver::{MockDriver, MockSessionRecord};
 use crate::permission_hook::PostedHook;
+use crate::wire_frames::{has_method, written_frames};
 use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
 
@@ -136,16 +141,55 @@ async fn what_the_client_cannot_show_stays_in_the_terminal() -> TestResult {
     Ok(())
 }
 
+/// Only the question is left to the terminal. The session goes on, although it has lost a hook.
 #[tokio::test]
-async fn a_hook_that_nobody_can_read_goes_to_the_terminal() -> TestResult {
-    let session = WireSession::with_forms(fast_config()).await?;
-    let mut body = asked_by_a_server("form")?;
-    body["message"] = Value::Null;
-    assert_eq!(post(&session, body)?.reply().await?.status, 400);
-    let mut body = asked_by_a_server("form")?;
-    body["requested_schema"] = Value::Null;
-    assert_eq!(post(&session, body)?.reply().await?.json()?, json!({}));
-    assert!(session.client.agent_requests(FORM).is_empty());
+async fn what_nobody_can_read_stays_in_the_terminal_too() -> TestResult {
+    let mut without_message = asked_by_a_server("form")?;
+    without_message["message"] = Value::Null;
+    let mut without_fields = asked_by_a_server("form")?;
+    without_fields["requested_schema"] = Value::Null;
+    for elicitation in [Value::Null, json!({"form": {}})] {
+        let capabilities = json!({ "elicitation": elicitation });
+        let session =
+            WireSession::with_capabilities(MockDriver::new(), fast_config(), capabilities).await?;
+        for body in [&without_message, &without_fields] {
+            let reply = post(&session, body.clone())?.reply().await?;
+            assert_eq!((reply.status, reply.json()?), (200, json!({})), "{body}");
+        }
+        assert!(session.client.agent_requests(FORM).is_empty());
+        let prompt = session.prompt("go on").await?;
+        assert_eq!(prompt["result"]["stopReason"], json!("end_turn"));
+        session.client.shutdown_and_join().await??;
+    }
+    Ok(())
+}
+
+/// Posts the hook in a task of its own, and gives a form that does not wait the time to overtake the answer.
+fn ask_during_create(
+    record: Arc<MockSessionRecord>,
+) -> BoxFuture<'static, Result<(), DriverError>> {
+    Box::pin(async move {
+        if let (Ok(url), Ok(body)) = (record.hook_url("Elicitation"), asked_by_a_server("form")) {
+            let _hook = PostedHook::post(url, body);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Ok(())
+    })
+}
+
+/// What is still on its way to the client comes first.
+#[tokio::test]
+async fn a_form_does_not_overtake_what_was_sent_before_it() -> TestResult {
+    let driver = MockDriver::new();
+    driver.on_create(ask_during_create);
+    let capabilities = json!({"elicitation": {"form": {}}});
+    let session = WireSession::with_capabilities(driver, fast_config(), capabilities).await?;
+    session.client.agent_request(FORM, 0).await?;
+    let frames = written_frames(&session.client)?;
+    let position = |is_it: &dyn Fn(&Value) -> bool| frames.iter().position(is_it);
+    let opened = position(&|frame| frame["result"]["sessionId"] == json!(session.id));
+    let asked = position(&|frame| has_method(frame, FORM));
+    assert!(opened.is_some() && opened < asked, "{frames:?}");
     session.client.shutdown_and_join().await??;
     Ok(())
 }

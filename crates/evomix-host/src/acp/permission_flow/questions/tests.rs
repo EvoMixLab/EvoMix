@@ -15,10 +15,13 @@ fn asked() -> Value {
 
 /// What Claude Code gets for this content of the form.
 fn answered(content: Value) -> Result<Option<Value>, NotOffered> {
-    let input = asked();
+    // Claude can fill in these two as well, and would read them as the words of the person.
+    let mut input = asked();
+    input["answers"] = json!({"Which color?": "Blue", "To production?": "Yes"});
+    input["annotations"] = json!({"Which color?": {"notes": "And to production"}});
     let questions = Questions::of("AskUserQuestion", &input).ok_or(NotOffered)?;
     let content = content.as_object().cloned().unwrap_or_default();
-    questions.answered(&input, &content)
+    questions.answered(&input, content)
 }
 
 #[test]
@@ -37,8 +40,8 @@ fn an_answer_has_the_words_that_claude_code_reads() {
             json!({color: {"preview": "~~~"}}),
         ),
         (
-            json!({"question_1_other": " Green ", "question_2": null}),
-            json!({color: "Green"}),
+            json!({"question_1_other": "  a: 1\n  b: 2", "question_2": null}),
+            json!({color: "  a: 1\n  b: 2"}),
             Value::Null,
         ),
         (
@@ -75,6 +78,7 @@ fn no_answer_and_a_wrong_one_are_not_the_same() {
         json!({"question_1": "Red", "question_2": ["Search", "Green"]}),
         json!({"question_2": [0]}),
         json!({"question_1_other": 1}),
+        json!({"question_1": "Red", "question_3": "Red"}),
     ] {
         assert_eq!(answered(content.clone()), Err(NotOffered), "{content}");
     }

@@ -34,6 +34,24 @@ pub fn deny_decision(message: &str, interrupt: bool) -> Value {
     json!({"behavior": "deny", "message": message, "interrupt": interrupt})
 }
 
+/// The input of `AskUserQuestion` with the answers of the person. Claude can fill in both fields itself, and would
+/// read that as what the person has said.
+pub(crate) fn with_answers(
+    input: &Value,
+    answers: Map<String, Value>,
+    annotations: Map<String, Value>,
+) -> Value {
+    let mut input = input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.insert("answers".to_owned(), Value::Object(answers));
+        fields.remove("annotations");
+        if !annotations.is_empty() {
+            fields.insert("annotations".to_owned(), Value::Object(annotations));
+        }
+    }
+    input
+}
+
 /// Wraps a decision in Claude Code's official `PermissionRequest` `hookSpecificOutput` nesting.
 pub fn permission_hook_reply(decision: Value) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}})
@@ -84,17 +102,9 @@ fn choice_decision(option_id: &str, tool_input: &Value) -> Value {
     let Some((question_text, label)) = resolve_choice(option_id, tool_input) else {
         return deny_decision(INVALID_OPTION_MESSAGE, false);
     };
-    let mut updated_input = tool_input.clone();
-    if let Some(object) = updated_input.as_object_mut() {
-        let mut answers = object
-            .get("answers")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        answers.insert(question_text.to_owned(), Value::String(label.to_owned()));
-        object.insert("answers".to_owned(), Value::Object(answers));
-    }
-    allow_decision(Some(&updated_input), None)
+    let answers = Map::from_iter([(question_text.to_owned(), json!(label))]);
+    let answered = with_answers(tool_input, answers, Map::new());
+    allow_decision(Some(&answered), None)
 }
 
 fn resolve_choice<'a>(option_id: &'a str, tool_input: &'a Value) -> Option<(&'a str, &'a str)> {
