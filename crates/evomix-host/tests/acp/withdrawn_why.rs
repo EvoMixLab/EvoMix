@@ -6,6 +6,7 @@ use evomix_host::acp::AcpServerConfig;
 use serde_json::{Value, json};
 
 use crate::TestResult;
+use crate::cancel::driver_waiting_for_cancel;
 use crate::http_client::post_url;
 use crate::mock::eventually;
 use crate::permission_hook::PostedHook;
@@ -65,8 +66,11 @@ async fn a_hook_that_hangs_up_has_been_answered_elsewhere() -> TestResult {
 
 #[tokio::test]
 async fn the_end_of_a_turn_ends_all_its_questions() -> TestResult {
+    let forms = json!({"elicitation": {"form": {}}});
     for what in ASKED {
-        let session = WireSession::with_forms(fast_config()).await?;
+        let driver = driver_waiting_for_cancel();
+        let session = WireSession::with_capabilities(driver, fast_config(), forms.clone()).await?;
+        let prompt = session.start_prompt("work", 1).await?;
         let (hook, request) = ask(&session, what).await?;
         session.cancel().await?;
         let reply = hook.reply().await?.json()?;
@@ -76,6 +80,7 @@ async fn the_end_of_a_turn_ends_all_its_questions() -> TestResult {
             _ => &output["decision"]["behavior"],
         };
         assert!(*said == "cancel" || *said == "deny", "{what}: {reply}");
+        prompt.wait().await?;
         assert_eq!(why(&session, &request).await?, json!("over"), "{what}");
         session.client.shutdown_and_join().await??;
     }
