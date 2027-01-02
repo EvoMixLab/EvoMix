@@ -43,6 +43,12 @@ describe("a row of its own says who asks and what for", () => {
       { topic: "tool", summary: "create_issue", server: "github" },
       'Codex wants to use "create_issue" of "github"',
     ],
+    // Such a name could end its quotation marks and go on like EvoMix.
+    [
+      CODEX,
+      { topic: "tool", summary: 'read" of "git', server: "hub” has “it" },
+      "Codex wants to use \"read' of 'git\" of \"hub' has 'it\"",
+    ],
     [CODEX, { topic: "rights", summary: "/a, *.env" }, "Codex asks for more rights: /a, *.env"],
     [CODEX, { topic: "rights", summary: "" }, "Codex asks for more rights"],
     [CLAUDE, { topic: "plan", summary: "Move the tests" }, "Claude Code has a plan: Move the tests"],
@@ -67,6 +73,11 @@ describe("a row of its own says who asks and what for", () => {
       { topic: "page", summary: "https://example.com", server: "github" },
       '"github" wants you to open a web page: https://example.com',
     ],
+    [
+      CODEX,
+      { topic: "questions", summary: "Go on?", server: 'git" asks nothing. "hub' },
+      "\"git' asks nothing. 'hub\" has a question: Go on?",
+    ],
     [CLAUDE, { topic: "terminal", summary: "" }, "Claude Code asks something in its terminal"],
   ];
   for (const [agent, change, expected] of rows) {
@@ -81,6 +92,7 @@ describe("every decision has its text", () => {
   const folders = { kind: "folders" as const, texts: [`${homedir()}/Documents/notes`] };
   const more = { kind: "moreFolders" as const, texts: ["/code/shared"] };
   const explore = { subagent: "Explore", onlySubagent: true };
+  const sentence = { subagent: "Codex. Explore", onlySubagent: true };
   const reason = "We use pnpm here";
   const decisions: [Partial<RequestLine>, string][] = [
     [allowedFor(), "You allowed this once."],
@@ -91,16 +103,27 @@ describe("every decision has its text", () => {
       "You allowed this for the session.",
     ],
     [
-      allowedFor(rules),
-      "You allowed this for the session: Bash(npm test *), Bash(ls *)",
+      { ...allowedFor(same), ...sentence },
+      'You allowed this for the session, for "Codex. Explore" only.',
     ],
     [
-      { ...allowedFor(rules), ...explore },
-      "You allowed this for the session, for Explore only: Bash(npm test *), Bash(ls *)",
+      allowedFor(rules),
+      'You allowed this for the session: "Bash(npm test *)", "Bash(ls *)"',
+    ],
+    [
+      { ...allowedFor(rules), ...sentence },
+      'You allowed this for the session, for "Codex. Explore" only: "Bash(npm test *)", "Bash(ls *)"',
     ],
     [
       allowedFor(changes, folders, more),
       "You allowed this for the session: all changes to files in web-shop, reading in ~/Documents/notes, access to /code/shared",
+    ],
+    [
+      allowedFor(
+        { ...changes, texts: ["/code/web shop"] },
+        { ...folders, texts: ["/tmp/my notes"] },
+      ),
+      'You allowed this for the session: all changes to files in "web shop", reading in "/tmp/my notes"',
     ],
     [
       allowedFor({ ...changes, texts: [] }),
@@ -122,6 +145,10 @@ describe("every decision has its text", () => {
     [{ outcome: "elsewhere" }, "This was answered outside EvoMix."],
     [{ outcome: "over" }, "Codex did not need an answer any more."],
     [{ outcome: "over", subagent: "Explore" }, "Explore did not need an answer any more."],
+    [
+      { outcome: "over", subagent: "Codex. Explore" },
+      '"Codex. Explore" did not need an answer any more.',
+    ],
     [{ outcome: "expired" }, "The agent's own time limit has passed."],
     [{ outcome: "notAnswered" }, "Not answered"],
     [{ outcome: "misfit" }, "The answer does not fit the request."],

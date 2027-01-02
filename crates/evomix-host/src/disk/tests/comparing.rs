@@ -110,11 +110,13 @@ fn crlf_and_lf_are_different_line_ends() -> TestResult {
 fn a_change_the_adapter_could_not_compare_is_left_as_given() -> TestResult {
     let (_dir, folder) = temp_folder()?;
     fs::write(folder.join("a.txt"), "one\n")?;
-    let mut changing = edit("a.txt", EditKind::Change, "-x\n+y\n");
-    changing.not_compared = Some(NotCompared::NotFound);
-    let edits = Session::new(&folder)?.files(vec![changing])?;
-    assert!(matches!(edits[0].kind, EditKind::Change));
-    assert!(matches!(edits[0].not_compared, Some(NotCompared::NotFound)));
-    assert_eq!(edits[0].difference, "-x\n+y\n");
+    for kind in [EditKind::Change, EditKind::Create] {
+        let mut changing = edit("a.txt", kind, "+y\n");
+        changing.not_compared = Some(NotCompared::Unclear);
+        let edits = Session::new(&folder)?.files(vec![changing])?;
+        assert!(matches!(edits[0].kind, EditKind::Change));
+        assert!(matches!(edits[0].not_compared, Some(NotCompared::Unclear)));
+        assert_eq!(edits[0].difference, "+y\n");
+    }
     Ok(())
 }

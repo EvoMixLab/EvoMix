@@ -106,12 +106,9 @@ impl FlowInner {
         self.end_all_pending(&self.turn_cancelled);
     }
 
-    pub(crate) fn cancel_own_work(&self) {
+    pub(crate) fn cancel_own_work(self: &Arc<Self>) -> Stopping {
         self.end_all_pending(&self.own_work_cancelled);
-    }
-
-    pub(crate) fn own_work_has_stopped(&self) {
-        self.own_work_cancelled.store(false, Ordering::SeqCst);
+        Stopping(self.clone())
     }
 
     /// The flag is set first, so a hook that subscribes after the epoch moves still sees it.
@@ -139,6 +136,15 @@ impl FlowInner {
     fn questions_in(&self, tool: &str, input: &Value) -> Option<Questions> {
         let questions = self.config.forms.fields.then(|| Questions::of(tool, input));
         questions.flatten()
+    }
+}
+
+/// Until this is dropped, Claude Code stops what it has begun itself, and nobody is asked.
+pub(crate) struct Stopping(Arc<FlowInner>);
+
+impl Drop for Stopping {
+    fn drop(&mut self) {
+        self.0.own_work_cancelled.store(false, Ordering::SeqCst);
     }
 }
 

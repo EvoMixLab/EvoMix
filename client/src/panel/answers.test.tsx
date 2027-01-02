@@ -11,6 +11,7 @@ import {
   file,
   files,
   MORE_WAYS,
+  offer,
   openPanel,
   PANEL,
   REFUSE,
@@ -33,6 +34,7 @@ async function writeReason(app: App) {
   await app.press(MORE_WAYS);
   await app.press(WITH_REASON);
   await app.waitFor(FIELD);
+  await calm(app);
 }
 
 describe("a yes", () => {
@@ -60,8 +62,8 @@ describe("a yes", () => {
   });
 
   test("says how far it goes for a subagent, for any folder and for files", async () => {
-    const offers = [{ kind: "sameCommand" as const, texts: [] }];
-    const same = [{ kind: "sameFiles" as const, texts: [] }];
+    const offers = [offer("sameCommand")];
+    const same = [offer("sameFiles")];
     const { app } = await openPanel({
       2: command({ offers, onlySubagent: true, subagent: exact("Explore") }),
       3: files([file(), file({ path: exact("/code/web-shop/b.ts") })], { offers: same }),
@@ -148,12 +150,16 @@ describe("a no", () => {
     expect(app.value(COMPOSER)).toBe("");
   });
 
-  test("can be taken back before it is sent", async () => {
+  test("can be taken back before it is sent, and keeps what was written", async () => {
     const { app, given } = await openPanel({ 2: command() });
 
-    await writeReason(app);
-    await app.keyboard.press("escape");
-    await app.waitFor(FIELD, { state: "gone" });
+    for (const before of ["", "We use pnpm here"]) {
+      await writeReason(app);
+      expect(app.value(FIELD)).toBe(before);
+      if (!before) await app.type(FIELD, "We use pnpm here");
+      await app.keyboard.press("escape");
+      await app.waitFor(FIELD, { state: "gone" });
+    }
     await calm(app);
     await app.press(ALLOW);
 

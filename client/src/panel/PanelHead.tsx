@@ -1,12 +1,20 @@
 import {
+  Cable,
   ChevronLeft,
   ChevronRight,
   FileMinus2,
   FileOutput,
   FilePenLine,
   FilePlus2,
+  FileSearch,
+  Globe,
+  Keyboard,
+  ListChecks,
   Maximize2,
   Minimize2,
+  Plug,
+  ShieldQuestionMark,
+  SquareTerminal,
   Terminal,
 } from "lucide";
 import type { IconNode } from "lucide";
@@ -24,6 +32,14 @@ const ICONS: Partial<Record<RequestTopic, IconNode>> = {
   change: FilePenLine,
   delete: FileMinus2,
   move: FileOutput,
+  input: Keyboard,
+  read: FileSearch,
+  fetch: Globe,
+  connect: Cable,
+  tool: Plug,
+  rights: ShieldQuestionMark,
+  plan: ListChecks,
+  terminal: SquareTerminal,
 };
 
 export interface PanelHeadProps {

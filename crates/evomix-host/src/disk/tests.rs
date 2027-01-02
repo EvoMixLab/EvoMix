@@ -9,12 +9,12 @@ use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use evomix_protocol::{About, Action, Approval, EditKind, FileEdit, Refusals, Request};
-
 use super::diff::unified;
 use super::lead::Session;
-use super::{Disk, TIMED_OUT};
+use super::{Disk, Refusal, TIMED_OUT, batch_deadline};
+use crate::attachments::disks::Disks;
 use crate::{Event, Step};
+use evomix_protocol::{About, Action, Approval, EditKind, FileEdit, Refusals, Request};
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
@@ -218,8 +218,8 @@ fn no_change_is_no_difference() {
 
 #[tokio::test]
 async fn a_step_without_requests_to_change_files_is_not_looked_at() {
-    let checked = Disk::new(PathBuf::from("/nonexistent"))
-        .check(&step_with(Vec::new()))
+    let checked = Disk::new(PathBuf::from("/nonexistent"), Disks::new())
+        .check(&step_with(Vec::new()), batch_deadline())
         .await;
     assert!(checked.is_empty());
 }
@@ -230,7 +230,9 @@ async fn a_request_to_change_files_comes_back_with_the_difference_on_the_disk() 
     fs::write(folder.join("a.txt"), "one\ntwo\n")?;
     let creating = edit("a.txt", EditKind::Create, "+one\n+three\n");
     let step = step_with(vec![asking("go", Action::Files(vec![creating]))]);
-    let checked = Disk::new(folder).check(&step).await;
+    let checked = Disk::new(folder, Disks::new())
+        .check(&step, batch_deadline())
+        .await;
     let Some(Ok(Action::Files(edits))) = checked.get("go") else {
         return Err("the request got no answer from the disk".into());
     };
@@ -241,7 +243,7 @@ async fn a_request_to_change_files_comes_back_with_the_difference_on_the_disk() 
 
 #[tokio::test(start_paused = true)]
 async fn a_disk_with_no_free_thread_gives_each_request_the_reason() -> TestResult {
-    let disk = Disk::new(PathBuf::from("/nonexistent"));
+    let disk = Disk::new(PathBuf::from("/nonexistent"), Disks::new());
     let free = u32::try_from(disk.disks.threads.available_permits())?;
     let _busy = disk.disks.threads.clone().acquire_many_owned(free).await?;
     let step = step_with(vec![
@@ -254,13 +256,46 @@ async fn a_disk_with_no_free_thread_gives_each_request_the_reason() -> TestResul
             Action::Files(vec![edit("b.txt", EditKind::Create, "+two\n")]),
         ),
     ]);
-    let checked = disk.check(&step).await;
+    let checked = disk.check(&step, batch_deadline()).await;
     for id in ["first", "second"] {
         assert_eq!(
-            checked[id].as_ref().err().map(String::as_str),
-            Some(TIMED_OUT),
+            checked[id],
+            Err(Refusal::Reason(TIMED_OUT.to_owned())),
             "{id}"
         );
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn changes_that_are_too_big_together_are_refused() -> TestResult {
+    let (_dir, folder) = temp_folder()?;
+    // Each change replaces the whole file, so nine of them are more than one request may hold.
+    fs::write(folder.join("a.txt"), "x".repeat(4 * 1024 * 1024))?;
+    let creating = (0..9)
+        .map(|_| edit("a.txt", EditKind::Create, "+one\n"))
+        .collect();
+    let step = step_with(vec![asking("go", Action::Files(creating))]);
+    let checked = Disk::new(folder, Disks::new())
+        .check(&step, batch_deadline())
+        .await;
+    assert_eq!(checked["go"], Err(Refusal::TooBig));
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn runs_share_the_threads_that_wait_for_disks() -> TestResult {
+    let threads = Disks::new();
+    let free = u32::try_from(threads.threads.available_permits())?;
+    let _busy = threads.threads.clone().acquire_many_owned(free).await?;
+    let step = step_with(vec![asking(
+        "go",
+        Action::Files(vec![edit("a.txt", EditKind::Create, "+one\n")]),
+    )]);
+    // Another run, with its own disk object, gets no thread from the pool that is busy.
+    let checked = Disk::new(PathBuf::from("/nonexistent"), threads.clone())
+        .check(&step, batch_deadline())
+        .await;
+    assert_eq!(checked["go"], Err(Refusal::Reason(TIMED_OUT.to_owned())));
     Ok(())
 }

@@ -21,6 +21,31 @@ pub struct Offer {
     pub option: String,
 }
 
+/// Where the permissions of the session count.
+pub struct Folders {
+    /// The folder of the session, and those that people have added.
+    lasting: Vec<String>,
+    /// Where Claude Code works now, if that is somewhere else, such as a worktree.
+    current: Vec<String>,
+}
+
+impl Folders {
+    pub fn new(lasting: Vec<String>, places: impl IntoIterator<Item = String>) -> Self {
+        let mut current = Vec::new();
+        for place in places {
+            if !is_in(&lasting, &place) && !is_in(&current, &place) {
+                current.push(place);
+            }
+        }
+        Self { lasting, current }
+    }
+}
+
+fn is_in(folders: &[String], place: &str) -> bool {
+    let mut folders = folders.iter();
+    folders.any(|folder| Path::new(place).starts_with(folder))
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Update {
@@ -47,13 +72,12 @@ struct Addition {
     directories: Vec<String>,
 }
 
-/// Leaves out whatever EvoMix cannot show. `tool` is the one that Claude Code wants to use, and `folders`
-/// are those of the session.
+/// Leaves out whatever EvoMix cannot show. `tool` is the one that Claude Code wants to use.
 pub fn read(
     options: &[PermissionOption],
     tool: &str,
     action: &Action,
-    folders: &[String],
+    folders: &Folders,
 ) -> Vec<Offer> {
     let offers = options.iter().filter_map(|option| {
         let suggestion = option.meta.as_ref()?.get(SUGGESTION_META_KEY)?;
@@ -72,29 +96,25 @@ pub fn read(
     offers.collect()
 }
 
-/// Claude Code protects `.claude`, but not its worktrees there, so nobody would expect those.
-pub fn covers(folder: &str, place: &str) -> bool {
-    let rest = Path::new(place).strip_prefix(folder);
-    rest.is_ok_and(|rest| !rest.to_string_lossy().contains(".claude/worktrees/"))
-}
-
-fn all_edits(suggestion: &Value, folders: &[String]) -> Option<Grant> {
+fn all_edits(suggestion: &Value, folders: &Folders) -> Option<Grant> {
     let expected = json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]);
     (*suggestion == expected).then(|| Grant::FileChanges {
-        folders: folders.to_vec(),
+        folders: [&folders.lasting[..], &folders.current[..]].concat(),
         commands: COMMANDS.map(str::to_owned).to_vec(),
     })
 }
 
-/// Only names those that are not known yet, because the others change nothing.
-fn more_folders(suggestion: &Value, known: &[String]) -> Option<Grant> {
+/// Only if it changes something now.
+fn more_folders(suggestion: &Value, known: &Folders) -> Option<Grant> {
     let additions = Vec::<Addition>::deserialize(suggestion).ok()?;
     let is_added = |one: &Addition| one.kind == "addDirectories" && one.destination == "session";
     let is_all_added = additions.iter().all(is_added);
-    let is_new = |folder: &String| !known.iter().any(|one| Path::new(folder).starts_with(one));
     let folders = additions.into_iter().flat_map(|one| one.directories);
-    let folders: Vec<_> = folders.filter(is_new).collect();
-    (is_all_added && !folders.is_empty()).then_some(Grant::MoreFolders(folders))
+    let folders: Vec<_> = folders
+        .filter(|folder| !is_in(&known.lasting, folder))
+        .collect();
+    let is_new = folders.iter().any(|folder| !is_in(&known.current, folder));
+    (is_all_added && is_new).then_some(Grant::MoreFolders(folders))
 }
 
 fn rules(suggestion: &Value, tool: &str, action: &Action) -> Option<Grant> {
