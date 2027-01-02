@@ -22,6 +22,7 @@ mod hook_overflow;
 mod hook_replies;
 pub mod hook_types;
 mod late_orphans;
+mod notice_tasks;
 mod outbound_budget;
 pub mod outgoing;
 mod permission_channel;

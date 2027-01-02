@@ -5,7 +5,6 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
 
 use crate::acp::driver::DriverError;
 use crate::acp::session_entry::{PROMPT_STOP_WAIT, SessionEntry, lock};
@@ -51,16 +50,16 @@ impl SessionEntry {
         }
     }
 
-    /// Closes a session that no client awaits. Returns the task that sends the failure or the lost updates to the
-    /// client, which a connection that ends waits for.
+    /// Closes a session that no client awaits. The failure or the lost updates are sent to the client in a task that
+    /// the connection tracks, and a connection that ends waits for it.
     ///
     /// A failed driver close is kept for the next close to report, unless the notice has already named it.
-    pub async fn close_unawaited(&self, close_deadline: Duration) -> Option<JoinHandle<()>> {
+    pub async fn close_unawaited(&self, close_deadline: Duration) {
         self.mark_closed();
         self.hooks.close();
         if !self.claim_driver_close() {
             self.wait_driver_close_finished().await;
-            return None;
+            return;
         }
         // Dropped after the notice and the failure are settled, so a waiter that wakes finds both.
         let _finished = DriverCloseFinished(&self.close_finished);
@@ -71,9 +70,8 @@ impl SessionEntry {
             Ok(()) => self.loss.end_unawaited(None),
             Err(error) => {
                 tracing::warn!(%error, "driver close failed");
-                let notice = self.loss.end_unawaited(Some(&error));
+                self.loss.end_unawaited(Some(&error));
                 *lock(&self.close_failure) = Some(error);
-                notice
             }
         }
     }
@@ -149,7 +147,7 @@ impl SessionEntry {
     }
 
     /// Stops the forwarder and waits until it has ended, so that every update it still held is counted as lost.
-    async fn stop_queue(&self) {
+    pub(crate) async fn stop_queue(&self) {
         let task = lock(&self.forwarder_task).take();
         if let Some(task) = task {
             task.abort();

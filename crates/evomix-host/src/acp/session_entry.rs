@@ -11,7 +11,7 @@ use crate::acp::driver::{DriverError, DriverSession};
 use crate::acp::error::AGENT_ENDED;
 use crate::acp::fault_notice::{FaultNotice, send_notice};
 use crate::acp::hooks::HookReceiver;
-use crate::acp::outgoing::{CLOSE_UPDATE_WAIT, OwnWorkState, UpdateLoss, UpdateSender};
+use crate::acp::outgoing::{CLOSE_UPDATE_WAIT, Notice, OwnWorkState, UpdateLoss, UpdateSender};
 use crate::acp::tools::ToolHandle;
 use crate::acp::turn_control::{DriverPrompt, TurnControl};
 
@@ -322,16 +322,22 @@ impl SessionEntry {
         says_end
     }
 
-    /// Tells a client that asked that Claude Code has ended, and returns once the notice has gone out.
+    /// Tells a client that asked that Claude Code has ended, after the updates that came before it, and returns once the
+    /// notice has gone out. The notice does not wait in the queue, because the window for the updates could drop it.
     pub(crate) async fn say_agent_end(&self, detail: &str) {
-        let said = async {
-            self.updates.problem(AGENT_ENDED, detail).await?;
-            // An answer does not wait for the queue of updates, so it could overtake the notice.
-            self.updates.flush().await
-        };
-        if let Err(error) = said.await {
-            tracing::warn!(%error, "agent_ended notice not sent");
+        // Opened here as well: a flush that starts before the window opens is not bounded by it.
+        self.loss.start_window();
+        if let Err(error) = self.updates.flush().await {
+            tracing::warn!(%error, "the updates before agent_ended were not all sent");
+            // Nothing still queued may come after the notice, so the queue stops and counts what it holds as lost.
+            self.stop_queue().await;
         }
+        self.loss
+            .tell_now(Notice::Problem {
+                kind: AGENT_ENDED.to_owned(),
+                detail: detail.to_owned(),
+            })
+            .await;
     }
 
     /// Waits until the end of the session has settled: its driver's close, or the window for its last updates, whichever

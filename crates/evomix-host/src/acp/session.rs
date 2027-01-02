@@ -357,20 +357,12 @@ impl ConnectionState {
             let deadline = self.config.close_deadline;
             set.spawn(async move { entry.close_unawaited(deadline).await });
         }
-        let mut notices = Vec::new();
         while let Some(joined) = set.join_next().await {
-            match joined {
-                Ok(Some(notice)) => notices.push(notice),
-                Ok(None) => {}
-                Err(error) => tracing::warn!(%error, "session close task failed"),
+            if let Err(error) = joined {
+                tracing::warn!(%error, "session close task failed");
             }
         }
-        let _ = tokio::time::timeout(CLOSE_UPDATE_WAIT, async {
-            for notice in notices {
-                let _ = notice.await;
-            }
-        })
-        .await;
+        self.outbound.settle_notices(CLOSE_UPDATE_WAIT).await;
         self.outbound.close();
     }
 }

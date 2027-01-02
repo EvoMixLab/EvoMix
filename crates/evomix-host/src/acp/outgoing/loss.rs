@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use agent_client_protocol::Client;
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::SessionId;
-use tokio::task::JoinHandle;
+use tokio::sync::oneshot;
 use tokio::time::{Duration, Instant, error::Elapsed};
 
 use super::{Notice, send_notification_now};
@@ -167,9 +167,8 @@ impl UpdateLoss {
     }
 
     /// Ends a session that no client asked to close. A failed driver close is reported as `close_failed`, and lost
-    /// updates as `updates_lost`, once. Returns the task that sends the notice, so that a connection that ends can
-    /// wait for it.
-    pub(crate) fn end_unawaited(&self, driver: Option<&DriverError>) -> Option<JoinHandle<()>> {
+    /// updates as `updates_lost`, once. The connection tracks the notice, so that a connection that ends waits for it.
+    pub(crate) fn end_unawaited(&self, driver: Option<&DriverError>) {
         let (lost, told) = {
             let mut state = lock(&self.state);
             state.ended = true;
@@ -179,9 +178,12 @@ impl UpdateLoss {
             Some(error) => Some(close_failed_notice(error, lost)),
             None if lost && !told => Some(updates_lost_notice()),
             None => None,
-        }?;
+        };
+        let Some(notice) = notice else {
+            return;
+        };
         lock(&self.state).told = true;
-        self.tell(notice)
+        self.tell(notice);
     }
 
     /// Marks a session that never reached its client, such as a start that was refused: nothing is sent about it.
@@ -192,7 +194,8 @@ impl UpdateLoss {
     }
 
     /// Sends a notice in a task of its own, which waits for the client to read for as long as the connection lasts.
-    fn tell(&self, notice: Notice) -> Option<JoinHandle<()>> {
+    /// The connection tracks that task. The receiver resolves once the connection's writer has taken the notice.
+    fn tell(&self, notice: Notice) -> Option<oneshot::Receiver<()>> {
         let report = self.report.as_ref()?;
         if lock(&self.state).silent || !notice.asked_for(report.notices) {
             return None;
@@ -206,9 +209,21 @@ impl UpdateLoss {
         };
         let connection = report.connection.clone();
         let outbound = report.outbound.clone();
-        Some(tokio::spawn(async move {
+        let (done, taken) = oneshot::channel();
+        let task = tokio::spawn(async move {
             send_notification_now(&connection, message, &outbound, || {}).await;
-        }))
+            let _ = done.send(());
+        });
+        report.outbound.track_notice(task);
+        Some(taken)
+    }
+
+    /// Sends a notice outside the queue of updates, so that no window can drop it, and returns once the connection has
+    /// taken it. Like an answer, it waits for the client for as long as the connection lasts.
+    pub(crate) async fn tell_now(&self, notice: Notice) {
+        if let Some(taken) = self.tell(notice) {
+            let _ = taken.await;
+        }
     }
 }
 

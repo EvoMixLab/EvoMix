@@ -185,11 +185,11 @@ fn driver_sending_updates(sent: Arc<AtomicUsize>, finished: Arc<AtomicBool>) -> 
 }
 
 /// A client that has sent a prompt and reads nothing from then on.
-struct StalledClient {
-    serving: JoinHandle<agent_client_protocol::Result<()>>,
-    lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
-    client_write: WriteHalf<DuplexStream>,
-    session_id: Value,
+pub(crate) struct StalledClient {
+    pub(crate) serving: JoinHandle<agent_client_protocol::Result<()>>,
+    pub(crate) lines: Lines<BufReader<ReadHalf<DuplexStream>>>,
+    pub(crate) client_write: WriteHalf<DuplexStream>,
+    pub(crate) session_id: Value,
 }
 
 impl StalledClient {
@@ -201,7 +201,7 @@ impl StalledClient {
         Self::with_prompt_config(driver, capabilities, config).await
     }
 
-    async fn with_prompt_config(
+    pub(crate) async fn with_prompt_config(
         driver: Arc<MockDriver>,
         capabilities: Value,
         config: AcpServerConfig,
@@ -231,7 +231,7 @@ impl StalledClient {
     }
 }
 
-fn text_update(index: usize) -> SessionUpdate {
+pub(crate) fn text_update(index: usize) -> SessionUpdate {
     let text = format!("chunk-{index}:{}", "x".repeat(PAYLOAD_BYTES));
     SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
         text,
