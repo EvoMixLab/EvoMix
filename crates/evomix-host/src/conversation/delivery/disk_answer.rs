@@ -5,7 +5,7 @@ use evomix_protocol::{About, Action, Answer, Approval, Request};
 
 use super::Delivery;
 use crate::disk::UNCHECKED;
-use crate::{Agent, AgentKind, Event, Step};
+use crate::{Agent, Event, Step};
 
 impl<A: Agent> Delivery<A> {
     /// A request to change files gets the answer of the disk. One without an answer is
