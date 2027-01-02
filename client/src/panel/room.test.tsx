@@ -2,10 +2,12 @@ import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import {
   ALLOW,
+  asks,
   calm,
   command,
   COMPOSER,
   exact,
+  offer,
   openPanel,
   PANEL,
   reachAllow,
@@ -73,14 +75,22 @@ describe("the panel", () => {
 
   test("shows its buttons also below long names in the smallest window", async () => {
     const name = (start: string) => exact(`${start}${"_and_more".repeat(12)}`);
-    const asked = tool({ subagent: name("a"), server: name("b"), tool: name("c") });
-    for (const open of [[2], [2, 3]]) {
-      const { app } = await openPanel({ 2: asked, 3: asked }, { width: 720, open });
-      await app.setViewport(720, 480);
-      await app.waitFor(ALLOW);
+    const none = exact("");
+    const address = { start: none, host: name("d"), end: none, technical: null };
+    const connect = { address, protocol: exact("https"), offers: [offer("sameAddress")] };
+    for (const asked of [
+      tool({ subagent: name("a"), server: name("b"), tool: name("c") }),
+      asks("connect", { ...connect, subagent: name("a") }),
+      asks("connect", connect),
+    ]) {
+      for (const open of [[2], [2, 3]]) {
+        const { app } = await openPanel({ 2: asked, 3: asked }, { width: 720, open });
+        await app.setViewport(720, 480);
+        await app.waitFor(ALLOW);
 
-      for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
-      expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+        for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
+        expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+      }
     }
   });
 

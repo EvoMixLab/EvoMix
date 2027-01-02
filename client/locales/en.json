@@ -17,6 +17,7 @@
     "failed": "Failed"
   },
   "separator": " · ",
+  "named": "\"%{name}\"",
   "time": {
     "yesterday": "Yesterday"
   },

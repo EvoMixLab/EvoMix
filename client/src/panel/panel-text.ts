@@ -1,6 +1,6 @@
 import { t } from "nsh/i18n";
 import type { AgentKind, Detail, Exact, OpenRequest, Right } from "evomix-native";
-import { duration, formatCount, list, shortPath } from "../format";
+import { duration, formatCount, list, named, shortPath } from "../format";
 import { spokenText } from "../ui/exact-runs";
 import type { ExactPiece } from "../ui/exact-runs";
 import { title as about, question } from "../components/request-text";
@@ -16,25 +16,29 @@ const MOST_OF_NAMES = 60;
 
 /** Who asks: the agent, or its subagent. */
 export function asker({ subagent }: OpenRequest, agent: string): string {
-  return subagent === null ? agent : shortName(subagent);
+  return subagent === null ? agent : named(shortName(subagent));
 }
 
 const NAMES = ["subagent", "server", "tool"] as const;
 
+/** Where the agent wants to connect to. The titles of other requests do not say it. */
+const hostOf = ({ topic, address }: OpenRequest, most: number) =>
+  topic === "connect" && address ? hostName(address, most) : "";
+
 /** So many letters of each name have room in the title. */
 function share(request: OpenRequest): number {
-  const names = NAMES.flatMap((whose) => request[whose] ?? []);
-  const letters = names.reduce((sum, name) => sum + plain(name).length, 0);
-  return letters > MOST_OF_NAMES ? Math.floor(MOST_OF_NAMES / names.length) : letters;
+  const names = NAMES.flatMap((whose) => request[whose] ?? []).map(plain);
+  const all = [...names, hostOf(request, MOST_OF_NAMES)].filter(Boolean);
+  const letters = all.join("").length;
+  return letters > MOST_OF_NAMES ? Math.floor(MOST_OF_NAMES / all.length) : letters;
 }
 
 function subject(request: OpenRequest): Subject {
-  const { topic, files, subagent, server, tool, address } = request;
+  const { topic, files, subagent, server, tool } = request;
   const most = share(request);
-  const host = topic === "connect" && address ? hostName(address) : "";
   return {
     topic,
-    summary: tool ? shortName(tool, most) : host,
+    summary: tool ? shortName(tool, most) : hostOf(request, most),
     count: files.length,
     subagent: subagent && shortName(subagent, most),
     server: server && shortName(server, most),

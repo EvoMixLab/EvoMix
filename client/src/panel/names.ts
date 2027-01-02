@@ -26,9 +26,9 @@ export function shortName(name: Exact, most = MOST_OF_A_NAME): string {
 }
 
 /** Who is behind an address: its host, or what there is instead if nobody can say which it is. */
-export function hostName({ start, host, technical }: Address): string {
+export function hostName({ start, host, technical }: Address, most = MOST_OF_A_NAME): string {
   const letters = Array.from(plain(host) || (technical ?? ""));
   // The end of a host says whose it is, so a long one loses its beginning.
-  if (letters.length > MOST_OF_A_NAME) return `…${letters.slice(-MOST_OF_A_NAME).join("")}`;
-  return letters.join("") || shortName(start);
+  if (letters.length > most) return `…${letters.slice(-most).join("")}`;
+  return letters.join("") || shortName(start, most);
 }

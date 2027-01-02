@@ -18,7 +18,7 @@ import { RequestFoot } from "./RequestFoot";
 /** Between the panel and the composer. */
 const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
-const LEAST = 300;
+const LEAST = 280;
 /**
  * So much of what is asked stays in view, or a third of the room if that is less, except while
  * somebody writes a reason.
