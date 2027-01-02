@@ -12,7 +12,7 @@ use agent_client_protocol::v1::schema::{
 use evomix_protocol::{About, Answer, Approval, Grant, Refusals, Request, Why};
 use serde_json::{Value, json};
 
-use self::grant::Offer;
+use self::grant::{Folders, Offer};
 use self::marks::Marks;
 use super::{ClaudeCode, failures, message};
 use crate::acp::permissions::{
@@ -120,12 +120,8 @@ impl ClaudeCode {
         let (action, details) = action::read(&tool, input, found, marks.server)?;
         let mut folders = vec![self.folder.display().to_string()];
         folders.extend_from_slice(&self.requests.folders);
-        // All that Claude Code may do also counts where it works, which can be a worktree.
-        for place in [marks.work_folder, marks.folder].into_iter().flatten() {
-            if !folders.iter().any(|folder| grant::covers(folder, &place)) {
-                folders.push(place);
-            }
-        }
+        let places = [marks.work_folder, marks.folder].into_iter().flatten();
+        let folders = Folders::new(folders, places);
         let offers = grant::read(&asked.options, &tool, &action, &folders);
         let has = |id: &str| asked.options.iter().any(|option| is(option, id));
         let call = call.tool_call_id.0.to_string();

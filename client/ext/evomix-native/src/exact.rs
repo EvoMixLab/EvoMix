@@ -58,6 +58,12 @@ pub enum PieceKind {
     Text,
     /// A character that nobody would see, once or several times in a row.
     Character,
+    /// The Return key in an input, once or several times in a row.
+    Return,
+    /// The Tab key in an input, once or several times in a row.
+    Tab,
+    /// The space bar in an input, with nothing to see beside it.
+    Space,
     /// Empty lines. Blanks can be in them.
     EmptyLines,
     /// Normal blanks in a row.
@@ -73,6 +79,8 @@ pub enum PieceKind {
 pub enum Role {
     /// What the person allows, such as a command.
     Allowed,
+    /// What an agent types into a program. Each key shows, because the program acts on it.
+    Typed,
     /// A name, a path or an address. It has one line.
     Name,
     /// What an agent says.
@@ -122,6 +130,15 @@ impl<'text> Part<'text> {
         }
     }
 
+    /// One key, pressed so many times.
+    fn keys(kind: PieceKind, source: &'text str) -> Self {
+        Self {
+            kind,
+            source,
+            count: source.len(),
+        }
+    }
+
     fn length(&self) -> usize {
         match self.kind {
             PieceKind::Text => self.source.len(),
@@ -148,7 +165,7 @@ impl<'text> Part<'text> {
 
 fn parts(text: &str, role: Role) -> Vec<Part<'_>> {
     let (purpose, layout) = match role {
-        Role::Allowed => (Purpose::Allowing, Layout::SeveralLines),
+        Role::Allowed | Role::Typed => (Purpose::Allowing, Layout::SeveralLines),
         Role::Name => (Purpose::Allowing, Layout::OneLine),
         Role::Words | Role::File => (Purpose::Reading, Layout::SeveralLines),
     };
@@ -167,10 +184,10 @@ fn parts(text: &str, role: Role) -> Vec<Part<'_>> {
             }
             visible::Piece::Seen(seen) => {
                 at += seen.len();
-                if role == Role::File {
-                    parts.push(Part::text(seen));
-                } else {
-                    add_lines(&mut parts, seen, start == 0, at == text.len());
+                match role {
+                    Role::File => parts.push(Part::text(seen)),
+                    Role::Typed => add_keys(&mut parts, seen),
+                    _ => add_lines(&mut parts, seen, start == 0, at == text.len()),
                 }
             }
         }
@@ -208,6 +225,33 @@ fn add_lines<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str, begins: bool
         done = last.end;
     }
     add_blanks(parts, &seen[done..]);
+}
+
+/// Adds what somebody would type, with a mark for each key that leaves nothing to see.
+fn add_keys<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str) {
+    let key = |byte: u8| match byte {
+        b'\n' => Some(PieceKind::Return),
+        b'\t' => Some(PieceKind::Tab),
+        _ => None,
+    };
+    let mut at = 0;
+    for run in seen
+        .as_bytes()
+        .chunk_by(|byte, next| key(*byte) == key(*next))
+    {
+        let source = &seen[at..at + run.len()];
+        at += run.len();
+        if let Some(kind) = key(run[0]) {
+            parts.push(Part::keys(kind, source));
+            continue;
+        }
+        // Nobody sees the spaces at the end.
+        let (words, spaces) = source.split_at(source.trim_end_matches(' ').len());
+        add_blanks(parts, words);
+        if !spaces.is_empty() {
+            parts.push(Part::keys(PieceKind::Space, spaces));
+        }
+    }
 }
 
 /// Adds lines, with a mark for many blanks in one of them.
