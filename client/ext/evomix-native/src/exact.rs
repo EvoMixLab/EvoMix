@@ -60,6 +60,10 @@ pub enum PieceKind {
     Character,
     /// The Return key in an input, once or several times in a row.
     Return,
+    /// The Tab key in an input, once or several times in a row.
+    Tab,
+    /// The space bar in an input, with nothing to see beside it.
+    Space,
     /// Empty lines. Blanks can be in them.
     EmptyLines,
     /// Normal blanks in a row.
@@ -75,7 +79,7 @@ pub enum PieceKind {
 pub enum Role {
     /// What the person allows, such as a command.
     Allowed,
-    /// What an agent types into a program. A Return shows, because it hands over what stands before it.
+    /// What an agent types into a program. Each key shows, because the program acts on it.
     Typed,
     /// A name, a path or an address. It has one line.
     Name,
@@ -173,7 +177,7 @@ fn parts(text: &str, role: Role) -> Vec<Part<'_>> {
                 at += seen.len();
                 match role {
                     Role::File => parts.push(Part::text(seen)),
-                    Role::Typed => add_returns(&mut parts, seen),
+                    Role::Typed => add_keys(&mut parts, seen),
                     _ => add_lines(&mut parts, seen, start == 0, at == text.len()),
                 }
             }
@@ -214,23 +218,28 @@ fn add_lines<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str, begins: bool
     add_blanks(parts, &seen[done..]);
 }
 
-/// Adds what somebody would type, with a mark for each Return.
-fn add_returns<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str) {
+/// Adds what somebody would type, with a mark for each key that leaves nothing to see.
+fn add_keys<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str) {
+    let key = |byte: u8| match byte {
+        b'\n' => Some(PieceKind::Return),
+        b'\t' => Some(PieceKind::Tab),
+        _ => None,
+    };
     let mut at = 0;
     for run in seen
         .as_bytes()
-        .chunk_by(|byte, next| (*byte == b'\n') == (*next == b'\n'))
+        .chunk_by(|byte, next| key(*byte) == key(*next))
     {
         let source = &seen[at..at + run.len()];
         at += run.len();
-        if run[0] == b'\n' {
-            parts.push(Part {
-                kind: PieceKind::Return,
+        let is_empty = run.iter().all(|byte| *byte == b' ');
+        match key(run[0]).or(is_empty.then_some(PieceKind::Space)) {
+            Some(kind) => parts.push(Part {
+                kind,
                 source,
                 count: run.len(),
-            });
-        } else {
-            add_blanks(parts, source);
+            }),
+            None => add_blanks(parts, source),
         }
     }
 }

@@ -6,7 +6,17 @@ import { t } from "nsh/i18n";
  * are drawn as they are, so whoever makes them has to find what is hidden.
  */
 export interface ExactPiece {
-  kind: "text" | "character" | "return" | "emptyLines" | "spaces" | "tabs" | "blanks" | "gap";
+  kind:
+    | "text"
+    | "character"
+    | "return"
+    | "tab"
+    | "space"
+    | "emptyLines"
+    | "spaces"
+    | "tabs"
+    | "blanks"
+    | "gap";
   /** The text, the name of the hidden character, such as "U+202E", or how large a gap is. */
   text: string;
   /** How many characters or lines a mark stands for. Blanks are spaces and tabs. */
@@ -65,13 +75,22 @@ function textRuns(text: string): Run[] {
 }
 
 function words({ kind, text, count }: ExactPiece): string {
-  if (kind === "gap") return t("ui.gap", { size: text });
   const many = numbers().format(count);
-  if (kind !== "text" && kind !== "character" && kind !== "return") {
-    return t(`ui.${kind}`, { count: many });
+  const repeated = (name: string) =>
+    count > 1 ? t("ui.repeated", { text: name, count: many }) : name;
+  switch (kind) {
+    case "text":
+    case "character":
+      return repeated(text);
+    case "return":
+    case "tab":
+    case "space":
+      return repeated(t(`ui.${kind}`));
+    case "gap":
+      return t("ui.gap", { size: text });
+    default:
+      return t(`ui.${kind}`, { count: many });
   }
-  const name = kind === "return" ? t("ui.return") : text;
-  return count > 1 ? t("ui.repeated", { text: name, count: many }) : name;
 }
 
 /** What screen readers say for a text: its words, and each mark in words. */

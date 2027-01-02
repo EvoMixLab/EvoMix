@@ -27,7 +27,7 @@ async function openOne(request: OpenRequest, options = {}) {
 }
 
 const typed = (text: string): Piece => ({ kind: "text", text, count: 1 });
-const pressed = (count: number): Piece => ({ kind: "return", text: "", count });
+const pressed = (kind: Piece["kind"], count = 1): Piece => ({ kind, text: "", count });
 const hiddenCharacter: Piece = { kind: "character", text: "U+202E", count: 1 };
 
 const fields = (app: App) =>
@@ -43,16 +43,21 @@ describe("a request", () => {
     expect(has("Into: npm init")).toBe(true);
   });
 
-  test("to type into a running program shows each Return", async () => {
-    for (const [pieces, shown] of [
-      [[typed("yes"), pressed(1), typed("no"), pressed(2)], "yes⟨Return⟩\nno⟨Return × 2⟩"],
-      [[pressed(1)], "⟨Return⟩"],
+  test("to type into a running program shows the keys that leave nothing to see", async () => {
+    for (const [pieces, shown, spoken] of [
+      [[pressed("return")], "⟨Return⟩", "Return"],
+      [
+        [typed("yes"), pressed("return"), typed("no"), pressed("return", 2)],
+        "yes⟨Return⟩\nno⟨Return × 2⟩",
+        "yes Return no Return × 2",
+      ],
+      [[pressed("tab"), pressed("space", 2)], "⟨Tab⟩⟨Space × 2⟩", "Tab  Space × 2"],
     ] as const) {
       const { app, has } = await openOne(asks("input", { text: exact("", { pieces: [...pieces] }) }));
 
       expect(has(shown)).toBe(true);
       expect(has(MARKS)).toBe(false);
-      expect(app.accessibility("role:group[Input]")?.children[0]?.label).toContain("Return");
+      expect(app.accessibility("role:group[Input]")?.children[0]?.label?.trim()).toBe(spoken);
     }
   });
 
@@ -280,7 +285,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
   const none = exact("");
   const address = { start: none, host: exact("example.com"), end: none, technical: null };
   const asked: OpenRequest[] = [
-    asks("input", { text: exact("", { pieces: [typed("yes"), pressed(1), typed("no")] }) }),
+    asks("input", { text: exact("", { pieces: [typed("yes"), pressed("return"), typed("no")] }) }),
     asks("read", { text: exact("/code/web-shop/src") }),
     asks("fetch", { address: { ...address, start: exact("https://") } }),
     asks("connect", { address, protocol: exact("https") }),

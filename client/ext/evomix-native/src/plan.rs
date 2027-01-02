@@ -8,7 +8,7 @@ use std::thread;
 use std::time::Duration;
 
 use markdown::ParseOptions;
-use markdown::mdast::{Code, Node, Table};
+use markdown::mdast::{Node, Table};
 
 use crate::exact::{Exact, Role};
 
@@ -18,8 +18,6 @@ const LONGEST_WAIT: Duration = Duration::from_secs(2);
 const STACK: usize = 256 << 20;
 /// Each level moves a text to the right, until there is no room for it.
 const DEEPEST: usize = 12;
-/// More than this is no name of a language.
-const LONGEST_LANGUAGE: usize = 16;
 /// More columns have hardly any room for a word.
 const MOST_COLUMNS: usize = 6;
 
@@ -56,23 +54,17 @@ fn hides(node: &Node, depth: usize) -> bool {
         Node::Definition(_) | Node::FootnoteDefinition(_) => true,
         Node::Image(_) | Node::ImageReference(_) => true,
         Node::Link(link) => link.title.is_some() || link.children.is_empty(),
-        Node::Code(code) => has_words(code),
-        Node::Table(table) => is_cut(table),
-        // A character reference, such as "&zwj;", can stand for a character that nobody sees.
-        Node::Text(text) => {
-            has_tab(&text.value) || Exact::new(&text.value, Role::File, true).has_marks
+        Node::Code(code) => {
+            let mut words = code.lang.iter().chain(&code.meta);
+            words.any(|words| is_unclear(words))
         }
-        Node::InlineCode(code) => has_tab(&code.value),
+        Node::Table(table) => is_cut(table),
+        Node::Text(text) => is_unclear(&text.value),
+        Node::InlineCode(code) => is_unclear(&code.value),
         _ => depth > DEEPEST,
     };
     let mut children = node.children().into_iter().flatten();
     is_hidden || children.any(|child| hides(child, depth + 1))
-}
-
-/// Whether there is more than a language behind the fence of a code block.
-fn has_words(code: &Code) -> bool {
-    let language = code.lang.as_deref().unwrap_or_default();
-    code.meta.is_some() || language.len() > LONGEST_LANGUAGE
 }
 
 /// Whether there is no room for a table, or a row has more cells than the first one. The rest of them
@@ -83,7 +75,8 @@ fn is_cut(table: &Table) -> bool {
     most > MOST_COLUMNS || table.children.iter().any(|row| width(row) > most)
 }
 
-/// Far to the right, macOS draws a tab in a line of words as nothing. Code has lines of its own.
-fn has_tab(text: &str) -> bool {
-    text.contains('\t')
+/// Whether people would miss a character of a text in a line: one that nobody sees, for which "&zwj;"
+/// can stand, or a tab, which macOS draws as nothing if it is far to the right.
+fn is_unclear(text: &str) -> bool {
+    text.contains('\t') || Exact::new(text, Role::File, true).has_marks
 }

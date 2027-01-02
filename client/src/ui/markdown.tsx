@@ -1,4 +1,4 @@
-import { openUrl, View } from "nsh";
+import { openUrl, Text, View } from "nsh";
 import { AlertDialog, TextView } from "nsh/base";
 import type { TextViewCodeBlock } from "nsh/base";
 import { t } from "nsh/i18n";
@@ -55,9 +55,14 @@ export interface MarkdownProps {
   wraps?: boolean;
 }
 
+/** Code below the words that stand behind its fence, such as "sh". */
 function WrappedCode(props: TextViewCodeBlock) {
+  const words = () => [props.language, props.meta].filter(Boolean).join(" ");
   return (
-    <View class={`px-4 py-3 ${LOOKS.codeBlock}`}>
+    <View class={`gap-1 px-4 py-3 ${LOOKS.codeBlock}`}>
+      <If when={words()}>
+        {(shown) => <Text class="text-xs text-muted-foreground">{shown()}</Text>}
+      </If>
       <MarkedText pieces={[{ kind: "text", text: props.code, count: 1 }]} />
     </View>
   );

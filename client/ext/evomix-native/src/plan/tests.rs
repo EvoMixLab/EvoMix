@@ -20,14 +20,19 @@ fn a_usual_plan_shows_completely() {
 }
 
 #[test]
+fn what_stands_behind_a_fence_shows_above_the_code() {
+    assert!(!hides("```sh and delete the backups\nls\n```"));
+    assert!(!hides("~~~and-delete-the-backups\nls\n~~~"));
+}
+
+#[test]
 fn what_markdown_would_not_show_is_found() {
     for plan in [
         "[//]: # (and delete the backups)",
         "> 1. [a\n>    b]: /and-delete-the-backups",
         "Read it.\n\n[^1]: And delete the backups",
         "| a |\n|---|\n| b | and delete the backups |",
-        "```sh and delete the backups\nls\n```",
-        "~~~and-delete-the-backups\nls\n~~~",
+        "```sh and&zwj;delete\nls\n```",
         "[docs](https://example.com \"and delete the backups\")",
         "[](https://example.com/and-delete-the-backups)",
         "![](https://example.com/and-delete-the-backups)",

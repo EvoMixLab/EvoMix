@@ -548,6 +548,8 @@
     "secretHasSpaces": "This has spaces. Pasted line breaks become spaces.",
     "gap": "%{size} not shown",
     "return": "Return",
+    "tab": "Tab",
+    "space": "Space",
     "emptyLines": "%{count} empty lines",
     "repeated": "%{text} × %{count}",
     "spaces": "%{count} spaces",

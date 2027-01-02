@@ -48,6 +48,7 @@ describe("what can count for the session", () => {
     for (const [technical, name] of [
       [null, "example.com/docs"],
       ["example.com", "example.com"],
+      [`${"a".repeat(90)}.com`, `…${"a".repeat(76)}.com`],
     ] as const) {
       const unclear = { start: exact("example.com/docs"), host: none, end: none, technical };
       const fetch = asks("fetch", { address: unclear });

@@ -105,6 +105,14 @@ describe("a plan", () => {
     expect(code!).toBeLessThan(panel!);
   });
 
+  test("shows what stands behind the fence of a code block", async () => {
+    const { app } = await openPanel({ 2: plan("```sh and delete the backups\nls\n```\n") });
+    const box = app.texts("role:group[Plan]").join("\n");
+
+    expect(box).toContain("sh and delete the backups");
+    expect(box).toContain("ls");
+  });
+
   test("shows every column of a table", async () => {
     const row = (...cells: string[]) => `| ${cells.join(" | ")} |`;
     const last = "Nobody should have to write a reason twice";

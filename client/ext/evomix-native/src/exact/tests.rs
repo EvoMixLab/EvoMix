@@ -1,4 +1,4 @@
-use super::PieceKind::{Blanks, Character, EmptyLines, Return, Spaces, Tabs, Text};
+use super::PieceKind::{Blanks, Character, EmptyLines, Return, Space, Spaces, Tab, Tabs, Text};
 use super::*;
 
 fn command(text: &str) -> Exact {
@@ -101,12 +101,22 @@ fn a_name_has_one_line() {
 }
 
 #[test]
-fn what_is_typed_has_a_mark_for_each_return() {
+fn what_is_typed_has_a_mark_for_each_key_that_leaves_nothing_to_see() {
     let many = " ".repeat(17);
     for (whole, pieces) in [
-        ("y".to_owned(), vec![text("y")]),
+        ("a b ".to_owned(), vec![text("a b ")]),
         ("y\n".to_owned(), vec![text("y"), room(Return, 1.0)]),
         ("\n".to_owned(), vec![room(Return, 1.0)]),
+        (" ".to_owned(), vec![room(Space, 1.0)]),
+        (
+            "src/ma\t\t \n".to_owned(),
+            vec![
+                text("src/ma"),
+                room(Tab, 2.0),
+                room(Space, 1.0),
+                room(Return, 1.0),
+            ],
+        ),
         (
             format!("a\n\n\n\n\nb{many}\n"),
             vec![
@@ -125,7 +135,7 @@ fn what_is_typed_has_a_mark_for_each_return() {
         let exact = Exact::new(&whole, Role::Typed, false);
 
         assert_eq!(fields(&exact.pieces), pieces, "{whole:?}");
-        // A Return is nothing that somebody would hide.
+        // Nobody hides something with such a key.
         assert_eq!(exact.has_marks, whole.contains('\u{3}'), "{whole:?}");
         assert_eq!(exact.original, Some(whole));
     }
