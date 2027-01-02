@@ -13,9 +13,9 @@ use crate::disk::lead::Session;
 fn a_file_that_is_not_text_is_not_compared() -> TestResult {
     let (_dir, folder) = temp_folder()?;
     fs::write(folder.join("a.bin"), [0xff, 0xfe, 0x00])?;
-    let creating = edit("a.bin", EditKind::Create, "+one\n");
+    let creating = edit("a.bin", EditKind::Create, "@@ -0,0 +1 @@\n+one\n");
     let edits = Session::new(&folder)?.files(vec![creating])?;
-    assert!(matches!(edits[0].kind, EditKind::Change));
+    assert!(matches!(edits[0].kind, EditKind::Replace));
     assert!(matches!(edits[0].not_compared, Some(NotCompared::NotText)));
     assert_eq!(edits[0].difference, "+one\n");
     Ok(())
@@ -27,6 +27,7 @@ fn a_file_larger_than_four_mebibytes_is_not_compared() -> TestResult {
     fs::write(folder.join("a.txt"), vec![b'a'; 4 * 1024 * 1024 + 1])?;
     let creating = edit("a.txt", EditKind::Create, "+one\n");
     let edits = Session::new(&folder)?.files(vec![creating])?;
+    assert!(matches!(edits[0].kind, EditKind::Replace));
     assert!(matches!(edits[0].not_compared, Some(NotCompared::TooBig)));
     assert_eq!(edits[0].difference, "+one\n");
     Ok(())

@@ -42,6 +42,31 @@ fn the_line_ends_of_windows_stay_only_for_reading() {
     assert_eq!(shown("one\r\n", Purpose::Allowing), "one⟨U+000D⟩\n");
 }
 
+/// The lines that begin with `@@` and `\` are not from the file, and neither is the line feed in front of a `\`.
+#[test]
+fn a_difference_has_line_ends_of_its_own() {
+    for text in [
+        "@@ -0,0 +1,2 @@\n+one\r\n+two\r\n",
+        "@@ -1,2 +1,2 @@\n one\r\n-two\n\\ No newline at end of file\n+three\r\n",
+        "@@ -1 +1 @@\n-one\r\n+two\n\\ No newline at end of file\n",
+    ] {
+        assert_eq!(shown(text, Purpose::Reading), text);
+    }
+    for (text, marked) in [
+        (
+            "@@ -1 +1 @@\n-one\r\n+one\n",
+            "@@ -1 +1 @@\n-one⟨U+000D⟩\n+one\n",
+        ),
+        (
+            "@@ -1 +1 @@\n-one\r\n+t\rwo\n\\ No newline at end of file\n",
+            "@@ -1 +1 @@\n-one⟨U+000D⟩\n+t⟨U+000D⟩wo\n\\ No newline at end of file\n",
+        ),
+        ("one\r\n\\ t\rwo\n", "one⟨U+000D⟩\n\\ t⟨U+000D⟩wo\n"),
+    ] {
+        assert_eq!(shown(text, Purpose::Reading), marked);
+    }
+}
+
 #[test]
 fn one_other_line_end_makes_every_carriage_return_hidden() {
     for (text, marked) in [

@@ -162,6 +162,8 @@ pub enum FileKind {
     Create,
     /// Its content changes.
     Change,
+    /// All of its content goes, and nobody could compare the two.
+    Replace,
     /// It is deleted.
     Delete,
     /// It gets another path.

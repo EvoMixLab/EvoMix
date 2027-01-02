@@ -33,6 +33,7 @@ export const placesOf = ({ path, to, leadsTo, toLeadsTo }: FileChange): (Exact |
 /** Why else somebody should look twice at a file. */
 export function fileWarnings(file: FileChange, folder: string): string[] {
   return [
+    file.kind === "replace" ? t("panel.replaced") : "",
     file.isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
     placesOf(file).some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
   ].filter(Boolean);
