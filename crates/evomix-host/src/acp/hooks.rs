@@ -22,7 +22,7 @@ use crate::acp::settings::{DEFAULT_APPROVAL_EXPIRY_SECS, TempSettings};
 use crate::acp::token;
 use crate::acp::tools::ToolHandle;
 
-mod limits;
+pub(crate) mod limits;
 use limits::BoundedListener;
 
 /// Configuration for one session's loopback hook HTTP receiver.
@@ -195,6 +195,12 @@ impl HookReceiver {
         if let Some(task) = lock(&self.inner.server_task).take() {
             task.abort();
         }
+    }
+
+    /// Refuses the permission requests from now on and denies the pending ones, while the hook events still reach the turn.
+    pub(crate) fn refuse_permissions(&self) {
+        self.inner.flow.closed.store(true, Ordering::SeqCst);
+        self.inner.flow.cancel_all_pending();
     }
 
     pub fn is_closed(&self) -> bool {

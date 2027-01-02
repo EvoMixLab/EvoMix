@@ -252,8 +252,8 @@ impl SessionEntry {
         if let Some(slot) = turn.as_ref() {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(slot);
-        } else if self.own_work.take_cancel() {
-            self.spawn_own_work_cancel();
+        } else {
+            self.cancel_own_work();
         }
     }
 
@@ -267,6 +267,13 @@ impl SessionEntry {
         let turn = lock(&self.turn);
         if let Some(slot) = turn.as_ref() {
             self.trigger_cancel(slot);
+        }
+    }
+
+    /// Asks the driver to stop the work that Claude Code started itself, once for each run of it.
+    pub(crate) fn cancel_own_work(&self) {
+        if self.own_work.take_cancel() {
+            self.spawn_own_work_cancel();
         }
     }
 

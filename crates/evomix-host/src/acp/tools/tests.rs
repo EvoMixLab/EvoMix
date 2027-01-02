@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc, watch};
 
 use super::waits::SUBAGENT_WAIT_CAPACITY;
-use super::{CallEnd, ToolHandle, lock_states};
+use super::{ToolHandle, lock_states};
 use crate::acp::driver::{BoxFuture, DriverError};
 use crate::acp::hook_types::PermissionRequestHook;
 use crate::acp::late_orphans::LATE_ORPHAN_BYTE_BUDGET;
@@ -457,7 +457,9 @@ async fn a_subagent_wait_ends_with_its_call_and_the_list_is_bounded()
 -> Result<(), Box<dyn std::error::Error>> {
     let (updates, _announced, drain) = spawn_announce_counter();
     let handle = ToolHandle::new(SessionId::new("session-waits"), updates, Duration::ZERO);
-    let mut first = handle.watch_subagent_call_end("agent-1", "toolu_first");
+    let mut first = handle
+        .watch_subagent_call_end("agent-1", "toolu_first")
+        .ok_or("the first wait has no room")?;
     handle.end_subagent_call("agent-1", "toolu_first");
     assert!(
         tokio::time::timeout(Duration::from_secs(1), &mut first)
@@ -471,10 +473,7 @@ async fn a_subagent_wait_ends_with_its_call_and_the_list_is_bounded()
         drop(handle.watch_subagent_call_end("agent-1", &format!("toolu_{number}")));
     }
     let beyond = handle.watch_subagent_call_end("agent-1", "toolu_beyond");
-    assert!(
-        matches!(beyond, CallEnd::Unwatched),
-        "a wait past the capacity is not kept"
-    );
+    assert!(beyond.is_none(), "a wait past the capacity is not kept");
     assert_eq!(
         lock_states(&handle.inner).subagent_waits.len(),
         SUBAGENT_WAIT_CAPACITY

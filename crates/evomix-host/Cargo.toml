@@ -22,7 +22,7 @@ serde_path_to_error = "0.1.20"
 sqlx = { version = "0.9.1", default-features = false, features = ["macros", "migrate", "runtime-tokio", "sqlite-bundled"] }
 tempfile = "3.27.0"
 tokio = { version = "1.55.1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-util = { version = "0.7.20", features = ["compat"] }
+tokio-util = { version = "0.7.20", features = ["compat", "io-util"] }
 unicode-normalization = "0.1.24"
 unicode-segmentation = "1.14.0"
 unicode-width = "0.2.3"

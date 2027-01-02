@@ -14,14 +14,13 @@ use crate::acp::hook_ingress::{
     parse_non_permission_event,
 };
 use crate::acp::hook_types::{HookEvent, HookEventSender, PermissionRequestHook};
+use crate::acp::hooks::limits::{BodyRefusal, HOOK_BODY_TIMEOUT, read_hook_body};
 use crate::acp::permission_flow::{CLOSED_DENY_MESSAGE, FlowInner, run_permission};
 use crate::acp::permissions::{
     INVALID_REQUEST_MESSAGE, PERMISSION_UNREADABLE_MESSAGE, deny_decision, permission_hook_reply,
 };
 use crate::acp::settings::HOOK_EVENTS;
 use crate::acp::tools::ToolHandle;
-
-const MAX_HOOK_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 pub(crate) struct RouteState {
     pub(crate) token: String,
@@ -72,11 +71,11 @@ pub(crate) async fn hook_endpoint(
     if !token_matches(&state.token, &token) || !HOOK_EVENTS.contains(&event.as_str()) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let body = match axum::body::to_bytes(request.into_body(), MAX_HOOK_BODY_BYTES).await {
+    let body = match read_hook_body(request.into_body(), HOOK_BODY_TIMEOUT).await {
         Ok(body) => body,
-        Err(error) => {
-            tracing::warn!(hook = %event, %error, "hook body was refused");
-            return refused_body_reply(&state, &event).await;
+        Err(refusal) => {
+            tracing::warn!(hook = %event, ?refusal, "hook body was refused");
+            return refused_body_reply(&state, &event, refusal).await;
         }
     };
     if event == "PermissionRequest" {
@@ -106,16 +105,18 @@ fn refuse_hook_body(state: &RouteState, event: &str, reason: &str, status: Statu
     (status, Json(json!({}))).into_response()
 }
 
-async fn refused_body_reply(state: &RouteState, event: &str) -> Response {
+async fn refused_body_reply(state: &RouteState, event: &str, refusal: BodyRefusal) -> Response {
     if event == "PermissionRequest" {
         return refuse_permission(state, PERMISSION_UNREADABLE_MESSAGE).await;
     }
-    refuse_hook_body(
-        state,
-        event,
-        "body could not be read in full",
-        StatusCode::PAYLOAD_TOO_LARGE,
-    )
+    let (reason, status) = match refusal {
+        BodyRefusal::Unreadable => (
+            "body could not be read in full",
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
+        BodyRefusal::Late => ("body did not arrive in time", StatusCode::REQUEST_TIMEOUT),
+    };
+    refuse_hook_body(state, event, reason, status)
 }
 
 async fn permission_reply(state: &RouteState, body: Bytes) -> Response {

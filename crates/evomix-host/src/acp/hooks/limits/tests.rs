@@ -2,11 +2,13 @@ use std::io;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
+use axum::body::Body;
 use axum::serve::Listener;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
+use tokio_util::io::ReaderStream;
 
-use super::{BoundedListener, head_complete};
+use super::{BodyRefusal, BoundedListener, HOOK_BODY_TIMEOUT, head_complete, read_hook_body};
 
 async fn connected_pair(
     connections: usize,
@@ -65,30 +67,45 @@ async fn a_complete_head_ends_the_head_timeout() -> io::Result<()> {
 }
 
 #[tokio::test]
-async fn connections_beyond_the_limit_are_closed_and_their_place_is_freed() -> io::Result<()> {
+async fn a_connection_beyond_the_limit_waits_for_a_place() -> io::Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let addr = listener.local_addr()?;
     let mut bounded = BoundedListener::with_limits(listener, 1, Duration::from_secs(5));
     let first_client = TcpStream::connect(addr).await?;
     let (first, _) = bounded.accept().await;
 
-    let second_client = TcpStream::connect(addr).await?;
+    let mut second_client = TcpStream::connect(addr).await?;
     let mut next = tokio::spawn(async move { bounded.accept().await });
-    let mut second_client = second_client;
+    // While the first connection holds the only place, the second one is neither served nor closed.
     let mut buf = [0u8; 4];
-    let read = tokio::time::timeout(Duration::from_secs(2), second_client.read(&mut buf))
-        .await
-        .map_err(|_| io::Error::other("the connection beyond the limit stayed open"))??;
-    assert_eq!(read, 0, "the connection beyond the limit is closed at once");
+    let waited =
+        tokio::time::timeout(Duration::from_millis(200), second_client.read(&mut buf)).await;
+    assert!(
+        waited.is_err(),
+        "the connection beyond the limit was closed or served while the limit was full"
+    );
 
     drop(first);
     drop(first_client);
-    let third_client = TcpStream::connect(addr).await?;
-    let (third, _) = tokio::time::timeout(Duration::from_secs(2), &mut next)
+    let (second, _) = tokio::time::timeout(Duration::from_secs(2), &mut next)
         .await
-        .map_err(|_| io::Error::other("the freed place was not given to the next connection"))?
+        .map_err(|_| io::Error::other("the freed place was not given to the waiting connection"))?
         .map_err(io::Error::other)?;
-    drop(third);
-    drop(third_client);
+    drop(second);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_complete_hook_body_is_read_in_full() {
+    let read = read_hook_body(Body::from("{}"), HOOK_BODY_TIMEOUT).await;
+    assert_eq!(read.ok().as_deref(), Some(&b"{}"[..]));
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_hook_body_that_never_finishes_is_refused_at_the_time_limit() {
+    // The far end stays open and never writes, so the body never ends.
+    let (_far_end, reader) = tokio::io::duplex(64);
+    let body = Body::from_stream(ReaderStream::new(reader));
+    let read = read_hook_body(body, HOOK_BODY_TIMEOUT).await;
+    assert_eq!(read, Err(BodyRefusal::Late));
 }

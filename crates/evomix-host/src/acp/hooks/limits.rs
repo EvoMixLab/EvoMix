@@ -1,4 +1,4 @@
-//! Limits on the hook server's connections and on how long a connection may take to send its request head.
+//! Limits on the hook server's connections, and on how long a hook request may take to arrive: its head, then its body.
 
 use std::future::Future;
 use std::io;
@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::body::{Body, Bytes, to_bytes};
 use axum::extract::Request;
 use axum::http::{HeaderValue, header::CONNECTION};
 use axum::middleware::Next;
@@ -22,6 +23,10 @@ use tokio::time::Sleep;
 pub(crate) const MAX_HOOK_CONNECTIONS: usize = 64;
 /// How long a hook connection may take to send the head of its request.
 pub(crate) const HOOK_HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+/// How long a hook body may take to arrive in full.
+pub(crate) const HOOK_BODY_TIMEOUT: Duration = Duration::from_secs(10);
+/// The largest hook body that is read; a larger one is refused.
+pub(crate) const MAX_HOOK_BODY_BYTES: usize = 32 * 1024 * 1024;
 
 /// A listener that bounds how many connections are served at once and how long each may take to send its request head.
 pub(crate) struct BoundedListener {
@@ -50,18 +55,23 @@ impl Listener for BoundedListener {
 
     async fn accept(&mut self) -> (Self::Io, Self::Addr) {
         loop {
+            // The place is taken before the accept, so a connection beyond the limit waits in the kernel's queue.
+            let permit = match Arc::clone(&self.permits).acquire_owned().await {
+                Ok(permit) => permit,
+                Err(error) => {
+                    // The semaphore is never closed, so this is not reached; a closed limit must not accept anything.
+                    tracing::error!(%error, "the hook connection limit is closed");
+                    return std::future::pending().await;
+                }
+            };
             let (stream, addr) = match self.inner.accept().await {
                 Ok(accepted) => accepted,
                 Err(error) => {
+                    drop(permit);
                     tracing::debug!(%error, "a hook connection was not accepted");
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     continue;
                 }
-            };
-            let Ok(permit) = self.permits.clone().try_acquire_owned() else {
-                tracing::warn!(%addr, "a hook connection beyond the limit was closed");
-                drop(stream);
-                continue;
             };
             let stream = HookStream {
                 stream,
@@ -96,6 +106,9 @@ impl AsyncRead for HookStream {
     ) -> Poll<io::Result<()>> {
         let this = self.get_mut();
         if !this.head_done && this.deadline.as_mut().poll(cx).is_ready() {
+            tracing::warn!(
+                "a hook connection did not send its request head in time, so it was closed"
+            );
             return Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 "the hook connection did not send a request head in time",
@@ -153,6 +166,27 @@ pub(crate) async fn close_after_response(request: Request, next: Next) -> Respon
         .headers_mut()
         .insert(CONNECTION, HeaderValue::from_static("close"));
     response
+}
+
+/// Why a hook body was not taken in full.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyRefusal {
+    /// The body broke off, or it is longer than `MAX_HOOK_BODY_BYTES`.
+    Unreadable,
+    /// The body did not arrive in full within the time limit.
+    Late,
+}
+
+/// Reads a hook body in full, within the size limit and within `limit`.
+pub(crate) async fn read_hook_body(body: Body, limit: Duration) -> Result<Bytes, BodyRefusal> {
+    match tokio::time::timeout(limit, to_bytes(body, MAX_HOOK_BODY_BYTES)).await {
+        Ok(Ok(bytes)) => Ok(bytes),
+        Ok(Err(error)) => {
+            tracing::debug!(%error, "a hook body was not read in full");
+            Err(BodyRefusal::Unreadable)
+        }
+        Err(_elapsed) => Err(BodyRefusal::Late),
+    }
 }
 
 #[cfg(test)]

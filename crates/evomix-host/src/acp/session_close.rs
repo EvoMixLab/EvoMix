@@ -30,11 +30,24 @@ impl CloseFailure {
 }
 
 impl SessionEntry {
-    /// Stops the running turn and waits for its answer, at most `PROMPT_STOP_WAIT`. Its updates go on meanwhile.
+    /// Stops the running turn and the work that Claude Code started itself, and waits at most `PROMPT_STOP_WAIT` for both to end.
     async fn stop_turn(&self) {
         self.mark_closed();
+        // The hooks stay open until teardown, so the stop hook still reaches the turn; no new question is asked meanwhile.
+        self.hooks.refuse_permissions();
         self.cancel_turn();
-        let _ = tokio::time::timeout(PROMPT_STOP_WAIT, self.wait_turn_answered()).await;
+        // Claude Code that has ended runs no work of its own, so there is nothing left to stop or to wait for.
+        if !self.is_ended() {
+            self.cancel_own_work();
+        }
+        let stopped = async {
+            self.wait_turn_answered().await;
+            // Claude Code may have ended while the turn was answering, and then it has no work left to wait for.
+            if !self.is_ended() {
+                self.own_work.wait_ended().await;
+            }
+        };
+        let _ = tokio::time::timeout(PROMPT_STOP_WAIT, stopped).await;
     }
 
     /// Waits until no turn is registered, which happens once the prompt answer is queued.
@@ -56,7 +69,6 @@ impl SessionEntry {
     /// A failed driver close is kept for the next close to report, unless the notice has already named it.
     pub async fn close_unawaited(&self, close_deadline: Duration) {
         self.mark_closed();
-        self.hooks.close();
         if !self.claim_driver_close() {
             self.wait_driver_close_finished().await;
             return;

@@ -7,7 +7,7 @@ use agent_client_protocol::v1::schema::{SessionId, SessionUpdate, ToolCall};
 use agent_client_protocol::{Client, Result as AcpResult};
 use serde::Serialize;
 use serde_json::Value;
-use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
+use tokio::sync::{Notify, OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::task::JoinHandle;
 
 use crate::acp::capabilities::ClientNotices;
@@ -28,6 +28,8 @@ pub use notice::{Notice, OwnWorkEnd};
 pub(crate) struct OwnWorkState {
     running: AtomicBool,
     cancel_sent: AtomicBool,
+    /// Woken when the work ends, so that a close can wait for it.
+    ended: Notify,
 }
 
 impl OwnWorkState {
@@ -38,11 +40,24 @@ impl OwnWorkState {
 
     fn ended(&self) {
         self.running.store(false, Ordering::SeqCst);
+        self.ended.notify_waiters();
     }
 
     /// Whether this caller is the first to cancel the work that runs now.
     pub(crate) fn take_cancel(&self) -> bool {
         self.running.load(Ordering::SeqCst) && !self.cancel_sent.swap(true, Ordering::SeqCst)
+    }
+
+    /// Waits until no work that Claude Code started itself runs; returns at once when none runs.
+    pub(crate) async fn wait_ended(&self) {
+        loop {
+            // Created before the check, so an end that comes after the check still wakes this wait.
+            let ended = self.ended.notified();
+            if !self.running.load(Ordering::SeqCst) {
+                return;
+            }
+            ended.await;
+        }
     }
 }
 

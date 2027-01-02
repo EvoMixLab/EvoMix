@@ -9,19 +9,16 @@ use tokio::sync::oneshot;
 
 use super::{ToolHandle, lock_states};
 
-/// Bounds the waits kept per session. Past it a question stays open until it is answered or expires, even if its
-/// call or subagent ends.
+/// Bounds the subagent waits kept per session. Past it a subagent's question is refused: with no wait to follow its
+/// call, the question would stay open after the call ended.
 pub(crate) const SUBAGENT_WAIT_CAPACITY: usize = 1024;
 
-/// What ends a question besides its answer, a cancel or its expiry: its call's end, or nothing more.
-pub(crate) enum CallEnd {
-    Watched(oneshot::Receiver<()>),
-    Unwatched,
-}
+/// What ends a question besides its answer, a cancel or its expiry: the end of its call.
+pub(crate) struct CallEnd(oneshot::Receiver<()>);
 
 impl CallEnd {
     pub(crate) fn watched(receiver: oneshot::Receiver<()>) -> Self {
-        Self::Watched(receiver)
+        Self(receiver)
     }
 }
 
@@ -29,10 +26,7 @@ impl Future for CallEnd {
     type Output = ();
 
     fn poll(self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<()> {
-        match self.get_mut() {
-            Self::Watched(receiver) => Pin::new(receiver).poll(context).map(|_| ()),
-            Self::Unwatched => Poll::Pending,
-        }
+        Pin::new(&mut self.get_mut().0).poll(context).map(|_| ())
     }
 }
 
@@ -63,24 +57,29 @@ impl ToolHandle {
 
     /// The wait that ends with a subagent's call or with the subagent; it resolves at once when the call has ended.
     ///
-    /// The wait is kept only while the session has room for it; without one the question stays open.
-    pub(crate) fn watch_subagent_call_end(&self, agent_id: &str, tool_use_id: &str) -> CallEnd {
+    /// `None` when the session has no room for another wait. The question then has nothing to end it, so the caller
+    /// must refuse it.
+    pub(crate) fn watch_subagent_call_end(
+        &self,
+        agent_id: &str,
+        tool_use_id: &str,
+    ) -> Option<CallEnd> {
         if self.inner.pool.is_ended(tool_use_id) {
-            return already_ended();
+            return Some(already_ended());
         }
         let (ended, receiver) = oneshot::channel();
         let mut guard = lock_states(&self.inner);
         // Checked again under the lock: an end that came meanwhile has already passed the waits.
         if self.inner.pool.is_ended(tool_use_id) {
-            return already_ended();
+            return Some(already_ended());
         }
         if guard.subagent_waits.len() >= SUBAGENT_WAIT_CAPACITY {
-            return CallEnd::Unwatched;
+            return None;
         }
         guard
             .subagent_waits
             .push((agent_id.to_owned(), tool_use_id.to_owned(), ended));
-        CallEnd::watched(receiver)
+        Some(CallEnd::watched(receiver))
     }
 
     pub(crate) fn end_subagent_call(&self, agent_id: &str, tool_use_id: &str) {
