@@ -29,12 +29,14 @@ export function fate({ kind, to }: FileChange): string {
   return to ? t("panel.moved", { path: shortPath(plain(to)) }) : "";
 }
 
-/** Why somebody should look twice at a file. */
+/** Where a link to a file leads, if it is one. */
+export const leadsTo = ({ leadsTo: place }: FileChange): string =>
+  place ? t("panel.leadsTo", { path: shortPath(plain(place)) }) : "";
+
+/** Why else somebody should look twice at a file. */
 export function fileWarnings(file: FileChange, folder: string): string[] {
-  const { leadsTo, path, to } = file;
   return [
     file.isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
-    leadsTo ? t("panel.leadsTo", { path: shortPath(plain(leadsTo)) }) : "",
-    [path, to, leadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
+    [file.path, file.to, file.leadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
   ].filter(Boolean);
 }

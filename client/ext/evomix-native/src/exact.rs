@@ -130,6 +130,15 @@ impl<'text> Part<'text> {
         }
     }
 
+    /// One key, pressed so many times.
+    fn keys(kind: PieceKind, source: &'text str) -> Self {
+        Self {
+            kind,
+            source,
+            count: source.len(),
+        }
+    }
+
     fn length(&self) -> usize {
         match self.kind {
             PieceKind::Text => self.source.len(),
@@ -232,14 +241,15 @@ fn add_keys<'text>(parts: &mut Vec<Part<'text>>, seen: &'text str) {
     {
         let source = &seen[at..at + run.len()];
         at += run.len();
-        let is_empty = run.iter().all(|byte| *byte == b' ');
-        match key(run[0]).or(is_empty.then_some(PieceKind::Space)) {
-            Some(kind) => parts.push(Part {
-                kind,
-                source,
-                count: run.len(),
-            }),
-            None => add_blanks(parts, source),
+        if let Some(kind) = key(run[0]) {
+            parts.push(Part::keys(kind, source));
+            continue;
+        }
+        // Nobody sees the spaces at the end.
+        let (words, spaces) = source.split_at(source.trim_end_matches(' ').len());
+        add_blanks(parts, words);
+        if !spaces.is_empty() {
+            parts.push(Part::keys(PieceKind::Space, spaces));
         }
     }
 }

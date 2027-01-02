@@ -15,7 +15,7 @@ import {
   rightText,
   unsaidRights,
 } from "./panel-text";
-import { Line, says, Words } from "./parts";
+import { Line, Named, says, Words } from "./parts";
 
 export interface RequestContentProps {
   request: OpenRequest;
@@ -25,6 +25,10 @@ export interface RequestContentProps {
   /** Reads what is missing in texts that are too long. */
   onShowAll: () => void;
 }
+
+/** The names in the line that says where and how the agent does it. */
+const placeNames = ({ target, protocol, folder, shell }: OpenRequest) =>
+  [target, protocol, folder, shell];
 
 /** Everything that a person has to know before they decide. */
 export function RequestContent(props: RequestContentProps) {
@@ -43,12 +47,22 @@ export function RequestContent(props: RequestContentProps) {
           <FileContent file={file()} folder={props.folder} onShowAll={props.onShowAll} />
         )}
       </Each>
-      <If when={circumstances(props.request)}>{(words) => <Line>{words()}</Line>}</If>
+      <If when={circumstances(props.request)}>
+        {(words) => (
+          <Named names={placeNames(props.request)}>
+            <Line>{words()}</Line>
+          </Named>
+        )}
+      </If>
       <If when={unsaidRights(props.request, props.agent)}>
         {(words) => <Line>{words()}</Line>}
       </If>
       <Each of={props.request.rights} key="index">
-        {(right) => <Text class="text-sm text-foreground">{rightText(right())}</Text>}
+        {(right) => (
+          <Named names={[right().name]}>
+            <Text class="text-sm text-foreground">{rightText(right())}</Text>
+          </Named>
+        )}
       </Each>
       <If when={props.request.topic === "rights"}>
         <Line>{t("panel.untilDone", { agent: agent() })}</Line>

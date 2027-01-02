@@ -2,6 +2,7 @@ import { batch, cleanup, computed, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { Host } from "evomix-native";
 import type { Answer, OpenRequest, Problem } from "evomix-native";
+import { hasFailure } from "../failure";
 import { mistake } from "./mistake";
 import { quitQuestion } from "./quitting";
 import type { Rows } from "./rows";
@@ -169,8 +170,9 @@ export function requestsOf(session: string): OpenRequests {
   return known;
 }
 
-/** Whether a question of EvoMix stands in front of the request. */
-export const isCovered = () => askedAbout() !== null || quitQuestion() !== null;
+/** Whether a question or a message of EvoMix stands in front of the request. */
+export const isCovered = () =>
+  askedAbout() !== null || quitQuestion() !== null || hasFailure();
 
 /** The two buttons with which a person decides, for the menus and their keys. */
 export interface Decision {

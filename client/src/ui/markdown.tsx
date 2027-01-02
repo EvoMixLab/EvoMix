@@ -1,7 +1,8 @@
 import { openUrl, Text, View } from "nsh";
-import { AlertDialog, TextView } from "nsh/base";
+import { TextView } from "nsh/base";
 import type { TextViewCodeBlock } from "nsh/base";
 import { t } from "nsh/i18n";
+import { tellFailure } from "../failure";
 import { MarkedText } from "./exact-text";
 
 // A heading keeps the line height of its own size unless it is given one.
@@ -39,12 +40,7 @@ async function openLink(url: string) {
       (result) => result.opened,
       () => false,
     ));
-  if (opened) return;
-  await AlertDialog.show({
-    title: t("ui.linkNotOpened"),
-    description: url,
-    actions: [{ id: "close", label: t("ui.close"), role: "cancel" }],
-  });
+  if (!opened) await tellFailure(t("ui.linkNotOpened"), url);
 }
 
 export interface MarkdownProps {

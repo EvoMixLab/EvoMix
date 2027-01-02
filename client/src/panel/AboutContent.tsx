@@ -45,10 +45,10 @@ export function AboutContent(props: RequestContentProps) {
 }
 
 function WebAddress(props: { address: Address }) {
+  const parts = () => [props.address.start, props.address.host, props.address.end];
   const original = () => {
-    const { start, host, end } = props.address;
-    const parts = [start, host, end].map((part) => part.original);
-    return parts.includes(null) ? null : parts.join("");
+    const originals = parts().map((part) => part.original);
+    return originals.includes(null) ? null : originals.join("");
   };
   return (
     <ExactAddress
@@ -58,6 +58,7 @@ function WebAddress(props: { address: Address }) {
       end={flow(props.address.end)}
       technical={props.address.technical}
       original={original()}
+      hasMarks={parts().some(({ hasMarks }) => hasMarks)}
     />
   );
 }

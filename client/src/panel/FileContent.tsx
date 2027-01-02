@@ -5,8 +5,8 @@ import { formatCount } from "../format";
 import { spokenText } from "../ui/exact-runs";
 import { MarkedText } from "../ui/exact-text";
 import { Warning } from "../ui/warning";
-import { fate, fileWarnings, pathPieces } from "./file-text";
-import { Line, Shown } from "./parts";
+import { fate, fileWarnings, leadsTo, pathPieces } from "./file-text";
+import { Line, Named, Shown } from "./parts";
 
 export interface FileContentProps {
   file: FileChange;
@@ -34,8 +34,21 @@ export function FileContent(props: FileContentProps) {
       <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <MarkedText pieces={path()} />
         <Count file={props.file} />
-        <If when={fate(props.file)}>{(words) => <Line>{words()}</Line>}</If>
+        <If when={fate(props.file)}>
+          {(words) => (
+            <Named names={[props.file.to]}>
+              <Line>{words()}</Line>
+            </Named>
+          )}
+        </If>
       </View>
+      <If when={leadsTo(props.file)}>
+        {(words) => (
+          <Named names={[props.file.leadsTo]}>
+            <Warning message={words()} />
+          </Named>
+        )}
+      </If>
       <Each of={fileWarnings(props.file, props.folder)}>
         {(warning) => <Warning message={warning()} />}
       </Each>

@@ -20,7 +20,7 @@ import { RequestProblems } from "./RequestProblems";
 /** Between the panel and the composer. */
 const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
-const LEAST = 280;
+const LEAST = 300;
 /** So much of what is asked stays in view, or a third of the room if that is less. */
 const LEAST_CONTENT = 96;
 /** The check boxes give away room only when the content has no more to give. */

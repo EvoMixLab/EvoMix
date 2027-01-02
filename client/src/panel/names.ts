@@ -19,10 +19,10 @@ export const plain = (text: Exact) =>
     .join("");
 
 /** A name that an agent has given, which can have any length. */
-export function shortName(name: Exact): string {
+export function shortName(name: Exact, most = MOST_OF_A_NAME): string {
   const letters = Array.from(plain(name));
-  if (letters.length <= MOST_OF_A_NAME) return letters.join("");
-  return `${letters.slice(0, MOST_OF_A_NAME).join("")}…`;
+  if (letters.length <= most) return letters.join("");
+  return `${letters.slice(0, most).join("")}…`;
 }
 
 /** Who is behind an address: its host, or what there is instead if nobody can say which it is. */
