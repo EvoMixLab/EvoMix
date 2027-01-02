@@ -278,25 +278,36 @@ fn in_worktree(mut request: Value, work: &str, current: &str) -> Value {
 /// In a worktree, the permission counts there. Claude Code goes back to the folder of the session later.
 #[test]
 fn all_changes_to_files_name_the_worktree_in_which_claude_code_works() -> TestResult {
-    let own = "/work/.claude/worktrees/a";
     for (work, current, named) in [
         ("/work", "/work/client", &["/work"][..]),
-        ("/work", "/work/.claude", &["/work"]),
         ("/worktree", "/worktree/client", &["/work", "/worktree"]),
-        // `.claude` is protected, but not this.
-        (own, "/work/.claude/worktrees/a/client", &["/work", own]),
+        ("/work/.claude/worktrees/a", "/work/client", &["/work"]),
         // A subagent with a worktree of its own.
-        ("/work", own, &["/work", own]),
-        ("/worktree", own, &["/work", "/worktree", own]),
+        ("/work", "/own", &["/work", "/own"]),
+        ("/worktree", "/own", &["/work", "/worktree", "/own"]),
     ] {
         let write = permission("Write", json!({"file_path": "/a", "content": "a"}));
         let request = offering(write, "allow-edits", edits());
         let grants = shown_approval(in_worktree(request, work, current))?.grants;
         assert_eq!(grants, [changes(named)], "{work} {current}");
     }
-    let request = offering(bash("touch ../a"), "allow-folder", folders(&["/worktree"]));
-    let request = in_worktree(request, "/worktree", "/worktree/client");
-    assert_eq!(shown_approval(request)?.grants, []);
+    Ok(())
+}
+
+/// A folder in the worktree changes nothing now, but it still counts after Claude Code has gone back.
+#[test]
+fn a_folder_in_the_worktree_is_only_offered_together_with_another() -> TestResult {
+    for (suggested, offered) in [
+        (&["/worktree"][..], vec![]),
+        (
+            &["/worktree/a", "/home", "/work/a"],
+            vec![more_folders(&["/worktree/a", "/home"])],
+        ),
+    ] {
+        let request = offering(bash("touch ../a"), "allow-folder", folders(suggested));
+        let request = in_worktree(request, "/worktree", "/worktree/client");
+        assert_eq!(shown_approval(request)?.grants, offered, "{suggested:?}");
+    }
     Ok(())
 }
 
