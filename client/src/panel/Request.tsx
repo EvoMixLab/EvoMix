@@ -18,7 +18,10 @@ import { RequestFoot } from "./RequestFoot";
 const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
 const LEAST = 280;
-/** So much of what is asked stays in view, except while somebody writes a reason. */
+/**
+ * So much of what is asked stays in view, or a third of the room if that is less, except while
+ * somebody writes a reason.
+ */
 const LEAST_CONTENT = 96;
 /** The check boxes give away room only when the content has no more to give. */
 const FIRST = 10_000;
@@ -34,6 +37,8 @@ export interface RequestProps {
   hasMessage: boolean;
   /** The height between the header and the composer. */
   room: number;
+  /** Whether a large picture stands in front of it. */
+  isBehindPicture: boolean;
   /** Gets the title, which can have the keyboard focus. */
   titleRef: (title: ViewRef) => void;
   /** Gives the focus to the next request, or to the composer if there is none. */
@@ -49,7 +54,15 @@ export function Request(props: RequestProps) {
   let turn: TurnPage | undefined;
   const session = () => props.session;
   const focusComposer = FocusHome();
-  const answers = useAnswers({ asked, requests, session, passFocus, focusComposer });
+  const isBehindPicture = () => props.isBehindPicture;
+  const answers = useAnswers({
+    asked,
+    requests,
+    session,
+    isBehindPicture,
+    passFocus,
+    focusComposer,
+  });
   const name = () => {
     const content = asked.content();
     if (content) return title(content, agent());
@@ -93,7 +106,7 @@ export function Request(props: RequestProps) {
           />
           <Scrolled
             shrink={FIRST}
-            least={asked.reason() === null ? LEAST_CONTENT : 0}
+            least={asked.reason() === null ? Math.min(LEAST_CONTENT, props.room / 3) : 0}
             contentClass="px-4 pb-3"
             turnRef={(way) => (turn = way)}
           >
@@ -132,8 +145,10 @@ function tellOnce(holds: () => boolean, words: () => string) {
 }
 
 /** What stands there until the request has been read. */
-function Pending({ asked }: { asked: Asked }) {
-  const isSlow = takesLong(() => asked.content() !== undefined || asked.gap() !== null);
+function Pending(props: { asked: Asked }) {
+  const isSlow = takesLong(
+    () => props.asked.content() !== undefined || props.asked.gap() !== null,
+  );
   return (
     <If when={isSlow()}>
       <Text class="text-sm text-muted-foreground">{t("session.loading")}</Text>

@@ -1,4 +1,5 @@
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
@@ -29,9 +30,8 @@ pub enum What {
     TooLong,
 }
 
-/// The ends of the 64-bit range that a whole number may use: `i64` and `u64` together.
-const MIN_I64_AS_FLOAT: f64 = -9_223_372_036_854_775_808.0;
-const U64_LIMIT_AS_FLOAT: f64 = 18_446_744_073_709_551_616.0;
+/// Every whole number below 2^53 is exact as a float.
+const WHOLE_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0;
 
 impl Request {
     /// The parts of an answer that the request does not offer or that do not fit it.
@@ -145,10 +145,13 @@ fn choice_what(input: &Input, places: &[usize], own: Option<&str>) -> Option<Wha
     if (typed && !*own_text) || places.iter().any(|&place| place >= options.len()) {
         return Some(What::NotOffered);
     }
-    if places.len() > 1 && !*several {
+    // A written answer is the last option, so it counts as one more choice.
+    let entries = places.len() + usize::from(typed);
+    if entries > 1 && !*several {
         return Some(What::TooMany);
     }
-    let chosen = places.len() as u64;
+    let distinct = places.iter().collect::<BTreeSet<_>>().len();
+    let chosen = (distinct + usize::from(typed)) as u64;
     if limits.least.is_some_and(|least| chosen < least) {
         Some(What::TooFew)
     } else if limits.most.is_some_and(|most| chosen > most) {
@@ -181,6 +184,8 @@ fn number_what(input: &Input, number: &Number) -> Option<What> {
     };
     if *whole && !is_whole(number) {
         Some(What::NotWhole)
+    } else if let Some(what) = inexact_float(number) {
+        Some(what)
     } else if least
         .as_ref()
         .is_some_and(|least| compare(number, least) == Some(Ordering::Less))
@@ -196,12 +201,28 @@ fn number_what(input: &Input, number: &Number) -> Option<What> {
     }
 }
 
-/// The host keeps a whole number exactly only up to 64 bits, so anything larger does not fit.
+/// Integers beyond 64 bits arrive as rounded floats, so only floats below 2^53 count as whole.
 fn is_whole(number: &Number) -> bool {
     integer(number).is_some()
-        || number.as_f64().is_some_and(|value| {
-            value.fract() == 0.0 && (MIN_I64_AS_FLOAT..U64_LIMIT_AS_FLOAT).contains(&value)
-        })
+        || number
+            .as_f64()
+            .is_some_and(|value| value.fract() == 0.0 && value.abs() < WHOLE_FLOAT_LIMIT)
+}
+
+/// A float from 2^53 on is not kept exactly, so it is too big or too small whatever the bounds,
+/// which also covers integers beyond 64 bits, since they arrive as such floats.
+fn inexact_float(number: &Number) -> Option<What> {
+    if integer(number).is_some() {
+        return None;
+    }
+    let value = number.as_f64()?;
+    if value >= WHOLE_FLOAT_LIMIT {
+        Some(What::TooBig)
+    } else if value <= -WHOLE_FLOAT_LIMIT {
+        Some(What::TooSmall)
+    } else {
+        None
+    }
 }
 
 fn integer(number: &Number) -> Option<i128> {

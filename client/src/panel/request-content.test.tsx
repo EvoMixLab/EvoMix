@@ -219,6 +219,22 @@ describe("changes to files", () => {
     }
   });
 
+  test("show all of a long path", async () => {
+    const name = `${"packages/storefront/".repeat(8)}cookie.ts`;
+    const path = exact(`/code/web-shop/${name}`);
+    const { app } = await openPanel({
+      2: files([file({ path, kind: "move", to: exact(`/old/${name}`) })], { topic: "move" }),
+    });
+    const right = (selector: string) => {
+      const { x, width } = app.layout(selector)!;
+      return x + width;
+    };
+
+    for (const shown of [name, `Moved to /old/${name}`]) {
+      expect(right(`text:${shown}`)).toBeLessThan(right(PANEL));
+    }
+  });
+
   test("say where a link leads, and why a change is not compared", async () => {
     const { app } = await openPanel({
       2: files([file({ leadsTo: exact("/etc/hosts"), notCompared: "notFound" })]),

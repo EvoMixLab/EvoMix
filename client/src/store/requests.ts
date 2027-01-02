@@ -93,6 +93,7 @@ export class OpenRequests {
     this.isSending.set(true);
     asked.failure.set(null);
     const { number } = asked;
+    const chosen = untracked(this.#chosen);
     const problem = await Host.answer(this.#session, number, answer).catch(mistake);
     const isOver = problem === null || problem.code === "settled";
     batch(() => {
@@ -102,7 +103,8 @@ export class OpenRequests {
         asked.reason.set(null);
         if (answer.kind === "refuse" && !answer.goesOn) this.isToldToWait.set(true);
       }
-      this.#chosen.set(number);
+      // Somebody who has gone to another one meanwhile stays there.
+      if (untracked(this.#chosen) === chosen) this.#chosen.set(number);
       this.#over.update((numbers) => [...numbers, number]);
     });
     return isOver;
@@ -141,16 +143,16 @@ export interface Decision {
   onRefuse: () => void;
 }
 
-const offered = signal<{ next: () => Decision } | null>(null);
+const offered = signal<{ next: () => Decision | null } | null>(null);
 
-/** Null while no request is on the screen. */
+/** Null while no request is in view. */
 export const decision: Accessor<Decision | null> = computed(() => offered()?.next() ?? null);
 
 /**
  * Gives back what tells the menus that a request is on the screen now. They forget it when its
  * component goes away.
  */
-export function offerDecision(next: () => Decision) {
+export function offerDecision(next: () => Decision | null) {
   const offer = { next };
   // Another request can have taken its place by then.
   cleanup(() => offered.update((current) => (current === offer ? null : current)));

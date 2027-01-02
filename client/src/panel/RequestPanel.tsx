@@ -16,6 +16,8 @@ export interface RequestPanelProps {
   box: DraftBox;
   /** The height between the header and the composer. */
   room: number;
+  /** Whether a large picture stands in front of it. */
+  isBehindPicture: boolean;
 }
 
 /** What an agent asks, between the conversation and the composer: one request at a time. */
@@ -52,6 +54,7 @@ export function RequestPanel(props: RequestPanelProps) {
                 line={rows.request(number)}
                 hasMessage={rows.isMessageWaiting()}
                 room={props.room}
+                isBehindPicture={props.isBehindPicture}
                 titleRef={(title) => titles.set(number, title)}
                 passFocus={passFocus}
               />

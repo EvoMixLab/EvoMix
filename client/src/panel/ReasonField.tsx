@@ -12,6 +12,7 @@ export interface ReasonFieldProps {
   value: string;
   /** Whether a press counts. */
   isOn: boolean;
+  takesFocus: boolean;
   onChange: (value: string) => void;
   onBack: () => void;
   onSend: () => void;
@@ -31,7 +32,7 @@ export function ReasonField(props: ReasonFieldProps) {
           onChange={props.onChange}
           multiline
           returnSends
-          autoFocus
+          autoFocus={props.takesFocus}
           onSubmit={props.onSend}
         />
       </View>

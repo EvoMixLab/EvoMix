@@ -4,10 +4,11 @@ import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { SessionSummary } from "evomix-native";
 import { ConversationList } from "../components/ConversationList";
-import { RequestPanel } from "../panel/RequestPanel";
+import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
 import { SessionHeader } from "../components/SessionHeader";
 import { troubleTitle } from "../components/Trouble";
+import { RequestPanel } from "../panel/RequestPanel";
 import { takesLong } from "../patience";
 import { OpenConversation } from "../store/conversation";
 import type { Source } from "../store/conversation";
@@ -55,6 +56,11 @@ export function Conversation(props: ConversationProps) {
     const hasArrived = conversation.rows.has(sent.message);
     queueMicrotask(() => box.settle(hasArrived));
   });
+  // After a refusal the agent goes on with a message that has waited for it.
+  effect(() => {
+    if (!requests.isToldToWait() || !conversation.rows.isMessageWaiting()) return;
+    queueMicrotask(() => requests.isToldToWait.set(false));
+  });
   cleanup(() => {
     conversation.close();
     void storeDrafts();
@@ -82,6 +88,7 @@ export function Conversation(props: ConversationProps) {
             rows={conversation.rows}
             box={box}
             room={room()}
+            isBehindPicture={conversation.hasLarge()}
           />
         </View>
         <If when={isSlow()}>
@@ -94,7 +101,7 @@ export function Conversation(props: ConversationProps) {
           agent={props.session.agent}
           state={props.session.state}
           isStopping={isStopping(id)}
-          isToldToWait={requests.isToldToWait() && !conversation.rows.isMessageWaiting()}
+          isToldToWait={requests.isToldToWait()}
           hasRequest={requests.numbers().length > 0}
           autoFocus={props.hasJustBegun}
           inputRef={(node) => (field = node)}
@@ -102,6 +109,7 @@ export function Conversation(props: ConversationProps) {
           onStop={() => void stopAgent(id)}
           onPage={(to) => void turnPage(list, to)}
         />
+        <LargePicture conversation={conversation} />
       </View>
     </FocusHome.Provider>
   );

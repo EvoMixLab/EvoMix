@@ -20,7 +20,7 @@ pub(super) fn resolve(talk: &mut Talk, thread: &str, id: u64) {
     notify(talk, "serverRequest/resolved", params);
 }
 
-fn interrupted(talk: &mut Talk, turn: &str) {
+pub(super) fn interrupted(talk: &mut Talk, turn: &str) {
     let turn = json!({"id": turn, "status": "interrupted", "error": null});
     let params = json!({"threadId": "mine", "turn": turn});
     notify(talk, "turn/completed", params);

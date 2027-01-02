@@ -3,6 +3,9 @@ mod calls;
 #[cfg(test)]
 mod claude_code;
 #[cfg(test)]
+mod codex;
+mod held_back;
+#[cfg(test)]
 mod made_up;
 #[cfg(test)]
 mod tests;
@@ -120,6 +123,7 @@ impl<A: Agent> Delivery<A> {
         for event in step.events {
             let event = self.checked(event);
             let event = self.named(event);
+            let (event, refusal) = self.held_back(event);
             match event {
                 Event::Waiting => {
                     self.end_turn(reaction);
@@ -140,6 +144,10 @@ impl<A: Agent> Delivery<A> {
             }
             reaction.events.push(event);
             self.give(reaction);
+            // The reply to a refusal comes after the failure that the host stores in its place.
+            if let Some(refusal) = refusal {
+                self.take_in(refusal, reaction);
+            }
         }
         // It ends its turn first, if it has one.
         if self.is_over && !self.is_working {

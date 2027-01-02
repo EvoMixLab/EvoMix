@@ -16,6 +16,7 @@ import { t } from "nsh/i18n";
 import type { RequestTopic } from "evomix-native";
 import { formatCount } from "../format";
 import { Button } from "../ui/button";
+import { whenFocusGoes } from "../ui/focus";
 import { Icon } from "../ui/icon";
 
 const ICONS: Partial<Record<RequestTopic, IconNode>> = {
@@ -74,8 +75,9 @@ type PlacesProps = Pick<PanelHeadProps, "place" | "count" | "onGo">;
 function Places(props: PlacesProps) {
   const position = () =>
     t("panel.position", { number: formatCount(props.place), count: formatCount(props.count) });
+  const focus = whenFocusGoes();
   return (
-    <View class="flex-row items-center gap-1">
+    <View class="flex-row items-center gap-1" {...focus}>
       <Button
         label={t("panel.previous")}
         icon={ChevronLeft}

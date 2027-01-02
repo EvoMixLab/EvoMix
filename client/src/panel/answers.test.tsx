@@ -18,7 +18,7 @@ import {
   sameCommand,
   shows,
 } from "../requests-for-tests";
-import { message } from "../rows-for-tests";
+import { answer, message } from "../rows-for-tests";
 
 const FIELD = "label:What should Codex do instead?";
 const WITH_REASON = "role:menuitem[Refuse with a Reason…]";
@@ -65,7 +65,10 @@ describe("a yes", () => {
     const { app } = await openPanel({
       2: command({ offers, onlySubagent: true, subagent: exact("Explore") }),
       3: files([file(), file({ path: exact("/code/web-shop/b.ts") })], { offers: same }),
-      4: files([file({ kind: "move", to: exact("/code/web-shop/b.ts") })], { offers: same }),
+      4: files([file({ kind: "move", to: exact("/code/web-shop/b.ts") })], {
+        topic: "move",
+        offers: same,
+      }),
     });
 
     const details = [
@@ -103,13 +106,17 @@ describe("a no", () => {
 
   test("lets the agent go on with a message that it has not taken yet", async () => {
     const rows = [message(1, "Go"), message(2, "Use pnpm", "waiting")];
-    const { app } = await openPanel({ 3: command() }, { rows });
+    const { app, report, wait } = await openPanel({ 3: command() }, { rows });
 
     await app.hover(REFUSE);
     await app.waitUntil(() => shows(app, "Codex goes on with your message"));
     await calm(app);
     await app.press(REFUSE);
     await app.waitFor(PANEL, { state: "gone" });
+    expect(app.count(TOLD_TO_WAIT)).toBe(0);
+    await wait([]);
+    await report("s1", { taken: 2, rows: [answer(4, "I use pnpm now.")] });
+    await app.waitUntil(() => shows(app, "I use pnpm now."));
 
     expect(app.count(TOLD_TO_WAIT)).toBe(0);
   });
@@ -196,6 +203,19 @@ describe("an answer", () => {
     expect(given).toEqual([[2, allowed()], [2, allowed()]]);
   });
 
+  test("with a reason that is too long for the agent says so", async () => {
+    const tooLong = problem("tooLong", null, "the answer does not fit");
+    const { app } = await openPanel({ 2: command() }, { takes: () => tooLong });
+
+    await writeReason(app);
+    await app.type(FIELD, "We use pnpm here");
+    await app.press(GO_ON);
+    await app.waitUntil(() => shows(app, "This message is too long for Codex."));
+
+    expect(shows(app, "the answer does not fit")).toBe(false);
+    expect(app.value(FIELD)).toBe("We use pnpm here");
+  });
+
   test("that came too late closes the panel and keeps what was written", async () => {
     const { app } = await openPanel({ 2: command() }, { takes: () => problem("settled", null) });
 
@@ -256,5 +276,21 @@ describe("several requests", () => {
     await app.press("role:button[Previous Request]");
 
     expect(shows(app, "1 of 2") && shows(app, "npm test")).toBe(true);
+  });
+
+  test("leave the one that somebody has gone to while an answer was on its way", async () => {
+    let arrive = (_problem: null) => {};
+    const waiting = new Promise<null>((resolve) => (arrive = resolve));
+    const { app } = await openPanel(three, { takes: () => waiting });
+
+    await calm(app);
+    await app.press(ALLOW);
+    await app.press("role:button[Next Request]");
+    await app.press("role:button[Next Request]");
+    await app.waitUntil(() => shows(app, "rm"));
+    arrive(null);
+    await app.waitUntil(() => shows(app, "1 of 2") || shows(app, "2 of 2"));
+
+    expect(shows(app, "2 of 2") && shows(app, "rm")).toBe(true);
   });
 });

@@ -7,9 +7,8 @@ use crate::Agent;
 use crate::message::Message;
 
 impl<A: Agent> Delivery<A> {
-    /// Passes on the answer to the request with this identifier. The reason of a refusal goes to the
-    /// agent as a message first, with its number. A refusal that ends the turn holds new messages until
-    /// the agent waits.
+    /// Passes on the answer. A refusal's reason is a message of the person, so it waits its turn like
+    /// the others, and goes to the agent before the answer when it can.
     pub fn answer(
         &mut self,
         id: &str,
@@ -19,9 +18,9 @@ impl<A: Agent> Delivery<A> {
     ) -> Reaction {
         let mut reaction = Reaction::default();
         if let Some(reason) = reason {
-            // The reason explains the answer, so it goes ahead of the messages that wait.
-            self.waiting.push_front(reason);
-            self.hand_over(1, vec![Vec::new()], &mut reaction);
+            // The reason is a message like any other, so it waits its turn and keeps its order.
+            self.waiting.push_back(reason);
+            self.give(&mut reaction);
         }
         self.refused |= ends_turn;
         let step = self.agent.answer(id, answer);

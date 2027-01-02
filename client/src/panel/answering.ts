@@ -12,6 +12,8 @@ export interface Answering {
   asked: Asked;
   requests: OpenRequests;
   session: () => SessionSummary;
+  /** Whether a large picture stands in front of the request. */
+  isBehindPicture: () => boolean;
   /** Gives the focus to the next request, or to the composer if there is none. */
   passFocus: () => void;
   focusComposer: () => void;
@@ -21,9 +23,11 @@ const YES: Answer = { kind: "allow", grants: [], reason: null, goesOn: false };
 const NO: Answer = { kind: "refuse", grants: [], reason: null, goesOn: true };
 
 /** What the buttons and the keys of a request do. */
-export function useAnswers({ asked, requests, session, passFocus, focusComposer }: Answering) {
+export function useAnswers(props: Answering) {
+  const { asked, requests, session, isBehindPicture, passFocus, focusComposer } = props;
   const isLaidOut = signal(false);
-  const isCalm = hasLasted(() => isLaidOut() && lifecycle() === "active" && !isCovered());
+  const isInFront = () => lifecycle() === "active" && !isCovered() && !isBehindPicture();
+  const isCalm = hasLasted(() => isLaidOut() && isInFront());
   // Refuse comes back to where Back was, so a double click on that would refuse.
   const hasButtons = hasLasted(() => asked.reason() === null);
   const isOn = computed(() => {
@@ -51,6 +55,7 @@ export function useAnswers({ asked, requests, session, passFocus, focusComposer 
   const goBack = () => asked.reason.set(null);
 
   const offer = offerDecision(() => {
+    if (isBehindPicture()) return null;
     if (asked.reason() !== null) {
       const [goOn, back] = [t("panel.goOn"), t("panel.back")];
       return { allow: goOn, refuse: back, onAllow: sendReason, onRefuse: goBack };
