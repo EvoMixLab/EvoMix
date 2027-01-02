@@ -27,6 +27,15 @@ fn prepare(root: &Path) -> TestResult<PathBuf> {
     Ok(work)
 }
 
+/// A receiver for a Claude Code whose `HOME` is in `root`.
+async fn start(root: &Path) -> TestResult<ReceiverSetup> {
+    let config = HookReceiverConfig {
+        home: Some(root.join("home")),
+        ..receiver_config("acp-live", LONG_EXPIRY)
+    };
+    ReceiverSetup::start_with(MockPermissionChannel::new(false), config, AMPLE_QUEUE).await
+}
+
 /// What the request says about the place. `who` has the fields of a subagent, or nothing.
 async fn place_of(
     setup: &ReceiverSetup,
@@ -52,57 +61,71 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
     let folder = tempfile::tempdir()?;
     let root = folder.path().canonicalize()?;
     let work = prepare(&root)?;
-    let config = HookReceiverConfig {
-        home: Some(root.join("home")),
-        ..receiver_config("acp-live", LONG_EXPIRY)
-    };
-    let setup =
-        ReceiverSetup::start_with(MockPermissionChannel::new(false), config, AMPLE_QUEUE).await?;
+    let setup = start(&root).await?;
     let read = |name: &str| ("Read", json!({"file_path": work.join(name)}));
     let cases = [
-        (read("notes.txt"), Some(root.join("outside/key"))),
-        (read("folder/new.txt"), Some(root.join("outside/new.txt"))),
-        (read("new/plain.txt"), Some(work.join("new/plain.txt"))),
-        (read("lost"), Some(root.join("nowhere"))),
-        (read("round"), None),
-        (("Read", json!({})), None),
-        (
-            ("Grep", json!({"path": "folder"})),
-            Some(root.join("outside")),
-        ),
+        (read("notes.txt"), root.join("outside/key")),
+        (read("folder/new.txt"), root.join("outside/new.txt")),
+        (read("new/plain.txt"), work.join("new/plain.txt")),
+        (read("lost"), root.join("nowhere")),
+        (("Grep", json!({"path": "folder"})), root.join("outside")),
         // Claude Code takes `..` from the name, and not from where the link leads.
         (
             ("Grep", json!({"path": "folder/../../outside"})),
-            Some(root.join("outside")),
+            root.join("outside"),
         ),
-        (("Grep", json!({"path": "~"})), Some(root.join("home"))),
+        (("Grep", json!({"path": "~"})), root.join("home")),
         (
             ("Grep", json!({"path": "~/../outside/key"})),
-            Some(root.join("outside/key")),
+            root.join("outside/key"),
         ),
-        (("Grep", json!({"path": "~a"})), Some(work.join("~a"))),
-        // Without the blank this is another place.
-        (("Grep", json!({"path": " /etc"})), None),
-        (("Glob", json!({"path": "\u{feff}/etc"})), None),
-        (("Glob", json!({"pattern": "*.txt"})), Some(work.clone())),
+        (("Grep", json!({"path": "~a"})), work.join("~a")),
+        (("Glob", json!({"pattern": "*.txt"})), work.clone()),
+        (("Glob", json!({"pattern": " *.txt"})), work.clone()),
         // An absolute pattern says itself where to search, whatever the path is.
         (
             (
                 "Glob",
                 json!({"pattern": work.join("folder/**/*.txt"), "path": "new"}),
             ),
-            Some(root.join("outside")),
+            root.join("outside"),
         ),
         (
             ("Glob", json!({"pattern": work.join("notes.txt")})),
-            Some(work.clone()),
+            work.clone(),
         ),
-        (("Glob", json!({"pattern": "/*.txt"})), Some("/".into())),
+        (("Glob", json!({"pattern": "/*.txt"})), "/".into()),
         (
             ("Glob", json!({"pattern": work.join("a..b/*.txt")})),
-            Some(work.join("a..b")),
+            work.join("a..b"),
         ),
-        (("Bash", json!({"command": "cat notes.txt"})), None),
+    ];
+    for (call, place) in cases {
+        let name = format!("{call:?}");
+        let found = place_of(&setup, &work, &json!({}), call).await?;
+        assert_eq!(found, Some(json!(place)), "{name}");
+    }
+
+    let subagent = json!({"agent_id": "a1", "agent_type": "Explore"});
+    let place = place_of(&setup, &work, &subagent, read("notes.txt")).await?;
+    assert_eq!(place, Some(json!(root.join("outside/key"))));
+    setup.receiver.close();
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_place_that_nobody_can_tell_is_not_named() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let root = folder.path().canonicalize()?;
+    let work = prepare(&root)?;
+    let setup = start(&root).await?;
+    let calls = [
+        ("Read", json!({"file_path": work.join("round")})),
+        ("Read", json!({})),
+        ("Bash", json!({"command": "cat notes.txt"})),
+        // Without the blank this is another place.
+        ("Grep", json!({"path": " /etc"})),
+        ("Glob", json!({"path": "\u{feff}/etc"})),
     ];
     // Nobody has tried what Claude Code makes of these.
     let strange = [
@@ -111,32 +134,23 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
         json!(work.join("fold\\er/*.txt")),
         json!(work.join("fold\\*er/a.txt")),
     ];
-    let strange = strange.map(|pattern| (("Glob", json!({"pattern": pattern})), None));
-    // The first ones are on another computer or are other names of macOS for any file. And the last ones
-    // are something else for each program.
+    let strange = strange.map(|pattern| ("Glob", json!({ "pattern": pattern })));
+    // The first ones are on another computer or are other names of macOS for any file. And the last one is
+    // something else for each program.
     let unclear = [
         "/net/example.invalid/notes",
         "/System/Volumes/Data/net/example.invalid/notes",
         "/.vol/16777234/2",
         "/.nofollow/etc/hosts",
         "/.resolve/0/etc/hosts",
-        "/proc/self/environ",
         "/dev/fd/3",
     ];
-    let unclear = unclear.map(|path| (("Read", json!({"file_path": path})), None));
-    for (call, place) in cases.into_iter().chain(strange).chain(unclear) {
+    let unclear = unclear.map(|path| ("Read", json!({ "file_path": path })));
+    for call in calls.into_iter().chain(strange).chain(unclear) {
         let name = format!("{call:?}");
-        let expected = place.map(|place| json!(place));
-        assert_eq!(
-            place_of(&setup, &work, &json!({}), call).await?,
-            expected,
-            "{name}"
-        );
+        let found = place_of(&setup, &work, &json!({}), call).await?;
+        assert_eq!(found, None, "{name}");
     }
-
-    let subagent = json!({"agent_id": "a1", "agent_type": "Explore"});
-    let place = place_of(&setup, &work, &subagent, read("notes.txt")).await?;
-    assert_eq!(place, Some(json!(root.join("outside/key"))));
     setup.receiver.close();
     Ok(())
 }

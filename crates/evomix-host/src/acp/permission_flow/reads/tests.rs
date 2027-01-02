@@ -30,3 +30,15 @@ fn nothing_in_an_unclear_folder_is_looked_up() -> TestResult {
     }
     Ok(())
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn nobody_can_tell_where_a_link_of_a_process_leads() -> TestResult {
+    let own = format!("/proc/{}/root/etc/hosts", std::process::id());
+    for path in [own.as_str(), "/proc/self/environ"] {
+        assert!(real(path.as_ref(), &UNCLEAR).is_err(), "{path}");
+    }
+    let plain = "/proc/cpuinfo";
+    assert_eq!(real(plain.as_ref(), &UNCLEAR)?.to_str(), Some(plain));
+    Ok(())
+}
