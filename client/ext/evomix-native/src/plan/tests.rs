@@ -28,6 +28,7 @@ fn every_part_of_a_plan_can_look_different() {
         "    npm test\n\n~~~\nls\n~~~\n\n```\nit is open",
         "One  \ntwo ~~three~~ <https://example.com> [four](a.md) `` a`b ``",
         "Step | File\n--- | ---\n| - | `a.ts`\n**b** | [c](d.md) |",
+        "> [!WARNING]\n> This deletes the backups.",
         // The parser alone fails here, and nsh knows that.
         "- ```\n1. Test it",
     ] {
@@ -97,8 +98,7 @@ fn what_markdown_would_not_show_is_found() {
         "Delete backups\tand-the-rest",
         "Run `rm\t-rf`",
         "Read <b\tand-delete> it",
-        // Of a note, only an icon shows.
-        "> [!WARNING]\n> This deletes the backups.",
+        "```sh and\tdelete\nls\n```",
     ] {
         assert!(hides(plan), "{plan}");
     }
@@ -125,16 +125,18 @@ fn what_markdown_would_change_is_found() {
 
 #[test]
 fn what_would_have_no_room_stays_as_it_is() {
-    let table = |columns: usize| {
+    let table = |begin: &str, columns: usize| {
         let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(columns));
-        format!("{}{}{}", row("a"), row("---"), row("b"))
+        let room = " ".repeat(begin.len());
+        format!("{begin}{}{room}{}{room}{}", row("a"), row("---"), row("b"))
     };
     let lists = |sign: &str, depth: usize| {
         let item = |level: usize| format!("{}{sign} a\n", " ".repeat(level * (sign.len() + 1)));
         (0..depth).map(item).collect::<String>()
     };
 
-    assert!(!hides(&table(6)) && hides(&table(7)));
+    assert!(!hides(&table("", 6)) && hides(&table("", 7)));
+    assert!(!hides(&table("- - ", 5)) && hides(&table("- ", 6)));
     assert!(!hides(&lists("-", 5)) && hides(&lists("-", 6)));
     assert!(!hides(&lists("1000.", 2)) && hides(&lists("100000000.", 2)));
     assert!(!hides(&format!("{}a", "> ".repeat(7))) && hides(&format!("{}a", "> ".repeat(8))));

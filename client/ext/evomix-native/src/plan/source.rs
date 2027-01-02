@@ -2,15 +2,16 @@
 
 use nsh_base::text_view::{Block, CodeBlock, Document, Inline, ListItem, Table, TableCell};
 
-/// So far to the right, in points, begins what is in a list or in a quote, and so much further for
-/// each digit more of a number.
+/// So wide, in points, is a plan in the smallest window.
+const ROOM: usize = 288;
+/// A text needs so much of it, and so does a column of a table, half of it for its frame.
+const TEXT: usize = 168;
+const COLUMN: usize = 48;
+/// So far to the right begins what is in a list or in a quote, and so much further for each digit
+/// more of a number.
 const LIST: usize = 21;
 const DIGIT: usize = 11;
 const QUOTE: usize = 16;
-/// Further to the right there is too little room in the smallest window.
-const DEEPEST: usize = 120;
-/// More columns have hardly any room for a word.
-const MOST_COLUMNS: usize = 6;
 const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
 
 /// Whether people see all of a plan: each character, in the same order, or what a mark such as "##"
@@ -36,7 +37,7 @@ struct Source<'a> {
 
 impl Source<'_> {
     fn blocks(&mut self, blocks: &[Block], inset: usize) -> bool {
-        inset <= DEEPEST && blocks.iter().all(|block| self.block(block, inset))
+        inset + TEXT <= ROOM && blocks.iter().all(|block| self.block(block, inset))
     }
 
     fn block(&mut self, block: &Block, inset: usize) -> bool {
@@ -50,12 +51,9 @@ impl Source<'_> {
                 ..
             } => self.list(ordered.then_some(*start as usize), items, inset),
             // Its signs pass with the blanks.
-            Block::Blockquote {
-                children,
-                alert: None,
-            } => self.blocks(children, inset + QUOTE),
+            Block::Blockquote { children, .. } => self.blocks(children, inset + QUOTE),
             Block::CodeBlock(code) => self.code_block(code),
-            Block::Table(table) => self.table(table),
+            Block::Table(table) => self.table(table, inset),
             Block::Rule => {
                 self.pass_blanks();
                 self.pass(&['-', '*', '_', ' ', '\t']) > 2
@@ -113,15 +111,16 @@ impl Source<'_> {
             return self.text(&code.code);
         }
         let mut words = code.language.iter().chain(&code.meta);
-        let is_shown =
-            self.pass(&[fence]) > 2 && words.all(|words| self.text(words)) && self.text(&code.code);
+        let is_shown = self.pass(&[fence]) > 2
+            && words.all(|words| self.words(words))
+            && self.text(&code.code);
         self.pass_blanks();
         self.pass(&[fence]);
         is_shown
     }
 
-    fn table(&mut self, table: &Table) -> bool {
-        table.head.len() <= MOST_COLUMNS
+    fn table(&mut self, table: &Table, inset: usize) -> bool {
+        inset + table.head.len() * COLUMN <= ROOM
             && self.row(&table.head)
             && self.pass(&['|', ':', '-', ' ', '\t']) > 0
             && table.rows.iter().all(|row| self.row(row))

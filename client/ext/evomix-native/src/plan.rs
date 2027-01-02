@@ -36,12 +36,13 @@ fn is_shown(plan: &str, longest: Duration) -> Option<bool> {
     receiver.recv_timeout(longest).ok()
 }
 
-/// The same as in `ui/markdown.tsx`.
+/// The same as for a plan in `ui/markdown.tsx`.
 fn options() -> MarkdownOptions {
     MarkdownOptions {
         math: false,
         html: false,
         images: false,
+        alerts: false,
         ..Default::default()
     }
 }
