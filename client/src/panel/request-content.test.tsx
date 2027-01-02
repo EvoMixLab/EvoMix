@@ -279,6 +279,26 @@ describe("changes to files", () => {
     expect(shows(app, "Leads to /private/etc/hosts")).toBe(true);
   });
 
+  test("say of each place of a moved file where it leads", async () => {
+    const change = file({
+      path: exact("/code/web-shop/old.ts"),
+      leadsTo: exact("/code/real.ts"),
+      kind: "move",
+      to: exact("/etc/hosts"),
+      toLeadsTo: exact("/private/etc/hosts"),
+    });
+    const { app } = await openPanel({ 2: files([change], { topic: "move" }) });
+
+    const lines = [
+      "old.ts",
+      "Leads to /code/real.ts",
+      "Moved to /etc/hosts",
+      "Leads to /private/etc/hosts",
+    ];
+    const top = (line: string) => app.layout(`text:${line}`)!.y;
+    expect([...lines].sort((one, other) => top(one) - top(other))).toEqual(lines);
+  });
+
   test("say that a file could not be read", async () => {
     const { app } = await openPanel({ 2: files([file({ notCompared: "notReadable" })]) });
 
@@ -307,6 +327,7 @@ describe("a request", () => {
       [asks("rights", { rights: [{ kind: "write", place: "path", name }] }), `Write in ${words}`],
       [files([file({ kind: "move", to: name })]), `Moved to ${words}`],
       [files([file({ leadsTo: name })]), `Leads to ${words}`],
+      [files([file({ kind: "move", to: exact("/a"), toLeadsTo: name })]), `Leads to ${words}`],
     ] as const) {
       const { app } = await openPanel({ 2: request });
 
