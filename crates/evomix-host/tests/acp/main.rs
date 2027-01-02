@@ -89,5 +89,6 @@ mod wire_harness;
 mod wire_pump;
 mod wire_session;
 mod withdrawn_why;
+mod work_folder;
 
 pub type TestResult<T = ()> = Result<T, Box<dyn std::error::Error + Send + Sync>>;

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, ToolCallUpdate};
 use evomix_protocol::Why;
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
 use self::questions::Questions;
@@ -18,6 +18,7 @@ use crate::acp::permissions::{
     withdrawn_reply,
 };
 use crate::acp::tools::ToolHandle;
+use crate::acp::work_folder::{WORK_FOLDER_META_KEY, WorkFolder};
 
 mod changes;
 pub(crate) mod elicitation;
@@ -70,6 +71,7 @@ pub(crate) struct FlowInner {
     turn_cancelled: AtomicBool,
     /// How often somebody has stopped Claude Code, which then hangs up on everything that it still asks.
     stops: AtomicUsize,
+    pub(crate) work_folder: WorkFolder,
     pub closed: AtomicBool,
 }
 
@@ -88,6 +90,7 @@ impl FlowInner {
             active_count: AtomicUsize::new(0),
             turn_cancelled: AtomicBool::new(false),
             stops: AtomicUsize::new(0),
+            work_folder: WorkFolder::default(),
             closed: AtomicBool::new(false),
         })
     }
@@ -229,12 +232,16 @@ fn permission_request(
     context: &PermissionContext,
     tool_update: ToolCallUpdate,
 ) -> RequestPermissionRequest {
+    let mut meta = context.meta();
+    if let Some(folder) = flow.work_folder.get() {
+        meta.insert(WORK_FOLDER_META_KEY.to_owned(), json!(folder));
+    }
     RequestPermissionRequest::new(
         flow.config.session_id.clone(),
         tool_update,
         context.options.clone(),
     )
-    .meta(context.meta())
+    .meta(meta)
 }
 
 fn fallback_cancel_outcome() -> TicketOutcome {
