@@ -26,14 +26,11 @@ impl<A: Agent> Conversation<A> {
         if !misfits.is_empty() {
             return Err(AnswerError::Unfit(misfits));
         }
-        let (kept, reason) =
-            split_answer::<A>(&request, number, answer, self.delivery.has_open_text());
-        if let Some(misfit) = reason
-            .as_ref()
-            .and_then(|message| reason_misfit(&message.text, A::LONGEST_TEXT))
-        {
+        if let Some(misfit) = refusal_misfit::<A>(&answer) {
             return Err(AnswerError::Unfit(vec![misfit]));
         }
+        let (kept, reason) =
+            split_answer::<A>(&request, number, answer, self.delivery.has_open_text());
         let ends_turn =
             request.subagent.is_none() && matches!(kept, Answer::Refuse { goes_on: false, .. });
         let answered = Event::Answered {
@@ -97,6 +94,16 @@ fn reason_misfit(text: &str, longest_text: usize) -> Option<Misfit> {
     })
 }
 
+/// The reason of a refusal must fit what the agent takes, in a message or with the refusal.
+fn refusal_misfit<A: Agent>(answer: &Answer) -> Option<Misfit> {
+    match answer {
+        Answer::Refuse {
+            reason: Some(text), ..
+        } => reason_misfit(text, A::LONGEST_TEXT),
+        _ => None,
+    }
+}
+
 /// While the agent has text it has not taken, a refusal goes on where the request allows it.
 fn kept_as(request: &Request, answer: Answer, has_open_text: bool) -> Answer {
     match answer {
@@ -144,8 +151,9 @@ fn hide_if_secret(question: Option<&Question>, value: Option<Value>) -> Option<V
 mod tests {
     use evomix_protocol::{About, Answer, Misfit, Refusals, Request, What};
 
-    use super::{reason_misfit, split_answer};
+    use super::{reason_misfit, refusal_misfit, split_answer};
     use crate::codex::Codex;
+    use crate::{Agent, ClaudeCode};
 
     fn request() -> Request {
         Request {
@@ -179,6 +187,24 @@ mod tests {
             reason.map(|message| message.text),
             Some("Another way".to_owned())
         );
+    }
+
+    #[test]
+    fn a_refusal_reason_is_checked_even_when_the_agent_takes_it_with_the_refusal() {
+        let refuse = |reason: String| Answer::Refuse {
+            reason: Some(reason),
+            goes_on: false,
+        };
+        let too_long = "a".repeat(ClaudeCode::LONGEST_TEXT + 1);
+        assert_eq!(
+            refusal_misfit::<ClaudeCode>(&refuse(too_long)),
+            Some(Misfit {
+                question: None,
+                what: What::TooLong,
+            })
+        );
+        let longest = "a".repeat(ClaudeCode::LONGEST_TEXT);
+        assert_eq!(refusal_misfit::<ClaudeCode>(&refuse(longest)), None);
     }
 
     #[test]
