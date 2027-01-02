@@ -1,6 +1,7 @@
-use std::collections::BTreeSet;
+use std::mem::take;
 
 use super::index::{Index, list, name_in};
+use super::look::look_again;
 use super::objects::{MANY, Objects};
 use super::records::Records;
 use super::update::Changes;
@@ -8,15 +9,33 @@ use crate::changes::git::{failed, run};
 use crate::changes::{GitError, ObjectId, RepoPath};
 use crate::output::Ended;
 
-/// Takes in the files that `update-index` reads, or takes them out if they have gone.
-const TAKE_IN: [&str; 5] = ["--add", "--remove", "--replace", "-z", "--stdin"];
+/// With `--remove`, Git would take out a file that is away only for a moment, and say nothing.
+const TAKE_IN: [&str; 4] = ["--add", "--replace", "-z", "--stdin"];
 
 impl Index {
-    /// Returns the names of everything that is closed.
-    pub async fn apply(&mut self, changes: Changes) -> Result<BTreeSet<Vec<u8>>, GitError> {
-        let mut closed = changes.closed;
-        closed.extend(self.take(&changes.changed).await?);
-        Ok(closed)
+    /// Takes in all files that have changed. Git stops at one that has gone since the host has looked at it. Only
+    /// the last try goes on with the others then.
+    pub async fn apply(&mut self, changes: &mut Changes, is_last: bool) -> Result<(), GitError> {
+        loop {
+            let paths = take(&mut changes.changed);
+            let error = match self.take(&paths).await {
+                Ok(refused) => {
+                    changes.closed.extend(refused);
+                    return Ok(());
+                }
+                Err(error) if is_last => error,
+                Err(error) => return Err(error),
+            };
+            let (tried, gone) = (paths.len(), changes.gone.len());
+            for (path, seen) in self.look(paths, look_again).await? {
+                changes.add(path, seen);
+            }
+            if changes.changed.len() == tried {
+                return Err(error);
+            }
+            let refused = self.remove(&changes.gone[gone..]).await?;
+            changes.closed.extend(refused);
+        }
     }
 
     /// Takes files out. Returns the names that Git refuses.
@@ -57,7 +76,7 @@ impl Index {
         self.objects.hide_repositories(&mut command);
         self.objects.store_safely(&mut command);
         command.args(["-c", "core.bigFileThreshold=1", "update-index"]);
-        command.args(TAKE_IN);
+        command.arg("--remove").args(TAKE_IN);
         run("update-index", command, list(paths)).await?;
         Ok(())
     }

@@ -32,26 +32,104 @@ async fn a_failure_that_passes_does_no_harm() -> TestResult {
     Ok(())
 }
 
-/// Some editors delete a file before they write it again. Without this, it would be new in the next snapshot.
-#[tokio::test]
-async fn a_file_that_is_away_for_a_moment_is_there() -> TestResult {
-    let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
+/// The `git` of this person. This file goes away right before the first command with the word `from`, and comes
+/// back right after the next one with the word `until`.
+async fn git_that_misses(lab: &Lab, file: &Path, [from, until]: [&str; 2]) -> TestResult<Git> {
     let git = lab.found_git(None).await?;
     let script = format!(
-        r#"mv "{file}" "{away}"; "{git}" "$@"; code=$?; mv "{away}" "{file}"; exit $code"#,
-        file = shop.join("file.txt").display(),
+        r#"case " $* " in *" {from} "*) [ -e "{once}" ] || {{ touch "{once}"; mv "{file}" "{away}"; }};; esac
+"{git}" "$@"; code=$?
+case " $* " in *" {until} "*) [ ! -e "{away}" ] || mv "{away}" "{file}";; esac
+exit $code"#,
+        once = lab.place.join("once").display(),
+        file = file.display(),
         away = lab.place.join("away").display(),
         git = git.path().display()
     );
+    let folder = lab.place.join("unlucky");
+    program(&folder, "git", &script)?;
+    lab.found_git(Some(&folder)).await
+}
+
+/// Some editors delete a file before they write it again, and so does Git when somebody goes to another branch.
+/// Without this, the file would be new in the next snapshot.
+#[tokio::test]
+async fn a_file_that_is_away_for_a_moment_is_there() -> TestResult {
+    for moment in [
+        // While Git looks for differences.
+        ["status", "status"],
+        // Until the host has looked, too, and has taken it out.
+        ["status", "--index-info"],
+        // While Git reads it.
+        ["--add", "--add"],
+    ] {
+        let lab = Lab::new()?;
+        let shop = lab.repository("shop")?;
+        write(&shop, &[("file.txt", "two"), ("new.txt", "new")])?;
+        let git = git_that_misses(&lab, &shop.join("file.txt"), moment).await?;
+        let store = lab.store_with(&shop, git).await?;
+
+        let found = taken(&lab, &store).await?;
+
+        let all = expected(&[("file.txt", "two"), ("new.txt", "new")]);
+        assert_eq!(found, all, "{moment:?}");
+        assert!(lab.place.join("once").exists(), "{moment:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_file_that_gets_another_name_meanwhile_is_there() -> TestResult {
+    for has_looked in [false, true] {
+        let lab = Lab::new()?;
+        let shop = lab.repository("shop")?;
+        write(&shop, &[("file.txt", "two")])?;
+        let moves = format!(
+            r#"cd "{}"; [ ! -e file.txt ] || mv file.txt moved.txt"#,
+            shop.display()
+        );
+        let git = if has_looked {
+            lab.git_with("--add", &format!("({moves})")).await?
+        } else {
+            let script = format!(r#"case " $* " in *" status "*) {moves};; esac"#);
+            git_and_then(&lab, &script).await?
+        };
+        let store = lab.store_with(&shop, git).await?;
+
+        let found = taken(&lab, &store).await?;
+
+        let all = expected(&[("moved.txt", "two")]);
+        assert_eq!(found, all, "the host has looked: {has_looked}");
+    }
+    Ok(())
+}
+
+/// A compiler, for example, makes files and deletes them again all the time.
+#[tokio::test]
+async fn files_that_go_while_git_reads_them_do_no_harm() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    write(&shop, &[("known.tmp", "one")])?;
+    lab.commit(&shop)?;
+    write(&shop, &[("file.txt", "two"), ("new.txt", "new")])?;
+    write(&shop, &[("known.tmp", "two")])?;
+    for number in 0..8 {
+        write(&shop, &[(&format!("{number}.tmp"), "text")])?;
+    }
+    // One more each time.
+    let script = format!(
+        r#"for file in "{}"/*.tmp; do rm -f "$file"; break; done"#,
+        shop.display()
+    );
     let store = lab
-        .store_with(&shop, lab.git_with("status", &script).await?)
+        .store_with(&shop, lab.git_with("--add", &script).await?)
         .await?;
 
-    assert_eq!(
-        taken(&lab, &store).await?,
-        expected(&[("file.txt", "one\n")])
-    );
+    let found = taken(&lab, &store).await?;
+
+    let all = expected(&[("file.txt", "two"), ("new.txt", "new")]);
+    assert_eq!(found, all);
+    assert!(!shop.join("known.tmp").exists());
     Ok(())
 }
 

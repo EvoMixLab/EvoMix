@@ -53,8 +53,7 @@ pub(super) fn look(folder: &Path, path: &RepoPath) -> Seen {
 /// Looks where Git has found nothing, because some programs delete a file and then write it again.
 pub(super) fn look_again(folder: &Path, path: &RepoPath) -> Seen {
     match look(folder, path) {
-        // Git has seen already what is in the folder.
-        Seen::Folder => Seen::Nothing,
+        Seen::Nothing => Seen::Nothing,
         _ if is_beyond_a_link(folder, path) => Seen::Nothing,
         seen => seen,
     }

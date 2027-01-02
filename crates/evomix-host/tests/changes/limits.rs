@@ -7,6 +7,8 @@ use evomix_host::changes::SnapshotGap;
 use crate::TestResult;
 use crate::support::{Lab, allow, expected, snapshot_of, taken, taken_with_gaps, write};
 
+const NOT_YET: &str = "EvoMix does not look into them yet";
+
 fn unreadable(names: &[&str]) -> [SnapshotGap; 1] {
     let names = names.iter().map(|name| (*name).to_owned()).collect();
     [SnapshotGap::Unreadable { names }]
@@ -26,7 +28,28 @@ async fn a_repository_inside_is_a_gap() -> TestResult {
 
     assert_eq!(found, expected(&[("file.txt", "one\n")]));
     let names = ["deep er/inner", "inner"].map(ToOwned::to_owned).to_vec();
-    let reason = "EvoMix does not look into them yet".to_owned();
+    let reason = NOT_YET.to_owned();
+    assert_eq!(gaps, [SnapshotGap::Repositories { names, reason }]);
+    Ok(())
+}
+
+/// Git names the repository only when the file is out of the index.
+#[tokio::test]
+async fn a_repository_in_the_place_of_a_file_is_a_gap() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    write(&shop, &[("inner", "known")])?;
+    lab.commit(&shop)?;
+    let store = lab.store(&shop).await?;
+    taken(&lab, &store).await?;
+    fs::remove_file(shop.join("inner"))?;
+    write(&shop, &[("inner/new.txt", "new")])?;
+    lab.git(&shop.join("inner"), &["init", "--quiet"])?;
+
+    let (found, gaps) = taken_with_gaps(&lab, &store).await?;
+
+    assert_eq!(found, expected(&[("file.txt", "one\n")]));
+    let (names, reason) = (vec!["inner".to_owned()], NOT_YET.to_owned());
     assert_eq!(gaps, [SnapshotGap::Repositories { names, reason }]);
     Ok(())
 }

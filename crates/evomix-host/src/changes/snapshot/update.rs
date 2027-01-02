@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::fs::File;
-use std::mem::take;
 use std::path::Path;
 
 use super::Work;
@@ -13,13 +12,14 @@ use crate::changes::git::run;
 use crate::changes::settings::disk_ignores_capitals;
 use crate::changes::{GitError, ObjectId, RepoPath};
 
-/// How often files may come and go while Git reads them.
+/// How many times the host tries it, because files can come and go while Git reads them.
 const TRIES: usize = 5;
 
 /// What has to happen to the index.
 #[derive(Default)]
 pub(super) struct Changes {
-    gone: Vec<RepoPath>,
+    /// Where the host has found no file and no link.
+    pub gone: Vec<RepoPath>,
     /// Files and links that Git has to read.
     pub changed: Vec<RepoPath>,
     /// Git shows more files when these changes are in the index, such as those in a folder that has taken the
@@ -30,7 +30,7 @@ pub(super) struct Changes {
 }
 
 impl Changes {
-    fn add(&mut self, path: RepoPath, seen: Seen) {
+    pub fn add(&mut self, path: RepoPath, seen: Seen) {
         match seen {
             Seen::Nothing => self.gone.push(path),
             Seen::Folder => {
@@ -46,17 +46,13 @@ impl Changes {
 impl Index {
     /// Brings it up to date with the files on the disk, and names all of them.
     pub async fn update(&mut self, work: &mut Work) -> Result<ObjectId, GitError> {
-        let mut failures = 0;
+        let mut tries = 1;
         loop {
-            match self.take_in(work).await {
+            let is_last = tries >= TRIES;
+            match self.take_in(work, is_last).await {
                 Ok(true) => break,
-                Ok(false) => {}
-                Err(error) => {
-                    failures += 1;
-                    if failures == TRIES {
-                        return Err(error);
-                    }
-                }
+                Err(error) if is_last => return Err(error),
+                _ => tries += 1,
             }
         }
         let tree = self.write_tree().await?;
@@ -70,32 +66,40 @@ impl Index {
         Ok(tree)
     }
 
-    /// Returns whether that was all.
-    async fn take_in(&mut self, work: &mut Work) -> Result<bool, GitError> {
+    /// Returns whether that was all. A file that has gone since Git has seen it can have another name now, so only
+    /// the last try goes on without it: in some folders, files come and go all the time.
+    async fn take_in(&mut self, work: &mut Work, is_last: bool) -> Result<bool, GitError> {
         let found = self.status().await?;
+        let changed = self.look(found.changed, look).await?;
+        let new = self.look(found.new, look).await?;
+        let has_gone = |(_, seen): &(_, Seen)| matches!(seen, Seen::Nothing);
+        if !is_last && changed.iter().chain(&new).any(has_gone) {
+            return Ok(false);
+        }
         let mut changes = Changes {
             closed: found.closed,
             ..Changes::default()
         };
-        let mut known = self.look(found.gone, look_again).await?;
-        known.extend(self.look(found.changed, look).await?);
-        for (path, seen) in known {
+        let gone = self.look(found.gone, look_again).await?;
+        for (path, seen) in gone.into_iter().chain(changed) {
             changes.add(path, seen);
         }
         // First of all, because Git forgets the name of a folder with its last file, and because the attributes in
         // a deleted file count as long as it is in the index.
-        let gone = take(&mut changes.gone);
-        let refused = self.remove(&gone).await?;
-        changes.shows_more |= refused.len() < gone.len() && self.hides_new_names().await?;
+        let refused = self.remove(&changes.gone).await?;
+        let has_removed = refused.len() < changes.gone.len();
+        changes.shows_more = has_removed && (changes.shows_more || self.hides_new_names().await?);
         changes.closed.extend(refused);
-        let new = self.look(found.new, look).await?;
         for (path, seen) in self.as_git_writes_them(new).await? {
             changes.add(path, seen);
         }
-        let is_all = !changes.shows_more;
-        work.gaps.unreadable.extend(self.apply(changes).await?);
+        self.apply(&mut changes, is_last).await?;
+        work.gaps.unreadable.extend(changes.closed);
         work.gaps.repositories.extend(found.repositories);
-        Ok(is_all)
+        // Others can delete a file and write it again, and then it was away only while somebody looked.
+        let gone = self.look(changes.gone, look_again).await?;
+        let is_back = |(_, seen): &(_, Seen)| matches!(seen, Seen::Content | Seen::Closed);
+        Ok(!changes.shows_more && !gone.iter().any(is_back))
     }
 
     async fn status(&self) -> Result<Found, GitError> {
@@ -147,11 +151,12 @@ impl Index {
         .await
     }
 
-    async fn look(
+    pub async fn look(
         &self,
-        paths: BTreeSet<RepoPath>,
+        paths: impl IntoIterator<Item = RepoPath>,
         look: fn(&Path, &RepoPath) -> Seen,
     ) -> Result<Vec<(RepoPath, Seen)>, GitError> {
+        let paths: Vec<RepoPath> = paths.into_iter().collect();
         if paths.is_empty() {
             return Ok(Vec::new());
         }

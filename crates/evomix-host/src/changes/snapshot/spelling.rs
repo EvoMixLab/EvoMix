@@ -40,19 +40,21 @@ impl Spelling {
     }
 }
 
-/// Finds new names that lead to a file which Git knows under another one. Many disks ignore capitals, and how an
-/// accent is written. Git notices this only for letters without accents, and only if its settings say so.
+/// Finds new names that lead to a file which Git knows under another one. Many disks ignore capitals, how an accent
+/// is written, and whether there is an `ß` or an `ss`. Git notices this only for letters without accents, and only if
+/// its settings say so.
 pub(super) fn second_names(
     folder: &Path,
     files: &[u8],
     new: &[(RepoPath, Seen)],
 ) -> HashSet<RepoPath> {
     let new = new.iter().map(|(path, _)| path);
-    let small = new.clone().map(|path| path.as_bytes().to_ascii_lowercase());
-    let small: HashSet<Vec<u8>> = small.collect();
-    let has_accents = small.iter().any(|name| !name.is_ascii());
+    let names = new.clone().map(|path| in_capitals(path.as_bytes()));
+    let names: HashSet<Vec<u8>> = names.collect();
+    let has_accents = names.iter().any(|name| !name.is_ascii());
     let can_be_same = |name: &&[u8]| {
-        small.contains(&name.to_ascii_lowercase()) || has_accents && !name.is_ascii()
+        let name = in_capitals(name);
+        names.contains(&name) || has_accents && !name.is_ascii()
     };
     let files = files.split(|byte| *byte == 0).filter(can_be_same);
     let known = files.filter_map(RepoPath::new);
@@ -67,6 +69,14 @@ pub(super) fn second_names(
         known.is_some_and(|known| !is_beyond_a_link(folder, known))
     };
     new.filter(is_second).cloned().collect()
+}
+
+/// `ß` and `ss` both become `SS`. Of the letters that a disk can take for plain ones, none stays outside of ASCII.
+fn in_capitals(name: &[u8]) -> Vec<u8> {
+    match str::from_utf8(name) {
+        Ok(name) if !name.is_ascii() => name.to_lowercase().to_uppercase().into_bytes(),
+        _ => name.to_ascii_uppercase(),
+    }
 }
 
 /// What tells a file from all others. Nothing, if it can stand in several places.
