@@ -94,6 +94,25 @@ fn a_whole_tool_is_put_into_words() -> TestResult {
     Ok(())
 }
 
+/// Claude Code also goes by where a link leads, so it would ask for the same file again.
+#[test]
+fn a_folder_without_the_file_behind_a_link_is_not_offered() -> TestResult {
+    let of_link = rule("Read", "//work/client/**");
+    let of_file = rule("Read", "//home/notes/**");
+    let both = rules(&["Read(//work/client/**)", "Read(//home/notes/**)"]);
+    let cases = [
+        (json!([of_link]), vec![]),
+        (json!([of_link, of_file]), both),
+    ];
+    for (suggested, offered) in cases {
+        let link = permission("Read", json!({"file_path": "/work/client/link"}));
+        let mut request = with_rules(link, suggested);
+        request["params"]["_meta"]["evomix/reads"] = json!("/home/notes/a.md");
+        assert_eq!(shown_approval(request)?.grants, offered);
+    }
+    Ok(())
+}
+
 #[test]
 fn a_folder_to_read_is_put_into_words() -> TestResult {
     let input = json!({"file_path": "/home/notes/a.md"});

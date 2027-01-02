@@ -1,5 +1,7 @@
 //! What a person can allow for the session: the rules that Claude Code suggests.
 
+use std::path::Path;
+
 use agent_client_protocol::v1::schema::PermissionOption;
 use evomix_protocol::{Action, Grant};
 use serde::Deserialize;
@@ -37,6 +39,12 @@ pub fn read(option: &PermissionOption, tool: &str, action: &Action) -> Option<Gr
         .into_iter()
         .flat_map(|update| update.rules)
         .collect();
+    // Claude Code also goes by where a link leads, so it would ask for the same place again.
+    if let Action::Read(place) = action
+        && rules.iter().all(|rule| rule.misses(place))
+    {
+        return None;
+    }
     let in_words = match rules.as_slice() {
         [] => return None,
         [rule] => rule.in_words(tool, action),
@@ -58,6 +66,12 @@ impl Rule {
             Some(content) => format!("{}({content})", self.tool_name),
             None => self.tool_name.clone(),
         }
+    }
+
+    /// Only if it is certain that the rule does not cover the place.
+    fn misses(&self, place: &str) -> bool {
+        let folder = self.rule_content.as_deref().and_then(folder_of);
+        folder.is_some_and(|folder| !Path::new(place).starts_with(folder))
     }
 
     /// Only if it is certain what the rule covers.
