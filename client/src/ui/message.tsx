@@ -1,4 +1,5 @@
 import { openUrl, Text, View } from "nsh";
+import type { JSX } from "nsh";
 import { AlertDialog, TextView } from "nsh/base";
 import { t } from "nsh/i18n";
 
@@ -46,6 +47,8 @@ export interface MessageProps {
   text: string;
   /** The text is still arriving, so what it leaves open is shown as it will look closed. */
   streaming?: boolean;
+  /** What was sent with the message, shown above its text. */
+  attachments?: JSX.Element;
 }
 
 export function Message(props: MessageProps) {
@@ -54,23 +57,26 @@ export function Message(props: MessageProps) {
     // A width, not a maximum: under a maximum, text that wraps is measured as one line.
     <View class={`w-5/6 gap-1 ${own() ? "items-end self-end" : "items-start self-start"}`}>
       <Text class="text-xs text-muted-foreground">{props.name}</Text>
-      <View class={`max-w-full rounded-lg px-3 py-2 ${own() ? "bg-primary" : "bg-secondary"}`}>
-        <If
-          when={own()}
-          else={
-            <TextView
-              class="text-sm text-foreground"
-              classes={MARKDOWN}
-              markdown={props.text}
-              options={{ ...OPTIONS, streaming: props.streaming ?? false }}
-              onLinkPress={({ url }) => void openLink(url)}
-              selectable
-            />
-          }
-        >
-          <Text class="select-text text-sm text-primary-foreground">{props.text}</Text>
-        </If>
-      </View>
+      <If when={props.attachments !== undefined}>{props.attachments}</If>
+      <If when={!own() || props.text !== ""}>
+        <View class={`max-w-full rounded-lg px-3 py-2 ${own() ? "bg-primary" : "bg-secondary"}`}>
+          <If
+            when={own()}
+            else={
+              <TextView
+                class="text-sm text-foreground"
+                classes={MARKDOWN}
+                markdown={props.text}
+                options={{ ...OPTIONS, streaming: props.streaming ?? false }}
+                onLinkPress={({ url }) => void openLink(url)}
+                selectable
+              />
+            }
+          >
+            <Text class="select-text text-sm text-primary-foreground">{props.text}</Text>
+          </If>
+        </View>
+      </If>
     </View>
   );
 }

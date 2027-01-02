@@ -4,6 +4,7 @@ import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { SessionSummary } from "evomix-native";
 import { ConversationList } from "../components/ConversationList";
+import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
 import { SessionHeader } from "../components/SessionHeader";
 import { troubleTitle } from "../components/Trouble";
@@ -77,6 +78,7 @@ export function Conversation(props: ConversationProps) {
         onStop={() => void stopAgent(id)}
         onPage={(to) => void turnPage(list, to)}
       />
+      <LargePicture conversation={conversation} />
     </View>
   );
 }

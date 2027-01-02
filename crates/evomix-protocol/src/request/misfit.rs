@@ -32,10 +32,6 @@ pub enum What {
 
 /// Every whole number below 2^53 is exact as a float.
 const WHOLE_FLOAT_LIMIT: f64 = 9_007_199_254_740_992.0;
-/// 2^64, the first number above the largest 64-bit integer.
-const TWO_POW_64: f64 = 18_446_744_073_709_551_616.0;
-/// 2^63, the magnitude of the smallest 64-bit integer.
-const TWO_POW_63: f64 = 9_223_372_036_854_775_808.0;
 
 impl Request {
     /// The parts of an answer that the request does not offer or that do not fit it.
@@ -188,7 +184,7 @@ fn number_what(input: &Input, number: &Number) -> Option<What> {
     };
     if *whole && !is_whole(number) {
         Some(What::NotWhole)
-    } else if let Some(what) = beyond_64_bits(number) {
+    } else if let Some(what) = inexact_float(number) {
         Some(what)
     } else if least
         .as_ref()
@@ -213,15 +209,16 @@ fn is_whole(number: &Number) -> bool {
             .is_some_and(|value| value.fract() == 0.0 && value.abs() < WHOLE_FLOAT_LIMIT)
 }
 
-/// A number beyond 64 bits is not kept exactly, so it is too big or too small, whatever the bounds.
-fn beyond_64_bits(number: &Number) -> Option<What> {
+/// A float from 2^53 on is not kept exactly, so it is too big or too small whatever the bounds,
+/// which also covers integers beyond 64 bits, since they arrive as such floats.
+fn inexact_float(number: &Number) -> Option<What> {
     if integer(number).is_some() {
         return None;
     }
     let value = number.as_f64()?;
-    if value >= TWO_POW_64 {
+    if value >= WHOLE_FLOAT_LIMIT {
         Some(What::TooBig)
-    } else if value <= -TWO_POW_63 {
+    } else if value <= -WHOLE_FLOAT_LIMIT {
         Some(What::TooSmall)
     } else {
         None
