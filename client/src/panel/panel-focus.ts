@@ -27,6 +27,8 @@ export function usePanelFocus(requests: OpenRequests, isBehindPicture: () => boo
     const to = goal();
     if (to === null || isLent()) return;
     queueMicrotask(() => {
+      // A newer goal comes in a moment.
+      if (untracked(goal) !== to) return;
       goal.set(null);
       const shown = to === "request" ? untracked(() => requests.shown()) : undefined;
       const title = shown && titles.get(shown.number);
