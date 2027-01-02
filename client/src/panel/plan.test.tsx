@@ -29,7 +29,7 @@ const MANY_FORMS = [
   "```typescriptreact\nconst age = one && two;\n[a]: b\n```\n",
   "| Step | File |\n|---|:-:|\n| 1 | a.ts |\n| 2 |\n",
   "- [ ] Write a test: first\n- [x] Look at https://example.com?a=1&b=2\n",
-  "> <b>Bold</b> <!-- a comment --> ~5 to ~10\n",
+  "> [!NOTE]\n> <b>Bold</b> <!-- a comment --> ~5 to ~10\n",
 ].join("\n");
 
 /** Where something ends on the right, and where the panel does. */
@@ -72,7 +72,7 @@ describe("a plan", () => {
       "a.ts",
       "Write a test: first",
       "Look at https://example.com?a=1&b=2",
-      "<b>Bold</b> <!-- a comment --> ~5 to ~10",
+      "[!NOTE] <b>Bold</b> <!-- a comment --> ~5 to ~10",
     ]) {
       expect(box).toContain(shown);
     }
@@ -135,6 +135,19 @@ describe("a plan", () => {
     }
   });
 
+  test("has room for letters in a table that is deep in its lists", async () => {
+    const row = (cell: string) => `        |${` ${cell} |`.repeat(3)}`;
+    const table = [`${row("File")} Why |`, `${row("---")} --- |`, `${row("a")} backups |`];
+    const lists = ["a", "b", "c", "d"].map((name, depth) => `${"  ".repeat(depth)}- ${name}`);
+    const text = [...lists, "", ...table].join("\n");
+    const { app } = await openPanel({ 2: plan(text) }, { width: NARROW });
+
+    const [cell, panel] = edges(app, "text:backups");
+    expect(cell!).toBeLessThan(panel!);
+    // The native side counts on 48 points for a column, and 25 of them are its frame.
+    expect(app.layout("text:backups")!.width).toBeGreaterThan(22);
+  });
+
   test("shows what is deep in its lists", async () => {
     const lists = ["a", "b", "c", "d", "e"].map((name, depth) => `${"  ".repeat(depth)}- ${name}`);
     const last = "Delete the backups of every customer";
@@ -143,7 +156,8 @@ describe("a plan", () => {
 
     const [item, panel] = edges(app, `text:${last}`);
     expect(item!).toBeLessThan(panel!);
-    expect(app.layout(`text:${last}`)!.width).toBeGreaterThan(100);
+    // The native side counts on 168 points for a text that is as deep as it can be.
+    expect(app.layout(`text:${last}`)!.width).toBeGreaterThan(167);
   });
 
   test("can be approved, refused or sent back with a change", async () => {

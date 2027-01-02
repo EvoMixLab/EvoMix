@@ -72,7 +72,12 @@ export function Markdown(props: MarkdownProps) {
       classes={props.wraps ? WRAPPING : LOOKS}
       renderCodeBlock={props.wraps ? WrappedCode : undefined}
       markdown={props.text}
-      options={{ ...OPTIONS, streaming: props.streaming ?? false }}
+      options={{
+        ...OPTIONS,
+        streaming: props.streaming ?? false,
+        // Of a word such as "[!WARNING]", only an icon would show.
+        alerts: !props.wraps,
+      }}
       onLinkPress={({ url }) => void openLink(url)}
       selectable
     />
