@@ -94,7 +94,7 @@ async fn claude_code_searches_in_its_own_home_folder() -> TestResult {
 #[tokio::test]
 async fn an_edit_shows_where_it_is_and_all_that_goes() -> TestResult {
     let fake = Fake::new(&[])?;
-    let host = fake.computer.host().await?;
+    let host = fake.computer.trusting_host().await?;
     let place = fs::canonicalize(fake.computer.project())?.join("notes.txt");
     fs::write(&place, "1\n2\n3\n4\n5 five\n6\n7\n8\n9\n")?;
     let new = fake.claude_session("s", "ask to cut: five");
