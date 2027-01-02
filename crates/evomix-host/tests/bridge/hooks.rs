@@ -4,7 +4,9 @@
 use std::sync::Arc;
 
 use evomix_host::Event;
-use evomix_protocol::{About, Action, Answer, Detail, EditKind, FileEdit, Grant, Request};
+use evomix_protocol::{
+    About, Action, Answer, Detail, EditKind, FileEdit, Grant, NotCompared, Request,
+};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -32,14 +34,14 @@ fn rules(rules: Value, destination: &str) -> Value {
     json!([{"type": "addRules", "rules": rules, "behavior": "allow", "destination": destination}])
 }
 
-fn file(path: &str, kind: EditKind, difference: &str) -> Action {
+fn file(path: &str, kind: EditKind, difference: &str, not_compared: Option<NotCompared>) -> Action {
     Action::Files(vec![FileEdit {
         path: path.to_owned(),
         leads_to: None,
         is_outside: false,
         kind,
         difference: difference.to_owned(),
-        not_compared: None,
+        not_compared,
     }])
 }
 
@@ -125,14 +127,24 @@ fn commands_and_files() -> Vec<Row> {
             "Write",
             json!({"file_path": "/work/a.txt", "content": "one\n"}),
             all_changes(),
-            file("/work/a.txt", EditKind::Create, "@@ -0,0 +1 @@\n+one\n"),
+            file(
+                "/work/a.txt",
+                EditKind::Create,
+                "@@ -0,0 +1 @@\n+one\n",
+                None,
+            ),
             every_change(),
         ),
         (
             "Edit",
             json!({"file_path": "/work/a.txt", "old_string": "one", "new_string": "two"}),
             all_changes(),
-            file("/work/a.txt", EditKind::Change, "-one\n+two\n"),
+            file(
+                "/work/a.txt",
+                EditKind::Change,
+                "-one\n+two\n",
+                Some(NotCompared::NotFound),
+            ),
             every_change(),
         ),
     ]
@@ -192,9 +204,14 @@ fn reading_and_others() -> Vec<Row> {
         ),
         (
             "NotebookEdit",
-            json!({"new_source": "x"}),
+            json!({"notebook_path": "/work/a.ipynb", "new_source": "x"}),
             all_changes(),
-            tool(None, "NotebookEdit", "new_source", "x"),
+            file(
+                "/work/a.ipynb",
+                EditKind::Change,
+                "+x\n",
+                Some(NotCompared::Unclear),
+            ),
             every_change(),
         ),
     ]
