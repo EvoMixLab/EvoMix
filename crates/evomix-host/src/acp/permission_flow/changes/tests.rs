@@ -1,4 +1,5 @@
 use std::fs;
+use std::process::Command;
 
 use serde_json::json;
 
@@ -13,6 +14,8 @@ fn a_new_text_is_written_as_claude_code_does_it() {
     for (file, text, after) in [
         ("", "a\n", "a\n"),
         ("\u{feff}a\n", "c\n", "\u{feff}c\n"),
+        ("\u{feff}a\n", "\u{feff}c\n", "\u{feff}c\n"),
+        ("a\n", "\u{feff}c\n", "\u{feff}c\n"),
         // It does not keep the line ends.
         ("a\r\nb\r\n", "c\nd\n", "c\nd\n"),
         ("a\n", "c\r\nd\re\n", "c\r\nd\re\n"),
@@ -31,7 +34,12 @@ fn an_edit_does_what_claude_code_does() {
         ("a b\nb\n", "b", "$& $$", true, "a $& $$\n$& $$\n"),
         ("aaaaa\n", "aa", "b", true, "bba\n"),
         ("ab", "b", "c\nd", false, "ac\nd"),
+        ("a\rb\nc\n", "c", "d\ne", false, "a\rb\nd\ne\n"),
+        // From nothing, in a file without anything but blanks.
         ("", "", "x\n", false, "x\n"),
+        (" \n", "", "x\n", false, "x\n"),
+        ("\u{feff} \n", "", "x\n", false, "\u{feff}x\n"),
+        (" \r\n \r\n", "", "x\ny", false, "x\r\ny"),
         // The line break goes too.
         (
             "umask 077 # strict\nchmod 600 key\n",
@@ -85,7 +93,7 @@ fn what_is_not_certain_has_no_difference() {
         ),
         // 2.1.335 gives all lines the same end then, and 2.1.358 leaves the others alone.
         ("a\r\nb\nc\n", "b", "d\ne", Unclear),
-        ("a\rb\n", "b", "c", Unclear),
+        ("a\rb\r\n", "b", "c", Unclear),
         ("a\n", "a", "b\r\nc", Unclear),
         // Claude Code would not ask for these.
         ("a\na\n", "a", "b", Unclear),
@@ -97,13 +105,28 @@ fn what_is_not_certain_has_no_difference() {
             "{file:?}: {old:?}"
         );
     }
+    // Claude Code only sees the line ends that come early enough.
+    for (length, is_clear) in [(SAMPLE - 2, true), (SAMPLE - 1, false)] {
+        let file = format!("{}\r\nb\r\n", "a".repeat(length));
+        assert_eq!(edited(&file, "b", "c", false).is_ok(), is_clear, "{length}");
+    }
 }
 
 /// Otherwise a model could fill the memory with two short texts.
 #[test]
-fn a_change_cannot_grow_without_a_limit() {
+fn a_change_cannot_grow_without_a_limit() -> TestResult {
     let (file, new) = ("a".repeat(LARGEST), "b".repeat(LARGEST));
     assert_eq!(edited(&file, "a", &new, true), Err(TooBig));
+
+    let folder = tempfile::tempdir()?;
+    for (length, expected) in [(LARGEST, None), (LARGEST + 1, Some(TooBig))] {
+        let write = Input::Write {
+            file_path: folder.path().join("new").display().to_string(),
+            content: "a".repeat(length),
+        };
+        assert_eq!(write.difference().err(), expected, "{length}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -115,6 +138,8 @@ fn only_a_text_that_can_be_read_is_compared() -> TestResult {
     fs::write(place("latin"), b"caf\xe9")?;
     fs::write(place("most"), "a".repeat(LARGEST))?;
     fs::write(place("big"), "a".repeat(LARGEST + 1))?;
+    let pipe = Command::new("mkfifo").arg(place("pipe")).status()?;
+    assert!(pipe.success());
     assert_eq!(read(&place("text")), Ok(Some("a\n".to_owned())));
     assert_eq!(read(&place("none")), Ok(None));
     assert_eq!(read(&place("none/none")), Ok(None));
@@ -124,6 +149,7 @@ fn only_a_text_that_can_be_read_is_compared() -> TestResult {
         ("latin", NotText),
         ("big", TooBig),
         ("", NotReadable),
+        ("pipe", NotReadable),
         ("../text", Unclear),
     ] {
         assert_eq!(read(&place(name)), Err(reason), "{name}");

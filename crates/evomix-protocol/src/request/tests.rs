@@ -78,6 +78,7 @@ fn every_place_and_grant_keeps_its_stored_form() -> Result<(), Error> {
         r#"{"type":"file_changes","data":{}}"#,
         r#"{"type":"file_changes","data":{"folders":["/a"],"commands":["mkdir"]}}"#,
         r#"{"type":"folders","data":["/a"]}"#,
+        r#"{"type":"more_folders","data":["/a"]}"#,
     ])
 }
 

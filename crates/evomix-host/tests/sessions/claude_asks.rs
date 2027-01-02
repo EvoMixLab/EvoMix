@@ -130,7 +130,7 @@ async fn what_is_allowed_for_the_session_ends_with_claude_code() -> TestResult {
     let request = asked_after(&host, &new.id, 0).await?;
     let grants = approval(&host, &new.id, request).await?.grants;
     let folder = fs::canonicalize(fake.computer.project())?;
-    let is_offered = matches!(grants.as_slice(), [Grant::FileChanges { folders, .. }, Grant::Folders(added)]
+    let is_offered = matches!(grants.as_slice(), [Grant::FileChanges { folders, .. }, Grant::MoreFolders(added)]
         if *folders == [folder.display().to_string()] && *added == ["/added"]);
     assert!(is_offered, "{grants:?}");
 

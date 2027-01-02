@@ -61,7 +61,7 @@ pub fn read(
         let grant = match option {
             ALLOW_SESSION => rules(suggestion, tool, action),
             ALLOW_EDITS => all_edits(suggestion, folders),
-            ALLOW_FOLDER => more_folders(suggestion),
+            ALLOW_FOLDER => more_folders(suggestion, folders),
             _ => None,
         };
         Some(Offer {
@@ -80,15 +80,15 @@ fn all_edits(suggestion: &Value, folders: &[String]) -> Option<Grant> {
     })
 }
 
-fn more_folders(suggestion: &Value) -> Option<Grant> {
+/// Only names those that are not known yet, because the others change nothing.
+fn more_folders(suggestion: &Value, known: &[String]) -> Option<Grant> {
     let additions = Vec::<Addition>::deserialize(suggestion).ok()?;
-    let is_readable = |one: &Addition| one.kind == "addDirectories" && one.destination == "session";
-    let is_all_readable = additions.iter().all(is_readable);
-    let folders: Vec<_> = additions
-        .into_iter()
-        .flat_map(|one| one.directories)
-        .collect();
-    (is_all_readable && !folders.is_empty()).then_some(Grant::Folders(folders))
+    let is_added = |one: &Addition| one.kind == "addDirectories" && one.destination == "session";
+    let is_all_added = additions.iter().all(is_added);
+    let is_new = |folder: &String| !known.iter().any(|one| Path::new(folder).starts_with(one));
+    let folders = additions.into_iter().flat_map(|one| one.directories);
+    let folders: Vec<_> = folders.filter(is_new).collect();
+    (is_all_added && !folders.is_empty()).then_some(Grant::MoreFolders(folders))
 }
 
 fn rules(suggestion: &Value, tool: &str, action: &Action) -> Option<Grant> {

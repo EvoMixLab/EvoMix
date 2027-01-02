@@ -89,6 +89,8 @@ function permission({ kind, texts }: GrantLine): string {
       return list(texts);
     case "folders":
       return t("permission.folders", { folders: list(texts.map(shortPath)) });
+    case "moreFolders":
+      return t("permission.moreFolders", { folders: list(texts.map(shortPath)) });
     case "fileChanges":
       return texts.length > 0
         ? t("permission.fileChanges", { folders: list(texts.map(folderName)) })

@@ -22,6 +22,9 @@ const LARGEST: usize = 4 << 20;
 /// If a file begins with this, it stays there.
 const BYTE_ORDER_MARK: char = '\u{feff}';
 
+/// How many bytes of a file Claude Code looks at to tell which line ends it has.
+const SAMPLE: usize = 4096;
+
 /// Why nobody can tell what a change makes out of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -31,7 +34,7 @@ enum NoDiff {
     /// The file does not have the old text like this. Claude Code also finds it with other quotes.
     NotFound,
     NotReadable,
-    /// Nobody has tried what Claude Code does then.
+    /// The two versions that were tried do different things, or nobody would see all that happens.
     Unclear,
 }
 
@@ -147,10 +150,6 @@ fn written(file: &str, mut text: String) -> String {
 
 /// What `Edit` makes out of the text of a file.
 fn edited(file: &str, old: &str, new: &str, is_everywhere: bool) -> Result<String, NoDiff> {
-    if old.is_empty() {
-        let is_new = file.is_empty();
-        return is_new.then(|| new.to_owned()).ok_or(NoDiff::Unclear);
-    }
     // In such a file, Claude Code looks for a text with plain line ends, and writes those of the file.
     let has_windows_ends = has_windows_ends(file)?;
     if old.contains('\r') || new.contains('\r') {
@@ -161,6 +160,28 @@ fn edited(file: &str, old: &str, new: &str, is_everywhere: bool) -> Result<Strin
     } else {
         Cow::Borrowed(file)
     };
+    let changed = if old.is_empty() {
+        filled(&plain, new)?
+    } else {
+        replaced(&plain, old, new, is_everywhere)?
+    };
+    Ok(if has_windows_ends {
+        changed.replace('\n', "\r\n")
+    } else {
+        changed
+    })
+}
+
+/// Claude Code does not ask if there is anything but blanks in the file.
+fn filled(file: &str, new: &str) -> Result<String, NoDiff> {
+    let text = file.strip_prefix(BYTE_ORDER_MARK).unwrap_or(file);
+    let is_blank = text.trim().is_empty();
+    is_blank
+        .then(|| written(file, new.to_owned()))
+        .ok_or(NoDiff::Unclear)
+}
+
+fn replaced(plain: &str, old: &str, new: &str, is_everywhere: bool) -> Result<String, NoDiff> {
     let count = plain.matches(old).count();
     if count == 0 {
         return Err(NoDiff::NotFound);
@@ -180,23 +201,20 @@ fn edited(file: &str, old: &str, new: &str, is_everywhere: bool) -> Result<Strin
     } else {
         old
     };
-    let changed = plain.replacen(gone, new, if is_everywhere { count } else { 1 });
-    Ok(if has_windows_ends {
-        changed.replace('\n', "\r\n")
-    } else {
-        changed
-    })
+    Ok(plain.replacen(gone, new, if is_everywhere { count } else { 1 }))
 }
 
-/// Fails if the file has different line ends.
+/// Fails if the file has different line ends. And if its first line is so long that Claude Code does not see
+/// them, all of them become plain ones.
 fn has_windows_ends(file: &str) -> Result<bool, NoDiff> {
     let pairs = file.matches("\r\n").count();
-    let [returns, feeds] = ['\r', '\n'].map(|letter| file.matches(letter).count());
-    if returns == 0 {
+    if pairs == 0 {
         return Ok(false);
     }
+    let [returns, feeds] = ['\r', '\n'].map(|letter| file.matches(letter).count());
     let is_all = returns == pairs && feeds == pairs;
-    is_all.then_some(true).ok_or(NoDiff::Unclear)
+    let is_seen = file.find('\n').is_some_and(|place| place < SAMPLE);
+    (is_all && is_seen).then_some(true).ok_or(NoDiff::Unclear)
 }
 
 #[cfg(test)]

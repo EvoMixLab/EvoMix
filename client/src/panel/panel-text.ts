@@ -86,7 +86,9 @@ export function detailText({ name, value }: Detail): string {
   if (known === "grantRoot" || known === "environmentId") {
     return t(`panel.${known}`, { value: shortPath(plain(value)) });
   }
-  return t("panel.detail", { name: plain(name), value: plain(value) });
+  const said = plain(value);
+  if (said === "") return t("panel.emptyDetail", { name: plain(name) });
+  return t("panel.detail", { name: plain(name), value: said });
 }
 
 /** A path as people know it: from the folder of the session, or from their own folder. */

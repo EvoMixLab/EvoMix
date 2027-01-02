@@ -85,6 +85,7 @@ describe("a command", () => {
         details: [
           { name: exact("environmentId"), value: exact("remote-1") },
           { name: exact("newIdea"), value: exact("42") },
+          { name: exact("content"), value: exact("") },
         ],
       }),
     });
@@ -97,6 +98,7 @@ describe("a command", () => {
       "Use the network",
       "Runs in another environment: remote-1",
       "newIdea: 42",
+      "content is empty",
     ]) {
       expect(shows(app, shown)).toBe(true);
     }
@@ -257,11 +259,16 @@ describe("changes to files", () => {
     expect(shows(app, "Leads to /private/etc/hosts")).toBe(true);
   });
 
-  test("say that a file could not be read", async () => {
-    const { app } = await openPanel({ 2: files([file({ notCompared: "notReadable" })]) });
+  for (const [notCompared, words] of [
+    ["notReadable", "This file could not be read."],
+    ["unclear", "EvoMix cannot tell exactly what this does to the file."],
+  ] as const) {
+    test(`say about a file that is not compared: ${words}`, async () => {
+      const { app } = await openPanel({ 2: files([file({ notCompared })]) });
 
-    expect(shows(app, "This file could not be read.")).toBe(true);
-  });
+      expect(shows(app, words)).toBe(true);
+    });
+  }
 
   for (const place of ["path", "to", "leadsTo", "toLeadsTo"]) {
     test(`say that ${place} has characters that nobody would see`, async () => {

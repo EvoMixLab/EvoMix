@@ -114,6 +114,8 @@ pub enum GrantKind {
     FileChanges,
     /// Reading in these folders.
     Folders,
+    /// These folders count like the one of the session.
+    MoreFolders,
 }
 
 /// A question with its answer.
@@ -201,6 +203,7 @@ impl From<Grant> for GrantLine {
             Grant::Rules(rules) => (GrantKind::Rules, rules),
             Grant::FileChanges { folders, .. } => (GrantKind::FileChanges, folders),
             Grant::Folders(folders) => (GrantKind::Folders, folders),
+            Grant::MoreFolders(folders) => (GrantKind::MoreFolders, folders),
         };
         Self { kind, texts }
     }

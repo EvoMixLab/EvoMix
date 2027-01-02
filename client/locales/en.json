@@ -114,7 +114,8 @@
   "permission": {
     "fileChanges": "all changes to files in %{folders}",
     "allFileChanges": "all changes to files",
-    "folders": "reading in %{folders}"
+    "folders": "reading in %{folders}",
+    "moreFolders": "access to %{folders}"
   },
   "reply": {
     "yes": "Yes",
@@ -150,6 +151,7 @@
     "grantRoot": "Wants to write everywhere in %{value}",
     "environmentId": "Runs in another environment: %{value}",
     "detail": "%{name}: %{value}",
+    "emptyDetail": "%{name} is empty",
     "allowOnce": "Allow Once",
     "allowSession": "Allow for This Session",
     "allowKeys": "⌥⌘↩",
