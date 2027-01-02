@@ -7,8 +7,8 @@ import { Line, Shown } from "./parts";
 
 export interface PlanContentProps {
   text: Exact;
-  /** Whether Markdown would leave out a part of it. */
-  hidesParts: boolean;
+  /** The same as Markdown, if that hides and changes nothing of it. */
+  markdown: string | null;
   /** Reads what is missing. */
   onShowAll: () => void;
 }
@@ -17,7 +17,7 @@ export interface PlanContentProps {
 export function PlanContent(props: PlanContentProps) {
   const readable = () => {
     const { original } = props.text;
-    return original === null || props.hidesParts || goesFromRight(original) ? null : original;
+    return original === null || goesFromRight(original) ? null : props.markdown;
   };
   return (
     <If
@@ -29,10 +29,10 @@ export function PlanContent(props: PlanContentProps) {
         </>
       }
     >
-      {(text) => (
+      {(markdown) => (
         // The box says that none of it comes from EvoMix.
-        <ExactBox label={t("panel.plan")} original={text()} hasMarks={false}>
-          <Markdown text={text()} wraps />
+        <ExactBox label={t("panel.plan")} original={props.text.original} hasMarks={false}>
+          <Markdown text={markdown()} wraps />
         </ExactBox>
       )}
     </If>

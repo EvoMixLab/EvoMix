@@ -31,7 +31,7 @@ export function AboutContent(props: RequestContentProps) {
             return (
               <PlanContent
                 text={text()}
-                hidesParts={props.request.hidesParts}
+                markdown={props.request.markdown}
                 onShowAll={props.onShowAll}
               />
             );

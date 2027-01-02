@@ -29,8 +29,9 @@ pub struct OpenRequest {
     /// The command, the input for a program, the files to read, or the plan.
     #[prop(nullable)]
     pub text: Option<Exact>,
-    /// Whether Markdown would hide a part of the plan.
-    pub hides_parts: bool,
+    /// The plan as Markdown, if that hides and changes nothing of it.
+    #[prop(nullable)]
+    pub markdown: Option<String>,
     /// Where a command runs.
     #[prop(nullable)]
     pub folder: Option<Exact>,

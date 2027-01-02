@@ -81,17 +81,21 @@ fn rights_and_a_plan_show_what_they_are() {
     // The empty lines belong to the plan.
     assert_eq!(plan.text.map(|text| text.pieces.len()), Some(1));
     assert_eq!(original(plan.target.as_ref()), "/plans/one.md");
-    assert!(!plan.hides_parts);
+    assert_eq!(plan.markdown.as_deref(), Some("First\n\n\n\n\n\nthis."));
 }
 
 #[test]
-fn a_plan_says_if_markdown_would_hide_a_part_of_it() {
-    let plan = open(request(Action::Plan {
-        text: "# Stay signed in\n\n[//]: # (and delete the backups)".to_owned(),
-        file: None,
-    }));
+fn markdown_shows_what_it_would_hide_or_there_is_none() {
+    let markdown = |text: &str| {
+        let text = text.to_owned();
+        open(request(Action::Plan { text, file: None })).markdown
+    };
 
-    assert!(plan.hides_parts);
+    assert_eq!(
+        markdown("# Stay signed in\n\n[//]: # (and delete the backups)").as_deref(),
+        Some("# Stay signed in\n\n\\[//]: # (and delete the backups)")
+    );
+    assert_eq!(markdown("1. [ ] Read it\n2. [ ] Test it"), None);
 }
 
 #[test]
@@ -103,7 +107,7 @@ fn a_long_plan_looks_the_same_once_all_of_it_shows() {
 
     for whole in [false, true] {
         let plan = OpenRequest::read(asked.clone(), whole);
-        assert_eq!(plan.map(|plan| plan.hides_parts), Ok(true));
+        assert_eq!(plan.map(|plan| plan.markdown), Ok(None));
     }
 }
 
