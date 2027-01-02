@@ -105,7 +105,7 @@ describe("what can count for the session", () => {
     expect(both.shown).toEqual([
       [
         allFiles,
-        `Also the commands mkdir, rm, and sed there, and the same in folders that Codex's settings add. Not in protected places such as .git and .claude. ${UNTIL}`,
+        `Also the commands mkdir, rm, and sed there, and the same in folders that Codex's settings add. Not in protected places such as .git and .claude, except for Codex's own worktrees in .claude/worktrees. ${UNTIL}`,
       ],
       [
         access,

@@ -210,7 +210,7 @@
     "star": "The * stands for any text.",
     "fileChanges": "Allow all changes to files in %{folders} for this session",
     "allFileChanges": "For this session, allow all changes to files in its folders",
-    "commands": "Also the commands %{commands} there, and the same in folders that %{agent}'s settings add. Not in protected places such as .git and .claude.",
+    "commands": "Also the commands %{commands} there, and the same in folders that %{agent}'s settings add. Not in protected places such as .git and .claude, except for %{agent}'s own worktrees in .claude/worktrees.",
     "protected": "Not in protected places such as .git and .claude.",
     "folders": "Let %{agent} read everything in %{folders} for this session",
     "moreFolders": "Give %{agent} access to %{folders} for this session",
