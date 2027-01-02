@@ -36,6 +36,8 @@ interface ComposerBase {
   placeholder?: string;
   /** The text field takes the keyboard focus as soon as it shows. */
   autoFocus?: boolean;
+  /** Gets the text field, for a screen that gives it the focus later. */
+  inputRef?: (input: InputRef) => void;
   /** What sits at the start of the row below the text, such as the menu of agents. */
   leading?: JSX.Element;
   /**
@@ -78,7 +80,10 @@ export function Composer(props: ComposerProps) {
         <Above onFocusLost={() => input?.focus()}>{above()}</Above>
       </If>
       <Input
-        ref={(element) => (input = element)}
+        ref={(element) => {
+          input = element;
+          props.inputRef?.(element);
+        }}
         onFocus={actions.focused}
         onBlur={actions.blurred}
         onCompositionChange={actions.compositionChange}

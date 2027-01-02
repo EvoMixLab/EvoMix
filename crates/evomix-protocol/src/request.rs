@@ -152,7 +152,12 @@ pub enum EditKind {
     Create,
     Change,
     Delete,
-    Move { to: String },
+    Move {
+        to: String,
+        /// Where the destination really leads, if there is a symbolic link on the way.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        leads_to: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,6 +166,7 @@ pub enum NotCompared {
     TooBig,
     NotText,
     NotFound,
+    NotReadable,
 }
 
 /// Reading, writing or the network, beyond what the agent may do anyway.
