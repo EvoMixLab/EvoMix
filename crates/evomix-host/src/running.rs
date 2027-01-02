@@ -13,6 +13,8 @@ use crate::server::Server;
 pub struct Over {
     /// Whether the agent ended without a failure, and not by itself. A stop that ends so is `Stopped`.
     pub clean: bool,
+    /// Whether something that the agent has started may still be running. After a failure, nobody knows.
+    pub may_be_left: bool,
     /// For people to read.
     pub status: String,
     /// What a program wrote to its error output last.
@@ -28,11 +30,13 @@ impl Over {
         match end {
             Ok(end) => Self {
                 clean: !end.by_itself,
+                may_be_left: false,
                 status: end.status.to_string(),
                 errors,
             },
             Err(error) => Self {
                 clean: false,
+                may_be_left: true,
                 status: error.to_string(),
                 errors,
             },

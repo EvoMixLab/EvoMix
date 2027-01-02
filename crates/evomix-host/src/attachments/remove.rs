@@ -24,7 +24,8 @@ type Removal = Pin<Box<dyn Future<Output = Result<(), StoreError>> + Send>>;
 /// Something that is still there although nobody needs it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Uncleaned {
-    /// The copy that could not be removed. None if EvoMix could not look for copies.
+    /// The copy that could not be removed. None if EvoMix could not look for copies, or not empty the
+    /// log of the database, which still has what was deleted.
     pub attachment: Option<String>,
     /// Why it could not be removed.
     pub reason: StoreError,

@@ -56,6 +56,7 @@ impl Server {
         };
         Over {
             clean,
+            may_be_left: !clean,
             status,
             errors: String::new(),
         }

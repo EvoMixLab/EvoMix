@@ -19,6 +19,9 @@ const STEPS: &str = "EVOMIX_TEST_STEPS";
 /// The rows, the copies, and the log. Everything after them belongs to the next start.
 const DELETING: usize = 3;
 
+/// The third session that is deleted. Without any step, the transaction that deletes it never ends.
+const STUCK: usize = 5;
+
 #[tokio::test]
 #[ignore = "runs until it is killed"]
 async fn an_app_that_gets_this_far() -> Tried {
@@ -26,11 +29,10 @@ async fn an_app_that_gets_this_far() -> Tried {
     let steps: usize = env::var(STEPS)?.parse()?;
     let store = Store::open(&database(&folder)).await?;
     let attachments = Attachments::open(&store).await?;
-    if steps == 0 {
-        // From here on it is stuck in a transaction.
-        println!("\nready");
-    }
     for number in (0..SESSIONS).filter(is_deleted) {
+        if steps == 0 && number == STUCK {
+            println!("\nready");
+        }
         store.delete(&session(&word(number))).await?;
     }
     if steps > 1 {
@@ -60,6 +62,7 @@ async fn kill_after(steps: usize, folder: &Path) -> Tried {
     let mut lines = BufReader::new(output).lines();
     while lines.next_line().await?.ok_or("the program has ended")? != "ready" {}
     if steps == 0 {
+        // Then it is in the middle of the transaction.
         sleep(Duration::from_millis(300)).await;
     }
     program.kill().await?;
@@ -98,7 +101,7 @@ async fn a_session_is_whole_or_gone_wherever_the_app_is_killed() -> Tried {
         let mut gone: Vec<_> = (0..SESSIONS).filter(is_deleted).collect();
         if steps == 0 {
             gone.truncate(2);
-            hold_up_the_deletion_of(5, folder).await?;
+            hold_up_the_deletion_of(STUCK, folder).await?;
         }
 
         if steps > DELETING {

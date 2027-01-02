@@ -60,6 +60,27 @@ async fn a_deleted_session_does_not_come_back() -> TestResult {
 }
 
 #[tokio::test]
+async fn whoever_reads_a_session_that_an_earlier_host_has_deleted_learns_that() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let host = open(&folder).await?;
+    journal(&host).await?.end(vec![Event::Stopped]).await;
+    let session = session();
+    host.store.delete(&session).await?;
+    host.close().await;
+
+    let host = open(&folder).await?;
+
+    let waiting = in_time(host.events_after(&session, 2)).await?;
+    assert_eq!(waiting, Err(StoreError::Gone));
+    let earlier = host.events_before(&session, 2).await;
+    assert_eq!(earlier, Err(StoreError::Gone));
+    assert_eq!(host.event(&session, 1).await, Err(StoreError::Gone));
+    let asked = host.request(&session, 1).await;
+    assert_eq!(asked.err(), Some(StoreError::Gone));
+    Ok(())
+}
+
+#[tokio::test]
 async fn without_room_the_app_starts_and_says_what_it_needs() -> TestResult {
     let folder = tempfile::tempdir()?;
     let host = open(&folder).await?;

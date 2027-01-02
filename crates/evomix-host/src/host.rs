@@ -1,6 +1,7 @@
 //! What the app talks to.
 
 mod agents;
+mod delete;
 mod error;
 mod launch;
 mod models;
@@ -25,7 +26,9 @@ use crate::{
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
-pub use error::{AnswerError, NotTrusted, RenameError, SendError, StartError, TrustError};
+pub use error::{
+    AnswerError, DeleteError, NotTrusted, RenameError, SendError, StartError, TrustError,
+};
 pub use models::{Model, ModelsError};
 use runs::Runs;
 use traces::{SPARE, remove_traces};
@@ -77,12 +80,17 @@ impl Host {
     }
 
     /// Waits for events with a higher number, also while no agent runs, and returns at most 1,000 of
-    /// them. When events could not be stored, the stored ones come first, and then the reason.
+    /// them. When events could not be stored, the stored ones come first, and then the reason. With 0
+    /// it also waits for a session that is not there yet.
     pub async fn events_after(
         &self,
         session: &SessionId,
         number: u64,
     ) -> Result<Vec<SessionEvent>, StoreError> {
+        // Whoever knows an event has seen the session, so it does not come later: it was deleted.
+        if number > 0 {
+            self.store.check_is_there(session)?;
+        }
         // Nobody tells of events that were stored before this host has opened the database.
         let events = self.store.events_after(session, number).await?;
         if !events.is_empty() {
@@ -103,6 +111,7 @@ impl Host {
         session: &SessionId,
         number: u64,
     ) -> Result<Vec<SessionEvent>, StoreError> {
+        self.store.check_is_there(session)?;
         self.store.events_before(session, number).await
     }
 
@@ -112,6 +121,7 @@ impl Host {
         session: &SessionId,
         number: u64,
     ) -> Result<Option<SessionEvent>, StoreError> {
+        self.store.check_is_there(session)?;
         self.store.event(session, number).await
     }
 
@@ -149,11 +159,15 @@ impl Host {
     /// Removes what earlier hosts have left, except these attachments, which are still in drafts.
     /// What was sent stays with its session. Returns what could not be removed.
     pub async fn keep_attachments(&self, ids: &[String]) -> Vec<Uncleaned> {
-        self.attachments.keep_only(ids).await
+        let mut uncleaned = self.attachments.keep_only(ids).await;
+        uncleaned.extend(self.clean_log().await);
+        uncleaned
     }
 
     /// Removes the attachments of deleted sessions. Returns what could not be removed.
     pub async fn clean_attachments(&self) -> Vec<Uncleaned> {
-        self.attachments.clean().await
+        let mut uncleaned = self.attachments.clean().await;
+        uncleaned.extend(self.clean_log().await);
+        uncleaned
     }
 }

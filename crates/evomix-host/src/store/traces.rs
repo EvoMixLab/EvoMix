@@ -34,7 +34,15 @@ impl Store {
         self.run(MARK).await
     }
 
-    pub(crate) async fn empty_log(&self) -> Result<(), StoreError> {
+    /// Empties the log, if something was deleted since the file was last written anew.
+    pub(crate) async fn clean_log(&self) -> Result<(), StoreError> {
+        if self.has_traces().await? {
+            self.empty_log().await?;
+        }
+        Ok(())
+    }
+
+    async fn empty_log(&self) -> Result<(), StoreError> {
         self.run(EMPTY_LOG).await
     }
 

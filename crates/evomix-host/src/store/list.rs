@@ -24,6 +24,8 @@ struct Listed {
     summary: SessionSummary,
     /// The title that the person has given the session.
     given_title: Option<String>,
+    /// Why something that its agents have started may still be running, until a person knows.
+    left: Option<String>,
 }
 
 type Row = (
@@ -72,6 +74,12 @@ impl List {
         }
     }
 
+    pub fn has(&self, session: &SessionId) -> bool {
+        let sessions = self.0.borrow();
+        let mut all = sessions.listed.iter();
+        all.any(|listed| listed.summary.id == *session)
+    }
+
     /// Whether this session was deleted since the database was opened.
     pub fn is_gone(&self, session: &SessionId) -> bool {
         let sessions = self.0.borrow();
@@ -99,6 +107,7 @@ impl List {
             sessions.listed.push(Listed {
                 summary,
                 given_title: None,
+                left: None,
             });
         });
     }
@@ -125,6 +134,18 @@ impl List {
         self.change_listed(session, |listed| listed.given_title = title);
     }
 
+    /// Something that an agent of this session has started may still be running, for this reason.
+    pub fn leave(&self, session: &SessionId, reason: String) {
+        self.change_listed(session, |listed| listed.left = Some(reason));
+    }
+
+    /// Takes that reason, so that nobody has to hear it twice.
+    pub fn take_left(&self, session: &SessionId) -> Option<String> {
+        let mut left = None;
+        self.change_listed(session, |listed| left = listed.left.take());
+        left
+    }
+
     fn change_listed(&self, session: &SessionId, change: impl FnOnce(&mut Listed)) {
         self.0.send_if_modified(|sessions| {
             let mut all = sessions.listed.iter_mut();
@@ -137,6 +158,7 @@ impl List {
             let Listed {
                 summary,
                 given_title,
+                ..
             } = listed;
             let title = given_title.as_ref().unwrap_or(&summary.automatic_title);
             summary.title = title.clone();
@@ -170,6 +192,7 @@ fn listed(row: Row) -> sqlx::Result<Listed> {
     Ok(Listed {
         summary,
         given_title,
+        left: None,
     })
 }
 

@@ -12,6 +12,17 @@ const ROWS: [&str; 2] = [
 ];
 
 impl Store {
+    /// Fails for a session that was deleted, also by an earlier host.
+    pub(crate) fn check_is_there(&self, session: &SessionId) -> Result<(), StoreError> {
+        let is_there = self.list.has(session);
+        is_there.then_some(()).ok_or(StoreError::Gone)
+    }
+
+    /// Why something that the agents of this session have started may still be running. Says it once.
+    pub(crate) fn take_left(&self, session: &SessionId) -> Option<String> {
+        self.list.take_left(session)
+    }
+
     /// Deletes a session in which nothing runs any more, or nothing at all. Deleting it again does
     /// nothing. Single pieces of its text can stay in gaps of the file until the next start.
     pub async fn delete(&self, session: &SessionId) -> Result<(), StoreError> {
