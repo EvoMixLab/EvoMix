@@ -10,64 +10,92 @@ mod lead;
 mod tests;
 
 use std::collections::HashMap;
-use std::future::Future;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use evomix_protocol::{About, Action, Approval, FileEdit};
-use tokio::task::JoinError;
 
+use crate::attachments::disks::Disks;
 use crate::{Event, Step};
 use lead::Session;
 
 /// What the disk has said about the requests of a step, by the identifier of each request. A request
 /// without an entry was not looked at.
-pub type Checked = HashMap<String, Result<Action, String>>;
+pub type Checked = HashMap<String, Result<Action, Refusal>>;
 
-/// How long the disk may take to answer about the requests of one step.
+/// Why the disk gives no changes for a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The changes together are more than a request may hold, once they are stored with it.
+    TooBig,
+    /// Any other reason. It completes "…, and {reason}."
+    Reason(String),
+}
+
+impl From<String> for Refusal {
+    fn from(reason: String) -> Self {
+        Self::Reason(reason)
+    }
+}
+
+impl fmt::Display for Refusal {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooBig => f.write_str("the changes are too big to show"),
+            Self::Reason(reason) => f.write_str(reason),
+        }
+    }
+}
+
+impl std::error::Error for Refusal {}
+
+/// How long the disk may take to answer about the requests of one batch of lines.
 const LIMIT: Duration = Duration::from_secs(2);
 
 /// Why the disk gave no answer in time. It completes "…, and {reason}."
 const TIMED_OUT: &str = "your disk did not answer EvoMix in time";
 /// Why a request that did not come from a line was not looked at.
 pub const UNCHECKED: &str = "EvoMix did not look at your disk for it";
-/// Why the look at the disk failed.
-const FAILED: &str = "EvoMix could not look at your disk";
 
-/// Looks at the disk for the folder of one session.
+/// When the disk must have answered about the requests of one batch of lines. The batch has [`LIMIT`]
+/// in all, however many requests it has.
+pub fn batch_deadline() -> tokio::time::Instant {
+    tokio::time::Instant::now() + LIMIT
+}
+
+/// Looks at the disk for the folder of one run. The threads that wait for a disk are shared by the
+/// runs of the host, and apart from the threads of the attachments, so that a disk which does not
+/// answer never takes the threads that the attachments need.
 #[derive(Debug, Clone)]
 pub struct Disk {
     folder: PathBuf,
+    disks: Disks,
 }
 
 impl Disk {
-    pub fn new(folder: PathBuf) -> Self {
-        Self { folder }
+    pub fn new(folder: PathBuf, disks: Disks) -> Self {
+        Self { folder, disks }
     }
 
-    /// Looks at the requests of the step that need the disk. The answers come within [`LIMIT`], or
-    /// each request gets the reason why it has none.
-    pub async fn check(&self, step: &Step) -> Checked {
-        let requests = wanted(step);
-        if requests.is_empty() {
-            return Checked::new();
+    /// Looks at the requests of the step that need the disk, one after the other. All of them share
+    /// `deadline`. A request that finds it passed is not looked at, and gets the reason why it has no
+    /// answer.
+    pub async fn check(&self, step: &Step, deadline: tokio::time::Instant) -> Checked {
+        let mut checked = Checked::new();
+        for (id, edits) in wanted(step) {
+            let folder = self.folder.clone();
+            let answer = match self
+                .disks
+                .ask(deadline, move || inspect(&folder, edits))
+                .await
+            {
+                Some(answer) => answer.map(Action::Files),
+                None => Err(Refusal::Reason(TIMED_OUT.to_owned())),
+            };
+            checked.insert(id, answer);
         }
-        let ids: Vec<String> = requests.iter().map(|(id, _)| id.clone()).collect();
-        let folder = self.folder.clone();
-        let work = tokio::task::spawn_blocking(move || look(&folder, requests));
-        within(LIMIT, ids, work).await
-    }
-}
-
-/// The answers of the work, or the reason for each request when the work fails or takes too long.
-async fn within<F>(limit: Duration, ids: Vec<String>, work: F) -> Checked
-where
-    F: Future<Output = Result<Checked, JoinError>>,
-{
-    match tokio::time::timeout(limit, work).await {
-        Ok(Ok(answers)) => answers,
-        Ok(Err(_)) => missing(ids, FAILED),
-        Err(_) => missing(ids, TIMED_OUT),
+        checked
     }
 }
 
@@ -88,19 +116,6 @@ fn wanted(step: &Step) -> Vec<(String, Vec<FileEdit>)> {
         .collect()
 }
 
-fn look(folder: &Path, requests: Vec<(String, Vec<FileEdit>)>) -> Checked {
-    requests
-        .into_iter()
-        .map(|(id, edits)| (id, inspect(folder, edits).map(Action::Files)))
-        .collect()
-}
-
-fn inspect(folder: &Path, edits: Vec<FileEdit>) -> Result<Vec<FileEdit>, String> {
+fn inspect(folder: &Path, edits: Vec<FileEdit>) -> Result<Vec<FileEdit>, Refusal> {
     Session::new(folder)?.files(edits)
-}
-
-fn missing(ids: Vec<String>, reason: &str) -> Checked {
-    ids.into_iter()
-        .map(|id| (id, Err(reason.to_owned())))
-        .collect()
 }

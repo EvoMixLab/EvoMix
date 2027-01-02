@@ -4,12 +4,14 @@
 use evomix_protocol::{About, Action, Answer, Approval, Request};
 
 use super::Delivery;
-use crate::disk::UNCHECKED;
+use crate::agent::{LARGEST_REQUEST, stored_len};
+use crate::disk::{Refusal, UNCHECKED};
 use crate::{Agent, Event, Step};
 
 impl<A: Agent> Delivery<A> {
-    /// A request to change files gets the answer of the disk. One without an answer is
-    /// refused, with the reason in the journal.
+    /// A request to change files gets the answer of the disk. One without an answer is refused, with
+    /// the reason in the journal. The changes are part of the request, so a request that is too big
+    /// to store with them is refused as well.
     pub(super) fn with_disk_answer(&mut self, event: Event) -> (Event, Option<Step>) {
         let Event::Asked { id, mut request } = event else {
             return (event, None);
@@ -17,21 +19,26 @@ impl<A: Agent> Delivery<A> {
         let Some(what) = disk_request(&request) else {
             return (Event::Asked { id, request }, None);
         };
-        match self.checked.remove(&id) {
+        let refusal = match self.checked.remove(&id) {
             Some(Ok(action)) => {
                 if let About::Approval(approval) = &mut request.about {
                     approval.action = action;
                 }
-                (Event::Asked { id, request }, None)
+                if stored_len(&request) <= LARGEST_REQUEST {
+                    return (Event::Asked { id, request }, None);
+                }
+                Refusal::TooBig
             }
-            Some(Err(reason)) => self.refused(&id, what, &reason),
-            None => self.refused(&id, what, UNCHECKED),
-        }
+            Some(Err(refusal)) => refusal,
+            None => Refusal::Reason(UNCHECKED.to_owned()),
+        };
+        let name = A::KIND.name();
+        self.refused(&id, &headline(name, what, &refusal))
     }
 
     /// The agent gets a refusal, and the journal gets a failure in its place that says why. An agent
     /// that cannot take the refusal waits for it, so the host stops it instead.
-    fn refused(&mut self, id: &str, what: &str, reason: &str) -> (Event, Option<Step>) {
+    fn refused(&mut self, id: &str, headline: &str) -> (Event, Option<Step>) {
         let refusal = Answer::Refuse {
             reason: None,
             goes_on: true,
@@ -39,14 +46,14 @@ impl<A: Agent> Delivery<A> {
         let step = self.agent.answer(id, &refusal);
         let name = A::KIND.name();
         if passed_on(&step) {
-            let failure = format!("{name} wants to {what}, and {reason}.\nEvoMix refused it.");
+            let failure = format!("{headline}\nEvoMix refused it.");
             return (Event::Failed(failure), Some(step));
         }
         // The agent waits for this answer, so its turn cannot end. The stop follows from this.
         self.is_over = true;
         self.is_working = false;
         let failure = format!(
-            "{name} wants to {what}, and {reason}.\n\
+            "{headline}\n\
              EvoMix could not refuse it, so it stopped {name}.\n\
              Send a message to start {name} again."
         );
@@ -62,6 +69,14 @@ fn disk_request(request: &Request) -> Option<&'static str> {
             ..
         }) => Some("change files"),
         _ => None,
+    }
+}
+
+/// The first line of a refusal: what the agent asked for, and why it is refused.
+fn headline(name: &str, what: &str, refusal: &Refusal) -> String {
+    match refusal {
+        Refusal::TooBig => format!("{name} asked for something that is too big to show."),
+        Refusal::Reason(reason) => format!("{name} wants to {what}, and {reason}."),
     }
 }
 
