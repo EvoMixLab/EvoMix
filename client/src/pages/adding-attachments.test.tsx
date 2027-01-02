@@ -1,0 +1,271 @@
+import { describe, expect, test } from "nsh/test";
+import type { Attachment } from "evomix-native";
+import { openSession, problem, waitUntil } from "../open-screens";
+import { part } from "../rows-for-tests";
+
+const NO_ROWS = part([]);
+const COMPOSER = "label:Message Codex";
+const SEND = "role:button[Send]";
+const ATTACH = "role:button[Attach Files]";
+const SPEC = "role:button[spec.pdf, PDF, 2.4 MB]";
+const BRIEF = "role:button[brief.pdf, PDF, 1.5 MB]";
+const SPEC_FILE = "file:///code/spec.pdf";
+const BRIEF_FILE = "file:///code/brief.pdf";
+const TOO_LARGE = "The pictures of a message can have at most 100 MB together.";
+const LARGE_MOVIE = "movie.mov is too large to add.";
+const FIFTY = "A message can have at most 50 attachments.";
+const UNREADABLE_DRAFT = "EvoMix cannot read your unsent message.";
+const UNREADABLE_LIST = "EvoMix cannot read the attachments of this message.";
+
+const spec: Attachment = {
+  id: "a1",
+  kind: "file",
+  name: "spec.pdf",
+  path: "/code/spec.pdf",
+  size: 2_400_000,
+  copy: null,
+};
+const brief: Attachment = {
+  id: "a2",
+  kind: "file",
+  name: "brief.pdf",
+  path: "/code/brief.pdf",
+  size: 1_500_000,
+  copy: null,
+};
+
+/** What is stored for a message in a session: its text and its attachments, in order. */
+const message = (text: string, attachments: Attachment[]) =>
+  JSON.stringify({ text, message: "m1", attachments });
+
+/** The host keeps each file it is given, and records the path. */
+function keeping(asked: string[]) {
+  return (file: string) => {
+    asked.push(file);
+    return { attachment: file.endsWith("brief.pdf") ? brief : spec, problem: null };
+  };
+}
+
+describe("files added to a message in a session", () => {
+  test("each dropped file is added, and Send hands them over with the text", async () => {
+    const asked: string[] = [];
+    const sent: unknown[][] = [];
+    const { app } = await openSession(NO_ROWS, {
+      answers: {
+        "Host.attachFile": keeping(asked),
+        "Host.send": (...given: unknown[]) => {
+          sent.push(given);
+          return null;
+        },
+      },
+    });
+
+    await app.dropFiles(COMPOSER, [SPEC_FILE, BRIEF_FILE]);
+    await waitUntil(() => app.layout(BRIEF) !== null);
+    await app.type(COMPOSER, "Read both");
+    await app.press(SEND);
+    await waitUntil(() => sent.length === 1);
+
+    expect(asked).toEqual([SPEC_FILE, BRIEF_FILE]);
+    const [sentTo, , sentText, sentAttachments] = sent[0] ?? [];
+    expect([sentTo, sentText, sentAttachments]).toEqual(["s1", "Read both", ["a1", "a2"]]);
+  });
+
+  test("a refused message comes back with its text and attachments in the same order", async () => {
+    const { app } = await openSession(NO_ROWS, {
+      answers: {
+        "Host.attachFile": keeping([]),
+        "Host.send": problem("attachmentTotal", null),
+      },
+    });
+
+    await app.dropFiles(COMPOSER, [SPEC_FILE, BRIEF_FILE]);
+    await waitUntil(() => app.layout(BRIEF) !== null);
+    await app.type(COMPOSER, "Read both");
+    await app.press(SEND);
+
+    await waitUntil(() => app.texts().includes(TOO_LARGE));
+    expect(app.value(COMPOSER)).toBe("Read both");
+    await waitUntil(() => (app.storage()["draft.s1"] ?? "").includes('"a2"'));
+    const back = JSON.parse(app.storage()["draft.s1"] ?? "null");
+    expect(back.attachments.map((attachment: Attachment) => attachment.id)).toEqual(["a1", "a2"]);
+  });
+
+  test("Return does nothing while a file is still being prepared", async () => {
+    const sent: unknown[][] = [];
+    const { app } = await openSession(NO_ROWS, {
+      answers: {
+        "Host.attachFile": () => new Promise(() => {}),
+        "Host.send": (...given: unknown[]) => {
+          sent.push(given);
+          return null;
+        },
+      },
+    });
+
+    await app.dropFiles(COMPOSER, [SPEC_FILE]);
+    await waitUntil(() => app.texts().includes("Preparing…"));
+    await app.type(COMPOSER, "Read it");
+    await app.submit(COMPOSER);
+
+    expect(app.enabled(SEND)).toBe(false);
+    expect(sent).toEqual([]);
+  });
+
+  test("Remove takes an attachment out and tells the host that it is gone", async () => {
+    const detached: string[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.s1": message("Read both", [spec, brief]) },
+      answers: {
+        "Host.detach": (id: string) => {
+          detached.push(id);
+          return null;
+        },
+      },
+    });
+
+    await app.press("role:button[Remove spec.pdf]");
+    await waitUntil(() => app.layout(SPEC) === null && detached.length === 1);
+
+    expect(detached).toEqual(["a1"]);
+    expect(app.layout(BRIEF)).not.toBeNull();
+  });
+
+  test("the attachments of an unsent message are there after a restart", async () => {
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.s1": message("Read both", [spec, brief]) },
+    });
+
+    expect(app.value(COMPOSER)).toBe("Read both");
+    expect(app.layout(SPEC)).not.toBeNull();
+    expect(app.layout(BRIEF)).not.toBeNull();
+  });
+
+  test("a draft that cannot be read is empty, says so, and cleans instead of keeping", async () => {
+    const kept: string[][] = [];
+    const cleaned: unknown[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.s1": "{not json" },
+      answers: {
+        "Host.keepAttachments": (ids: string[]) => {
+          kept.push(ids);
+          return [];
+        },
+        "Host.cleanAttachments": () => {
+          cleaned.push(true);
+          return [];
+        },
+      },
+    });
+
+    await waitUntil(() => cleaned.length === 1);
+    expect(kept).toEqual([]);
+    expect(app.value(COMPOSER)).toBe("");
+    expect(app.texts()).toContain(UNREADABLE_DRAFT);
+  });
+
+  test("an unreadable draft of a session that is gone does not make EvoMix clean", async () => {
+    const kept: string[][] = [];
+    const cleaned: unknown[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.gone": "{not json" },
+      answers: {
+        "Host.keepAttachments": (ids: string[]) => {
+          kept.push(ids);
+          return [];
+        },
+        "Host.cleanAttachments": () => {
+          cleaned.push(true);
+          return [];
+        },
+      },
+    });
+
+    await waitUntil(() => kept.length === 1);
+    expect(cleaned).toEqual([]);
+    expect(app.texts()).not.toContain(UNREADABLE_DRAFT);
+  });
+
+  test("a message whose attachments cannot be read keeps its text and says so", async () => {
+    const cleaned: unknown[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      storage: {
+        "draft.s1": JSON.stringify({ text: "Read both", message: "m1", attachments: "spec.pdf" }),
+      },
+      answers: {
+        "Host.cleanAttachments": () => {
+          cleaned.push(true);
+          return [];
+        },
+      },
+    });
+
+    await waitUntil(() => cleaned.length === 1);
+    expect(app.value(COMPOSER)).toBe("Read both");
+    expect(app.texts()).toContain(UNREADABLE_LIST);
+  });
+
+  test("on start, the attachments of every draft are kept", async () => {
+    const kept: string[][] = [];
+    await openSession(NO_ROWS, {
+      storage: { "draft.s1": message("Read both", [spec]) },
+      answers: {
+        "Host.keepAttachments": (ids: string[]) => {
+          kept.push(ids);
+          return [];
+        },
+      },
+    });
+
+    await waitUntil(() => kept.length === 1);
+    expect(kept).toEqual([["a1"]]);
+  });
+
+  test("the paperclip adds the files that are chosen", async () => {
+    const asked: string[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      answers: { "Host.attachFile": keeping(asked) },
+      modules: { "nsh/desktop": { "FileDialog.openFiles": async () => ["/code/spec.pdf"] } },
+    });
+
+    await app.press(ATTACH);
+    await waitUntil(() => app.layout(SPEC) !== null);
+
+    expect(asked).toEqual(["/code/spec.pdf"]);
+  });
+
+  test("a file that cannot be added is named above the message, and the others are added", async () => {
+    const { app } = await openSession(NO_ROWS, {
+      answers: {
+        "Host.attachFile": (file: string) =>
+          file.endsWith("movie.mov")
+            ? { attachment: null, problem: problem("attachmentLarge", "movie.mov") }
+            : { attachment: spec, problem: null },
+      },
+    });
+
+    await app.dropFiles(COMPOSER, ["file:///code/movie.mov", SPEC_FILE]);
+    await waitUntil(() => app.texts().includes(LARGE_MOVIE));
+
+    expect(app.layout(SPEC)).not.toBeNull();
+  });
+
+  test("nothing is added that would bring a message above fifty attachments", async () => {
+    const asked: string[] = [];
+    const fifty = Array.from({ length: 50 }, (_unused, index) => ({
+      ...spec,
+      id: `f${index}`,
+      name: `file${index}.pdf`,
+      path: `/code/file${index}.pdf`,
+    }));
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.s1": message("", fifty) },
+      answers: { "Host.attachFile": keeping(asked) },
+    });
+
+    await app.dropFiles(COMPOSER, [SPEC_FILE]);
+    await waitUntil(() => app.texts().includes(FIFTY));
+
+    expect(asked).toEqual([]);
+  });
+});

@@ -236,4 +236,74 @@ mod tests {
             Some("the folder is a symbolic link")
         );
     }
+
+    #[test]
+    fn a_file_that_cannot_be_added_is_named_with_its_code() {
+        let problem = Problem::adding("movie.mov", AttachError::LargePicture);
+
+        assert_eq!(problem.code, ProblemCode::AttachmentLarge);
+        assert_eq!(problem.path.as_deref(), Some("movie.mov"));
+        assert_eq!(problem.attachment, None);
+    }
+
+    #[test]
+    fn every_way_of_failing_to_add_has_a_code() {
+        let codes = [
+            (AttachError::Missing, ProblemCode::AttachmentMissing),
+            (
+                AttachError::Access(io::Error::other("denied")),
+                ProblemCode::AttachmentAccess,
+            ),
+            (AttachError::Slow, ProblemCode::AttachmentSlow),
+            (AttachError::Kind, ProblemCode::AttachmentKind),
+            (AttachError::Name, ProblemCode::AttachmentName),
+            (AttachError::LargePicture, ProblemCode::AttachmentLarge),
+            (AttachError::LargeData, ProblemCode::AttachmentLarge),
+            (AttachError::Damaged, ProblemCode::AttachmentDamaged),
+            (
+                AttachError::Copy(io::Error::other("disk is full")),
+                ProblemCode::AttachmentStore,
+            ),
+            (AttachError::Link, ProblemCode::AttachmentLink),
+            (
+                AttachError::Store(StoreError::Failed {
+                    path: "sessions.db".into(),
+                    reason: "the disk is full".to_owned(),
+                }),
+                ProblemCode::AttachmentStore,
+            ),
+        ];
+        for (error, code) in codes {
+            assert_eq!(Problem::adding("a.png", error).code, code);
+        }
+    }
+
+    #[test]
+    fn too_many_attachments_have_neither_a_path_nor_an_attachment() {
+        let problem = Problem::from(SendError::Attachments(Unsendable::TooMany));
+
+        assert_eq!(problem.code, ProblemCode::AttachmentCount);
+        assert_eq!(problem.path, None);
+        assert_eq!(problem.attachment, None);
+    }
+
+    #[test]
+    fn pictures_too_large_together_have_a_code_and_no_attachment() {
+        let problem = Problem::from(StartError::Attachments(Unsendable::TooLarge));
+
+        assert_eq!(problem.code, ProblemCode::AttachmentTotal);
+        assert_eq!(problem.attachment, None);
+    }
+
+    #[test]
+    fn an_attachment_that_cannot_be_sent_is_named_by_its_identifier() {
+        let reason = Unsendable::One {
+            id: "0123".to_owned(),
+            reason: AttachError::Damaged,
+        };
+        let problem = Problem::from(SendError::Attachments(reason));
+
+        assert_eq!(problem.code, ProblemCode::AttachmentDamaged);
+        assert_eq!(problem.attachment.as_deref(), Some("0123"));
+    }
 }
