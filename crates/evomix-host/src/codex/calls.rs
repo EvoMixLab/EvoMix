@@ -34,6 +34,9 @@ struct Call {
     /// Whether Codex has reported that it begins. Otherwise only its request is known.
     is_reported: bool,
     is_asked: bool,
+    /// The rules of a company want a person to decide on it. Codex reports that it begins only after the
+    /// yes, if at all.
+    begins_later: bool,
 }
 
 impl Calls {
@@ -41,21 +44,33 @@ impl Calls {
     /// begins in this turn. It does ask for it, if a person has to allow it.
     pub fn begin(&mut self, params: &Value) {
         let name = Name::of(params);
-        if let Some(name) = name.filter(|name| [PROGRAM, CHANGE, TOOL].contains(&&*name.kind)) {
-            self.0.entry(name).or_default().push(Call {
-                item: params["item"].clone(),
-                is_reported: true,
-                is_asked: false,
-            });
+        let Some(name) = name.filter(|name| [PROGRAM, CHANGE, TOOL].contains(&&*name.kind)) else {
+            return;
+        };
+        let item = &params["item"];
+        let known = self.0.entry(name).or_default();
+        let call = Call {
+            item: item.clone(),
+            is_reported: true,
+            is_asked: false,
+            begins_later: false,
+        };
+        let waits = |call: &&mut Call| call.begins_later && hides(item, &call.item);
+        match known.iter_mut().find(waits) {
+            Some(waiting) => *waiting = call,
+            None => known.push(call),
         }
     }
 
     /// Codex asks for a command. Other requests in this form are about a program that runs already.
     pub fn ask(&mut self, params: &Value) {
-        if !(params["approvalId"].is_null() && params["networkApprovalContext"].is_null()) {
+        let begins_later = params["kind"] == "humanCommand";
+        let is_first = begins_later || params["approvalId"].is_null();
+        if !(is_first && params["networkApprovalContext"].is_null()) {
             return;
         }
-        let item = json!({"id": params["itemId"], "type": PROGRAM, "command": params["command"]});
+        let mut item =
+            json!({"id": params["itemId"], "type": PROGRAM, "command": params["command"]});
         let named = json!({"threadId": params["threadId"], "item": item});
         let Some(name) = Name::of(&named) else {
             return;
@@ -64,14 +79,20 @@ impl Calls {
         let waits = |call: &&mut Call| {
             !call.is_asked && call.process().is_none() && hides(&call.item, &item)
         };
-        match known.iter_mut().find(waits) {
-            Some(call) => call.is_asked = true,
-            None => known.push(Call {
-                item,
-                is_reported: false,
-                is_asked: true,
-            }),
+        if let Some(call) = known.iter_mut().find(waits) {
+            call.is_asked = true;
+            return;
         }
+        // Otherwise two calls of the same command would differ if Codex has hidden a secret in one.
+        if let Some(same) = known.iter().find(|call| hides(&call.item, &item)) {
+            item["command"] = same.item["command"].clone();
+        }
+        known.push(Call {
+            item,
+            is_reported: false,
+            is_asked: true,
+            begins_later,
+        });
     }
 
     /// Reads `item/completed`, which Codex reports of every command. If nobody can tell which call this

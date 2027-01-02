@@ -7,7 +7,9 @@ use serde_json::{Value, json};
 use super::inputs::{NO_PROGRAM, input};
 use super::tools::{call, tool};
 use super::withdrawn::withdrawn;
-use super::{COMMAND, GO_ON, ONCE, TOOL, ask, begin_program, command, is_refused, only_approval};
+use super::{
+    COMMAND, GO_ON, ONCE, TOOL, ask, begin_program, command, is_refused, only_approval, with,
+};
 use crate::TestResult;
 use crate::replay::Talk;
 use crate::thread::{end_turn, item, ready};
@@ -143,6 +145,35 @@ fn a_second_program_is_known_from_its_request() -> TestResult {
     Ok(())
 }
 
+/// Codex gives this request an identifier of its own. Only after the yes, it reports that the command
+/// begins, and leaves that out too if another one with the same name runs.
+#[test]
+fn a_program_that_a_company_has_to_allow_is_known_from_its_request() -> TestResult {
+    let line = "ssh example.org";
+    let mut wanted = with(command(line), "kind", json!("humanCommand"));
+    wanted["approvalId"] = json!("a1");
+    let mut talk = ready()?;
+    begin_program(&mut talk, "cat");
+    ask(&mut talk, 0, COMMAND, wanted.clone());
+    talk.answer("0", &ONCE);
+    talk.take_lines()?;
+    ask_for_input(&mut talk, 7);
+    is_refused(&mut talk, NO_PROGRAM)?;
+    end_program(&mut talk, "cat");
+    assert_eq!(program(&mut talk)?, line);
+    end_program(&mut talk, line);
+
+    ask(&mut talk, 0, COMMAND, wanted);
+    talk.answer("0", &ONCE);
+    talk.take_lines()?;
+    begin_program(&mut talk, line);
+    assert_eq!(program(&mut talk)?, line);
+    end_program(&mut talk, line);
+    begin_program(&mut talk, "cat");
+    assert_eq!(program(&mut talk)?, "cat", "nothing else has this name");
+    Ok(())
+}
+
 /// Codex hides the secrets of a command when it reports it, but not when it asks for it.
 #[test]
 fn a_program_with_secrets_is_the_one_that_was_asked_for() -> TestResult {
@@ -153,6 +184,25 @@ fn a_program_with_secrets_is_the_one_that_was_asked_for() -> TestResult {
     assert_eq!(program(&mut talk)?, reported);
 
     end_program(&mut talk, reported);
+    begin_program(&mut talk, "cat");
+    assert_eq!(program(&mut talk)?, "cat");
+    Ok(())
+}
+
+#[test]
+fn two_programs_with_the_same_secret_are_both_known() -> TestResult {
+    let (real, reported) = (
+        "psql password=12345678 shop",
+        "psql password=[REDACTED_SECRET] shop",
+    );
+    let mut talk = ready()?;
+    begin_program(&mut talk, reported);
+    allow(&mut talk, real)?;
+    allow(&mut talk, real)?;
+    for _ in 0..2 {
+        assert_eq!(program(&mut talk)?, reported);
+        end_program(&mut talk, reported);
+    }
     begin_program(&mut talk, "cat");
     assert_eq!(program(&mut talk)?, "cat");
     Ok(())
