@@ -41,8 +41,8 @@ pub use evomix_protocol::{
     SessionId, SessionNews, SessionState, SessionSummary,
 };
 pub use host::{
-    AgentReport, AgentStatus, AnswerError, Host, Model, ModelsError, NotTrusted, RenameError,
-    SendError, StartError, TrustError,
+    AgentReport, AgentStatus, AnswerError, DeleteError, Host, Model, ModelsError, NotTrusted,
+    RenameError, SendError, StartError, TrustError,
 };
 #[doc(hidden)]
 pub use process::Process;

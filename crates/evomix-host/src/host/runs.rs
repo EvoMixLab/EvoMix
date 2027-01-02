@@ -22,7 +22,7 @@ type Run = Arc<Mutex<Option<Session>>>;
 pub(super) struct Runs(Arc<Mutex<HashMap<SessionId, Run>>>);
 
 impl Runs {
-    async fn of(&self, session: &SessionId) -> Run {
+    pub async fn of(&self, session: &SessionId) -> Run {
         let mut runs = self.0.lock().await;
         runs.entry(session.clone()).or_default().clone()
     }

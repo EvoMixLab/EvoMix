@@ -199,6 +199,11 @@ impl Journal {
         }
     }
 
+    /// Something that the agent has started may still be running after the end, for this reason.
+    pub fn leaves(&self, reason: String) {
+        self.store.list.leave(&self.session, reason);
+    }
+
     /// Stores the last events, and records that the session is over.
     pub async fn end(mut self, last: Vec<Event>) {
         self.add(last);

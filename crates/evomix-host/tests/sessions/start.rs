@@ -98,7 +98,7 @@ async fn an_identifier_belongs_to_one_message() -> TestResult {
 }
 
 /// Polls once and leaves the future alone, as a `select!` loop does while another branch runs.
-async fn poll_once<T>(mut future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
+pub async fn poll_once<T>(mut future: Pin<&mut impl Future<Output = T>>) -> Poll<T> {
     poll_fn(move |context| Poll::Ready(future.as_mut().poll(context))).await
 }
 

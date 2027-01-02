@@ -65,6 +65,15 @@ pub enum RenameError {
     Store(StoreError),
 }
 
+/// Why a session was not deleted. Nothing of it is.
+#[derive(Debug)]
+pub enum DeleteError {
+    /// Something that its agents have started may still be running, for this reason. Whoever deletes
+    /// the session again knows that, and then it goes.
+    NotStopped(String),
+    Store(StoreError),
+}
+
 /// Why an answer was not taken. It is not stored.
 #[derive(Debug)]
 pub enum AnswerError {
@@ -182,6 +191,25 @@ impl fmt::Display for RenameError {
 }
 
 impl std::error::Error for RenameError {}
+
+impl fmt::Display for DeleteError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotStopped(reason) => {
+                write!(formatter, "the agent was not stopped completely: {reason}")
+            }
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for DeleteError {}
+
+impl From<StoreError> for DeleteError {
+    fn from(failure: StoreError) -> Self {
+        Self::Store(failure)
+    }
+}
 
 impl fmt::Display for AnswerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {

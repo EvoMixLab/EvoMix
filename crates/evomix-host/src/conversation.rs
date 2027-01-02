@@ -179,6 +179,9 @@ impl<A: Agent> Conversation<A> {
             .pass_on(&mut running, input, &mut output, requests)
             .await;
         let over = self.finish(running, &mut output).await;
+        if over.may_be_left {
+            self.journal.leaves(over.status.clone());
+        }
         // An agent that had failed before it was stopped is reported as such.
         if stopped && over.clean {
             Event::Stopped

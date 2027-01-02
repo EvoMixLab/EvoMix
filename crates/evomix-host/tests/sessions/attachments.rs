@@ -15,7 +15,7 @@ use crate::support::{Computer, events_until, in_time, run_sql, said, send, send_
 const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01";
 
 /// Attaches a folder if the name ends with a slash, a picture if it ends with `.png`, or a text.
-async fn attach(computer: &Computer, host: &Host, name: &str) -> TestResult<Attachment> {
+pub async fn attach(computer: &Computer, host: &Host, name: &str) -> TestResult<Attachment> {
     let path = computer.folder.join(name);
     if name.ends_with('/') {
         fs::create_dir(&path)?;
