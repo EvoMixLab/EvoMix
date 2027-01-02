@@ -5,6 +5,7 @@ import { isInComposer, stepBack } from "../requests-for-tests";
 import { answer, failure, message, part } from "../rows-for-tests";
 
 const FULL = problem("database", null, "disk is full");
+const ONE_WORKS = "role:dialog[An agent is still working]";
 
 async function pressTab(app: App, times: number) {
   for (let stop = 0; stop < times; stop++) await app.keyboard.press("tab");
@@ -48,6 +49,24 @@ describe("the composer gets the focus of a button that goes away", () => {
     await report("s1", { rows: [message(3, "Go"), answer(4, "Done")] });
 
     await app.waitFor("role:button[Send Again]", { state: "gone" });
+    expect(await isInComposer(app)).toBe(true);
+  });
+
+  test("after Send Again, once the question is gone behind which it has gone", async () => {
+    const other = session({ id: "s2", title: "Other", state: "working", running: true });
+    const { app, tell } = await openSession(part([message(1, "Go"), failure(2, "x")]), {
+      sessions: [session({ state: "failed", running: true }), other],
+    });
+    await pressTab(app, 3);
+
+    await app.quitRequest();
+    await app.waitFor(ONE_WORKS);
+    await tell([session({ state: "working", running: true })]);
+    await app.waitFor("role:button[Send Again]", { state: "gone" });
+    // Return still answers the question.
+    await app.keyboard.press("enter");
+    await app.waitFor(ONE_WORKS, { state: "gone" });
+
     expect(await isInComposer(app)).toBe(true);
   });
 });

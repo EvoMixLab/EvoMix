@@ -16,7 +16,7 @@ import { draftOf, storeDrafts } from "../store/drafts";
 import type { Draft } from "../store/drafts";
 import { isCovered, requestsOf } from "../store/requests";
 import { isAtWork, isStopping, stopAgent } from "../store/sessions";
-import { FocusHome } from "../ui/focus";
+import { FocusHome, onceUncovered } from "../ui/focus";
 import { goToEnd, turnPage } from "../ui/scroll";
 
 export interface ConversationProps {
@@ -39,6 +39,7 @@ export function Conversation(props: ConversationProps) {
   /** The height between the header and the composer. */
   const room = signal(0);
   let field: InputRef | undefined;
+  const soon = onceUncovered(isCovered);
   const isSlow = takesLong(() => conversation.isRead() || conversation.gap() !== null);
   let list: ListRef | undefined;
   const deliver = ({ message, text }: Draft) => Host.send(id, message, text);
@@ -66,7 +67,9 @@ export function Conversation(props: ConversationProps) {
     void storeDrafts();
   });
   return (
-    <FocusHome.Provider value={{ passOn: () => field?.focus(), isLent: isCovered }}>
+    <FocusHome.Provider
+      value={{ passOn: () => soon(() => field?.focus()), isLent: isCovered }}
+    >
       <View class="flex-1">
         <SessionHeader session={props.session} />
         <View

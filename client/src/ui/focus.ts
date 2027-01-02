@@ -109,8 +109,8 @@ export function whenFocusGoes({ isOff, ...own }: FocusGoes = {}) {
 }
 
 /**
- * Nothing behind a dialog gets the focus, so this runs something once none stands in front any more.
- * Of several, only the last one runs.
+ * Behind a dialog, a button does not get the focus, and a text field would take its keys. So this runs
+ * something once none stands in front any more. Of several, only the last one runs.
  */
 export function onceUncovered(isCovered: () => boolean) {
   const next = signal<{ run: () => void } | null>(null);

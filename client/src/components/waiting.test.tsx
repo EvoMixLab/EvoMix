@@ -61,7 +61,6 @@ describe("the line above the list", () => {
     const sessions = [waits("s1", 30, 2), waits("s2", 10, 5), waits("s3", 20, 7)];
     const { app } = await openWaiting(sessions);
 
-    await calm(app);
     await app.press(LINE);
     await app.waitUntil(() => shows(app, "echo s2 5"));
     expect(line(app)).toBe("2 more sessions need an answer");
@@ -76,7 +75,6 @@ describe("the line above the list", () => {
     const { app } = await openWaiting([waits("s1", 10, 2)]);
 
     await reachLine(app);
-    await calm(app);
     await app.keyboard.press("enter");
     await app.waitUntil(() => shows(app, "echo s1 2"));
 
@@ -113,7 +111,6 @@ describe("the line above the list", () => {
   test("leads to one session, also after a double click", async () => {
     const { app } = await openWaiting([waits("s1", 10, 2), waits("s2", 20, 7)]);
 
-    await calm(app);
     await app.press(LINE);
     await app.press(LINE);
     await app.waitUntil(() => app.count(PANEL) === 1);
@@ -210,6 +207,12 @@ describe("Go to Next Request", () => {
     await app.waitUntil(() => app.windowIds().length === 1);
 
     await app.waitUntil(() => app.count(PANEL) === 1);
+    expect(shows(app, "echo s1 2")).toBe(true);
+    // The window is minimized.
+    await app.setLifecycle("background");
+    await app.keyboard.press(NEXT_KEYS);
+    await app.setLifecycle("active");
+
     expect(shows(app, "echo s1 2")).toBe(true);
   });
 });

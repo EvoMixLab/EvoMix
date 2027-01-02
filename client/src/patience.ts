@@ -16,11 +16,8 @@ export function takesLong(isDone: () => boolean) {
 /** Longer than a double click at its usual speed. */
 const CALM = 700;
 
-/**
- * Whether this has been there, and the same, for so long that a press is meant for what the person
- * sees now.
- */
-export function hasLasted(holds: () => unknown) {
+/** Whether this has been true for so long that a press is meant for what the person sees now. */
+export function hasLasted(holds: () => boolean) {
   const isHeld = computed(holds);
   // It waits again each time.
   const isCalm = linkedSignal(() => {
@@ -32,5 +29,16 @@ export function hasLasted(holds: () => unknown) {
     const timer = setTimeout(() => isCalm.set(true), CALM);
     cleanup(() => clearTimeout(timer));
   });
-  return () => Boolean(isHeld()) && isCalm();
+  return () => isHeld() && isCalm();
+}
+
+/** Runs something once in the time of a double click, whose second click would do more. */
+export function oncePerDoubleClick(run: () => void) {
+  let hasRun = false;
+  return () => {
+    if (hasRun) return;
+    hasRun = true;
+    setTimeout(() => (hasRun = false), CALM);
+    run();
+  };
 }

@@ -1,5 +1,4 @@
 import { announce, effect, signal, Text, untracked, View } from "nsh";
-import type { ViewRef } from "nsh";
 import { t } from "nsh/i18n";
 import type { RequestLine, SessionSummary } from "evomix-native";
 import { takesLong } from "../patience";

@@ -1,4 +1,4 @@
-import { computed, untracked } from "nsh";
+import { computed, lifecycle, untracked } from "nsh";
 import { reopenWindow } from "./quitting";
 import { requestsOf } from "./requests";
 import { page, sessions, show } from "./sessions";
@@ -39,7 +39,8 @@ export function goToNext() {
     );
     const open = openSession();
     const requests = open === null ? undefined : requestsOf(open);
-    const seen = requests?.isInView ? requests.shown()?.number : undefined;
+    const isMinimized = lifecycle() === "background";
+    const seen = !isMinimized && requests?.isInView ? requests.shown()?.number : undefined;
     const place = all.findIndex(({ id, number }) => id === open && number === seen);
     return all[(place + 1) % all.length];
   });
