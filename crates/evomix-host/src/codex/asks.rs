@@ -88,6 +88,9 @@ impl Asks {
                 self.tell(own)
             }
             Err(unclear) => {
+                if let Some((thread, request)) = &name {
+                    self.calls.refuse(thread, request);
+                }
                 // Codex does not say which of its tools an open request is about, so all of them go.
                 let is_double = matches!((&unclear, &form), (Unclear::Double, Form::Tool));
                 let is_tool = |open: &Open| is_double && open.is_tool_of(&thread);
@@ -184,11 +187,14 @@ impl Asks {
             None if ends_turn => result(&open.id, &open.form.refusal()),
             _ => result(&open.id, &open.form.result(answer)),
         };
-        let others = |other: &Open| ends_turn && other.thread == open.thread;
+        if let (Answer::Refuse { .. }, Some((thread, request))) = (answer, &open.name) {
+            self.calls.refuse(thread, request);
+        }
+        // Codex forgets the others too, and says so only when the turn has ended.
+        let events = ends_turn.then(|| self.forget(&open.thread));
         Step {
             lines: vec![line],
-            // Codex forgets them, and says so only when the turn has ended.
-            events: self.withdraw(others),
+            events: events.unwrap_or_default(),
             ..Step::default()
         }
     }
@@ -206,14 +212,14 @@ impl Asks {
             // Codex drops all requests of a thread then, whatever turn they name.
             "turn/started" => {
                 self.turns.insert(thread.to_owned(), turn.to_owned());
-                return self.withdraw(|open| open.thread == thread);
+                return self.forget(thread);
             }
             // It can begin a turn while it still finishes the one before.
             "turn/completed" if self.turns.get(thread).is_none_or(|last| last == turn) => {
                 self.turns.remove(thread);
                 let was_interrupted = params["turn"]["status"] == "interrupted";
                 self.calls.end_turn(thread, was_interrupted);
-                return self.withdraw(|open| open.thread == thread);
+                return self.forget(thread);
             }
             _ => {}
         }
@@ -227,6 +233,15 @@ impl Asks {
                 self.shown.insert(id.clone());
             }
         }
+    }
+
+    /// Codex has dropped all requests of this thread, so what they wanted never begins.
+    fn forget(&mut self, thread: &str) -> Vec<Event> {
+        let open = self.open.iter().filter(|open| open.thread == thread);
+        for (thread, request) in open.filter_map(|open| open.name.as_ref()) {
+            self.calls.refuse(thread, request);
+        }
+        self.withdraw(|open| open.thread == thread)
     }
 
     fn withdraw(&mut self, is_over: impl Fn(&Open) -> bool) -> Vec<Event> {

@@ -145,13 +145,19 @@ fn a_second_program_is_known_from_its_request() -> TestResult {
     Ok(())
 }
 
-/// Codex gives this request an identifier of its own. Only after the yes, it reports that the command
-/// begins, and leaves that out too if another one with the same name runs.
+/// The rules of a company want a person to decide on this command of `call-1`. Codex gives such a request an
+/// identifier of its own.
+fn wanted_by_a_company(line: &str, approval: &str) -> Value {
+    let wanted = with(command(line), "kind", json!("humanCommand"));
+    with(wanted, "approvalId", json!(approval))
+}
+
+/// Only after the yes, Codex reports that the command begins, and leaves that out too if another one with the
+/// same name runs.
 #[test]
 fn a_program_that_a_company_has_to_allow_is_known_from_its_request() -> TestResult {
     let line = "ssh example.org";
-    let mut wanted = with(command(line), "kind", json!("humanCommand"));
-    wanted["approvalId"] = json!("a1");
+    let wanted = wanted_by_a_company(line, "a1");
     let mut talk = ready()?;
     begin_program(&mut talk, "cat");
     ask(&mut talk, 0, COMMAND, wanted.clone());
@@ -171,6 +177,38 @@ fn a_program_that_a_company_has_to_allow_is_known_from_its_request() -> TestResu
     end_program(&mut talk, line);
     begin_program(&mut talk, "cat");
     assert_eq!(program(&mut talk)?, "cat", "nothing else has this name");
+    Ok(())
+}
+
+/// It never begins, and Codex does not say so.
+#[test]
+fn a_program_that_was_refused_does_not_keep_its_name() -> TestResult {
+    let mut talk = ready()?;
+    ask(&mut talk, 0, COMMAND, wanted_by_a_company("ssh one", "a1"));
+    talk.answer("0", &GO_ON);
+    talk.take_lines()?;
+    ask(&mut talk, 1, COMMAND, wanted_by_a_company("ssh two", "a2"));
+    end_turn(&mut talk, "turn-1");
+
+    begin_program(&mut talk, "cat");
+    assert_eq!(program(&mut talk)?, "cat");
+    Ok(())
+}
+
+/// Codex hides what tells them apart when it reports that one of them begins.
+#[test]
+fn two_programs_that_differ_in_a_secret_have_the_same_words() -> TestResult {
+    let reported = "psql password=[REDACTED_SECRET] shop";
+    let mut talk = ready()?;
+    for (id, secret) in [(1, "12345678"), (2, "87654321")] {
+        let line = format!("psql password={secret} shop");
+        let wanted = wanted_by_a_company(&line, secret);
+        ask(&mut talk, id, COMMAND, wanted);
+    }
+    talk.answer("2", &ONCE);
+    talk.take_lines()?;
+    begin_program(&mut talk, reported);
+    assert_eq!(program(&mut talk)?, reported);
     Ok(())
 }
 
