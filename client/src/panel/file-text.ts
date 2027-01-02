@@ -33,10 +33,20 @@ export function fate({ kind, to }: FileChange): string {
 export const leadsTo = ({ leadsTo: place }: FileChange): string =>
   place ? t("panel.leadsTo", { path: shortPath(plain(place)) }) : "";
 
+/** The names of a file and of everywhere it leads. */
+export const placesOf = ({ path, to, leadsTo, toLeadsTo }: FileChange): (Exact | null)[] => [
+  path,
+  to,
+  leadsTo,
+  toLeadsTo,
+];
+
 /** Why else somebody should look twice at a file. */
 export function fileWarnings(file: FileChange, folder: string): string[] {
+  const { isOutside, toLeadsTo } = file;
   return [
-    file.isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
-    [file.path, file.to, file.leadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
+    isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
+    toLeadsTo ? t("panel.leadsTo", { path: shortPath(plain(toLeadsTo)) }) : "",
+    placesOf(file).some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
   ].filter(Boolean);
 }

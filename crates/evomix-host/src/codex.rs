@@ -253,9 +253,13 @@ impl Agent for Codex {
     }
 
     fn receive(&mut self, line: &str) -> Step {
-        let step = self.read(line);
+        let mut step = self.read(line);
         self.asks.told(&step);
         self.turns.answer.end_at(&step);
+        let begins = |event: &Event| matches!(event, Event::ToolStarted { .. });
+        if step.events.iter().any(begins) {
+            step.events.extend(self.turns.waiting_after_turn());
+        }
         step
     }
 }

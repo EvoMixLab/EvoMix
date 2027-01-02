@@ -10,17 +10,22 @@ use crate::request_line::RequestTopic;
 impl FileChange {
     pub(super) fn new(edit: FileEdit, whole: bool) -> Self {
         let name = |text: &str| name(text, whole);
-        let (kind, to) = match &edit.kind {
-            EditKind::Create => (FileKind::Create, None),
-            EditKind::Change => (FileKind::Change, None),
-            EditKind::Delete => (FileKind::Delete, None),
-            EditKind::Move { to } => (FileKind::Move, Some(name(to))),
+        let (kind, to, to_leads_to) = match &edit.kind {
+            EditKind::Create => (FileKind::Create, None, None),
+            EditKind::Change => (FileKind::Change, None, None),
+            EditKind::Delete => (FileKind::Delete, None, None),
+            EditKind::Move { to, leads_to } => (
+                FileKind::Move,
+                Some(name(to)),
+                leads_to.as_deref().map(name),
+            ),
         };
         let [added, removed] = changed_lines(&edit.difference);
         Self {
             path: name(&edit.path),
             kind,
             to,
+            to_leads_to,
             leads_to: edit.leads_to.as_deref().map(name),
             is_outside: edit.is_outside,
             difference: Exact::new(&edit.difference, Role::File, whole),
@@ -65,6 +70,7 @@ impl From<protocol::NotCompared> for NotCompared {
             protocol::NotCompared::TooBig => Self::TooBig,
             protocol::NotCompared::NotText => Self::NotText,
             protocol::NotCompared::NotFound => Self::NotFound,
+            protocol::NotCompared::NotReadable => Self::NotReadable,
         }
     }
 }

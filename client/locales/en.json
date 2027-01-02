@@ -161,6 +161,7 @@
     "tooBig": "This file is too large to compare.",
     "notText": "This file is not text.",
     "notFound": "The old text is not in this file.",
+    "notReadable": "This file could not be read.",
     "grantRoot": "Wants to write everywhere in %{value}",
     "environmentId": "Runs in another environment: %{value}",
     "run_in_background": "Runs in the background",

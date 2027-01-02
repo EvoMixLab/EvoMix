@@ -3,7 +3,8 @@ use evomix_protocol::Why;
 use serde_json::json;
 
 use super::{
-    COMMAND, END, GO_ON, ONCE, RIGHTS, TOOL, ask, ask_in, command, interrupt, line_for, with,
+    COMMAND, END, GO_ON, ONCE, RIGHTS, TOOL, ask, ask_in, begin_command, command, interrupt,
+    line_for, with,
 };
 use crate::TestResult;
 use crate::replay::Talk;
@@ -268,6 +269,26 @@ fn a_refusal_without_a_turn_leaves_codex_waiting() -> TestResult {
         assert_eq!(line_for(&mut talk, &END)?, expected);
         assert_eq!(talk.take_events(), [Event::Waiting]);
     }
+    Ok(())
+}
+
+/// No turn ends after such a tool, so nothing else would say that Codex waits.
+#[test]
+fn a_script_that_goes_on_after_its_turn_leaves_codex_waiting() -> TestResult {
+    let mut talk = second_turn()?;
+    begin_command(&mut talk);
+    assert_eq!(talk.take_events().len(), 1, "a turn still runs");
+
+    let mut talk = second_turn()?;
+    end_turn(&mut talk, "turn-2");
+    talk.take_events();
+    begin_command(&mut talk);
+    let events = talk.take_events();
+    let waits = matches!(
+        events.as_slice(),
+        [Event::ToolStarted { .. }, Event::Waiting]
+    );
+    assert!(waits, "{events:?}");
     Ok(())
 }
 

@@ -267,7 +267,25 @@ describe("changes to files", () => {
     expect(shows(app, "The old text is not in this file.")).toBe(true);
   });
 
-  for (const place of ["path", "to", "leadsTo"]) {
+  test("say where the place that a file is moved to leads", async () => {
+    const change = file({
+      kind: "move",
+      to: exact("/etc/hosts"),
+      toLeadsTo: exact("/private/etc/hosts"),
+    });
+    const { app } = await openPanel({ 2: files([change], { topic: "move" }) });
+
+    expect(shows(app, "Moved to /etc/hosts")).toBe(true);
+    expect(shows(app, "Leads to /private/etc/hosts")).toBe(true);
+  });
+
+  test("say that a file could not be read", async () => {
+    const { app } = await openPanel({ 2: files([file({ notCompared: "notReadable" })]) });
+
+    expect(shows(app, "This file could not be read.")).toBe(true);
+  });
+
+  for (const place of ["path", "to", "leadsTo", "toLeadsTo"]) {
     test(`say that ${place} has characters that nobody would see`, async () => {
       const { app } = await openPanel({ 2: files([file({ [place]: turned })]) });
 
