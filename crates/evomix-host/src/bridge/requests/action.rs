@@ -1,5 +1,6 @@
 //! What Claude Code wants to do, as a person sees it.
 
+use agent_client_protocol::v1::schema::Diff;
 use evomix_protocol::{Action, Detail, EditKind, FileEdit, NotCompared};
 use serde_json::Value;
 
@@ -23,8 +24,8 @@ pub struct Found<'server> {
     pub folder: Option<&'server str>,
     /// The real file or folder that it wants to read.
     pub reads: Option<String>,
-    /// The whole file after the change.
-    pub file_after: Option<String>,
+    /// The whole file before and after the change.
+    pub files: Option<&'server Diff>,
     /// Why there is none.
     pub not_compared: Option<NotCompared>,
 }
@@ -84,13 +85,13 @@ fn file(tool: &str, input: &mut Fields, found: Found) -> Result<FileEdit, Unclea
     let path = whole_path(input, "file_path")?;
     let (kind, difference) = if tool == "Write" {
         let text = new_text(input, "content")?;
-        let text = found.file_after.unwrap_or(text);
-        (EditKind::Create, whole(&text, '+'))
-    } else if let Some(text) = found.file_after {
-        if is_easy_to_find(input, &text) {
+        let text = found.files.map_or(&text, |files| &files.new_text);
+        (EditKind::Create, whole(text, '+'))
+    } else if let Some(files) = found.files {
+        if is_easy_to_find(input, files) {
             input.leave_out(&["old_string", "new_string"]);
         }
-        (EditKind::Create, whole(&text, '+'))
+        (EditKind::Create, whole(&files.new_text, '+'))
     } else {
         edited(input)?
     };
@@ -118,8 +119,10 @@ fn edited(input: &mut Fields) -> Result<(EditKind, String), Unclear> {
 }
 
 /// Otherwise the two texts of the edit stay as details, next to the difference of the whole file.
-fn is_easy_to_find(edit: &Fields, file: &str) -> bool {
-    *edit.get("replace_all") != true && file.lines().all(|line| line.len() <= LONG_LINE)
+fn is_easy_to_find(edit: &Fields, files: &Diff) -> bool {
+    let before = files.old_text.as_deref().unwrap_or_default();
+    let mut lines = before.lines().chain(files.new_text.lines());
+    *edit.get("replace_all") != true && lines.all(|line| line.len() <= LONG_LINE)
 }
 
 /// The difference shows it. But no line says that it is empty, so then it stays as a detail.
@@ -133,6 +136,10 @@ fn new_text(input: &mut Fields, name: &str) -> Result<String, Unclear> {
 /// The person sees the new text of the cell, because nobody works out the whole file. Which cell it is stays
 /// as a detail.
 fn notebook(input: &mut Fields) -> Result<FileEdit, Unclear> {
+    if input.get("edit_mode").is_null() {
+        // That is what it means, and otherwise nobody would see that the old text goes.
+        input.set("edit_mode", "replace");
+    }
     let is_deleted = *input.get("edit_mode") == "delete";
     let source = if is_deleted {
         String::new()

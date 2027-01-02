@@ -114,7 +114,7 @@ impl ClaudeCode {
         let found = action::Found {
             folder: marks.folder.as_deref(),
             reads: marks.reads,
-            file_after: marks::file_after(asked),
+            files: marks::files(asked),
             not_compared: marks.not_compared,
         };
         let (action, details) = action::read(&tool, input, found, marks.server)?;
