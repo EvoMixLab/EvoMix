@@ -8,7 +8,7 @@ fn texts(opened: OpenRequest) -> Vec<Exact> {
     let offered = offers.flat_map(|offer| offer.texts.into_iter().chain(offer.commands));
     let fields = opened.input.into_iter().chain(opened.details);
     let files = opened.files.into_iter().flat_map(|file| {
-        let places = [Some(file.path), file.to, file.leads_to];
+        let places = [Some(file.path), file.to, file.leads_to, file.to_leads_to];
         places.into_iter().flatten().chain([file.difference])
     });
     [
@@ -71,9 +71,13 @@ fn long_requests(long: &str) -> [(Request, usize); 8] {
         text: text(),
         program: text(),
     };
+    let target = EditKind::Move {
+        to: text(),
+        leads_to: Some(text()),
+    };
     let moved = FileEdit {
         leads_to: Some(text()),
-        ..edit(long, EditKind::Move { to: text() }, long)
+        ..edit(long, target, long)
     };
     let address = format!("https://example.com/{long}");
     let tool = Action::Tool {
@@ -90,7 +94,7 @@ fn long_requests(long: &str) -> [(Request, usize); 8] {
         (asked, 9),
         (request(command), 4),
         (request(input), 2),
-        (request(Action::Files(vec![moved])), 4),
+        (request(Action::Files(vec![moved])), 5),
         (request(Action::Read(text())), 1),
         (request(Action::Fetch { address }), 1),
         (request(tool), 5),

@@ -1,17 +1,30 @@
 //! A plan from which one sign after the other is taken.
 
-/// What has come of a plan, and which signs of it people would not see.
+use std::cmp::Ordering;
+use std::ops::RangeInclusive;
+
+/// What a plan needs in front of the letter at a place, so that people see all of it.
+pub type Added = (usize, &'static str);
+
+/// What has come of a plan, and what it needs.
 pub struct Source<'a> {
     plan: &'a str,
     /// Everything before this place has come.
     at: usize,
-    /// How far to the right the block begins.
-    column: usize,
+    /// How far to the right the lines of the block can begin.
+    columns: RangeInclusive<usize>,
+    /// The same for the check box of an item, until its first letter has come.
+    check_box: Option<usize>,
     /// Nothing but the signs of quotes and lists has come in this line, so that ">" is one, too.
     is_line_new: bool,
     /// Nothing of the block has come, so that lines can end in front of it.
     is_block_new: bool,
-    gone: Vec<usize>,
+    /// The words are bold already, as in a heading.
+    pub is_bold: bool,
+    pub is_in_table: bool,
+    /// The sign that stands for a dot in the lists of this plan.
+    pub dot: Option<char>,
+    added: Vec<Added>,
 }
 
 impl<'a> Source<'a> {
@@ -19,16 +32,19 @@ impl<'a> Source<'a> {
         Self {
             plan,
             at: 0,
-            column: 0,
+            columns: 0..=0,
+            check_box: None,
             is_line_new: true,
             is_block_new: true,
-            gone: Vec::new(),
+            is_bold: false,
+            is_in_table: false,
+            dot: None,
+            added: Vec::new(),
         }
     }
 
-    /// The places of the signs that people would not see.
-    pub fn gone(self) -> Vec<usize> {
-        self.gone
+    pub fn added(self) -> Vec<Added> {
+        self.added
     }
 
     pub fn place(&self) -> usize {
@@ -56,18 +72,38 @@ impl<'a> Source<'a> {
         self.plan[..self.at].chars().next_back()
     }
 
-    /// Whether the next line begins at most as far to the right as its block.
-    pub fn is_in_column(&self) -> bool {
-        self.here() <= self.column
+    /// Where the next letter stands, compared with the lines of its block, if it begins one of them.
+    pub fn line_begin(&self) -> Option<Ordering> {
+        let is_within = self.is_line_new && !self.is_block_new;
+        let here = self.here();
+        is_within.then(|| match self.columns.contains(&here) {
+            true => Ordering::Equal,
+            false => here.cmp(self.columns.end()),
+        })
     }
 
+    /// The lines of an item can stand below its check box, which comes next.
+    pub fn expect_check_box(&mut self) {
+        self.check_box = Some(self.here());
+    }
+
+    /// A tab leads to the next fourth column, as in Markdown.
     fn here(&self) -> usize {
-        self.at - self.plan[..self.at].rfind('\n').map_or(0, |end| end + 1)
+        let line = &self.plan[self.line()..self.at];
+        line.chars().fold(0, |column, letter| match letter {
+            '\t' => (column / 4 + 1) * 4,
+            _ => column + 1,
+        })
+    }
+
+    fn line(&self) -> usize {
+        self.plan[..self.at].rfind('\n').map_or(0, |end| end + 1)
     }
 
     /// People would not see these signs, which have come already.
     pub fn miss_since(&mut self, place: usize, count: usize) {
-        self.gone.extend(place..place + count);
+        self.added
+            .extend((place..place + count).map(|sign| (sign, "\\")));
     }
 
     /// People would not see the next sign, if there is one.
@@ -79,8 +115,21 @@ impl<'a> Source<'a> {
             self.at = before.len() - 1;
         }
         if is_sign(self.next()) {
-            self.gone.push(self.at);
+            self.added.push((self.at, "\\"));
         }
+    }
+
+    /// The next line would be a part of what stands above it, unless the signs that are missing there
+    /// already change that.
+    pub fn part_line(&mut self) {
+        if self.added.is_empty() {
+            self.added.push((self.line(), "\n"));
+        }
+    }
+
+    /// Gives an address that has come since this place a second pair of angle brackets, which shows.
+    pub fn frame_since(&mut self, place: usize) {
+        self.added.extend([(place, "\\<"), (self.at, ">")]);
     }
 
     pub fn is_blank(&self) -> bool {
@@ -95,7 +144,7 @@ impl<'a> Source<'a> {
     pub fn pass_blank(&mut self) {
         match self.next() {
             // The sign of a quote can also say that something is larger.
-            Some('>') => self.gone.push(self.at),
+            Some('>') => self.miss_next(),
             Some('\n') => self.is_line_new = true,
             _ => {}
         }
@@ -144,9 +193,12 @@ impl<'a> Source<'a> {
 
     fn step(&mut self) {
         if self.is_block_new {
-            self.column = self.here();
+            let here = self.here();
+            self.columns = self.check_box.take().unwrap_or(here)..=here;
         }
-        (self.is_block_new, self.is_line_new) = (false, false);
-        self.at += self.next().map_or(0, char::len_utf8);
+        let letter = self.next();
+        // Code can go on in the next line.
+        (self.is_block_new, self.is_line_new) = (false, letter == Some('\n'));
+        self.at += letter.map_or(0, char::len_utf8);
     }
 }

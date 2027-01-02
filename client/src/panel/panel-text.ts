@@ -5,7 +5,7 @@ import { spokenText } from "../ui/exact-runs";
 import type { ExactPiece } from "../ui/exact-runs";
 import { title as about, question } from "../components/request-text";
 import type { Subject } from "../components/request-text";
-import { pathPieces, wholePath } from "./file-text";
+import { pathPieces, placesOf, wholePath } from "./file-text";
 import { flow, hostName, plain, shortName } from "./names";
 
 /** With more lines than this, nobody sees at once how many there are. */
@@ -163,7 +163,7 @@ export function hasGap(request: OpenRequest): boolean {
   const { topic, text, address, files, offers } = request;
   const path = topic === "read" ? text : null;
   const parts = address ? [address.start, address.host, address.end] : [];
-  const places = files.flatMap(({ path, to, leadsTo }) => [path, to, leadsTo]);
+  const places = files.flatMap(placesOf);
   const rules = offers.flatMap(({ texts }) => texts);
   const marked = [...lines(request), path, ...parts, ...places, ...rules];
   return marked.some((text) => text !== null && text.missing > 0);

@@ -71,7 +71,8 @@ fn without_a_kind_it_is_a_command() -> TestResult {
 #[test]
 fn a_command_that_a_company_wants_to_decide_on_has_no_grant() -> TestResult {
     let mut talk = ready()?;
-    let params = with(command("ls"), "kind", json!("humanCommand"));
+    let mut params = with(command("ls"), "kind", json!("humanCommand"));
+    params["approvalId"] = json!("a1");
     ask(&mut talk, 0, COMMAND, params);
     assert_eq!(
         only_approval(&mut talk)?,

@@ -1,6 +1,6 @@
 import { t } from "nsh/i18n";
 import type { Offer, OpenRequest } from "evomix-native";
-import { folderName, formatCount, listAll, named, shortPath } from "../format";
+import { folderName, formatCount, listAll, named, quoted, shortPath } from "../format";
 import { hostName, plain, shortName } from "./names";
 
 /** What the person can allow for the session, which has this folder. */
@@ -19,9 +19,9 @@ export function offerText(
     case "sameAddress":
       return t("offer.sameAddress", { address: address ? named(hostName(address)) : "" });
     case "sameTool": {
-      const name = tool ? shortName(tool) : "";
+      const name = tool ? quoted(shortName(tool)) : "";
       if (!server) return t("offer.sameTool", { tool: name });
-      return t("offer.serverTool", { tool: name, server: shortName(server) });
+      return t("offer.serverTool", { tool: name, server: quoted(shortName(server)) });
     }
     case "rules":
       return texts.length > 1

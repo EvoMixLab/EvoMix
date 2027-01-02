@@ -73,9 +73,12 @@ export function tenths(number: number) {
 /** "1,234" */
 export const formatCount = (count: number) => formats().whole.format(count);
 
+/** A name from elsewhere for a place between quotation marks, which it must not end. */
+export const quoted = (name: string) => name.replace(/["\u201c-\u201f\u2033\uff02]/g, "'");
+
 /** A name from elsewhere. One that has blanks could go on like a sentence of EvoMix. */
 export const named = (name: string) =>
-  name.includes(" ") ? t("named", { name: name.replaceAll('"', "'") }) : name;
+  name.includes(" ") ? t("named", { name: quoted(name) }) : name;
 
 /** "one, two" */
 export const list = (texts: readonly string[]) => formats().list.format(texts);

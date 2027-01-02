@@ -1,11 +1,12 @@
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
-import type { FileChange } from "evomix-native";
-import { formatCount } from "../format";
+import type { Exact, FileChange } from "evomix-native";
+import { formatCount, shortPath } from "../format";
 import { spokenText } from "../ui/exact-runs";
 import { MarkedText } from "../ui/exact-text";
 import { Warning } from "../ui/warning";
-import { fate, fileWarnings, leadsTo, pathPieces } from "./file-text";
+import { fileWarnings, pathPieces } from "./file-text";
+import { plain } from "./names";
 import { Line, Named, Shown } from "./parts";
 
 export interface FileContentProps {
@@ -34,21 +35,22 @@ export function FileContent(props: FileContentProps) {
       <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
         <MarkedText pieces={path()} />
         <Count file={props.file} />
-        <If when={fate(props.file)}>
-          {(words) => (
-            <Named names={[props.file.to]}>
-              <Line>{words()}</Line>
-            </Named>
-          )}
+        <If when={props.file.kind === "create"}>
+          <Line>{t("panel.new")}</Line>
+        </If>
+        <If when={props.file.kind === "delete"}>
+          <Line>{t("panel.deleted")}</Line>
         </If>
       </View>
-      <If when={leadsTo(props.file)}>
-        {(words) => (
-          <Named names={[props.file.leadsTo]}>
-            <Warning message={words()} />
+      <Leads to={props.file.leadsTo} />
+      <If when={props.file.to}>
+        {(to) => (
+          <Named names={[to()]}>
+            <Line>{t("panel.moved", { path: shortPath(plain(to())) })}</Line>
           </Named>
         )}
       </If>
+      <Leads to={props.file.toLeadsTo} />
       <Each of={fileWarnings(props.file, props.folder)}>
         {(warning) => <Warning message={warning()} />}
       </Each>
@@ -57,6 +59,19 @@ export function FileContent(props: FileContentProps) {
         <Shown label={changes()} text={props.file.difference} onShowAll={props.onShowAll} />
       </If>
     </View>
+  );
+}
+
+/** Where the place above really is, if there is a link on the way to it. */
+function Leads(props: { to: Exact | null }) {
+  return (
+    <If when={props.to}>
+      {(place) => (
+        <Named names={[place()]}>
+          <Warning message={t("panel.leadsTo", { path: shortPath(plain(place())) })} />
+        </Named>
+      )}
+    </If>
   );
 }
 

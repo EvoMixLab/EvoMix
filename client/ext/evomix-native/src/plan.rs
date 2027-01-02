@@ -4,6 +4,7 @@ mod seen;
 mod source;
 #[cfg(test)]
 mod tests;
+mod words;
 
 use std::collections::BTreeSet;
 use std::sync::mpsc;
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use nsh_base::text_view::{MarkdownOptions, Parser};
 
 use crate::exact::Exact;
+use source::Added;
 
 /// Reading takes milliseconds for what people write, and minutes for a few thousand nested marks.
 const LONGEST_WAIT: Duration = Duration::from_secs(2);
@@ -40,32 +42,34 @@ fn within(plan: &str, longest: Duration) -> Option<String> {
     receiver.recv_timeout(longest).ok()?
 }
 
-/// Puts a "\" in front of each sign that would go without a trace. A sign that stays can bring out
-/// another one, so this goes on until all of the plan shows.
+/// Puts a "\" in front of each sign that would go without a trace, and an empty line in front of each
+/// line that would be a part of what stands above it. Both can bring out something else, so this goes
+/// on until all of the plan shows.
 fn complete(plan: &str, end: Instant) -> Option<String> {
-    let mut signs = BTreeSet::new();
+    let mut added = BTreeSet::new();
     while Instant::now() < end {
-        let markdown = with_backslashes(plan, &signs);
+        let markdown = with(plan, &added);
         let document = Parser::new().options(options()).markdown(&markdown);
-        let Err(lost) = seen::shows_all(plan, &document) else {
+        let Err(missing) = seen::shows_all(plan, &document) else {
             return Some(markdown);
         };
-        let known = signs.len();
-        signs.extend(lost);
-        if signs.len() == known {
+        let known = added.len();
+        added.extend(missing);
+        if added.len() == known {
             return None;
         }
     }
     None
 }
 
-fn with_backslashes(plan: &str, signs: &BTreeSet<usize>) -> String {
-    let mut markdown = String::with_capacity(plan.len() + signs.len());
+/// Of several at one place, the empty line comes first.
+fn with(plan: &str, added: &BTreeSet<Added>) -> String {
+    let mut markdown = String::with_capacity(plan.len() + 2 * added.len());
     let mut begin = 0;
-    for &sign in signs {
-        markdown.push_str(&plan[begin..sign]);
-        markdown.push('\\');
-        begin = sign;
+    for &(place, signs) in added {
+        markdown.push_str(&plan[begin..place]);
+        markdown.push_str(signs);
+        begin = place;
     }
     markdown + &plan[begin..]
 }

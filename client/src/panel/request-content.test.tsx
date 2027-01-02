@@ -11,6 +11,7 @@ import {
   openPanel,
   PANEL,
   shows,
+  tool,
 } from "../requests-for-tests";
 import { message, request } from "../rows-for-tests";
 
@@ -266,7 +267,45 @@ describe("changes to files", () => {
     expect(shows(app, "The old text is not in this file.")).toBe(true);
   });
 
-  for (const place of ["path", "to", "leadsTo"]) {
+  test("say where the place that a file is moved to leads", async () => {
+    const change = file({
+      kind: "move",
+      to: exact("/etc/hosts"),
+      toLeadsTo: exact("/private/etc/hosts"),
+    });
+    const { app } = await openPanel({ 2: files([change], { topic: "move" }) });
+
+    expect(shows(app, "Moved to /etc/hosts")).toBe(true);
+    expect(shows(app, "Leads to /private/etc/hosts")).toBe(true);
+  });
+
+  test("say of each place of a moved file where it leads", async () => {
+    const change = file({
+      path: exact("/code/web-shop/old.ts"),
+      leadsTo: exact("/code/real.ts"),
+      kind: "move",
+      to: exact("/etc/hosts"),
+      toLeadsTo: exact("/private/etc/hosts"),
+    });
+    const { app } = await openPanel({ 2: files([change], { topic: "move" }) });
+
+    const lines = [
+      "old.ts",
+      "Leads to /code/real.ts",
+      "Moved to /etc/hosts",
+      "Leads to /private/etc/hosts",
+    ];
+    const top = (line: string) => app.layout(`text:${line}`)!.y;
+    expect([...lines].sort((one, other) => top(one) - top(other))).toEqual(lines);
+  });
+
+  test("say that a file could not be read", async () => {
+    const { app } = await openPanel({ 2: files([file({ notCompared: "notReadable" })]) });
+
+    expect(shows(app, "This file could not be read.")).toBe(true);
+  });
+
+  for (const place of ["path", "to", "leadsTo", "toLeadsTo"]) {
     test(`say that ${place} has characters that nobody would see`, async () => {
       const { app } = await openPanel({ 2: files([file({ [place]: turned })]) });
 
@@ -288,6 +327,7 @@ describe("a request", () => {
       [asks("rights", { rights: [{ kind: "write", place: "path", name }] }), `Write in ${words}`],
       [files([file({ kind: "move", to: name })]), `Moved to ${words}`],
       [files([file({ leadsTo: name })]), `Leads to ${words}`],
+      [files([file({ kind: "move", to: exact("/a"), toLeadsTo: name })]), `Leads to ${words}`],
     ] as const) {
       const { app } = await openPanel({ 2: request });
 
@@ -311,6 +351,21 @@ describe("a request", () => {
       [
         asks("connect", { address, offers: [offer("sameAddress")] }),
         [`Codex wants to connect to ${said}`, `Allow ${said} for this session`],
+      ],
+      [
+        tool({ tool: name, offers: [offer("sameTool")] }),
+        [`Codex wants to use ${said} of "github"`, `Allow ${said} of "github" for this session`],
+      ],
+      [
+        tool({ server: name, offers: [offer("sameTool")] }),
+        [
+          `Codex wants to use "create_issue" of ${said}`,
+          `Allow "create_issue" of ${said} for this session`,
+        ],
+      ],
+      [
+        tool({ server: null, tool: name, offers: [offer("sameTool")] }),
+        [`Codex wants to use ${said}`, `Allow ${said} for this session`],
       ],
       [
         command({ offers }),

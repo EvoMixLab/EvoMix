@@ -22,21 +22,18 @@ export function pathPieces(path: Exact, folder: string): readonly ExactPiece[] {
   return [{ ...first, text: first.text.slice(inside.length) }, ...others];
 }
 
-/** What happens to a file, unless its content changes. */
-export function fate({ kind, to }: FileChange): string {
-  if (kind === "create") return t("panel.new");
-  if (kind === "delete") return t("panel.deleted");
-  return to ? t("panel.moved", { path: shortPath(plain(to)) }) : "";
-}
-
-/** Where a link to a file leads, if it is one. */
-export const leadsTo = ({ leadsTo: place }: FileChange): string =>
-  place ? t("panel.leadsTo", { path: shortPath(plain(place)) }) : "";
+/** The names of a file and of everywhere it leads. */
+export const placesOf = ({ path, to, leadsTo, toLeadsTo }: FileChange): (Exact | null)[] => [
+  path,
+  to,
+  leadsTo,
+  toLeadsTo,
+];
 
 /** Why else somebody should look twice at a file. */
 export function fileWarnings(file: FileChange, folder: string): string[] {
   return [
     file.isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
-    [file.path, file.to, file.leadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
+    placesOf(file).some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
   ].filter(Boolean);
 }

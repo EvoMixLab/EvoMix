@@ -20,7 +20,7 @@ import { RequestProblems } from "./RequestProblems";
 const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
 const LEAST = 280;
-/** So much of what is asked stays in view, or a third of the room if that is less. */
+/** So much of what is asked stays in view, or a fifth of the room if that is less. */
 const LEAST_CONTENT = 96;
 /** The check boxes give away room only when the content has no more to give. */
 const FIRST = 10_000;
@@ -65,7 +65,7 @@ export function Request(props: RequestProps) {
   // Somebody who writes a reason knows what is asked, and the field needs the room.
   const least = () => {
     const hasToShow = asked.reason() === null || asked.failure() !== null;
-    return hasToShow ? Math.min(LEAST_CONTENT, props.room / 3) : 0;
+    return hasToShow ? Math.min(LEAST_CONTENT, props.room / 5) : 0;
   };
   const held = whenFocusGoes(focus);
   const keys = keysWithin({ pageup: () => turn?.("up"), pagedown: () => turn?.("down") });

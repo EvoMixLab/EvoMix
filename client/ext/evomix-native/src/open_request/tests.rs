@@ -142,10 +142,14 @@ fn files_say_what_happens_to_them() {
     let change =
         "--- a/one\n+++ b/one\n@@ -1,2 +1,3 @@\n-old\n--- older\n+new\n+newer\n+++ newest\n same\n";
     let to = "/etc/hosts".to_owned();
-    let moved = FileEdit {
+    let target = EditKind::Move {
+        to,
         leads_to: Some("/private/etc/hosts".to_owned()),
+    };
+    let moved = FileEdit {
+        leads_to: Some("/code/real-a".to_owned()),
         is_outside: true,
-        ..edit("/code/a", EditKind::Move { to }, "")
+        ..edit("/code/a", target, "")
     };
     let unknown = FileEdit {
         not_compared: Some(protocol::NotCompared::NotFound),
@@ -168,7 +172,8 @@ fn files_say_what_happens_to_them() {
         (FileKind::Change, FileKind::Move)
     );
     assert_eq!(original(moved.to.as_ref()), "/etc/hosts");
-    assert_eq!(original(moved.leads_to.as_ref()), "/private/etc/hosts");
+    assert_eq!(original(moved.leads_to.as_ref()), "/code/real-a");
+    assert_eq!(original(moved.to_leads_to.as_ref()), "/private/etc/hosts");
     assert!(moved.is_outside && !changed.is_outside);
     assert_eq!(unknown.not_compared, Some(NotCompared::NotFound));
     assert_eq!([unknown.added, unknown.removed], [2.0, 1.0]);
@@ -181,7 +186,7 @@ fn one_file_decides_the_topic() {
         (EditKind::Create, RequestTopic::Create),
         (EditKind::Change, RequestTopic::Change),
         (EditKind::Delete, RequestTopic::Delete),
-        (EditKind::Move { to }, RequestTopic::Move),
+        (EditKind::Move { to, leads_to: None }, RequestTopic::Move),
     ] {
         let opened = open(request(Action::Files(vec![edit("a", kind, "")])));
 
