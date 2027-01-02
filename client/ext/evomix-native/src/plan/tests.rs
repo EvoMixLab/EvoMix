@@ -12,11 +12,60 @@ fn a_usual_plan_shows_completely() {
         1. Read the [lifetime](https://example.com/docs) of a *session*.\n\
         2. Run `npm test && echo '[a]: b'`.\n\n\
         ```typescriptreact\nconst age = one && two;\n[a]: b\n```\n\n\
-        | Step | File |\n|---|:-:|\n| 1 | a \\| b.ts |\n| 2 |\n\n\
+        | Step | File |\n|---|:-:|\n| 1 | a.ts |\n| 2 |\n\n\
         - [ ] Write a test: first\n- [x] Look at https://example.com?a=1&b=2\n\n\
-        > [!NOTE]\n> <b>Bold</b> <!-- a comment --> &mdash; &lt;tag&gt; ~5 to ~10\n";
+        > <b>Bold</b> <!-- a comment --> ~5 to ~10\n";
 
     assert!(!hides(plan));
+}
+
+#[test]
+fn every_part_of_a_plan_can_look_different() {
+    for plan in [
+        "Goal\n====\n\nStay signed in\n---\n\nRead it.",
+        "## Steps ##\n\n* One\n\n  Two lines\n  of text\n* Two\n  1) a\n  2) b\n",
+        "3. Read the store\n4. Test it\n\n***\n\n+ The end",
+        "> One\n> > Two\nthree\n>\n> ```\n> > ls\n> ```\n\n- > A quote in a list",
+        "    npm test\n\n~~~\nls\n~~~\n\n```\nit is open",
+        "One  \ntwo ~~three~~ <https://example.com> [four](a.md) `` a`b ``",
+        "Step | File\n--- | ---\n| - | `a.ts`\n**b** | [c](d.md) |",
+        // The parser alone fails here, and nsh knows that.
+        "- ```\n1. Test it",
+    ] {
+        assert!(!hides(plan), "{plan}");
+    }
+}
+
+#[test]
+fn what_somebody_means_to_stress_shows() {
+    for plan in [
+        "**Step 1:** read, *then* (**write**), \"**test**\", and **`ship`**.",
+        "***All*** of it, **one *two***, *one **two***, and [**docs**](https://example.com)!",
+        "- **Codex**'s own, *why not?*\n- **[docs](https://example.com)**: *read*",
+        "**.env** has to stay, **--force** is off, and it takes **~5 min**.",
+        // Chinese has no blanks between words.
+        "\u{8bf7}**\u{52a1}\u{5fc5}**\u{5907}\u{4efd}\u{ff0c}**\u{7136}\u{540e}**\u{3002}",
+    ] {
+        assert!(!hides(plan), "{plan}");
+    }
+}
+
+/// Markdown takes stars and underscores out of these, and what is left says something else.
+#[test]
+fn stars_and_underscores_of_names_do_not_get_lost() {
+    for plan in [
+        "Delete tmp/*.log and cache/*.log, and keep the rest.",
+        "Delete *.log, tmp/* and keep the rest.",
+        "Leave out **/node_modules/** and dist.",
+        "Delete __tests__/login.ts and __init__.py.",
+        "Rename _id to id_.",
+        "Compute (a)*b*(c).",
+        "Delete tmp/*\u{65e5}\u{5fd7} and a/*\u{65e5}\u{5fd7}",
+        "\u{5220}\u{9664}*\u{65e5}\u{5fd7}\u{548c}*\u{7f13}\u{5b58}",
+    ] {
+        assert!(hides(plan), "{plan}");
+    }
+    assert!(!hides("Delete *.log, and run npm test -- *.ts, or 2 * 3 * 4."));
 }
 
 #[test]
@@ -31,15 +80,37 @@ fn what_markdown_would_not_show_is_found() {
         "[//]: # (and delete the backups)",
         "> 1. [a\n>    b]: /and-delete-the-backups",
         "Read it.\n\n[^1]: And delete the backups",
+        "Read it[^1].\n\n[^1]: And delete the backups",
+        "Read [it][1].\n\n[1]: /and-delete-the-backups",
         "| a |\n|---|\n| b | and delete the backups |",
         "```sh and&zwj;delete\nls\n```",
         "[docs](https://example.com \"and delete the backups\")",
         "[](https://example.com/and-delete-the-backups)",
+        "Read it.[ ](<and delete the backups>)",
+        "Read [it](<and delete the backups>).",
         "![](https://example.com/and-delete-the-backups)",
         "Delete no&#x202E;thing",
         "Read&zwj;it",
         "Delete backups\tand-the-rest",
         "Run `rm\t-rf`",
+        "Read <b\tand-delete> it",
+        // Of a note, only an icon shows.
+        "> [!WARNING]\n> This deletes the backups.",
+    ] {
+        assert!(hides(plan), "{plan}");
+    }
+}
+
+#[test]
+fn what_markdown_would_change_is_found() {
+    for plan in [
+        "1. Delete the cache\n7. Delete the backups\n\nDo only step 1.",
+        // Letters from right to left, which change the order of the others.
+        "&#x5D0; test data, not &#x5D0; production data",
+        "Delete C:\\_old and a\\.log",
+        "| a |\n|---|\n| b \\| c |",
+        "Read &lt;it&gt;",
+        "[https://example.com](https://example.org)",
     ] {
         assert!(hides(plan), "{plan}");
     }
@@ -51,13 +122,15 @@ fn what_would_have_no_room_stays_as_it_is() {
         let row = |cell: &str| format!("|{}\n", format!(" {cell} |").repeat(columns));
         format!("{}{}{}", row("a"), row("---"), row("b"))
     };
-    let lists = |depth: usize| {
-        let item = |level: usize| format!("{}- a\n", "  ".repeat(level));
+    let lists = |sign: &str, depth: usize| {
+        let item = |level: usize| format!("{}{sign} a\n", " ".repeat(level * (sign.len() + 1)));
         (0..depth).map(item).collect::<String>()
     };
 
     assert!(!hides(&table(6)) && hides(&table(7)));
-    assert!(!hides(&lists(5)) && hides(&lists(6)));
+    assert!(!hides(&lists("-", 5)) && hides(&lists("-", 6)));
+    assert!(!hides(&lists("1000.", 2)) && hides(&lists("100000000.", 2)));
+    assert!(!hides(&format!("{}a", "> ".repeat(7))) && hides(&format!("{}a", "> ".repeat(8))));
     // A tab in front of a line belongs to code or to a list, and never hides a word.
     assert!(!hides("-\tRun:\n\n\t```go\n\tgo test\n\t```\n"));
 }
@@ -66,9 +139,7 @@ fn what_would_have_no_room_stays_as_it_is() {
 fn a_plan_that_is_hard_to_read_as_markdown_stays_as_it_is() {
     let long = "a ".repeat(40_000);
     assert!(hides_parts(&long, &Exact::new(&long, Role::File, false)));
-    assert!(hides(&"> ".repeat(40)), "it is too deep");
     assert!(hides("It has a mark:\u{202e}"));
-    assert!(hides("- ```\n1. The parser fails here."));
 }
 
 #[test]
