@@ -1,4 +1,4 @@
-//! A connection that ends during a turn: the turn stops as by a cancel, and the stop hook that answers it still reaches it.
+//! A connection that ends during a turn: the turn stops as by Ctrl+C, and the Interrupt hook that answers it still reaches it.
 
 use std::time::Duration;
 
@@ -26,27 +26,28 @@ async fn wait_for_prompt(session: &Session, text: &str) -> TestResult {
     Ok(())
 }
 
-/// Waits until the fake has recorded its Stop hook, and returns that record.
-async fn wait_for_stop_hook(session: &Session) -> TestResult<Value> {
+/// Waits until the fake has recorded its Interrupt hook, which Claude Code sends when Ctrl+C stops a turn, and returns
+/// that record.
+async fn wait_for_interrupt_hook(session: &Session) -> TestResult<Value> {
     let deadline = tokio::time::Instant::now() + ANSWER;
     loop {
         let record = session
             .fake
             .events("hook")
             .into_iter()
-            .find(|entry| entry["name"] == "Stop");
+            .find(|entry| entry["name"] == "Interrupt");
         if let Some(record) = record {
             return Ok(record);
         }
         if tokio::time::Instant::now() >= deadline {
-            return Err("the fake never recorded a Stop hook".into());
+            return Err("the fake never recorded an Interrupt hook".into());
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
 }
 
 #[tokio::test]
-async fn a_connection_that_ends_during_a_turn_stops_it_and_its_stop_hook_still_reaches_it()
+async fn a_connection_that_ends_during_a_turn_stops_it_and_its_interrupt_still_reaches_it()
 -> TestResult {
     let session = open().await?;
     let pending = session
@@ -58,8 +59,8 @@ async fn a_connection_that_ends_during_a_turn_stops_it_and_its_stop_hook_still_r
         .await?;
     wait_for_prompt(&session, "running until ctrl-c").await?;
 
-    // The input ends, so the turn stops as by a cancel. The fake answers the cancel with its stop hook,
-    // which EvoMix must still accept: a hook that is refused never reaches the turn.
+    // The input ends, so the turn stops as by Ctrl+C. The fake answers Ctrl+C with its Interrupt hook, which EvoMix
+    // must still accept: a hook that is refused never reaches the turn.
     session.client.close_write().await?;
     let answer = pending.wait_within(ANSWER).await?;
     session.client.join_server().await??;
@@ -70,11 +71,11 @@ async fn a_connection_that_ends_during_a_turn_stops_it_and_its_stop_hook_still_r
         "{answer}"
     );
     // The fake records a hook once curl has finished with it, which can come after the answer.
-    let stop = wait_for_stop_hook(&session).await?;
+    let interrupt = wait_for_interrupt_hook(&session).await?;
     assert_eq!(
-        stop["status"],
+        interrupt["status"],
         json!(0),
-        "the stop hook was refused: {stop}"
+        "the interrupt hook was refused: {interrupt}"
     );
     let frames = written_frames(&session.client)?;
     let faults: Vec<_> = frames
@@ -83,6 +84,6 @@ async fn a_connection_that_ends_during_a_turn_stops_it_and_its_stop_hook_still_r
             has_method(frame, "_evomix/problem") && frame["params"]["kind"] == json!("hook_fault")
         })
         .collect();
-    assert!(faults.is_empty(), "the turn lost its stop hook: {faults:?}");
+    assert!(faults.is_empty(), "the turn lost its hook: {faults:?}");
     Ok(())
 }

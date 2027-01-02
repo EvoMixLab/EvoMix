@@ -208,7 +208,16 @@ async fn a_cancel_while_a_prompt_runs_does_not_stop_own_work_too() -> TestResult
         1,
         "the cancel stopped the prompt, not the work beside it"
     );
-    session.client.shutdown_and_join().await??;
+    // This work never reports its end, so the close asks it to stop once and waits out the stop window.
+    session
+        .client
+        .shutdown_with_work_that_does_not_stop()
+        .await??;
+    assert_eq!(
+        session.record.cancel_count(),
+        2,
+        "the close asked the work of Claude Code to stop, once"
+    );
     Ok(())
 }
 
@@ -244,6 +253,10 @@ async fn a_prompt_after_a_cancel_of_own_work_waits_for_that_cancel_to_end() -> T
         1,
         "the prompt reached the driver only after the cancel of own work ended"
     );
-    session.client.shutdown_and_join().await??;
+    // This work never reports its end, so the close waits out the stop window.
+    session
+        .client
+        .shutdown_with_work_that_does_not_stop()
+        .await??;
     Ok(())
 }

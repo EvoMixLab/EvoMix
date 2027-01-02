@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use evomix_host::acp::{AcpServer, AcpServerConfig, Driver};
 use serde_json::{Value, json};
@@ -14,6 +14,9 @@ use crate::TestResult;
 use crate::wire_pump::{Shared, lock, spawn_pump, write_line};
 
 pub const FRAME_TIMEOUT: Duration = Duration::from_secs(3);
+
+/// The stop window of the server: how long a close waits for work that Claude Code started itself to stop (`PROMPT_STOP_WAIT`).
+pub const STOP_WINDOW: Duration = Duration::from_secs(5);
 
 pub fn fast_config() -> AcpServerConfig {
     AcpServerConfig {
@@ -240,15 +243,23 @@ impl WireClient {
     }
 
     pub async fn join_server(&self) -> TestResult<agent_client_protocol::Result<()>> {
+        self.join_server_within(FRAME_TIMEOUT).await
+    }
+
+    /// Waits up to `bound` for the server to end after its input has ended.
+    pub async fn join_server_within(
+        &self,
+        bound: Duration,
+    ) -> TestResult<agent_client_protocol::Result<()>> {
         let task = self.shared.server_task.lock().await.take();
         let Some(mut task) = task else {
             return Ok(Ok(()));
         };
-        match tokio::time::timeout(FRAME_TIMEOUT, &mut task).await {
+        match tokio::time::timeout(bound, &mut task).await {
             Ok(joined) => joined.map_err(|err| format!("server task panicked: {err}").into()),
             Err(_) => {
                 task.abort();
-                Err("server did not stop within timeout after EOF".into())
+                Err(format!("server did not stop within {bound:?} after EOF").into())
             }
         }
     }
@@ -256,5 +267,23 @@ impl WireClient {
     pub async fn shutdown_and_join(&self) -> TestResult<agent_client_protocol::Result<()>> {
         self.close_write().await?;
         self.join_server().await
+    }
+
+    /// Ends the input while work that Claude Code started itself does not stop. The server then waits out its stop
+    /// window, so the end comes no earlier than `STOP_WINDOW` and no later than that plus `FRAME_TIMEOUT`.
+    pub async fn shutdown_with_work_that_does_not_stop(
+        &self,
+    ) -> TestResult<agent_client_protocol::Result<()>> {
+        let started = Instant::now();
+        self.close_write().await?;
+        let joined = self.join_server_within(STOP_WINDOW + FRAME_TIMEOUT).await?;
+        let waited = started.elapsed();
+        if waited < STOP_WINDOW {
+            return Err(format!(
+                "the server ended after {waited:?}, before its stop window of {STOP_WINDOW:?} had passed"
+            )
+            .into());
+        }
+        Ok(joined)
     }
 }
