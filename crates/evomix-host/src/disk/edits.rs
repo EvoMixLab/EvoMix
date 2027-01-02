@@ -42,11 +42,14 @@ impl Session {
                 // Codex calls a new file `add`, even if one is there already. Then the change is to
                 // that file, and the difference is to the text it would lose. If that cannot be
                 // compared, the difference that the agent gave stays, so the text still shows.
-                let (difference, not_compared) = compare(&from.real, &added_text(&edit.difference));
                 entry.kind = EditKind::Change;
-                entry.not_compared = not_compared;
-                if not_compared.is_none() {
-                    entry.difference = difference;
+                if edit.not_compared.is_none() {
+                    let new = added_text(&edit.difference);
+                    let (difference, not_compared) = compare(&from.real, &new);
+                    entry.not_compared = not_compared;
+                    if not_compared.is_none() {
+                        entry.difference = difference;
+                    }
                 }
                 Ok(vec![entry])
             }
