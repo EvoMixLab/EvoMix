@@ -51,7 +51,9 @@ pub fn read(
     let approval = match method {
         FILES => files(fields, calls.changes(thread, &item), reason.is_some())?,
         RIGHTS => more_rights(fields)?,
-        _ => command(method, fields, &calls.program(thread, &item))?,
+        _ => command(method, fields, |process| {
+            calls.program(thread, &item, process)
+        })?,
     };
     Ok(Wanted {
         item: Some(item),
@@ -69,14 +71,19 @@ pub fn approval(action: Action, details: Vec<Detail>, grant: Option<Grant>) -> A
     }
 }
 
-/// Codex also asks in this form for an input and for a connection.
-fn command(method: &str, mut fields: Fields, call: &Value) -> Result<Approval, Unclear> {
+/// Codex also asks in this form for an input and for a connection. `program_of` knows the program of a
+/// process.
+fn command<'calls>(
+    method: &str,
+    mut fields: Fields,
+    program_of: impl Fn(&str) -> Option<&'calls str>,
+) -> Result<Approval, Unclear> {
     let kind: Option<String> = fields.take("kind")?;
     let is_remembered = match kind.as_deref() {
         None | Some("command") => true,
         // The company behind the account wants a new decision each time.
         Some("humanCommand") => false,
-        Some("writeStdin") => return input(fields, call),
+        Some("writeStdin") => return input(fields, program_of),
         Some(kind) => return Err(Unclear::Unknown(format!("{method} of the kind {kind}"))),
     };
     if let Some(target) = fields.take("networkApprovalContext")? {
@@ -99,9 +106,11 @@ fn command(method: &str, mut fields: Fields, call: &Value) -> Result<Approval, U
     Ok(approval(action, details, is_remembered.then_some(same)))
 }
 
-/// Codex writes an input like a command: `write_stdin --session-id 7 'yes'`. `call` is what it has said
-/// about the program that the input is for.
-fn input(mut fields: Fields, call: &Value) -> Result<Approval, Unclear> {
+/// Codex writes an input like a command: `write_stdin --session-id 7 'yes'`.
+fn input<'calls>(
+    mut fields: Fields,
+    program_of: impl Fn(&str) -> Option<&'calls str>,
+) -> Result<Approval, Unclear> {
     let line: String = fields.need("command")?;
     let words = shlex::split(&line).unwrap_or_default();
     let (process, text) = match words.as_slice() {
@@ -110,11 +119,7 @@ fn input(mut fields: Fields, call: &Value) -> Result<Approval, Unclear> {
         }
         _ => return Err(Unclear::unreadable("command")),
     };
-    // Codex says which process it is only of a program that did not need a yes.
-    let is_other = |known: &str| known != process;
-    let program = call["command"].as_str();
-    let program = program.filter(|_| !call["processId"].as_str().is_some_and(is_other));
-    let Some(program) = program else {
+    let Some(program) = program_of(process) else {
         let missing = "Codex has not said which program gets this text.";
         return Err(Unclear::Incomplete(missing.to_owned()));
     };
