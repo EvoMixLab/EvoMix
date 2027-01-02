@@ -13,6 +13,7 @@ mod claude_trust;
 mod codex;
 mod conversation;
 mod difference;
+mod disk;
 mod environment;
 mod fields;
 mod host;

@@ -56,7 +56,10 @@ fn a_line_says_what_an_agent_wants_to_do() {
 
 #[test]
 fn a_line_names_the_files_that_would_change() {
-    let moved = || EditKind::Move { to: owned("/c") };
+    let moved = || EditKind::Move {
+        to: owned("/c"),
+        leads_to: None,
+    };
     for (edits, topic, summary) in [
         (vec![("/a", EditKind::Create)], Topic::Create, "/a"),
         (vec![("/a", EditKind::Change)], Topic::Change, "/a"),

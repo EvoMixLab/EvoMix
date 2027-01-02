@@ -192,13 +192,18 @@ pub fn asked_with(id: &str, call: Option<&str>) -> Event {
 
 /// A question that asks to change files, such as the adapter of Codex reports.
 pub fn asked_to_change_files(id: &str) -> Event {
+    asked_with_action(id, Action::Files(Vec::new()))
+}
+
+/// A question about a request to change files, with this action.
+pub fn asked_with_action(id: &str, action: Action) -> Event {
     let refusals = Refusals {
         ends_turn: true,
         goes_on: true,
         with_reason: true,
     };
     let approval = Approval {
-        action: Action::Files(Vec::new()),
+        action,
         details: Vec::new(),
         grants: Vec::new(),
         only_subagent: false,

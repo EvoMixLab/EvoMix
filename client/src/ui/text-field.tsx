@@ -14,8 +14,15 @@ export interface TextFieldProps {
   isLabelHidden?: boolean;
   value: string;
   onChange: (value: string) => void;
-  /** Return in a field of one line. */
+  /** Return in a field of one line, or with `returnSends`. */
   onSubmit?: () => void;
+  /**
+   * In several lines, Return hands the text over, and Shift with Return begins a new line. The field
+   * begins with one line and grows.
+   */
+  returnSends?: boolean;
+  /** It takes the keyboard focus as soon as it shows. */
+  autoFocus?: boolean;
   placeholder?: string;
   description?: string;
   error?: string | null;
@@ -37,7 +44,8 @@ export function TextField(props: TextFieldProps) {
   // nsh 0.11.1 shows a masked text of several lines as it is.
   const multiline = () => props.multiline && !props.secret;
   const control = () => {
-    const height = multiline() ? "min-h-20 py-2" : "h-8";
+    const growing = props.returnSends ? "max-h-24 min-h-9 py-2" : "min-h-20 py-2";
+    const height = multiline() ? growing : "h-8";
     const edge = props.error ? "border-destructive" : "border-input";
     return `flex-1 ${height} ${edge} ${CONTROL}`;
   };
@@ -64,9 +72,10 @@ export function TextField(props: TextFieldProps) {
           accessibilityValue={spokenValue()}
           value={props.value}
           placeholder={props.placeholder}
+          autoFocus={props.autoFocus}
           multiline={multiline()}
           // Return keeps the focus, so that what was sent can be corrected.
-          submitBehavior={multiline() ? "newline" : "submit"}
+          submitBehavior={multiline() && !props.returnSends ? "newline" : "submit"}
           disabled={props.disabled}
           // nsh 0.11.1 still lets a disabled input be typed in, which `readonly` stops.
           readonly={props.disabled}
