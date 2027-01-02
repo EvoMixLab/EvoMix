@@ -9,6 +9,8 @@ import {
   exact,
   file,
   files,
+  isInComposer,
+  isOnTitle,
   openPanel,
   PANEL,
   reachAllow,
@@ -34,20 +36,6 @@ async function writeReason(app: App) {
   await app.press("role:menuitem[Refuse with a Reason…]");
   await app.waitFor(FIELD);
   await calm(app);
-}
-
-/** The first stop of Tab after the title shows the panel larger, if no other request is open. */
-async function isOnTitle(app: App) {
-  await app.keyboard.press("tab");
-  await app.keyboard.press("enter");
-  return app.count("role:button[Show Smaller]") === 1;
-}
-
-/** Whether the next key goes into the text field of the composer. */
-async function isInComposer(app: App) {
-  const before = app.value(COMPOSER) ?? "";
-  await app.keyboard.press("x");
-  return app.value(COMPOSER) === `${before}x`;
 }
 
 describe("the focus", () => {

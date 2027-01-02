@@ -1,17 +1,10 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { openSession, problem, session } from "../open-screens";
-import { stepBack } from "../requests-for-tests";
+import { isInComposer, stepBack } from "../requests-for-tests";
 import { answer, failure, message, part } from "../rows-for-tests";
 
-const COMPOSER = "label:Message Codex";
 const FULL = problem("database", null, "disk is full");
-
-/** Whether the next key goes into the text field of the composer. */
-async function isInComposer(app: App) {
-  await app.keyboard.press("x");
-  return app.value(COMPOSER) === "x";
-}
 
 async function pressTab(app: App, times: number) {
   for (let stop = 0; stop < times; stop++) await app.keyboard.press("tab");

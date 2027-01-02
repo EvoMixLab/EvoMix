@@ -3,7 +3,15 @@ import type { App } from "nsh/test";
 import type { SessionSummary } from "evomix-native";
 import { openScreens, session } from "../open-screens";
 import type { ScreenOptions } from "../open-screens";
-import { command, COMPOSER, exact, PANEL, reachComposer, shows } from "../requests-for-tests";
+import {
+  command,
+  COMPOSER,
+  exact,
+  isOnTitle,
+  PANEL,
+  reachComposer,
+  shows,
+} from "../requests-for-tests";
 import { LARGE, part, PICTURE, withPicture } from "../rows-for-tests";
 
 const NEXT_KEYS = "mod+shift+j";
@@ -24,13 +32,6 @@ function openWaiting(sessions: SessionSummary[], options: ScreenOptions = {}) {
 }
 
 const line = (app: App) => app.accessibility(LINE)?.name;
-
-/** The first stop of Tab after the title shows the panel larger, if the session asks only once. */
-async function isOnTitle(app: App) {
-  await app.keyboard.press("tab");
-  await app.keyboard.press("enter");
-  return app.count("role:button[Show Smaller]") === 1;
-}
 
 describe("the line above the list", () => {
   test("counts the sessions that need an answer and do not show it", async () => {

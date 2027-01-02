@@ -113,6 +113,20 @@ export const reachComposer = (app: App) => stepBack(app, 3);
 /** The button that allows stands right before the text field. */
 export const reachAllow = (app: App) => stepBack(app, 4);
 
+/** The first stop of Tab after the title shows the panel larger, if no other request is open. */
+export async function isOnTitle(app: App) {
+  await app.keyboard.press("tab");
+  await app.keyboard.press("enter");
+  return app.count("role:button[Show Smaller]") === 1;
+}
+
+/** Whether the next key goes into the text field of the composer. */
+export async function isInComposer(app: App) {
+  const before = app.value(COMPOSER) ?? "";
+  await app.keyboard.press("x");
+  return app.value(COMPOSER) === `${before}x`;
+}
+
 interface PanelOptions extends ScreenOptions {
   /** The requests that are open at first. Without it, all of them. */
   open?: number[];
