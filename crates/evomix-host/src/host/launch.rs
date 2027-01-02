@@ -95,7 +95,14 @@ impl Host {
         if launch.edits_were_allowed {
             agent = agent.in_manual_mode();
         }
-        Session::run(agent, &setup, start, launch.journal, unread)
+        Session::run(
+            agent,
+            &setup,
+            start,
+            launch.journal,
+            unread,
+            self.checks.clone(),
+        )
     }
 
     fn run<A: Agent>(&self, agent: A, launch: Launch) -> Session {
@@ -116,7 +123,14 @@ impl Host {
             messages: launch.waiting,
             files: self.attachments.files().clone(),
         };
-        Session::run(agent, &setup, start, launch.journal, unread)
+        Session::run(
+            agent,
+            &setup,
+            start,
+            launch.journal,
+            unread,
+            self.checks.clone(),
+        )
     }
 
     /// Finds the program of an agent with the variables that are known.
