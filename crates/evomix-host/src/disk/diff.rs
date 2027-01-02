@@ -17,7 +17,8 @@ enum Mark {
     Add,
 }
 
-/// A line of either text, with the number of old and new lines that come before it.
+/// A line of either text, with the number of old and new lines that come before it. The text keeps
+/// its line end, if it has one.
 struct Row<'a> {
     mark: Mark,
     text: &'a str,
@@ -26,20 +27,24 @@ struct Row<'a> {
 }
 
 pub(super) fn unified(old: &str, new: &str, budget: Duration) -> String {
-    let old: Vec<&str> = old.lines().collect();
-    let new: Vec<&str> = new.lines().collect();
+    let old: Vec<&str> = old.split_inclusive('\n').collect();
+    let new: Vec<&str> = new.split_inclusive('\n').collect();
     let marked = script(&old, &new, Instant::now() + budget);
     hunks(&numbered(&marked))
 }
 
 /// Every line of both texts, marked as kept, removed or added.
 fn script<'a>(old: &[&'a str], new: &[&'a str], deadline: Instant) -> Vec<(Mark, &'a str)> {
-    let prefix = old.iter().zip(new).take_while(|(a, b)| a == b).count();
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(before, after)| before == after)
+        .count();
     let suffix = old[prefix..]
         .iter()
         .rev()
         .zip(new[prefix..].iter().rev())
-        .take_while(|(a, b)| a == b)
+        .take_while(|(before, after)| before == after)
         .count();
     let old_middle = &old[prefix..old.len() - suffix];
     let new_middle = &new[prefix..new.len() - suffix];
@@ -70,35 +75,35 @@ fn smallest<'a>(
         return None;
     }
     let mut common = vec![0u32; (old.len() + 1) * columns];
-    for i in (0..old.len()).rev() {
+    for old_at in (0..old.len()).rev() {
         if Instant::now() >= deadline {
             return None;
         }
-        for j in (0..new.len()).rev() {
-            common[i * columns + j] = if old[i] == new[j] {
-                common[(i + 1) * columns + j + 1] + 1
+        for new_at in (0..new.len()).rev() {
+            common[old_at * columns + new_at] = if old[old_at] == new[new_at] {
+                common[(old_at + 1) * columns + new_at + 1] + 1
             } else {
-                common[(i + 1) * columns + j].max(common[i * columns + j + 1])
+                common[(old_at + 1) * columns + new_at].max(common[old_at * columns + new_at + 1])
             };
         }
     }
-    let (mut i, mut j) = (0, 0);
+    let (mut old_at, mut new_at) = (0, 0);
     let mut marked = Vec::new();
-    while i < old.len() && j < new.len() {
-        if old[i] == new[j] {
-            marked.push((Mark::Keep, old[i]));
-            i += 1;
-            j += 1;
-        } else if common[(i + 1) * columns + j] >= common[i * columns + j + 1] {
-            marked.push((Mark::Remove, old[i]));
-            i += 1;
+    while old_at < old.len() && new_at < new.len() {
+        if old[old_at] == new[new_at] {
+            marked.push((Mark::Keep, old[old_at]));
+            old_at += 1;
+            new_at += 1;
+        } else if common[(old_at + 1) * columns + new_at] >= common[old_at * columns + new_at + 1] {
+            marked.push((Mark::Remove, old[old_at]));
+            old_at += 1;
         } else {
-            marked.push((Mark::Add, new[j]));
-            j += 1;
+            marked.push((Mark::Add, new[new_at]));
+            new_at += 1;
         }
     }
-    marked.extend(old[i..].iter().map(|line| (Mark::Remove, *line)));
-    marked.extend(new[j..].iter().map(|line| (Mark::Add, *line)));
+    marked.extend(old[old_at..].iter().map(|line| (Mark::Remove, *line)));
+    marked.extend(new[new_at..].iter().map(|line| (Mark::Add, *line)));
     Some(marked)
 }
 
@@ -188,7 +193,12 @@ fn push_hunk(out: &mut String, rows: &[Row]) {
             Mark::Remove => '-',
             Mark::Add => '+',
         };
-        let _ = writeln!(out, "{sign}{}", row.text);
+        out.push(sign);
+        out.push_str(row.text);
+        // A text whose last line has no line end says so, as a unified diff does.
+        if !row.text.ends_with('\n') {
+            out.push_str("\n\\ No newline at end of file\n");
+        }
     }
 }
 

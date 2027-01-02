@@ -29,11 +29,14 @@ impl Session {
             EditKind::Move { to, .. } => self.moved(entry, &from, to),
             EditKind::Create if is_file(&from.real) => {
                 // Codex calls a new file `add`, even if one is there already. Then the change is to
-                // that file, and the difference is to the text it would lose.
+                // that file, and the difference is to the text it would lose. If that cannot be
+                // compared, the difference that the agent gave stays, so the text still shows.
                 let (difference, not_compared) = compare(&from.real, &added_text(&edit.difference));
                 entry.kind = EditKind::Change;
-                entry.difference = difference;
                 entry.not_compared = not_compared;
+                if not_compared.is_none() {
+                    entry.difference = difference;
+                }
                 Ok(vec![entry])
             }
             _ => Ok(vec![entry]),
