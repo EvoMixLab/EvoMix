@@ -8,7 +8,7 @@ import { areKnown, page, show } from "../store/sessions";
 import { startAttachmentSweep, sweepProblems } from "../store/attachment-start";
 import { Button } from "../ui/button";
 import { List } from "../ui/list";
-import { ProblemsNotice } from "./DraftNotices";
+import { SweepNotice } from "./DraftNotices";
 import { sessionLines } from "./session-lines";
 
 /** Every session, and the ways to a new one and to the server. */
@@ -50,11 +50,7 @@ export function Sidebar() {
       />
       <If when={sweepProblems().length > 0}>
         <View class="p-2">
-          <ProblemsNotice
-            problems={sweepProblems()}
-            many={t("attachment.notTidied")}
-            nameOf={() => undefined}
-          />
+          <SweepNotice problems={sweepProblems()} onClose={() => sweepProblems.set([])} />
         </View>
       </If>
       <View class="flex-row border-t border-border p-2">

@@ -3,7 +3,7 @@ import type { ListRef } from "nsh";
 import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { SessionSummary } from "evomix-native";
-import { dropInto } from "../attachment-input";
+import { canTakeFiles, dropInto } from "../attachment-input";
 import { ConversationList } from "../components/ConversationList";
 import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
@@ -63,7 +63,7 @@ export function Conversation(props: ConversationProps) {
   return (
     <View
       class="flex-1"
-      onFileDragEnter={() => dragging.set(true)}
+      onFileDragEnter={() => dragging.set(canTakeFiles(box))}
       onFileDragLeave={() => dragging.set(false)}
       onFileDrop={(dropped) => {
         dragging.set(false);

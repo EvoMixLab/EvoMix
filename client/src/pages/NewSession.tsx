@@ -1,7 +1,7 @@
 import { cleanup, effect, signal, Text, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import { t } from "nsh/i18n";
-import { dropInto, pasteInto } from "../attachment-input";
+import { canTakeFiles, dropInto, pasteInto } from "../attachment-input";
 import { AgentMenu } from "../components/AgentMenu";
 import {
   AttachButton,
@@ -30,7 +30,7 @@ export function NewSession() {
   return (
     <View
       class="flex-1"
-      onFileDragEnter={() => dragging.set(true)}
+      onFileDragEnter={() => dragging.set(canTakeFiles(box))}
       onFileDragLeave={() => dragging.set(false)}
       onFileDrop={(dropped) => {
         dragging.set(false);

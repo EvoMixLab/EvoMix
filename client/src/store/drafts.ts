@@ -99,6 +99,7 @@ function openBox(key: string, isNew: boolean): DraftBox {
       if (!now || untracked(isSending) || untracked(files.preparing).length > 0) return false;
       const sent = now.typed;
       const emptied = named({ ...sent, text: "", attachments: [] });
+      files.clear();
       entry.set({ typed: emptied, sent });
       const refusal = await handOver(sent, attempt);
       const typed = untracked(entry)?.typed ?? emptied;

@@ -2,7 +2,7 @@ import { announce, effect } from "nsh";
 import { t } from "nsh/i18n";
 import type { AgentKind, Problem } from "evomix-native";
 import { folderName } from "../format";
-import { isAttachmentProblem, noticeFor, titleOf } from "../attachment-problems";
+import { isAttachmentProblem, noticeFor, sweepNoticeFor, titleOf } from "../attachment-problems";
 import type { DraftBox } from "../store/drafts";
 import { Notice } from "../ui/notice";
 
@@ -11,19 +11,17 @@ type NameOf = (id: string) => string | undefined;
 
 /** What keeps a text from being sent or stored. It stands above the composer with the text. */
 export function DraftNotices(props: { box: DraftBox; agent: AgentKind | null }) {
+  // An attachment that was taken out is no longer in the message, but the problem about its copy names it.
   const nameOf: NameOf = (id) =>
-    props.box.draft()?.attachments.find((attachment) => attachment.id === id)?.name;
+    props.box.draft()?.attachments.find((attachment) => attachment.id === id)?.name ??
+    props.box.files.takenOutName(id);
   return (
     <>
       <If when={props.box.problem()}>
         {(refused) => <Refusal problem={refused()} agent={props.agent} nameOf={nameOf} />}
       </If>
       <If when={props.box.files.problems().length > 0}>
-        <ProblemsNotice
-          problems={props.box.files.problems()}
-          many={t("attachment.notAdded")}
-          nameOf={nameOf}
-        />
+        <ProblemsNotice problems={props.box.files.problems()} nameOf={nameOf} />
       </If>
       <If when={props.box.unreadable() === "draft"}>
         <Notice tone="warning" title={t("draft.unreadable")} text={t("draft.unreadableText")} />
@@ -42,11 +40,25 @@ export function DraftNotices(props: { box: DraftBox; agent: AgentKind | null }) 
   );
 }
 
-/** Problems with files, in one notice. Also used beside the sessions. */
-export function ProblemsNotice(props: { problems: Problem[]; many: string; nameOf: NameOf }) {
-  const notice = () => noticeFor(props.problems, props.nameOf, props.many);
+/** Problems with files, above the composer. */
+function ProblemsNotice(props: { problems: Problem[]; nameOf: NameOf }) {
+  const notice = () => noticeFor(props.problems, props.nameOf);
   effect(() => announce(notice().title));
   return <Notice tone="warning" title={notice().title} text={notice().text} />;
+}
+
+/** What cleaning up could not do. It stands below the sessions, until the person closes it. */
+export function SweepNotice(props: { problems: Problem[]; onClose: () => void }) {
+  const notice = () => sweepNoticeFor(props.problems);
+  effect(() => announce(notice().title));
+  return (
+    <Notice
+      tone="warning"
+      title={notice().title}
+      text={notice().text}
+      actions={[{ label: t("ui.close"), onPress: props.onClose }]}
+    />
+  );
 }
 
 function Refusal(props: { problem: Problem; agent: AgentKind | null; nameOf: NameOf }) {

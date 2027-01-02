@@ -8,7 +8,8 @@ const PICTURE = "role:button[/^Picture Pasted picture/]";
 const SPEC = "role:button[spec.pdf, PDF, 2.4 MB]";
 const SPEC_FILE = "file:///code/spec.pdf";
 const SCREENSHOT = new URL("./screenshot.png", import.meta.url).href;
-const TOO_LARGE = "The pictures of a message can have at most 100 MB together.";
+const TOO_LARGE =
+  "These pictures are too large for one message. Together they can have 100 MB. Send them in several messages.";
 const UNREADABLE_DRAFT = "EvoMix cannot read your unsent message.";
 
 // A picture has a copy that the host made, and the tile shows the copy.

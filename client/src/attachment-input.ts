@@ -3,9 +3,9 @@ import type { PasteEvent } from "nsh";
 import { t } from "nsh/i18n";
 import { FileDialog } from "nsh/desktop";
 import type { Problem } from "evomix-native";
+import { NOT_SAVED_AS_FILE, failure } from "./attachment-problems";
 import type { Files, Source } from "./store/draft-files";
 import type { DraftBox } from "./store/drafts";
-import { mistake } from "./store/mistake";
 
 /** A text longer than this is not typed into the field. It becomes a text file of its own. */
 const LONGEST_TEXT = 1_000_000;
@@ -62,8 +62,14 @@ export function pasteInto(box: DraftBox, pasted: PasteEvent): string {
   return taken.text;
 }
 
-/** Adds what a drop brings. Links are added to the end of the text. */
+/** Whether the message can take files now. While it is in doubt, whether it has been sent, it cannot. */
+export function canTakeFiles(box: DraftBox): boolean {
+  return untracked(box.draft) !== undefined;
+}
+
+/** Adds what a drop brings. Links are added to the end of the text. A message in doubt takes nothing. */
 export function dropInto(box: DraftBox, dropped: Dropped) {
+  if (!canTakeFiles(box)) return;
   const taken = takenFromDrop(dropped);
   box.files.add(taken.sources);
   box.files.report(taken.problems);
@@ -75,7 +81,7 @@ export function dropInto(box: DraftBox, dropped: Dropped) {
 /** The paperclip and the menu: the files that are chosen are added to the message. */
 export async function chooseFiles(files: Files): Promise<void> {
   const paths = await FileDialog.openFiles().catch((error: unknown) => {
-    files.report([mistake(error)]);
+    files.report([failure("attachmentAccess", {}, error)]);
     return [];
   });
   if (paths.length > 0) files.add(paths.map(fileSource));
@@ -99,7 +105,13 @@ function dataSource(name: string, file: File): Source {
   return { kind: "data", name, bytes: async () => new Uint8Array(await file.arrayBuffer()) };
 }
 
-/** The problem of a file that is too large. Its name is the one the person sees. */
+/** The problem of data that is too large. It is not a file yet, so the person saves it as one first. */
 function largeProblem(name: string): Problem {
-  return { code: "attachmentLarge", path: name, reason: null, repository: null, attachment: null };
+  return {
+    code: "attachmentLarge",
+    path: name,
+    reason: NOT_SAVED_AS_FILE,
+    repository: null,
+    attachment: null,
+  };
 }

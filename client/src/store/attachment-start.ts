@@ -1,9 +1,9 @@
 import { signal, Storage } from "nsh";
 import { Host } from "evomix-native";
 import type { Problem } from "evomix-native";
+import { failure } from "../attachment-problems";
 import { readStored } from "./draft-read";
 import type { Entry } from "./draft-read";
-import { mistake } from "./mistake";
 import { areKnown, session } from "./sessions";
 
 /** What keeping or cleaning the attachments could not do. Shown beside the sessions. */
@@ -18,7 +18,9 @@ let started = false;
 export function startAttachmentSweep() {
   if (started || !areKnown()) return;
   started = true;
-  void sweep().catch((error: unknown) => sweepProblems.set([mistake(error)]));
+  void sweep().catch((error: unknown) => {
+    sweepProblems.set([failure("attachmentLeftovers", {}, error)]);
+  });
 }
 
 async function sweep() {

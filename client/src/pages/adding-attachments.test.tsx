@@ -11,9 +11,13 @@ const SPEC = "role:button[spec.pdf, PDF, 2.4 MB]";
 const BRIEF = "role:button[brief.pdf, PDF, 1.5 MB]";
 const SPEC_FILE = "file:///code/spec.pdf";
 const BRIEF_FILE = "file:///code/brief.pdf";
-const TOO_LARGE = "The pictures of a message can have at most 100 MB together.";
-const LARGE_MOVIE = "movie.mov is too large to add.";
-const FIFTY = "A message can have at most 50 attachments.";
+const TOO_LARGE =
+  "These pictures are too large for one message. Together they can have 100 MB. Send them in several messages.";
+const LARGE_MOVIE = '"movie.mov" is too large. EvoMix takes pictures of up to 50 MB and 120 megapixels.';
+const FIFTY = "A message can have 50 attachments. Send the rest in another message, or attach their folder.";
+const MISSING = '"spec.pdf" is no longer there. Put it back, or take it out of your message.';
+const REMOVE_FAILED = 'EvoMix could not remove its copy of "spec.pdf". It is no longer in your message. disk is full';
+const OLD_COPIES = "EvoMix could not remove 3 old copies.";
 const UNREADABLE_DRAFT = "EvoMix cannot read your unsent message.";
 const UNREADABLE_LIST = "EvoMix cannot read the attachments of this message.";
 
@@ -273,5 +277,76 @@ describe("files added to a message in a session", () => {
     await waitUntil(() => app.texts().includes(FIFTY));
 
     expect(asked).toEqual([]);
+  });
+
+  test("the next file does not wait for one that has not been answered, and the files keep their order", async () => {
+    const finishing = new Map<string, (answer: unknown) => void>();
+    const { app } = await openSession(NO_ROWS, {
+      answers: {
+        // The first file is answered last, so the second one must not wait for it.
+        "Host.attachFile": (file: string) => new Promise((finish) => finishing.set(file, finish)),
+      },
+    });
+
+    try {
+      await app.dropFiles(COMPOSER, [SPEC_FILE, BRIEF_FILE]);
+      await waitUntil(() => finishing.has(BRIEF_FILE));
+      finishing.get(BRIEF_FILE)?.({ attachment: brief, problem: null });
+      // The app is on a manual clock: only app.waitUntil moves it, so the screen can draw the answer.
+      await app.waitUntil(() => app.layout(BRIEF) !== null);
+      finishing.get(SPEC_FILE)?.({ attachment: spec, problem: null });
+      await app.waitUntil(() => app.layout(SPEC) !== null);
+
+      await app.waitUntil(() => {
+        const stored = JSON.parse(app.storage()["draft.s1"] ?? "{}") as { attachments?: Attachment[] };
+        return stored.attachments?.length === 2;
+      });
+      const stored = JSON.parse(app.storage()["draft.s1"] ?? "{}") as { attachments: Attachment[] };
+      expect(stored.attachments.map((attachment) => attachment.id)).toEqual(["a1", "a2"]);
+    } finally {
+      for (const finish of finishing.values()) finish({ attachment: null, problem: null });
+    }
+  });
+
+  test("a copy that cannot be removed is named by its file, which is no longer in the message", async () => {
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.s1": message("Read both", [spec, brief]) },
+      answers: {
+        "Host.detach": () => problem("attachmentRemove", "/code/attachments/a1", "disk is full"),
+      },
+    });
+
+    await app.press("role:button[Remove spec.pdf]");
+    await waitUntil(() => app.texts().includes(REMOVE_FAILED));
+
+    expect(app.layout(SPEC)).toBeNull();
+    expect(app.texts()).not.toContain("EvoMix could not remove a1. disk is full");
+  });
+
+  test("a file that is no longer there is named above the message, and Send takes the notice away", async () => {
+    const { app } = await openSession(NO_ROWS, {
+      answers: {
+        "Host.attachFile": () => ({ attachment: null, problem: problem("attachmentMissing", "/code/spec.pdf") }),
+      },
+    });
+
+    await app.dropFiles(COMPOSER, [SPEC_FILE]);
+    await waitUntil(() => app.texts().includes(MISSING));
+    await app.type(COMPOSER, "Read it");
+    await app.submit(COMPOSER);
+
+    await waitUntil(() => !app.texts().includes(MISSING));
+  });
+
+  test("what cleaning up could not remove is counted, and the person closes it", async () => {
+    const copy = (id: string) => problem("attachmentRemove", `/code/attachments/${id}`, "disk is full");
+    const { app } = await openSession(NO_ROWS, {
+      answers: { "Host.keepAttachments": () => [copy("a1"), copy("a2"), copy("a3")] },
+    });
+
+    await waitUntil(() => app.texts().includes(OLD_COPIES));
+    await app.press("role:button[Close]");
+
+    await waitUntil(() => !app.texts().includes(OLD_COPIES));
   });
 });
