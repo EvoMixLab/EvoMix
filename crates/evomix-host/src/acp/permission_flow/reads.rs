@@ -20,15 +20,13 @@ const LIMIT: Duration = Duration::from_secs(2);
 
 /// Nobody can tell from a path in these what it is. The first two, which are the same on macOS, name another
 /// computer, and only looking such a path up can already contact it. The next three are other names of macOS
-/// for any file. And in the last three, each program finds something else.
-const UNCLEAR: [&str; 8] = [
+/// for any file. And in the last one, each program finds something else.
+const UNCLEAR: [&str; 6] = [
     "/net",
     "/System/Volumes/Data/net",
     "/.vol",
     "/.nofollow",
     "/.resolve",
-    "/proc/self",
-    "/proc/thread-self",
     "/dev/fd",
 ];
 
@@ -86,9 +84,10 @@ fn folder_of(pattern: &str) -> Option<&str> {
 
 /// Nobody has tried where Claude Code searches for such a pattern.
 fn is_strange(pattern: &str) -> bool {
-    let folder = before_signs(pattern);
+    let text = pattern.trim_start_matches(is_blank);
+    let folder = before_signs(text);
     let is_plain = !folder.contains('\\') && folder.split('/').all(|part| part != "..");
-    pattern.starts_with(is_blank) || pattern.starts_with('/') && !is_plain
+    text.starts_with('/') && !(text == pattern && is_plain)
 }
 
 fn before_signs(pattern: &str) -> &str {
@@ -123,6 +122,10 @@ fn real(path: &Path, unclear: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
             return Err(io::Error::other("a path there can be anything"));
         }
         match place.read_link() {
+            // Each program finds something else there, or even another root behind a link that says `/`.
+            Ok(_) if place.starts_with("/proc") => {
+                return Err(io::Error::other("a link of a process can lead anywhere"));
+            }
             Ok(target) if links < MOST_LINKS => {
                 links += 1;
                 place.pop();

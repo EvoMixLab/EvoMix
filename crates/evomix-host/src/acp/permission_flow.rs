@@ -19,6 +19,8 @@ use crate::acp::tools::ToolHandle;
 mod reads;
 mod subagent;
 pub(crate) mod terminal;
+#[cfg(test)]
+mod tests;
 
 pub(crate) const CLOSED_DENY_MESSAGE: &str = "Session closed";
 const FORWARD_FAILURE_MESSAGE: &str = "Permission request could not be forwarded to the client";
