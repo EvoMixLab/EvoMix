@@ -1,23 +1,19 @@
-import { cleanup, Scroll, Text, View } from "nsh";
+import { Scroll, Text, View } from "nsh";
 import type { JSX } from "nsh";
+import { whenFocusGoes } from "./focus";
 
 /**
  * What goes with the text of a composer: at most two and a half rows, so that people see that
  * there are more. The padding is the room for a focus ring at the edge.
  */
 export function Above(props: { children: JSX.Element; onFocusLost: () => void }) {
-  // A view that goes away with the focus does not tell that it has lost it.
-  let hasFocus = false;
-  cleanup(() => {
-    if (hasFocus) props.onFocusLost();
-  });
+  const focus = whenFocusGoes(() => props.onFocusLost());
   return (
     <Scroll
       class="mx-2.5 mt-2.5 max-h-39.5"
       contentClass="flex-row flex-wrap gap-2 p-0.5"
       testID="composer-above"
-      onFocusIn={() => (hasFocus = true)}
-      onFocusOut={() => (hasFocus = false)}
+      {...focus}
     >
       {props.children}
     </Scroll>

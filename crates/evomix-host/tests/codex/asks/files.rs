@@ -139,6 +139,7 @@ fn several_changes_keep_their_order_and_their_differences() -> TestResult {
     ]);
     let to = |path: &str| EditKind::Move {
         to: path.to_owned(),
+        leads_to: None,
     };
     let expected = [
         edit("/work/b.txt", to("/work/c.txt"), hunk),
@@ -158,6 +159,7 @@ fn a_line_that_ends_with_a_carriage_return_has_a_line_of_its_own() -> TestResult
     let moved = format!("{hunk}\n\nMoved to: /work/b.txt");
     let to = EditKind::Move {
         to: "/work/b.txt".to_owned(),
+        leads_to: None,
     };
     for (diff, target, kind) in [
         (hunk, None, EditKind::Change),

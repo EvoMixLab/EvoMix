@@ -19,6 +19,7 @@ use tokio::time::{Instant, timeout_at};
 
 use self::delivery::{Delivery, Reaction};
 use crate::attachments::Files;
+use crate::disk::Disk;
 use crate::message::Message;
 use crate::process::{Process, Streams};
 use crate::running::{Over, Running};
@@ -66,6 +67,8 @@ pub struct Conversation<A> {
     /// What the agent has not read yet.
     unsent: VecDeque<u8>,
     journal: Journal,
+    /// Looks at the disk for the files that the agent asks to change.
+    disk: Disk,
     /// The agent has to go, once everything is stored.
     must_stop: bool,
 }
@@ -79,6 +82,7 @@ impl<A: Agent> Conversation<A> {
             delivery: Delivery::new(agent, unread),
             unsent: VecDeque::new(),
             journal,
+            disk: Disk::new(setup.folder.clone()),
             must_stop: false,
         };
         let first = conversation.delivery.start(setup);
@@ -206,7 +210,7 @@ impl<A: Agent> Conversation<A> {
                     if lines.is_empty() {
                         return false;
                     }
-                    self.receive(lines);
+                    self.receive(lines).await;
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { message, answer }) => self.send(message, answer).await,
@@ -261,9 +265,13 @@ impl<A: Agent> Conversation<A> {
         Ok((self.journal.message(message.clone()).await?, true))
     }
 
-    fn receive(&mut self, lines: Vec<Vec<u8>>) {
+    /// Takes in what the agent wrote, line by line. The disk is looked at for the requests of each line
+    /// before the line is taken in, so the lines keep their order.
+    async fn receive(&mut self, lines: Vec<Vec<u8>>) {
         for line in lines {
-            let reaction = self.delivery.receive(&String::from_utf8_lossy(&line));
+            let step = self.delivery.parse(&String::from_utf8_lossy(&line));
+            let checked = self.disk.check(&step).await;
+            let reaction = self.delivery.take(step, checked);
             self.apply(reaction);
         }
     }
@@ -296,14 +304,14 @@ impl<A: Agent> Conversation<A> {
                     if lines.is_empty() {
                         break stop.await;
                     }
-                    self.receive(lines);
+                    self.receive(lines).await;
                     self.journal.record().await;
                 }
             }
         };
         // All of it is read before any of it is stored with the last event, so that a slow disk
         // cannot cut the reading short.
-        self.receive(rest_of(output).await);
+        self.receive(rest_of(output).await).await;
         Over::of_program(end, errors).await
     }
 
@@ -315,7 +323,7 @@ impl<A: Agent> Conversation<A> {
             if lines.is_empty() {
                 break;
             }
-            self.receive(lines);
+            self.receive(lines).await;
             self.journal.record().await;
         }
         server.stop(A::KIND).await

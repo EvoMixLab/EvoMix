@@ -36,6 +36,8 @@ export const NO_HOST = {
   "Host.trust": null,
   "Host.start": null,
   "Host.send": null,
+  "Host.request": { request: null, problem: null },
+  "Host.answer": null,
   "Host.stop": null,
   "Host.close": async () => null,
 };
@@ -89,6 +91,7 @@ export function session(change: Partial<SessionSummary> = {}): SessionSummary {
     model: null,
     folder: "/code/web-shop",
     lastMessage: at(30, 14, 32),
+    requests: [],
     ...change,
   };
 }

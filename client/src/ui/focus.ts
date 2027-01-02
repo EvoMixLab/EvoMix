@@ -1,4 +1,4 @@
-import { cleanup, keymap } from "nsh";
+import { cleanup, context, keymap } from "nsh";
 
 const CARET_KEYS = [
   "left",
@@ -65,4 +65,42 @@ export function bindFocusKeys(
   };
   cleanup(blurred);
   return { focused, blurred };
+}
+
+/** Gives the keyboard focus to the view that gets it when something in here goes away with it. */
+export const FocusHome = context<() => void>(() => {});
+
+/**
+ * For a view that can go away with the keyboard focus, because nsh 0.11.1 tells nobody then that it
+ * is lost. Without `onLost`, the nearest `FocusHome` gets it.
+ */
+export function whenFocusGoes(onLost: () => void = FocusHome()) {
+  let hasFocus = false;
+  cleanup(() => {
+    if (hasFocus) onLost();
+  });
+  return {
+    onFocusIn: () => {
+      hasFocus = true;
+    },
+    onFocusOut: () => {
+      hasFocus = false;
+    },
+  };
+}
+
+/** Takes keys, also held ones, while the focus is in the view that gets what this returns. */
+export function keysWithin(keys: Record<string, () => void>) {
+  let remove: (() => void) | undefined;
+  const leave = () => {
+    remove?.();
+    remove = undefined;
+  };
+  cleanup(leave);
+  return {
+    onFocusIn: () => {
+      remove ??= keymap.bind(keys, { when: "always", repeat: true });
+    },
+    onFocusOut: leave,
+  };
 }
