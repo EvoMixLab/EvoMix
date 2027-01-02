@@ -72,6 +72,7 @@ fn what_was_allowed_says_which_rules_and_folders() {
             commands: vec!["mkdir".to_owned()],
         },
         Grant::Folders(folders()),
+        Grant::MoreFolders(folders()),
     ];
     let line = after(Some(Outcome::Allowed {
         grants,
@@ -86,6 +87,7 @@ fn what_was_allowed_says_which_rules_and_folders() {
         grant(GrantKind::Rules, &["Bash(npm test *)"]),
         grant(GrantKind::FileChanges, &["/code/web-shop"]),
         grant(GrantKind::Folders, &["/code/web-shop"]),
+        grant(GrantKind::MoreFolders, &["/code/web-shop"]),
     ];
     assert_eq!(others, expected);
 }

@@ -221,6 +221,8 @@ pub enum Grant {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<String>,
     },
-    /// Reading in these folders. With `FileChanges`, also changing.
+    /// Reading in these folders.
     Folders(Vec<String>),
+    /// From now on, these folders count like the one of the session: for reading, and for `FileChanges`.
+    MoreFolders(Vec<String>),
 }

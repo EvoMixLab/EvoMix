@@ -79,6 +79,7 @@ describe("every decision has its text", () => {
   const rules = { kind: "rules" as const, texts: ["Bash(npm test *)", "Bash(ls *)"] };
   const changes = { kind: "fileChanges" as const, texts: ["/code/web-shop"] };
   const folders = { kind: "folders" as const, texts: [`${homedir()}/Documents/notes`] };
+  const more = { kind: "moreFolders" as const, texts: ["/code/shared"] };
   const explore = { subagent: "Explore", onlySubagent: true };
   const reason = "We use pnpm here";
   const decisions: [Partial<RequestLine>, string][] = [
@@ -98,8 +99,8 @@ describe("every decision has its text", () => {
       "You allowed this for the session, for Explore only: Bash(npm test *), Bash(ls *)",
     ],
     [
-      allowedFor(changes, folders),
-      "You allowed this for the session: all changes to files in web-shop, reading in ~/Documents/notes",
+      allowedFor(changes, folders, more),
+      "You allowed this for the session: all changes to files in web-shop, reading in ~/Documents/notes, access to /code/shared",
     ],
     [
       allowedFor({ ...changes, texts: [] }),

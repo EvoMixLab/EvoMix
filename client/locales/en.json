@@ -114,7 +114,8 @@
   "permission": {
     "fileChanges": "all changes to files in %{folders}",
     "allFileChanges": "all changes to files",
-    "folders": "reading in %{folders}"
+    "folders": "reading in %{folders}",
+    "moreFolders": "access to %{folders}"
   },
   "reply": {
     "yes": "Yes",
