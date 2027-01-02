@@ -1,8 +1,10 @@
 // Copyright © 2025 and 2026 Unicode®, Inc.
-// For terms of use and license, see https://www.unicode.org/terms_of_use.html (SPDX: Unicode-3.0).
-// Modified: transcribed into these tables from Unicode's emoji-sequences, emoji-zwj-sequences,
-// emoji-variation-sequences and emoji-test files, versions 17.0 and 18.0. JOINED also has 511
-// sequences that none of these files lists, because both macOS versions draw each as one picture.
+// For terms of use and license, see LICENSE-unicode in this directory (SPDX: Unicode-3.0).
+// Modified: transcribed into these tables from Unicode's emoji-sequences, emoji-zwj-sequences and
+// emoji-variation-sequences files, versions 17.0 and 18.0. JOINED also has 511 sequences that none
+// of these files or emoji-test lists. WITHOUT_COLOR and WRESTLERS come from measurements of macOS,
+// not from Unicode: they mark 35 sequences that Unicode lists with a color. The measurements of
+// macOS 14.0 used the text engine of macOS 26.5.2.
 //! What belongs to an emoji, although nobody sees it by itself.
 
 use icu_properties::CodePointSetData;
@@ -35,9 +37,11 @@ const WRESTLERS: char = '🤼';
 const SIGNS: [&str; 2] = ["\u{200d}♀\u{fe0f}", "\u{200d}♂\u{fe0f}"];
 const CAN_HAVE_COLOR: char = '🏽';
 pub(super) const HAS_COLOR: char = '🏿';
-/// All that macOS draws as one picture when joiners stand between the places, if macOS 14.0 has it,
-/// too. Between other pictures, a joiner is invisible. At the end of a place, one sign says that a
-/// color of skin can follow, and the other that it has to.
+/// All that macOS draws as one picture when joiners stand between the places, on 14.0 and on
+/// 26.5.2. Seven families with a color on the child (35 sequences) are left out: 26.5.2 draws them
+/// as one picture, but 14.0 was not measured for them, so their joiners get marks. Between other
+/// pictures, a joiner is invisible. At the end of a place, one sign says that a color of skin can
+/// follow, and the other that it has to.
 pub(super) const JOINED: &str = "
     ⛹🏃🏄🏊🏋🏌👮👰👱👳👷💁💂💆💇🕵🙅🙆🙇🙋🙍🙎🚣🚴🏽+♀♂
     🚵🚶🤦🤵🤷🤸🤹🤽🤾🦸🦹🧍🧎🧏🧔🧖🧗🧘🧙🧚🧛🧜🧝🏽+♀♂ 👯🤼🧞🧟+♀♂
