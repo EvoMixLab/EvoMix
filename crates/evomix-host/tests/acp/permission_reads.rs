@@ -1,16 +1,20 @@
 //! Which file or folder a request names when Claude Code wants to read through a link.
 
+use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
-use std::{env, fs};
 
+use evomix_host::acp::HookReceiverConfig;
 use serde_json::{Value, json};
 
 use crate::TestResult;
+use crate::mock::MockPermissionChannel;
 use crate::permission_hook::PostedHook;
-use crate::receiver_setup::{LONG_EXPIRY, ReceiverSetup, permission_body};
+use crate::receiver_setup::{
+    AMPLE_QUEUE, LONG_EXPIRY, ReceiverSetup, permission_body, receiver_config,
+};
 
-/// A project in `work`, with links to `outside` and one that leads nowhere.
+/// A project in `work`, with links to `outside`, to a file that is not there, and to itself.
 fn prepare(root: &Path) -> TestResult<PathBuf> {
     let work = root.join("work");
     fs::create_dir(&work)?;
@@ -18,7 +22,8 @@ fn prepare(root: &Path) -> TestResult<PathBuf> {
     fs::write(root.join("outside/key"), "secret")?;
     symlink("../outside/key", work.join("notes.txt"))?;
     symlink("../outside", work.join("folder"))?;
-    symlink("../nowhere", work.join("lost"))?;
+    symlink("./../nowhere", work.join("lost"))?;
+    symlink("round", work.join("round"))?;
     Ok(work)
 }
 
@@ -47,14 +52,19 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
     let folder = tempfile::tempdir()?;
     let root = folder.path().canonicalize()?;
     let work = prepare(&root)?;
-    let home = env::home_dir().ok_or("a home folder")?.canonicalize()?;
-    let setup = ReceiverSetup::start("acp-live", LONG_EXPIRY).await?;
+    let config = HookReceiverConfig {
+        home: Some(root.join("home")),
+        ..receiver_config("acp-live", LONG_EXPIRY)
+    };
+    let setup =
+        ReceiverSetup::start_with(MockPermissionChannel::new(false), config, AMPLE_QUEUE).await?;
     let read = |name: &str| ("Read", json!({"file_path": work.join(name)}));
     let cases = [
         (read("notes.txt"), Some(root.join("outside/key"))),
         (read("folder/new.txt"), Some(root.join("outside/new.txt"))),
         (read("new/plain.txt"), Some(work.join("new/plain.txt"))),
-        (read("lost"), None),
+        (read("lost"), Some(root.join("nowhere"))),
+        (read("round"), None),
         (("Read", json!({})), None),
         (
             ("Grep", json!({"path": "folder"})),
@@ -65,8 +75,29 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
             ("Grep", json!({"path": "folder/../../outside"})),
             Some(root.join("outside")),
         ),
-        (("Grep", json!({"path": "~"})), Some(home)),
+        (("Grep", json!({"path": "~"})), Some(root.join("home"))),
+        (
+            ("Grep", json!({"path": "~/../outside/key"})),
+            Some(root.join("outside/key")),
+        ),
+        (("Grep", json!({"path": "~a"})), Some(work.join("~a"))),
+        // Without the blank this is another place.
+        (("Grep", json!({"path": " /etc"})), None),
+        (("Glob", json!({"path": "\u{feff}/etc"})), None),
         (("Glob", json!({"pattern": "*.txt"})), Some(work.clone())),
+        // An absolute pattern says itself where to search, whatever the path is.
+        (
+            (
+                "Glob",
+                json!({"pattern": work.join("folder/**/*.txt"), "path": "new"}),
+            ),
+            Some(root.join("outside")),
+        ),
+        (
+            ("Glob", json!({"pattern": work.join("notes.txt")})),
+            Some(work.clone()),
+        ),
+        (("Glob", json!({"pattern": "/*.txt"})), Some("/".into())),
         (("Bash", json!({"command": "cat notes.txt"})), None),
     ];
     for (call, place) in cases {

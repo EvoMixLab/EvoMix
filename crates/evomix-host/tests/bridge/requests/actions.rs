@@ -103,6 +103,12 @@ fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
             "/work/client",
             vec![detail("pattern", "*.ts")],
         ),
+        (
+            "Glob",
+            json!({"pattern": "/etc/**/*.pem", "path": "src"}),
+            "/etc",
+            vec![detail("pattern", "/etc/**/*.pem"), detail("path", "src")],
+        ),
     ];
     for (tool, input, place, details) in cases {
         let mut wanted = permission(tool, input);
@@ -110,22 +116,6 @@ fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
         let expected = approval(Action::Read(place.to_owned()), details);
         assert_eq!(shown_approval(wanted)?, expected);
     }
-    Ok(())
-}
-
-/// Then Claude Code leaves the folder aside.
-#[test]
-fn a_pattern_with_its_own_place_is_the_place() -> TestResult {
-    let pattern = "/etc/**/*.pem";
-    let seen = shown_approval(permission(
-        "Glob",
-        json!({"pattern": pattern, "path": "src"}),
-    ))?;
-    let expected = approval(
-        Action::Read(pattern.to_owned()),
-        vec![detail("path", "src")],
-    );
-    assert_eq!(seen, expected);
     Ok(())
 }
 

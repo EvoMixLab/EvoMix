@@ -5,16 +5,16 @@ use warnings;
 use FakeClaude qw(turn_duration_row assistant_row user_result_row);
 use JSON::PP qw(decode_json encode_json);
 
-# Waits in its hook until somebody has decided, as Claude Code does, and runs the command after a yes. With
-# an input in the answer, Claude Code could ask once more in its terminal.
-sub ask_to_run {
-    my ($command, $url, $turn) = @_;
-    my ($number, $input) = ($FakeClaude::PROMPTS, { command => $command });
+# Waits in its hook until somebody has decided, as Claude Code does, and runs a command after a yes. With an
+# input in the answer, Claude Code could ask once more in its terminal.
+sub ask_for {
+    my ($tool, $input, $url, $turn) = @_;
+    my $number = $FakeClaude::PROMPTS;
     my $id = "toolu_ask_$number";
-    my %asked = (%$turn, permission_mode => "default", tool_name => "Bash", tool_input => $input);
+    my %asked = (%$turn, permission_mode => "default", tool_name => $tool, tool_input => $input);
     my %call = (%asked, tool_use_id => $id);
     transcript(assistant_row("row-ask-$number", "msg_ask_$number",
-        [{ type => "tool_use", id => $id, name => "Bash", input => $input }]));
+        [{ type => "tool_use", id => $id, name => $tool, input => $input }]));
     hook("PreToolUse", { %call, hook_event_name => "PreToolUse" });
     my $decision = decision_on($url, {
         %asked, hook_event_name => "PermissionRequest", permission_suggestions => [],
@@ -23,7 +23,7 @@ sub ask_to_run {
     my $output = $decision->{message};
     if ($is_allowed) {
         die "asks once more\n" if exists $decision->{updatedInput};
-        $output = `$command 2>&1`;
+        $output = $tool eq "Bash" ? `$input->{command} 2>&1` : "No matches found";
         hook("PostToolUse", {
             %call, hook_event_name => "PostToolUse", tool_response => { stdout => $output },
         });

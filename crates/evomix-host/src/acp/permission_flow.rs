@@ -1,9 +1,10 @@
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
 
 use crate::acp::hook_types::PermissionRequestHook;
@@ -55,6 +56,7 @@ pub(crate) struct FlowInner {
     channel: Arc<dyn PermissionChannel>,
     tools: ToolHandle,
     approval_expiry: Duration,
+    home: Option<PathBuf>,
     cancel_epoch: watch::Sender<u64>,
     active_count: AtomicUsize,
     /// Set by a turn cancel and cleared when that turn ends, so its late hooks are denied and later ones are asked.
@@ -68,6 +70,7 @@ impl FlowInner {
         channel: Arc<dyn PermissionChannel>,
         tools: ToolHandle,
         approval_expiry: Duration,
+        home: Option<PathBuf>,
     ) -> Arc<Self> {
         let (cancel_epoch, _receiver) = watch::channel(0_u64);
         Arc::new(Self {
@@ -75,6 +78,7 @@ impl FlowInner {
             channel,
             tools,
             approval_expiry,
+            home,
             cancel_epoch,
             active_count: AtomicUsize::new(0),
             turn_cancelled: AtomicBool::new(false),
@@ -148,9 +152,9 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
         return multi_question_deny_reply();
     }
 
-    // Subscribed before the disk is asked, so a cancel that lands meanwhile is still seen.
+    let context = permission_context_of(&hook);
+
     let mut cancel_rx = flow.cancel_epoch.subscribe();
-    let context = permission_context_of(&hook).await;
     let prepared = flow
         .tools
         .prepare_permission(&hook)
@@ -173,10 +177,9 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     http_body
 }
 
-async fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
+fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
     PermissionContext {
         cwd: hook.cwd.clone(),
-        reads: reads::real_place(hook).await,
         mcp_server: hook.extra.get("mcp_server").cloned(),
         tool_name: hook.tool_name.clone(),
         tool_input: hook.tool_input.clone(),
@@ -234,13 +237,18 @@ async fn deny_unsupported_question(flow: &FlowInner, hook: &PermissionRequestHoo
 async fn run_standard_permission(
     flow: &FlowInner,
     context: &PermissionContext,
-    request: RequestPermissionRequest,
+    mut request: RequestPermissionRequest,
     cancel_rx: &mut watch::Receiver<u64>,
     guard: &TicketGuard,
     mut ended: oneshot::Receiver<()>,
 ) -> TicketOutcome {
     if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();
+    }
+    // Asked after that, because a cancelled turn can end while the disk is slow.
+    if let Some(place) = reads::real_place(context, flow.home.as_deref()).await {
+        let meta = request.meta.get_or_insert_default();
+        meta.insert("evomix/reads".to_owned(), json!(place));
     }
     let mut handle = flow.channel.send_permission_request(request);
     *lock(&guard.shared.acp_request_id) = Some(handle.request_id.clone());

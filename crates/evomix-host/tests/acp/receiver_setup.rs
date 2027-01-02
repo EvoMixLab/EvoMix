@@ -34,6 +34,7 @@ pub(crate) fn receiver_config(session_id: &str, approval_expiry: Duration) -> Ho
         session_id: SessionId::new(session_id),
         approval_expiry,
         pairing_wait: Duration::from_millis(50),
+        home: None,
     }
 }
 

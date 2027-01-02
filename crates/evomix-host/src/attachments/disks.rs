@@ -1,4 +1,4 @@
-//! The threads that wait for the disks of attachments.
+//! The threads that wait for disks.
 
 use std::panic::resume_unwind;
 use std::sync::Arc;
@@ -16,7 +16,7 @@ pub(super) const LATE: &str = "it did not answer in time";
 
 /// Does work that looks at files. Clones share the threads.
 #[derive(Clone)]
-pub(super) struct Disks {
+pub(crate) struct Disks {
     pub(super) threads: Arc<Semaphore>,
 }
 

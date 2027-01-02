@@ -245,6 +245,11 @@ fn a_read_from_an_unknown_place_is_declined() -> TestResult {
         ("Read", json!({"file_path": "/work/lost"}), "/work/lost"),
         ("Grep", json!({"pattern": "a", "path": "lost"}), "lost"),
         ("Glob", json!({"pattern": "*.txt"}), "/work/client"),
+        (
+            "Glob",
+            json!({"pattern": "/work/lost/*.txt", "path": "src"}),
+            "/work/lost/*.txt",
+        ),
     ];
     for (tool, input, named) in cases {
         let said = format!(

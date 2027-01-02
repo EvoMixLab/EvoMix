@@ -51,8 +51,6 @@ pub trait PermissionChannel: Send + Sync {
 pub struct PermissionContext {
     /// The folder in which Claude Code works at the moment.
     pub cwd: Option<String>,
-    /// The real file or folder that it wants to read.
-    pub reads: Option<String>,
     /// What Claude Code says about the server of an MCP tool.
     pub mcp_server: Option<Value>,
     pub tool_name: String,
@@ -68,9 +66,6 @@ impl PermissionContext {
         meta.insert("evomix/tool".to_owned(), json!(self.tool_name));
         if let Some(cwd) = &self.cwd {
             meta.insert("evomix/cwd".to_owned(), json!(cwd));
-        }
-        if let Some(reads) = &self.reads {
-            meta.insert("evomix/reads".to_owned(), json!(reads));
         }
         if let Some(server) = &self.mcp_server {
             meta.insert("evomix/mcpServer".to_owned(), server.clone());

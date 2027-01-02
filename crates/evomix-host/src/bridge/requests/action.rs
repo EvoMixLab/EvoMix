@@ -43,7 +43,9 @@ pub fn read(
         },
         "Write" | "Edit" => Action::Files(vec![file(tool, &mut input)?]),
         "Read" => reading(&mut input, "file_path", None, place.reads)?,
-        "Glob" if says_where(input.get("pattern")) => Action::Read(input.need("pattern")?),
+        "Glob" if says_where(input.get("pattern")) => {
+            reading(&mut input, "pattern", None, place.reads)?
+        }
         "Glob" | "Grep" => reading(&mut input, "path", Some(folder?), place.reads)?,
         "WebFetch" => Action::Fetch {
             address: input.need("url")?,
@@ -118,10 +120,10 @@ fn reading(
     Ok(Action::Read(real))
 }
 
-/// Whether the pattern itself says where to look, whatever the folder is.
+/// Whether the pattern itself says where to search, whatever the path is.
 fn says_where(pattern: &Value) -> bool {
     let pattern = pattern.as_str();
-    pattern.is_some_and(|pattern| pattern.starts_with(['/', '~']))
+    pattern.is_some_and(|pattern| pattern.starts_with('/'))
 }
 
 /// The tool is called `mcp__<server>__<tool>`, with `_` in place of some letters of the server.

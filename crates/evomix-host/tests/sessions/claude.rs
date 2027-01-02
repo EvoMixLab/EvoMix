@@ -22,7 +22,7 @@ fn fake_programs() -> PathBuf {
 /// transcript folder and a record of what it was asked to do.
 pub struct Fake {
     pub computer: Computer,
-    home: PathBuf,
+    pub home: PathBuf,
     transcripts: PathBuf,
     record: PathBuf,
 }
