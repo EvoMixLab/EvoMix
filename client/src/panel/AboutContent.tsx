@@ -5,7 +5,7 @@ import { ExactAddress } from "../ui/exact-address";
 import { ExactFields } from "../ui/exact-fields";
 import { MarkedText } from "../ui/exact-text";
 import { Warning } from "../ui/warning";
-import { isOutside, outside, pathPieces } from "./file-text";
+import { wholePath } from "./file-text";
 import { flow, plain, shortName } from "./names";
 import { gapOf, Line, says, Shown, Words } from "./parts";
 import { PlanContent } from "./PlanContent";
@@ -26,7 +26,7 @@ export function AboutContent(props: RequestContentProps) {
       <If when={props.request.address}>{(address) => <WebAddress address={address()} />}</If>
       <If when={props.request.text}>
         {(text) => {
-          if (topic === "read") return <Path path={text()} folder={props.folder} />;
+          if (topic === "read") return <Path path={text()} />;
           if (topic === "plan") {
             return (
               <PlanContent
@@ -87,13 +87,10 @@ function Tool(props: { request: OpenRequest; onShowAll: () => void }) {
   );
 }
 
-function Path(props: { path: Exact; folder: string }) {
+function Path(props: { path: Exact }) {
   return (
     <View class="gap-1.5">
-      <MarkedText pieces={pathPieces(props.path, props.folder)} />
-      <If when={isOutside(props.path, props.folder)}>
-        <Warning message={outside(props.folder)} />
-      </If>
+      <MarkedText pieces={wholePath(props.path)} />
       <If when={props.path.hasMarks}>
         <Warning message={t("ui.hasHidden")} />
       </If>

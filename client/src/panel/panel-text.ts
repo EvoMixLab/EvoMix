@@ -5,7 +5,7 @@ import { spokenText } from "../ui/exact-runs";
 import type { ExactPiece } from "../ui/exact-runs";
 import { title as about, question } from "../components/request-text";
 import type { Subject } from "../components/request-text";
-import { pathPieces } from "./file-text";
+import { pathPieces, wholePath } from "./file-text";
 import { flow, hostName, plain, shortName } from "./names";
 
 /** With more lines than this, nobody sees at once how many there are. */
@@ -47,7 +47,7 @@ export function announcement(request: OpenRequest, agent: string, folder: string
 /** Empty if the title says it already. */
 function spokenSummary(request: OpenRequest, folder: string): string {
   const { topic, text, files, address, rights } = request;
-  if (topic === "read" && text) return spokenText(pathPieces(text, folder));
+  if (topic === "read" && text) return spokenText(wholePath(text));
   if (text) return spokenText(firstLine(text)).replace(/^#+ /, "").split("\n", 1)[0]!.trimEnd();
   if (address) return spokenText([address.start, address.host, address.end].flatMap(flow));
   if (files.length > 0) return list(files.map(({ path }) => spokenText(pathPieces(path, folder))));
