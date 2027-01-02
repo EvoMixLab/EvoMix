@@ -69,8 +69,10 @@ impl SessionState {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionSummary {
     pub id: SessionId,
-    /// The first line of the first message that is not empty, at most 80 characters.
+    /// What people see: the title that they have given the session, or else the automatic one.
     pub title: String,
+    /// The first line of the first message that is not empty, at most 80 characters.
+    pub automatic_title: String,
     pub state: SessionState,
     /// Whether the agent's program is running. Between two turns it is, too.
     pub running: bool,

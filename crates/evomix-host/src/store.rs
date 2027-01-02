@@ -6,6 +6,7 @@ mod news;
 mod open;
 pub(crate) mod state;
 mod stored;
+mod titles;
 
 use std::future::Future;
 use std::path::Path;

@@ -263,7 +263,7 @@ impl Journal {
         // The list comes first, so that it is up to date for whoever learns of the events.
         let (store, standing) = (&self.store, &self.standing);
         store.list.change(&self.session, |summary| {
-            summary.title.clone_from(&standing.title);
+            summary.automatic_title.clone_from(&standing.title);
             summary.state = standing.state();
             summary.last_message = standing.last_message;
             summary.requests = standing.requests();
