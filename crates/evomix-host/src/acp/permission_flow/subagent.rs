@@ -58,6 +58,7 @@ pub(crate) async fn run_subagent_permission(
 ) -> Value {
     let shared = Arc::new(SharedTicket::new());
     let mut guard = TicketGuard::new(&flow, shared);
+    guard.stops_before = None;
     if flow.closed.load(Ordering::SeqCst) {
         guard.finished = true;
         return permission_hook_reply(deny_decision(CLOSED_DENY_MESSAGE, false));

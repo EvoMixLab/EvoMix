@@ -228,7 +228,6 @@ impl SessionEntry {
             slot.stopped_by_client.store(true, Ordering::SeqCst);
             self.trigger_cancel(slot);
         } else if self.own_work.take_cancel() {
-            self.hooks.note_stop();
             self.spawn_own_work_cancel();
         }
     }
@@ -238,11 +237,13 @@ impl SessionEntry {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        let session = self.driver_session.clone();
+        self.hooks.cancel_own_work();
+        let (session, hooks) = (self.driver_session.clone(), self.hooks.clone());
         let handle = runtime.spawn(async move {
             if let Err(error) = session.cancel().await {
                 tracing::warn!(%error, "driver did not accept cancel of its own work");
             }
+            hooks.own_work_has_stopped();
         });
         lock(&self.own_work_cancels).push(handle);
     }

@@ -69,7 +69,9 @@ pub(crate) struct FlowInner {
     active_count: AtomicUsize,
     /// Set by a turn cancel and cleared when that turn ends, so its late hooks are denied and later ones are asked.
     turn_cancelled: AtomicBool,
-    /// How often somebody has stopped Claude Code, which then hangs up on everything that it still asks.
+    /// The same for a cancel of what Claude Code has begun itself.
+    own_work_cancelled: AtomicBool,
+    /// How often a refusal has stopped Claude, which then hangs up on everything that it still asks.
     stops: AtomicUsize,
     pub(crate) work_folder: WorkFolder,
     pub closed: AtomicBool,
@@ -89,6 +91,7 @@ impl FlowInner {
             cancel_epoch,
             active_count: AtomicUsize::new(0),
             turn_cancelled: AtomicBool::new(false),
+            own_work_cancelled: AtomicBool::new(false),
             stops: AtomicUsize::new(0),
             work_folder: WorkFolder::default(),
             closed: AtomicBool::new(false),
@@ -100,14 +103,22 @@ impl FlowInner {
     }
 
     pub(crate) fn cancel_all_pending(&self) {
-        // The flag is set first, so a hook that subscribes after the epoch moves still sees it.
-        self.turn_cancelled.store(true, Ordering::SeqCst);
-        self.cancel_epoch
-            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        self.end_all_pending(&self.turn_cancelled);
     }
 
-    pub(crate) fn note_stop(&self) {
-        self.stops.fetch_add(1, Ordering::SeqCst);
+    pub(crate) fn cancel_own_work(&self) {
+        self.end_all_pending(&self.own_work_cancelled);
+    }
+
+    pub(crate) fn own_work_has_stopped(&self) {
+        self.own_work_cancelled.store(false, Ordering::SeqCst);
+    }
+
+    /// The flag is set first, so a hook that subscribes after the epoch moves still sees it.
+    fn end_all_pending(&self, cancelled: &AtomicBool) {
+        cancelled.store(true, Ordering::SeqCst);
+        self.cancel_epoch
+            .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
     }
 
     pub(crate) fn begin_turn(&self) {
@@ -120,7 +131,8 @@ impl FlowInner {
 
     /// Whether nobody waits for an answer any more.
     fn is_over(&self) -> bool {
-        self.closed.load(Ordering::SeqCst) || self.turn_cancelled.load(Ordering::SeqCst)
+        let reasons = [&self.closed, &self.turn_cancelled, &self.own_work_cancelled];
+        reasons.iter().any(|reason| reason.load(Ordering::SeqCst))
     }
 
     /// What the client can show as a form. `None` if it cannot, or if Claude asks nothing.
@@ -137,8 +149,8 @@ struct TicketGuard {
     finished: bool,
     /// What it means if Claude Code hangs up.
     gone: Why,
-    /// How often somebody had stopped Claude Code before this hook.
-    stops_before: usize,
+    /// How often a refusal had stopped Claude before this hook. `None` in a subagent, which goes on then.
+    stops_before: Option<usize>,
 }
 
 impl TicketGuard {
@@ -149,7 +161,7 @@ impl TicketGuard {
             shared,
             finished: false,
             gone: Why::Elsewhere,
-            stops_before: flow.stops.load(Ordering::SeqCst),
+            stops_before: Some(flow.stops.load(Ordering::SeqCst)),
         }
     }
 }
@@ -160,7 +172,8 @@ impl Drop for TicketGuard {
         if self.finished {
             return;
         }
-        let was_stopped = self.flow.stops.load(Ordering::SeqCst) != self.stops_before;
+        let stops = self.flow.stops.load(Ordering::SeqCst);
+        let was_stopped = self.stops_before.is_some_and(|before| before != stops);
         let why = if was_stopped || self.flow.is_over() {
             Why::Over
         } else {
@@ -356,9 +369,6 @@ async fn apply_outcome(
     if let Some(why) = outcome.withdraws {
         shared.cancel_outstanding(&*flow.channel, why);
     }
-    if outcome.ends_turn {
-        flow.note_stop();
-    }
     if outcome.call_ended {
         // The call ended on its own, so its status is final and nothing more is written to it.
     } else if outcome.tool_allowed {
@@ -376,6 +386,10 @@ async fn apply_outcome(
         if flow.tools.flush().await.is_err() {
             tracing::warn!("the rejected tool's final status could not reach the client");
         }
+    }
+    // At the last moment, because Claude Code can ask for something else until it has this reply.
+    if outcome.ends_turn {
+        flow.stops.fetch_add(1, Ordering::SeqCst);
     }
     outcome
         .http_body

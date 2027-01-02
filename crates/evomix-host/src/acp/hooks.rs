@@ -204,9 +204,13 @@ impl HookReceiver {
         self.inner.flow.cancel_all_pending();
     }
 
-    /// Claude Code is going to stop, and hangs up on everything that it still asks.
-    pub(crate) fn note_stop(&self) {
-        self.inner.flow.note_stop();
+    /// Denies what Claude Code asks until `own_work_has_stopped`.
+    pub(crate) fn cancel_own_work(&self) {
+        self.inner.flow.cancel_own_work();
+    }
+
+    pub(crate) fn own_work_has_stopped(&self) {
+        self.inner.flow.own_work_has_stopped();
     }
 
     /// Clears the turn's cancel state, so the permission hooks of the next turn are asked again.

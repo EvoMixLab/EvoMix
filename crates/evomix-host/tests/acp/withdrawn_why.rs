@@ -1,5 +1,6 @@
 //! Why nobody waits for an answer any more. The client gets it with the cancel.
 
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use evomix_host::acp::AcpServerConfig;
@@ -9,7 +10,8 @@ use crate::TestResult;
 use crate::cancel::driver_waiting_for_cancel;
 use crate::http_client::post_url;
 use crate::mock::eventually;
-use crate::permission_hook::PostedHook;
+use crate::mock_session::lock;
+use crate::permission_hook::{PostedHook, denied};
 use crate::server_forms::asked_by_a_server;
 use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
@@ -50,6 +52,12 @@ async fn why(session: &WireSession, request: &Value) -> TestResult<Value> {
     Ok(session.client.why_cancelled(id).ok_or("no cancel")?)
 }
 
+/// Whether Claude Code reads in this reply that nobody has answered.
+fn is_refused(reply: &Value) -> bool {
+    let output = &reply["hookSpecificOutput"];
+    output["action"] == json!("cancel") || output["decision"]["behavior"] == json!("deny")
+}
+
 /// Claude Code closes the connection when somebody has answered in its terminal, where a form of a server
 /// never stands.
 #[tokio::test]
@@ -73,13 +81,7 @@ async fn the_end_of_a_turn_ends_all_its_questions() -> TestResult {
         let prompt = session.start_prompt("work", 1).await?;
         let (hook, request) = ask(&session, what).await?;
         session.cancel().await?;
-        let reply = hook.reply().await?.json()?;
-        let output = &reply["hookSpecificOutput"];
-        let said = match what {
-            "Elicitation" => &output["action"],
-            _ => &output["decision"]["behavior"],
-        };
-        assert!(*said == "cancel" || *said == "deny", "{what}: {reply}");
+        assert!(is_refused(&hook.reply().await?.json()?), "{what}");
         prompt.wait().await?;
         assert_eq!(why(&session, &request).await?, json!("over"), "{what}");
         session.client.shutdown_and_join().await??;
@@ -118,17 +120,44 @@ async fn a_refusal_that_stops_ends_the_other_questions() -> TestResult {
     Ok(())
 }
 
-/// Without a prompt, a cancel stops what Claude Code has begun itself.
+/// It goes on in the background, so somebody can still answer it in the terminal.
+#[tokio::test]
+async fn a_refusal_that_stops_claude_does_not_end_the_question_of_a_subagent() -> TestResult {
+    let session = WireSession::with_forms(fast_config()).await?;
+    let body = json!({"session_id": "s", "agent_id": "a1", "agent_type": "Explore", "tool_name": "Bash",
+        "tool_input": {"command": "pwd"}});
+    let of_subagent = PostedHook::post(session.record.hook_url("PermissionRequest")?, body);
+    let request = session.client.next_permission_request().await?;
+    let (refused, asked) = ask(&session, "Bash").await?;
+    session.select_option(&asked, "reject-and-stop").await?;
+    refused.reply().await?;
+    of_subagent.hang_up();
+    assert_eq!(why(&session, &request).await?, json!("elsewhere"));
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
+
+/// Without a prompt, a cancel stops what Claude Code has begun itself. Until it has stopped, nobody is asked.
 #[tokio::test]
 async fn a_cancel_of_its_own_work_ends_the_questions_of_claude_code() -> TestResult {
-    let session = WireSession::with_forms(fast_config()).await?;
-    session.record.updates.own_work_started().await?;
-    let (hook, request) = ask(&session, "Bash").await?;
-    session.cancel().await?;
-    eventually(|| session.record.cancel_count() == 1).await?;
-    hook.hang_up();
-    assert_eq!(why(&session, &request).await?, json!("over"));
-    session.client.shutdown_and_join().await??;
+    for what in ASKED {
+        let session = WireSession::with_forms(fast_config()).await?;
+        *lock(&session.record.cancel_delay) = Duration::from_secs(1);
+        session.record.updates.own_work_started().await?;
+        let (hook, request) = ask(&session, what).await?;
+        session.cancel().await?;
+        assert!(is_refused(&hook.reply().await?.json()?), "{what}");
+        let late = session.post_permission("Bash", json!({"command": "pwd"}), json!([]))?;
+        assert_eq!(late.decision().await?, denied("Cancelled by user"));
+        let has_stopped = session.record.cancel_finished.load(Ordering::SeqCst) > 0;
+        assert!(!has_stopped, "too slow to be sure of anything");
+
+        assert_eq!(why(&session, &request).await?, json!("over"), "{what}");
+        let (_hook, later) = ask(&session, "Bash").await?;
+        let input = &later["params"]["toolCall"]["rawInput"];
+        assert_eq!(*input, json!({"command": "ls"}), "{what}");
+        session.client.shutdown_and_join().await??;
+    }
     Ok(())
 }
 
