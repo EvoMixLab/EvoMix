@@ -1,5 +1,4 @@
-//! What Codex asks EvoMix. Nobody can be asked before #14, so every request is refused, and Codex
-//! does not wait forever.
+//! What Codex asks and EvoMix cannot show yet. It is refused, so that Codex does not wait forever.
 
 use serde_json::json;
 
@@ -9,16 +8,13 @@ use crate::{Event, Step};
 pub fn refuse(method: &str, request: &Message) -> Step {
     let params = &request.params;
     let (key, answer, reason) = match method {
+        // Only an input or a connection comes here.
         "item/commandExecution/requestApproval" => {
-            let command = params["command"]
-                .as_str()
-                .map(|command| format!("`{command}`"));
-            let what = format!("to run {}", command.as_deref().unwrap_or("a command"));
+            let what = match params["networkApprovalContext"]["host"].as_str() {
+                Some(host) => format!("to connect to {host}"),
+                None => "to type into a running program".to_owned(),
+            };
             ("result", json!({ "decision": "decline" }), declined(&what))
-        }
-        "item/fileChange/requestApproval" => {
-            let answer = json!({ "decision": "decline" });
-            ("result", answer, declined("to change files"))
         }
         "item/permissions/requestApproval" => {
             let answer = json!({ "permissions": {}, "scope": "turn" });

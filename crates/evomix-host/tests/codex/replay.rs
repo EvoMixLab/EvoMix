@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use evomix_host::{Agent, Codex, Event, Part, Setup, Step};
+use evomix_protocol::Answer;
 use serde_json::Value;
 
 use crate::TestResult;
@@ -57,6 +58,12 @@ impl Talk {
         self.apply(step);
     }
 
+    /// What a person answers to the request with this identifier.
+    pub fn answer(&mut self, request: &str, answer: &Answer) {
+        let step = self.codex.answer(request, answer);
+        self.apply(step);
+    }
+
     pub fn receive(&mut self, line: &str) {
         let step = self.codex.receive(line);
         self.apply(step);
@@ -85,13 +92,16 @@ impl Talk {
         std::mem::take(&mut self.events)
     }
 
-    /// Plays a recorded session back. `! send` is a message of a person, `<` a line of Codex, and `>`
-    /// a line that has to be written to Codex at this point.
+    /// Plays a recorded session back. `! send` is a message of a person, `! answer` what they answer to
+    /// a request, `<` a line of Codex, and `>` a line that has to be written to Codex at this point.
     pub fn replay(&mut self, recording: &str) -> TestResult<Vec<Event>> {
         let recording = recording.replace("{version}", env!("CARGO_PKG_VERSION"));
         for (number, line) in (1..).zip(recording.lines()) {
             if let Some(message) = line.strip_prefix("! send ") {
                 self.send(message);
+            } else if let Some(line) = line.strip_prefix("! answer ") {
+                let (request, answer) = line.split_once(' ').ok_or("an answer to what?")?;
+                self.answer(request, &serde_json::from_str(answer)?);
             } else if let Some(line) = line.strip_prefix("< ") {
                 self.receive(line);
             } else if let Some(expected) = line.strip_prefix("> ") {

@@ -7,6 +7,7 @@ mod part;
 mod summary;
 
 use self::fold::Fold;
+pub use self::fold::ends_answer;
 pub use self::line::{Outcome, Reply, RequestLine, Topic};
 use self::part::beginning;
 use crate::{Attachment, MessageId, SessionEvent};
