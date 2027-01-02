@@ -2,6 +2,7 @@ import { cleanup, computed, effect, keymap, lifecycle, untracked } from "nsh";
 import { Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
 import { reopenWindow } from "./store/quitting";
+import { askForTitle, leaveTitle } from "./store/renaming";
 import { decision, isCovered } from "./store/requests";
 import { canStop, page, session, show, stopAgent } from "./store/sessions";
 
@@ -9,14 +10,35 @@ import { canStop, page, session, show, stopAgent } from "./store/sessions";
 const ALLOW_KEYS = "mod+alt+enter";
 const REFUSE_KEYS = "mod+alt+backspace";
 
+const fileMenu = () => ({
+  label: t("menuBar.file"),
+  submenu: [
+    {
+      label: t("sidebar.newSession"),
+      shortcut: "mod+n",
+      onSelect: () => {
+        leaveTitle();
+        show({ name: "new" });
+        reopenWindow();
+      },
+    },
+  ],
+});
+
 /** Shows the menus of EvoMix. nsh adds the standard ones, such as Edit and Window. */
 export function showMenus() {
+  /** The open session, if the list knows it. */
+  const opened = () => {
+    const current = page();
+    return current.name === "session" ? session(current.id) : undefined;
+  };
   /** The open session, if its agent can be stopped. */
   const stoppable = computed(() => {
-    const current = page();
-    const open = current.name === "session" ? session(current.id) : undefined;
+    const open = opened();
     return open && canStop(open) ? open.id : null;
   });
+  /** The open session, if it can get a new title now. */
+  const renamable = computed(() => (isCovered() ? null : (opened()?.id ?? null)));
   const isInView = () => lifecycle() !== "background" && !isCovered();
   /** What the person can decide. */
   const decidable = computed(() => (isInView() ? decision() : null));
@@ -27,21 +49,10 @@ export function showMenus() {
   cleanup(keymap.bind(keys, { when: "always" }));
   effect(() => {
     const id = stoppable();
+    const renamed = renamable();
     const buttons = decidable();
     Menu.setApplicationMenu([
-      {
-        label: t("menuBar.file"),
-        submenu: [
-          {
-            label: t("sidebar.newSession"),
-            shortcut: "mod+n",
-            onSelect: () => {
-              show({ name: "new" });
-              reopenWindow();
-            },
-          },
-        ],
-      },
+      fileMenu(),
       {
         label: t("menuBar.session"),
         submenu: [
@@ -64,6 +75,15 @@ export function showMenus() {
             shortcut: REFUSE_KEYS,
             disabled: buttons === null,
             onSelect: refuse,
+          },
+          { type: "separator" },
+          {
+            label: t("rename.ask"),
+            disabled: renamed === null,
+            onSelect: () => {
+              if (renamed !== null) askForTitle(renamed);
+              reopenWindow();
+            },
           },
         ],
       },

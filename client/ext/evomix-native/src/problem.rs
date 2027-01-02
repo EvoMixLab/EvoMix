@@ -2,8 +2,8 @@ use std::io;
 use std::path::Path;
 
 use evomix_host::{
-    AnswerError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError,
-    TrustError, Unsendable,
+    AnswerError, EnvironmentError, ModelsError, NotTrusted, RenameError, SendError, StartError,
+    StoreError, TrustError, Unsendable,
 };
 use evomix_protocol::{Misfit, What};
 use nsh_core::prelude::*;
@@ -51,7 +51,7 @@ pub enum ProblemCode {
     NotTrusted,
     /// The identifier belongs to another message or session.
     Reused,
-    /// The agent does not take that many characters.
+    /// The agent does not take that many characters, or a title cannot have them.
     TooLong,
     /// The variables of the login shell cannot be read.
     Environment,
@@ -179,6 +179,17 @@ impl From<EnvironmentError> for Problem {
 impl From<ModelsError> for Problem {
     fn from(error: ModelsError) -> Self {
         Self::new(ProblemCode::Models, None, Some(error.reason))
+    }
+}
+
+impl From<RenameError> for Problem {
+    fn from(error: RenameError) -> Self {
+        match error {
+            RenameError::TooLong { .. } => {
+                Self::new(ProblemCode::TooLong, None, Some(error.to_string()))
+            }
+            RenameError::Store(failure) => failure.into(),
+        }
     }
 }
 

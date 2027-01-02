@@ -45,15 +45,34 @@ impl Ended {
             .trim()
             .to_owned()
     }
+
+    /// Why it has failed, in its own words if it has said anything.
+    pub fn failure(&self) -> String {
+        let errors = self.last_errors();
+        if errors.is_empty() {
+            self.status.to_string()
+        } else {
+            errors
+        }
+    }
 }
 
 /// Runs a program to its end with this input. When nobody waits for it any more, it goes together with
 /// what it has started. On macOS, one that it is starting at that very moment can stay.
 pub async fn answer_to(command: &mut Command, input: Vec<u8>) -> io::Result<Ended> {
+    answer_within(ANSWER_LIMIT, command, input).await
+}
+
+/// Like [`answer_to`], for a program that needs another time than most.
+pub async fn answer_within(
+    limit: Duration,
+    command: &mut Command,
+    input: Vec<u8>,
+) -> io::Result<Ended> {
     let input = spawn_blocking(move || file_with(&input)).await??;
     let running = start(command.process_group(0), input.into())?;
     let mut group = Group(running.process);
-    let status = in_time(group.0.wait()).await?;
+    let status = within(limit, group.0.wait()).await?;
     Ok(Ended {
         status,
         output: read_from(running.output, 0).await?,
@@ -107,9 +126,12 @@ fn file_with(bytes: &[u8]) -> io::Result<File> {
 
 /// Fails when a program takes too long to answer.
 pub async fn in_time<T>(answer: impl Future<Output = io::Result<T>>) -> io::Result<T> {
-    timeout(ANSWER_LIMIT, answer).await.unwrap_or_else(|_| {
-        let limit = ANSWER_LIMIT.as_secs();
-        let message = format!("no answer within {limit} seconds");
+    within(ANSWER_LIMIT, answer).await
+}
+
+async fn within<T>(limit: Duration, answer: impl Future<Output = io::Result<T>>) -> io::Result<T> {
+    timeout(limit, answer).await.unwrap_or_else(|_| {
+        let message = format!("no answer within {} seconds", limit.as_secs());
         Err(io::Error::new(ErrorKind::TimedOut, message))
     })
 }

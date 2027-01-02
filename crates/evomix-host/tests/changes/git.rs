@@ -1,9 +1,11 @@
 use std::ffi::OsStr;
 use std::os::unix::fs::symlink;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fs};
 
 use evomix_host::changes::{Git, GitError};
+use tokio::time::{resume, sleep};
 
 use crate::TestResult;
 #[cfg(target_os = "macos")]
@@ -93,6 +95,29 @@ async fn a_program_that_is_no_git_is_named() -> TestResult {
         let path = path.display();
         assert_eq!(error, format!("git --version failed: {path}: {reason}"));
     }
+    Ok(())
+}
+
+/// At its first start, the `git` of macOS looks for the developer tools.
+#[tokio::test(start_paused = true)]
+async fn the_first_start_may_take_twenty_seconds() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let looked = folder.path().join("looked");
+    let waits = format!("until [ -e '{}' ]; do sleep 0.01; done", looked.display());
+    let script = format!("{waits}; echo 'git version 2.40.1'");
+    let git = program(folder.path(), "git", &script)?;
+    let looks = async {
+        sleep(Duration::from_secs(20)).await;
+        // Until now, the clock went on at once whenever everybody waited.
+        resume();
+        fs::write(&looked, "")
+    };
+
+    let found = find([folder.path(), Path::new("/bin")], SESSION);
+    let (found, written) = tokio::join!(found, looks);
+
+    written?;
+    assert_eq!(found??.path(), git);
     Ok(())
 }
 

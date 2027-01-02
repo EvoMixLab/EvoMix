@@ -243,11 +243,23 @@ impl Drop for AbortOnDrop {
 mod tests {
     use std::future::poll_fn;
     use std::pin::pin;
+    use std::sync::mpsc;
     use std::task::Poll;
+    use std::thread;
+    use std::time::{Duration, Instant};
 
+    use evomix_protocol::AgentKind;
     use tokio::task::yield_now;
 
     use super::*;
+    use crate::NewSession;
+
+    /// A connection is idle again only a moment after its last use.
+    async fn until_idle(store: &Store) {
+        while store.pool.num_idle() == 0 {
+            yield_now().await;
+        }
+    }
 
     #[tokio::test]
     async fn a_read_that_is_given_up_leaves_the_connection_open()
@@ -261,9 +273,7 @@ mod tests {
         // An idle connection is handed out at once: a read given up while it waited for one, as in
         // a `select!` loop whose other branch wins, closed the only connection.
         for _ in 0..50 {
-            while store.pool.num_idle() == 0 {
-                yield_now().await;
-            }
+            until_idle(&store).await;
             let mut acquiring = pin!(store.pool.acquire());
             let acquired = poll_fn(|context| Poll::Ready(acquiring.as_mut().poll(context))).await;
             assert!(matches!(acquired, Poll::Ready(Ok(_))), "{acquired:?}");
@@ -281,6 +291,46 @@ mod tests {
 
         let still_there = sqlx::query("SELECT x FROM kept");
         still_there.fetch_all(&store.pool).await?;
+        Ok(())
+    }
+
+    /// Otherwise a title that comes in between would not reach the list.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn nobody_else_writes_until_the_list_has_a_new_session()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let store = Store::open(&folder.path().join("sessions.db")).await?;
+        let new = NewSession {
+            id: SessionId("s".to_owned()),
+            agent: AgentKind::Codex,
+            folder: folder.path().to_owned(),
+            model: None,
+            message: MessageId("m".to_owned()),
+            text: "Fix the login".to_owned(),
+            attachments: Vec::new(),
+        };
+        until_idle(&store).await;
+
+        // On a thread of its own, because this one waits for the list.
+        let (watched, (sends, holds)) = (store.clone(), mpsc::channel());
+        let watching = thread::spawn(move || {
+            watched.list.hold(|| {
+                let _ = sends.send(());
+                while watched.pool.num_idle() > 0 {
+                    thread::yield_now();
+                }
+                let begun = Instant::now();
+                while watched.pool.num_idle() == 0 && begun.elapsed() < Duration::from_millis(200) {
+                    thread::yield_now();
+                }
+                watched.pool.num_idle() == 0
+            })
+        });
+        holds.recv()?;
+        Journal::create(&store, &new, Vec::new()).await?;
+
+        let is_kept = watching.join();
+        assert!(matches!(is_kept, Ok(true)), "{is_kept:?}");
         Ok(())
     }
 

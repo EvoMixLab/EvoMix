@@ -5,11 +5,13 @@ import { Conversation } from "../pages/Conversation";
 import { NewSession } from "../pages/NewSession";
 import { Server } from "../pages/Server";
 import type { Source } from "../store/conversation";
-import { page, problem, session, show } from "../store/sessions";
 import { answerQuitting, quitQuestion } from "../store/quitting";
+import { renaming } from "../store/renaming";
+import { page, problem, session, show } from "../store/sessions";
 import { answer, askedAbout } from "../store/trust";
 import { OpeningProblem } from "./OpeningProblem";
 import { QuitQuestion } from "./QuitQuestion";
+import { RenameDialog } from "./RenameDialog";
 import { Sidebar } from "./Sidebar";
 import { TrustQuestion } from "./TrustQuestion";
 
@@ -67,6 +69,7 @@ function Screens(props: Required<ShellProps>) {
           <Gallery onBack={() => show({ name: "server" })} />
         </If>
       </View>
+      <RenameDialog asked={renaming()} />
       <TrustQuestion asked={askedAbout()} onAnswer={answer} />
       <QuitQuestion asked={quitQuestion()} onAnswer={answerQuitting} />
     </View>

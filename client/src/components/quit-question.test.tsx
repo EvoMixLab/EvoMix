@@ -1,6 +1,7 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
-import { openScreens, problem, session } from "../open-screens";
+import { openScreens, openWith, problem, session } from "../open-screens";
+import { calm } from "../requests-for-tests";
 
 const CANCEL = "role:button[Cancel]";
 const STOP = "role:button[Stop and Quit]";
@@ -76,6 +77,28 @@ describe("quitting", () => {
 
     await app.waitUntil(() => app.count(STOP) === 0);
     expect(app.quit()).toBe(false);
+  });
+
+  test("a second Return does not start what waits in the composer", async () => {
+    let starts = 0;
+    const start = () => {
+      starts++;
+      return null;
+    };
+    const options = { sessions: busy(1), answers: { "Host.start": start } };
+    const { app } = await openWith("Fix it", options);
+    await app.keyboard.press("s");
+    expect(app.value("label:What should the agent do?")).toBe("Fix its");
+
+    await app.quitRequest();
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => app.count(STOP) === 0);
+    await app.keyboard.press("enter");
+    expect(starts).toBe(0);
+    await calm(app);
+    await app.keyboard.press("enter");
+
+    await app.waitUntil(() => starts > 0);
   });
 
   test("goes on after No, and asks the next time again", async () => {

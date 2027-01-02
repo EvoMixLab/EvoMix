@@ -5,15 +5,21 @@ import { t } from "nsh/i18n";
 import type { SessionSummary } from "evomix-native";
 import { shortPath } from "../format";
 import { showInFinder } from "../reveal";
+import { askForTitle } from "../store/renaming";
 import { canStop, stopAgent } from "../store/sessions";
 import { Button } from "../ui/button";
-import { Menu, MenuItem } from "../ui/menu";
+import { Menu, MenuItem, MenuSeparator } from "../ui/menu";
 
 /** What is open: its title, who works on it and where, and what else can be done with it. */
 export function SessionHeader(props: { session: SessionSummary }) {
   const detail = () => {
     const { agent, model, folder } = props.session;
     return [t(`agents.${agent}`), model, shortPath(folder)].filter(Boolean).join(t("separator"));
+  };
+  const rename = () => {
+    const { id } = props.session;
+    // The dialog gives the focus back to what has it now, and that is an item that goes away.
+    setTimeout(() => askForTitle(id));
   };
   return (
     <TitleBar class="h-14 border-b border-border">
@@ -44,6 +50,8 @@ export function SessionHeader(props: { session: SessionSummary }) {
             disabled={!canStop(props.session)}
             onSelect={() => void stopAgent(props.session.id)}
           />
+          <MenuSeparator />
+          <MenuItem label={t("rename.ask")} onSelect={rename} />
         </Menu>
       </View>
     </TitleBar>

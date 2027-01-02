@@ -13,8 +13,11 @@ use crate::problem::Problem;
 pub struct SessionSummary {
     /// Names the session.
     pub id: String,
-    /// The first line of the first message that is not empty, at most 80 characters.
+    /// What people see: the title that they have given the session, or else the automatic one.
     pub title: String,
+    /// The first line of the first message that has text or attachments, at most 80 characters. Without text, the
+    /// name of the first attachment.
+    pub automatic_title: String,
     /// What the session is doing.
     pub state: SessionState,
     /// Whether the agent's program is running. Between two turns it is, too.
@@ -61,6 +64,7 @@ impl From<Summary> for SessionSummary {
         Self {
             id: summary.id.0,
             title: summary.title,
+            automatic_title: summary.automatic_title,
             state: summary.state.into(),
             running: summary.running,
             agent: summary.agent.into(),

@@ -23,6 +23,10 @@ export interface TextFieldProps {
   returnSends?: boolean;
   /** It takes the keyboard focus as soon as it shows. */
   autoFocus?: boolean;
+  /** Its whole text is selected when it gets the focus, so that the first key replaces it. */
+  selectsOnFocus?: boolean;
+  /** In characters. The field takes no more. */
+  maxLength?: number;
   placeholder?: string;
   description?: string;
   error?: string | null;
@@ -73,6 +77,8 @@ export function TextField(props: TextFieldProps) {
           value={props.value}
           placeholder={props.placeholder}
           autoFocus={props.autoFocus}
+          selectTextOnFocus={props.selectsOnFocus}
+          maxLength={props.maxLength}
           multiline={multiline()}
           // Return keeps the focus, so that what was sent can be corrected.
           submitBehavior={multiline() && !props.returnSends ? "newline" : "submit"}

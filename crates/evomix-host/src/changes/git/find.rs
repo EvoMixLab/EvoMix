@@ -1,17 +1,22 @@
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 use std::{env, fmt, io};
 
 use tokio::fs;
 use tokio::process::Command;
 use tokio::task::spawn_blocking;
 
-use super::{GitError, failed, run, without_variables};
+use super::{GitError, failed, without_variables};
 use crate::changes::roots::leads_through;
-use crate::output::answer_to;
+use crate::output::{answer_to, answer_within};
 use crate::program::find_in;
 use crate::{Environment, Version};
+
+/// At its first start, the `git` of macOS looks for the developer tools. On a busy computer, that has taken more
+/// than the ten seconds which are enough for everything else.
+const FIRST_START: Duration = Duration::from_secs(30);
 
 /// What macOS has in the place of Git until somebody installs the developer tools.
 const PLACEHOLDER: &str = "/usr/bin/git";
@@ -72,10 +77,13 @@ async fn is_placeholder(git: &Path, folders: &OsStr, root: &Path) -> Result<bool
 pub(super) async fn version_of(git: &Path, environment: &Environment) -> Result<Version, GitError> {
     let mut command = without_variables(git, environment);
     command.arg("--version");
-    let printed = match run("--version", command, Vec::new()).await {
-        Err(GitError::Failed { reason, .. }) => return Err(no_version(git, &reason)),
-        Err(GitError::TimedOut) => return Err(no_version(git, &"it took too long")),
-        printed => printed?.output,
+    let printed = match answer_within(FIRST_START, &mut command, Vec::new()).await {
+        Ok(ended) if ended.status.success() => ended.output,
+        Ok(ended) => return Err(no_version(git, &ended.failure())),
+        Err(error) if error.kind() == io::ErrorKind::TimedOut => {
+            return Err(no_version(git, &"it took too long"));
+        }
+        Err(error) => return Err(no_version(git, &error)),
     };
     let text = String::from_utf8_lossy(&printed);
     version_in(&text).ok_or_else(|| {

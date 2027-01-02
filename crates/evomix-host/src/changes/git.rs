@@ -163,11 +163,7 @@ pub(super) async fn run(
     if ended.status.success() {
         return Ok(ended);
     }
-    let mut reason = ended.last_errors();
-    if reason.is_empty() {
-        reason = ended.status.to_string();
-    }
-    Err(failed(name, reason))
+    Err(failed(name, ended.failure()))
 }
 
 pub(super) fn failed(command: &'static str, reason: String) -> GitError {

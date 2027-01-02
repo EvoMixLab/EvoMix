@@ -98,6 +98,13 @@ impl List {
         self.change_listed(session, |listed| listed.given_title = title);
     }
 
+    /// Nobody can change the list while this runs.
+    #[cfg(test)]
+    pub fn hold<T>(&self, work: impl FnOnce() -> T) -> T {
+        let _reading = self.0.borrow();
+        work()
+    }
+
     fn change_listed(&self, session: &SessionId, change: impl FnOnce(&mut Listed)) {
         self.0.send_if_modified(|sessions| {
             let mut all = sessions.listed.iter_mut();
