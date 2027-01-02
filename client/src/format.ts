@@ -73,12 +73,27 @@ export function tenths(number: number) {
 /** "1,234" */
 export const formatCount = (count: number) => formats().whole.format(count);
 
-/** A name from elsewhere for a place between quotation marks, which it must not end. */
-export const quoted = (name: string) => name.replace(/["\u201c-\u201f\u2033\uff02]/g, "'");
+const APOSTROPHES = "'`\u00b4\u02b9\u02bc\u2018-\u201b\u2032\u2035\uff07\uff40";
+const QUOTES =
+  "\"\u02ba\u02dd\u02ee\u05f4\u201c-\u201f\u2033\u2036\u275d\u275e\u3003\u301d-\u301f\uff02";
+/** What looks like a quotation mark. Two apostrophes do, too. */
+const ENDS = new RegExp(
+  `[${APOSTROPHES}]*[${QUOTES}][${APOSTROPHES}${QUOTES}]*|[${APOSTROPHES}]{2,}`,
+  "g",
+);
 
-/** A name from elsewhere. One that has blanks could go on like a sentence of EvoMix. */
+/** A name from elsewhere for a place between quotation marks, which it must not seem to end. */
+export const quoted = (name: string) => name.replace(ENDS, "'");
+
+/** Blanks of every kind, and letters that show nothing. */
+const BLANK = /[\p{Z}\p{C}\u115f\u1160\u2800\u3164\uffa0]/u;
+
+/** Whether a name from elsewhere could go on like a sentence of EvoMix. */
+export const hasBlank = (name: string) => BLANK.test(name);
+
+/** A name from elsewhere, between quotation marks if it has blanks. */
 export const named = (name: string) =>
-  name.includes(" ") ? t("named", { name: quoted(name) }) : name;
+  hasBlank(name) ? t("named", { name: quoted(name) }) : name;
 
 /** "one, two" */
 export const list = (texts: readonly string[]) => formats().list.format(texts);

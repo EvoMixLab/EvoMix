@@ -190,6 +190,14 @@ describe("a request", () => {
     expect(app.count("role:button[Show All]")).toBe(0);
   });
 
+  test("says if a field or a detail is empty", async () => {
+    const empty = { name: exact("content"), value: exact("") };
+    const { has } = await openOne(tool({ input: [empty], details: [empty] }));
+
+    expect(has("Empty")).toBe(true);
+    expect(has("content is empty")).toBe(true);
+  });
+
   test("for more rights says what they are and how long they count", async () => {
     const { title, has } = await openOne(
       asks("rights", {

@@ -178,6 +178,7 @@
     "dangerouslyDisableSandbox": "Without the sandbox",
     "timeout": "Time limit: %{time}",
     "detail": "%{name}: %{value}",
+    "emptyDetail": "%{name} is empty",
     "allowOnce": "Allow Once",
     "allowSession": "Allow for This Session",
     "approve": "Approve Plan",
@@ -574,6 +575,7 @@
     "failed": "Failed",
     "refused": "Refused",
     "stopped": "Stopped",
+    "empty": "Empty",
     "moreBelow": "More Below"
   },
   "attachment": {

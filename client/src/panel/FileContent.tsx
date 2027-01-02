@@ -37,7 +37,9 @@ export function FileContent(props: FileContentProps) {
   return (
     <View class="gap-1.5">
       <View class="flex-row flex-wrap items-center gap-x-3 gap-y-1">
-        <MarkedText pieces={path()} />
+        <Named names={[props.file.path]}>
+          <MarkedText pieces={path()} />
+        </Named>
         <If when={!isReplaced()}>
           <Count file={props.file} />
         </If>

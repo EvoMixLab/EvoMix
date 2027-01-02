@@ -7,7 +7,7 @@ import { MarkedText } from "../ui/exact-text";
 import { Warning } from "../ui/warning";
 import { wholePath } from "./file-text";
 import { flow, plain, shortName } from "./names";
-import { gapOf, Line, says, Shown, Words } from "./parts";
+import { gapOf, Line, Named, says, Shown, Words } from "./parts";
 import { PlanContent } from "./PlanContent";
 import type { RequestContentProps } from "./RequestContent";
 
@@ -91,7 +91,9 @@ function Tool(props: { request: OpenRequest; onShowAll: () => void }) {
 function Path(props: { path: Exact }) {
   return (
     <View class="gap-1.5">
-      <MarkedText pieces={wholePath(props.path)} />
+      <Named names={[props.path]}>
+        <MarkedText pieces={wholePath(props.path)} />
+      </Named>
       <If when={props.path.hasMarks}>
         <Warning message={t("ui.hasHidden")} />
       </If>

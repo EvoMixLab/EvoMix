@@ -2,7 +2,7 @@ import { Text, View } from "nsh";
 import type { JSX } from "nsh";
 import { t } from "nsh/i18n";
 import type { Exact } from "evomix-native";
-import { size } from "../format";
+import { hasBlank, size } from "../format";
 import { ExactText } from "../ui/exact-text";
 import type { ExactGap } from "../ui/exact-text";
 import { plain } from "./names";
@@ -31,7 +31,7 @@ export interface NamedProps {
 
 /** A line with names. One that has blanks could go on like a line of EvoMix, so it gets the bar. */
 export function Named(props: NamedProps) {
-  const hasBlanks = () => props.names.some((name) => name && plain(name).includes(" "));
+  const hasBlanks = () => props.names.some((name) => name && hasBlank(plain(name)));
   return (
     <View
       class={hasBlanks() ? BAR : "max-w-full"}
