@@ -10,6 +10,8 @@ import {
   exact,
   file,
   files,
+  isInComposer,
+  isOnTitle,
   openPanel,
   PANEL,
   reachAllow,
@@ -17,15 +19,27 @@ import {
   shows,
   stepBack,
 } from "../requests-for-tests";
+import { LARGE, PICTURE, withPicture } from "../rows-for-tests";
 
 const ALLOW_KEYS = "mod+alt+enter";
 const FIELD = "label:What should Codex do instead?";
+const ONE_WORKS = "role:dialog[An agent is still working]";
 const two = { 2: command(), 3: command({ text: exact("ls") }) };
 
 /** Takes down what VoiceOver would say. */
 const listening = (said: string[]) => ({
   modules: { nsh: { announce: (text: string) => said.push(text) } },
 });
+
+/** Asks whether to quit, which stands in front of the panel until the person cancels. */
+async function askToQuit(app: App) {
+  await app.quitRequest();
+  await app.waitFor(ONE_WORKS);
+  return async () => {
+    await app.press(`${ONE_WORKS} >> role:button[Cancel]`);
+    await app.waitFor(ONE_WORKS, { state: "gone" });
+  };
+}
 
 /** Opens the field for what the agent should do instead. */
 async function writeReason(app: App) {
@@ -34,20 +48,6 @@ async function writeReason(app: App) {
   await app.press("role:menuitem[Refuse with a Reason…]");
   await app.waitFor(FIELD);
   await calm(app);
-}
-
-/** The first stop of Tab after the title shows the panel larger, if no other request is open. */
-async function isOnTitle(app: App) {
-  await app.keyboard.press("tab");
-  await app.keyboard.press("enter");
-  return app.count("role:button[Show Smaller]") === 1;
-}
-
-/** Whether the next key goes into the text field of the composer. */
-async function isInComposer(app: App) {
-  const before = app.value(COMPOSER) ?? "";
-  await app.keyboard.press("x");
-  return app.value(COMPOSER) === `${before}x`;
 }
 
 describe("the focus", () => {
@@ -143,6 +143,124 @@ describe("the focus", () => {
     expect(await isOnTitle(app)).toBe(true);
   });
 
+  test("goes to the title when the way to the request before is turned off", async () => {
+    const { app, wait } = await openPanel({ ...two, 5: command({ text: exact("rm") }) });
+
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "ls"));
+    await app.keyboard.press("tab");
+    await wait([3, 5]);
+    await app.waitUntil(() => shows(app, "1 of 2"));
+
+    // The first stop after the title leads to the next request.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "rm"));
+  });
+
+  test("goes to the title once the question is gone behind which its button has gone", async () => {
+    const { app, wait } = await openPanel(two);
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    const cancel = await askToQuit(app);
+
+    await wait([2]);
+    await cancel();
+
+    expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("goes to the title once the question is gone behind which its button is off", async () => {
+    const { app, wait } = await openPanel({ ...two, 5: command({ text: exact("rm") }) });
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "ls"));
+    await app.keyboard.press("tab");
+    const cancel = await askToQuit(app);
+
+    await wait([3, 5]);
+    await cancel();
+
+    // The first stop after the title leads to the next request.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "rm"));
+  });
+
+  test("stays with somebody who writes after a button has gone behind a question", async () => {
+    const asked = { ...two, 5: command({ text: exact("rm") }) };
+    const { app, wait } = await openPanel(asked, { open: [2, 3] });
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    const cancel = await askToQuit(app);
+    await wait([2]);
+    await cancel();
+    await app.type(COMPOSER, "Al");
+
+    await wait([2, 5]);
+    await wait([5]);
+    await app.waitUntil(() => shows(app, "rm"));
+    await app.keyboard.press("l");
+
+    expect(app.value(COMPOSER)).toBe("All");
+  });
+
+  test("follows a reason into the composer once the question in front of it is gone", async () => {
+    const { app, wait } = await openPanel({ 2: command() });
+    await writeReason(app);
+    await app.type(FIELD, "We use pnpm");
+    const cancel = await askToQuit(app);
+
+    await wait([]);
+    await app.waitUntil(() => app.value(COMPOSER) === "We use pnpm");
+    await cancel();
+
+    expect(await isInComposer(app)).toBe(true);
+  });
+
+  test("stays with somebody who has gone on before the host has the answer", async () => {
+    let arrive = () => {};
+    const takes = () => new Promise<null>((resolve) => (arrive = () => resolve(null)));
+    const { app } = await openPanel(two, { takes });
+    await calm(app);
+    await app.keyboard.press(ALLOW_KEYS);
+    await app.press("role:button[Next Request]");
+    await app.type(COMPOSER, "Al");
+
+    arrive();
+    await app.waitFor("role:button[Previous Request]", { state: "gone" });
+    await app.keyboard.press("l");
+
+    expect(app.value(COMPOSER)).toBe("All");
+  });
+
+  test("waits while somebody looks at a large picture before the host has the answer", async () => {
+    let arrive = () => {};
+    const takes = () => new Promise<null>((resolve) => (arrive = () => resolve(null)));
+    const { app } = await openPanel({ 2: command() }, { rows: [withPicture(1)], takes });
+    await calm(app);
+    await app.press("role:button[Refuse]");
+    await app.press(PICTURE);
+    await app.waitFor(LARGE);
+
+    arrive();
+    await app.waitFor(PANEL, { state: "gone" });
+    await app.keyboard.press("x");
+    expect(app.value(COMPOSER) ?? "").toBe("");
+    await app.press(`${LARGE} >> role:button[Close]`);
+    await app.waitFor(LARGE, { state: "gone" });
+
+    // Codex waits for a message after a refusal.
+    expect(await isInComposer(app)).toBe(true);
+  });
+
   test("goes to the title when there is nothing more to show", async () => {
     const cut = exact("first", { missing: 118_500, original: null });
     const answer = async (_session: string, _number: number, whole: boolean) => {
@@ -195,12 +313,14 @@ describe("VoiceOver", () => {
       listening(said),
     );
 
-    await app.waitUntil(() => said.length > 0);
-    await app.press("role:button[Next Request]");
     await app.waitUntil(() => said.length > 1);
+    await app.press("role:button[Next Request]");
+    await app.waitUntil(() => said.length > 2);
     await calm(app);
 
     expect(said).toEqual([
+      // The line above the list says this before somebody opens the session.
+      "1 session needs an answer",
       "Codex wants to run a command: npm test",
       "Codex wants to change 2 files: src/cookie.ts, b.ts",
     ]);

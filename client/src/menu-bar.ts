@@ -4,6 +4,7 @@ import { t } from "nsh/i18n";
 import { reopenWindow } from "./store/quitting";
 import { decision, isCovered } from "./store/requests";
 import { canStop, page, session, show, stopAgent } from "./store/sessions";
+import { goToNext, waiting } from "./store/waiting";
 
 /** Each does the same as a button of the request on the screen. */
 const ALLOW_KEYS = "mod+alt+enter";
@@ -20,6 +21,7 @@ export function showMenus() {
   const isInView = () => lifecycle() !== "background" && !isCovered();
   /** What the person can decide. */
   const decidable = computed(() => (isInView() ? decision() : null));
+  const canGoToNext = computed(() => waiting().length > 0 && !isCovered());
   const allow = () => untracked(decidable)?.onAllow();
   const refuse = () => untracked(decidable)?.onRefuse();
   // Without a request they still take their keys, so that a late press deletes no text.
@@ -28,6 +30,7 @@ export function showMenus() {
   effect(() => {
     const id = stoppable();
     const buttons = decidable();
+    const isNextOff = !canGoToNext();
     Menu.setApplicationMenu([
       {
         label: t("menuBar.file"),
@@ -64,6 +67,12 @@ export function showMenus() {
             shortcut: REFUSE_KEYS,
             disabled: buttons === null,
             onSelect: refuse,
+          },
+          {
+            label: t("session.nextRequest"),
+            shortcut: "mod+shift+j",
+            disabled: isNextOff,
+            onSelect: goToNext,
           },
         ],
       },

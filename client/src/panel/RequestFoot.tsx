@@ -1,10 +1,8 @@
-import { announce, effect, View } from "nsh";
+import { View } from "nsh";
 import { t } from "nsh/i18n";
-import type { AgentKind, Problem } from "evomix-native";
-import { Unreadable } from "../components/Unreadable";
+import type { AgentKind } from "evomix-native";
 import type { Asked } from "../store/requests";
 import { Button } from "../ui/button";
-import { Notice } from "../ui/notice";
 import { Scrolled } from "../ui/scrolled";
 import type { Answers } from "./answering";
 import { Decisions, ROW } from "./Decisions";
@@ -26,38 +24,19 @@ export interface RequestFootProps {
 
 /** The answer of the person: what to allow and the buttons, or the field for a reason. */
 export function RequestFoot(props: RequestFootProps) {
-  const { asked, answers } = props;
-  // Once a part of it is there, only the whole can be missing.
-  const readAgain = () => void asked.read(asked.content() !== undefined);
-  const why = ({ code, reason }: Problem) =>
-    code === "tooLong"
-      ? t("refusal.tooLong", { agent: t(`agents.${props.agent}`) })
-      : (reason ?? undefined);
   return (
-    <>
-      <If when={asked.gap()}>
-        {(problem) => (
-          <View class="shrink-0 px-4 pb-3">
-            <Unreadable problem={problem()} onTryAgain={readAgain} />
-          </View>
-        )}
-      </If>
-      <If when={asked.failure()}>
-        {(problem) => <NotSent why={why(problem())} />}
-      </If>
-      <If when={asked.content()?.topic === "terminal"} else={<Answer {...props} />}>
-        <View class={`${ROW} border-t border-border`}>
-          <Button
-            label={t("ui.stop")}
-            variant="outline"
-            tooltip={t("session.stopHint")}
-            paused={!answers.isOn()}
-            loading={props.isStopping}
-            onPress={props.onStop}
-          />
-        </View>
-      </If>
-    </>
+    <If when={props.asked.content()?.topic === "terminal"} else={<Answer {...props} />}>
+      <View class={`${ROW} border-t border-border`}>
+        <Button
+          label={t("ui.stop")}
+          variant="outline"
+          tooltip={t("session.stopHint")}
+          paused={!props.answers.isOn()}
+          loading={props.isStopping}
+          onPress={props.onStop}
+        />
+      </View>
+    </If>
   );
 }
 
@@ -82,15 +61,6 @@ function Answer(props: RequestFootProps) {
         takesFocus={hasJustOpened}
       />
     </If>
-  );
-}
-
-function NotSent(props: { why?: string }) {
-  effect(() => announce(t("panel.notSent")));
-  return (
-    <View class="shrink-0 px-4 pb-3">
-      <Notice tone="destructive" title={t("panel.notSent")} text={props.why} />
-    </View>
   );
 }
 

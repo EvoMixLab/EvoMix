@@ -32,7 +32,7 @@ async function openWithRequest(request: OpenRequest) {
   const show = (items: Item[]) => void (shown = items);
   const modules = { "nsh/desktop": { "Menu.setApplicationMenu": show } };
   const items = () =>
-    shown[1]!.submenu!.slice(1).map(({ label, disabled }) => [label, Boolean(disabled)]);
+    shown[1]!.submenu!.slice(1, 3).map(({ label, disabled }) => [label, Boolean(disabled)]);
   return { ...(await openPanel({ 2: request }, { modules })), items };
 }
 
@@ -45,7 +45,13 @@ test("the menus tell the keys", async () => {
 
   expect(items).toEqual([
     ["File", "New Session mod+n"],
-    ["Session", "Stop Agent mod+.", "Allow Once mod+alt+enter", "Refuse mod+alt+backspace"],
+    [
+      "Session",
+      "Stop Agent mod+.",
+      "Allow Once mod+alt+enter",
+      "Refuse mod+alt+backspace",
+      "Go to Next Request mod+shift+j",
+    ],
   ]);
 });
 
@@ -60,6 +66,23 @@ test("Stop Agent is on only while the agent of the open session can be stopped",
   await app.press("role:treeitem[/^Fix the login/]");
   expect(isOff()).toBe(false);
   await tell([session({ running: false })]);
+
+  expect(isOff()).toBe(true);
+});
+
+test("Go to Next Request is on while one is open, and nothing of EvoMix asks first", async () => {
+  const waiting = session({ state: "needsAnswer", running: true, requests: [2], waitsSince: 1 });
+  const { app, tell, menus } = await openWithMenus([session()]);
+  const isOff = () => menus()[1]?.submenu?.at(-1)?.disabled;
+  expect(isOff()).toBe(true);
+
+  await tell([waiting]);
+  expect(isOff()).toBe(false);
+  await app.quitRequest();
+  expect(isOff()).toBe(true);
+  await app.press("role:button[Cancel]");
+  expect(isOff()).toBe(false);
+  await tell([session()]);
 
   expect(isOff()).toBe(true);
 });

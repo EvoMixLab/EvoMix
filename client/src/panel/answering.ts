@@ -5,6 +5,7 @@ import { hasLasted } from "../patience";
 import { isCovered, offerDecision } from "../store/requests";
 import type { Asked, OpenRequests } from "../store/requests";
 import { isStopping } from "../store/sessions";
+import type { PanelFocus } from "./panel-focus";
 
 export type Answers = ReturnType<typeof useAnswers>;
 
@@ -14,9 +15,7 @@ export interface Answering {
   session: () => SessionSummary;
   /** Whether a large picture stands in front of the request. */
   isBehindPicture: () => boolean;
-  /** Gives the focus to the next request, or to the composer if there is none. */
-  passFocus: () => void;
-  focusComposer: () => void;
+  focus: PanelFocus;
 }
 
 const YES: Answer = { kind: "allow", grants: [], reason: null, goesOn: false };
@@ -24,7 +23,7 @@ const NO: Answer = { kind: "refuse", grants: [], reason: null, goesOn: true };
 
 /** What the buttons and the keys of a request do. */
 export function useAnswers(props: Answering) {
-  const { asked, requests, session, isBehindPicture, passFocus, focusComposer } = props;
+  const { asked, requests, session, isBehindPicture, focus } = props;
   const isLaidOut = signal(false);
   const isInFront = () => lifecycle() === "active" && !isCovered() && !isBehindPicture();
   const isCalm = hasLasted(() => isLaidOut() && isInFront());
@@ -39,8 +38,8 @@ export function useAnswers(props: Answering) {
   const give = async (answer: Answer, hasKeys: boolean) => {
     if (!untracked(isOn) || !(await requests.answer(asked, answer))) return;
     // The agent waits for a message now.
-    if (answer.kind === "refuse" && !answer.goesOn) focusComposer();
-    else if (hasKeys) passFocus();
+    if (answer.kind === "refuse" && !answer.goesOn) focus.toComposer();
+    else if (hasKeys) focus.passOn();
   };
   const allow = (hasKeys = false) =>
     void give({ ...YES, grants: [...untracked(asked.checked)] }, hasKeys);

@@ -30,6 +30,9 @@ pub struct SessionSummary {
     pub last_message: f64,
     /// The numbers of its open requests, the oldest first.
     pub requests: Vec<f64>,
+    /// When the oldest of them was asked, in milliseconds since 1970.
+    #[prop(nullable)]
+    pub waits_since: Option<f64>,
 }
 
 /// What a session is doing.
@@ -72,6 +75,7 @@ impl From<Summary> for SessionSummary {
                 .into_iter()
                 .map(|number| number as f64)
                 .collect(),
+            waits_since: summary.waits_since.map(|since| since as f64),
         }
     }
 }

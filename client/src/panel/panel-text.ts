@@ -1,12 +1,12 @@
 import { t } from "nsh/i18n";
 import type { AgentKind, Detail, Exact, OpenRequest, Right } from "evomix-native";
-import { duration, formatCount, list, named, shortPath } from "../format";
+import { duration, formatCount, list, named, quoted, shortPath } from "../format";
 import { spokenText } from "../ui/exact-runs";
 import type { ExactPiece } from "../ui/exact-runs";
 import { title as about, question } from "../components/request-text";
 import type { Subject } from "../components/request-text";
 import { pathPieces, placesOf, wholePath } from "./file-text";
-import { flow, hostName, plain, shortName } from "./names";
+import { flow, hostName, plain, shortName, width } from "./names";
 
 /** With more lines than this, nobody sees at once how many there are. */
 const FEW_LINES = 5;
@@ -29,7 +29,7 @@ const hostOf = ({ topic, address }: OpenRequest, most: number) =>
 function share(request: OpenRequest): number {
   const names = NAMES.flatMap((whose) => request[whose] ?? []).map(plain);
   const all = [...names, hostOf(request, MOST_OF_NAMES)].filter(Boolean);
-  const letters = all.join("").length;
+  const letters = width(all.join(""));
   return letters > MOST_OF_NAMES ? Math.floor(MOST_OF_NAMES / all.length) : letters;
 }
 
@@ -48,12 +48,12 @@ function subject(request: OpenRequest): Subject {
 /** What the agent asks, such as "Codex wants to run a command". */
 export const title = (request: OpenRequest, agent: string) => question(subject(request), agent);
 
-/** The names that the title has no room for, each with what it belongs to. */
+/** The names that the title does not show as they are, each with what it belongs to. */
 export function longNames(request: OpenRequest): string[] {
   const most = share(request);
   return NAMES.flatMap((whose) => {
     const name = request[whose];
-    if (!name || shortName(name, most) === plain(name)) return [];
+    if (!name || quoted(shortName(name, most)) === plain(name)) return [];
     return t(`panel.fullName.${whose}`, { name: plain(name) });
   });
 }
@@ -126,6 +126,7 @@ export function rightText({ kind, place, name }: Right): string {
  */
 export function detailText({ name, value }: Detail): string {
   const said = plain(value);
+  if (said === "") return t("panel.emptyDetail", { name: plain(name) });
   switch (name.original) {
     case "grantRoot":
     case "environmentId":

@@ -2,7 +2,7 @@ import { LoaderCircle } from "lucide";
 import type { IconNode } from "lucide";
 import { computed, Text, View } from "nsh";
 import { Tree } from "nsh/base";
-import type { TreeItem } from "nsh/base";
+import type { TreeItem, TreeRef } from "nsh/base";
 import { Icon } from "./icon";
 import { quick } from "./motion";
 
@@ -40,6 +40,8 @@ export interface ListProps {
   onSelect: (id: string) => void;
   /** What shows while there are no items. */
   empty: string;
+  /** Gets the list, which can have the keyboard focus. */
+  listRef?: (list: TreeRef) => void;
   /** Layout, which gives the list a height. */
   class?: string;
 }
@@ -59,6 +61,7 @@ export function List(props: ListProps) {
   const box = () => `${props.items.length > 0 ? "" : EMPTY_RING} ${props.class ?? ""}`;
   return (
     <Tree
+      ref={props.listRef}
       class={box()}
       accessibilityLabel={props.label}
       items={rows()}

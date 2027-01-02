@@ -1,11 +1,10 @@
-import { cleanup, effect, untracked, View } from "nsh";
-import type { ViewRef } from "nsh";
+import { cleanup, effect, View } from "nsh";
 import type { SessionSummary } from "evomix-native";
 import type { DraftBox } from "../store/drafts";
 import type { OpenRequests } from "../store/requests";
 import type { Rows } from "../store/rows";
-import { FocusHome } from "../ui/focus";
 import { Column } from "../components/Column";
+import { usePanelFocus } from "./panel-focus";
 import { Request } from "./Request";
 
 export interface RequestPanelProps {
@@ -18,50 +17,53 @@ export interface RequestPanelProps {
   room: number;
   /** Whether a large picture stands in front of it. */
   isBehindPicture: boolean;
+  /** Puts that picture away. */
+  onUncover: () => void;
 }
 
 /** What an agent asks, between the conversation and the composer: one request at a time. */
 export function RequestPanel(props: RequestPanelProps) {
   const { requests, rows, box } = props;
-  const focusComposer = FocusHome();
-  const titles = new Map<number, ViewRef>();
+  const focus = usePanelFocus(requests, () => props.isBehindPicture);
   const shown = () => {
     const asked = requests.shown();
     return asked ? [asked] : [];
   };
-  const passFocus = () => {
-    // The next request shows after the one before has gone.
+  effect(() => {
+    requests.shown();
+    queueMicrotask(() => requests.stay());
+  });
+  effect(() => {
+    requests.isInView = !props.isBehindPicture;
+  });
+  cleanup(() => (requests.isInView = false));
+  effect(() => {
+    if (!requests.isSought()) return;
     queueMicrotask(() => {
-      const next = untracked(() => requests.shown());
-      const title = next && titles.get(next.number);
-      if (title) title.focus();
-      else focusComposer();
+      requests.isSought.set(false);
+      props.onUncover();
+      focus.passOn();
     });
-  };
+  });
   keepUnsent(requests, box);
   return (
     <Each of={shown()} key={({ number }) => number}>
-      {(asked) => {
-        const { number } = asked();
-        cleanup(() => titles.delete(number));
-        return (
-          <View class="shrink-0">
-            <Column>
-              <Request
-                asked={asked()}
-                requests={requests}
-                session={props.session}
-                line={rows.request(number)}
-                hasMessage={rows.isMessageWaiting()}
-                room={props.room}
-                isBehindPicture={props.isBehindPicture}
-                titleRef={(title) => titles.set(number, title)}
-                passFocus={passFocus}
-              />
-            </Column>
-          </View>
-        );
-      }}
+      {(asked) => (
+        <View class="shrink-0">
+          <Column>
+            <Request
+              asked={asked()}
+              requests={requests}
+              session={props.session}
+              line={rows.request(asked().number)}
+              hasMessage={rows.isMessageWaiting()}
+              room={props.room}
+              isBehindPicture={props.isBehindPicture}
+              focus={focus}
+            />
+          </Column>
+        </View>
+      )}
     </Each>
   );
 }

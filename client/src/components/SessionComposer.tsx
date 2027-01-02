@@ -19,6 +19,8 @@ export interface SessionComposerProps {
   isToldToWait: boolean;
   /** The agent itself waits for an answer, and gets the text after it. */
   isAgentWaiting: boolean;
+  /** The room above it that nothing needs, or that is missing if it is negative. */
+  spare?: number;
   autoFocus?: boolean;
   /** Gets the text field, which can have the keyboard focus. */
   inputRef: (input: InputRef) => void;
@@ -68,6 +70,7 @@ export function SessionComposer(props: SessionComposerProps) {
               stopHint={t("session.stopHint")}
               onStop={props.onStop}
               onPage={props.onPage}
+              spare={props.spare}
             />
           )}
         </If>

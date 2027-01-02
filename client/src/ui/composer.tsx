@@ -10,6 +10,9 @@ import { quick } from "./motion";
 
 /** The host takes no larger file without a path of its own, so nsh does not read more bytes. */
 const LARGEST_PASTE = 50_000_000;
+/** How high the text field is at least and at most, for two and for seven lines. */
+const LEAST_TEXT = 48;
+const MOST_TEXT = 160;
 
 /** While the agent is at work, Stop shows beside Send. */
 type Stoppable =
@@ -49,6 +52,8 @@ interface ComposerBase {
   hasMore?: boolean;
   /** Gets Page Up and Page Down from the text field. Without it, they move the text. */
   onPage?: (to: "up" | "down") => void;
+  /** The room that the screen has to spare, or lacks if it is negative. A long text scrolls then. */
+  spare?: number;
   /** Gets what is pasted, and returns the text to insert. Without it, a paste inserts its text. */
   onPaste?: (pasted: PasteEvent) => string;
   /** Covers the box while something is dragged over the screen. */
@@ -60,6 +65,12 @@ export function Composer(props: ComposerProps) {
   const actions = useComposerActions(props, () => input);
   // Each look at the property would build all of it again.
   const above = computed(() => props.above);
+  const height = signal(0);
+  // nsh reports both from the same layout. What the text gives away is spare, so their sum stays.
+  const most = () =>
+    props.spare === undefined || height() === 0
+      ? MOST_TEXT
+      : Math.min(MOST_TEXT, Math.max(LEAST_TEXT, height() + props.spare));
   // `focus-within:` would also mark the box while one of its buttons has the focus and its ring.
   const box = () => {
     const edge = actions.typing()
@@ -87,7 +98,9 @@ export function Composer(props: ComposerProps) {
         onFocus={actions.focused}
         onBlur={actions.blurred}
         onCompositionChange={actions.compositionChange}
-        class="max-h-40 min-h-12 px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground"
+        class="px-3 py-2.5 text-sm text-foreground placeholder:text-muted-foreground"
+        style={{ minHeight: LEAST_TEXT, maxHeight: most() }}
+        onLayout={({ bounds }) => height.set(bounds.size.height)}
         accessibilityLabel={props.label}
         placeholder={props.placeholder}
         autoFocus={props.autoFocus}

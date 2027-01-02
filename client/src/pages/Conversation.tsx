@@ -8,15 +8,16 @@ import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
 import { SessionHeader } from "../components/SessionHeader";
 import { troubleTitle } from "../components/Trouble";
+import { PANEL_ROOM } from "../panel/Request";
 import { RequestPanel } from "../panel/RequestPanel";
 import { takesLong } from "../patience";
 import { OpenConversation } from "../store/conversation";
 import type { Source } from "../store/conversation";
 import { draftOf, storeDrafts } from "../store/drafts";
 import type { Draft } from "../store/drafts";
-import { requestsOf } from "../store/requests";
+import { isCovered, requestsOf } from "../store/requests";
 import { isAtWork, isStopping, stopAgent } from "../store/sessions";
-import { FocusHome } from "../ui/focus";
+import { FocusHome, onceUncovered } from "../ui/focus";
 import { goToEnd, turnPage } from "../ui/scroll";
 
 export interface ConversationProps {
@@ -39,6 +40,7 @@ export function Conversation(props: ConversationProps) {
   /** The height between the header and the composer. */
   const room = signal(0);
   let field: InputRef | undefined;
+  const soon = onceUncovered(isCovered);
   const isSlow = takesLong(() => conversation.isRead() || conversation.gap() !== null);
   let list: ListRef | undefined;
   const deliver = ({ message, text }: Draft) => Host.send(id, message, text);
@@ -66,7 +68,9 @@ export function Conversation(props: ConversationProps) {
     void storeDrafts();
   });
   return (
-    <FocusHome.Provider value={() => field?.focus()}>
+    <FocusHome.Provider
+      value={{ passOn: () => soon(() => field?.focus()), isLent: isCovered }}
+    >
       <View class="flex-1">
         <SessionHeader session={props.session} />
         <View
@@ -89,6 +93,7 @@ export function Conversation(props: ConversationProps) {
             box={box}
             room={room()}
             isBehindPicture={conversation.hasLarge()}
+            onUncover={() => conversation.showLarge(null)}
           />
         </View>
         <If when={isSlow()}>
@@ -103,6 +108,7 @@ export function Conversation(props: ConversationProps) {
           isStopping={isStopping(id)}
           isToldToWait={requests.isToldToWait()}
           isAgentWaiting={requests.isAgentWaiting(conversation.rows)}
+          spare={requests.shown() ? room() - PANEL_ROOM : undefined}
           autoFocus={props.hasJustBegun}
           inputRef={(node) => (field = node)}
           onSend={() => void send(box.send(deliver))}

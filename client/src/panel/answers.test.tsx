@@ -284,6 +284,25 @@ describe("several requests", () => {
     expect(shows(app, "1 of 2") && shows(app, "npm test")).toBe(true);
   });
 
+  test("leave the older one where it is when a newer one comes", async () => {
+    const answer = async (app: App) => {
+      await calm(app);
+      await app.press(ALLOW);
+    };
+    // The later one has its answer, or it has ended without one.
+    for (const end of [answer, async () => {}]) {
+      const { app, wait } = await openPanel(three, { open: [2, 3] });
+      await app.press("role:button[Next Request]");
+      await end(app);
+      await wait([2]);
+      await app.waitUntil(() => shows(app, "npm test"));
+
+      await wait([2, 5]);
+
+      expect(shows(app, "1 of 2") && shows(app, "npm test")).toBe(true);
+    }
+  });
+
   test("leave the one that somebody has gone to while an answer was on its way", async () => {
     let arrive = (_problem: null) => {};
     const waiting = new Promise<null>((resolve) => (arrive = resolve));

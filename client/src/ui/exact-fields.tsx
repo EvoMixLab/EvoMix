@@ -1,4 +1,5 @@
 import { Text, View } from "nsh";
+import { t } from "nsh/i18n";
 import { ExactBox } from "./exact-box";
 import { GappedPieces, isMarked } from "./exact-text";
 import type { GappedPiecesProps } from "./exact-text";
@@ -22,7 +23,12 @@ export function ExactFields(props: ExactFieldsProps) {
           <View class="flex-row gap-3">
             <Text class="w-24 text-sm text-muted-foreground">{field().name}</Text>
             <View class="flex-1 gap-2">
-              <GappedPieces pieces={field().pieces} gap={field().gap} />
+              <If
+                when={field().pieces.length > 0 || field().gap}
+                else={<Text class="text-sm text-muted-foreground">{t("ui.empty")}</Text>}
+              >
+                <GappedPieces pieces={field().pieces} gap={field().gap} />
+              </If>
             </View>
           </View>
         )}

@@ -121,6 +121,25 @@ fn three_requests_in_two_sessions_stay_apart() -> TestResult {
 }
 
 #[test]
+fn the_session_that_has_waited_longest_comes_first() -> TestResult {
+    let world = World::new(&[])?;
+    world.work_before("say again")?;
+    let mut app = asked(&world, "ask to run: touch one.txt")?;
+    app.press("role:treeitem[/^say again, /]")?;
+    until_answered(&mut app)?;
+    app.type_text(COMPOSER, "ask to run: touch two.txt")?;
+    app.press_key("enter")?;
+    app.expect(&format!("{PANEL} >> text:touch two.txt"))?;
+
+    app.press("role:button[Server]")?;
+    app.press("role:button[2 sessions need an answer]")?;
+    app.expect(&format!("{PANEL} >> text:touch one.txt"))?;
+    app.press_key("cmd+shift+j")?;
+    app.expect(&format!("{PANEL} >> text:touch two.txt"))?;
+    Ok(())
+}
+
+#[test]
 fn a_refusal_ends_the_turn_with_all_that_it_asks() -> TestResult {
     let world = World::new(&[])?;
     let two = "ask to run: touch one.txt\nask to run: touch two.txt";

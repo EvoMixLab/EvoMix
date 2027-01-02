@@ -31,3 +31,14 @@ export function hasLasted(holds: () => boolean) {
   });
   return () => isHeld() && isCalm();
 }
+
+/** Runs something once in the time of a double click, whose second click would do more. */
+export function oncePerDoubleClick(run: () => void) {
+  let hasRun = false;
+  return () => {
+    if (hasRun) return;
+    hasRun = true;
+    setTimeout(() => (hasRun = false), CALM);
+    run();
+  };
+}
