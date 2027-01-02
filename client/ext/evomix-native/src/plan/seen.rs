@@ -105,9 +105,12 @@ impl Source<'_> {
                 Some(first) => self.number(first + place)?,
                 None => self.dot()?,
             }
+            let around = self.begin_item();
             self.check_box(item.checked, first.is_some())?;
             self.expect_quote();
-            self.blocks(&item.children, inset)
+            self.blocks(&item.children, inset)?;
+            self.end_item(around);
+            Ok(())
         })
     }
 
@@ -164,6 +167,8 @@ impl Source<'_> {
 
     fn rows(&mut self, table: &Table) -> Seen {
         self.begin_block();
+        // A line below an item can be the head of a table in it.
+        self.begin_line()?;
         let has_frame = self.next() == Some('|');
         self.row(&table.head, Self::bold_text)?;
         self.begin_block();
