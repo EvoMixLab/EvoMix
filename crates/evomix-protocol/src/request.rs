@@ -223,6 +223,6 @@ pub enum Grant {
     },
     /// Reading in these folders.
     Folders(Vec<String>),
-    /// From now on, these folders count like the one of the session: for reading, and for `FileChanges`.
+    /// From now on, these folders count like the one of the session, for reading and for changes.
     MoreFolders(Vec<String>),
 }
