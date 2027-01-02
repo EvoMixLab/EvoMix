@@ -38,6 +38,7 @@ export const NO_HOST = {
   "Host.send": null,
   "Host.request": { request: null, problem: null },
   "Host.answer": null,
+  "Host.rename": null,
   "Host.stop": null,
   "Host.close": async () => null,
 };
@@ -85,6 +86,7 @@ export function session(change: Partial<SessionSummary> = {}): SessionSummary {
   return {
     id: "s1",
     title: "Fix the login",
+    automaticTitle: "Fix the login",
     state: "finished",
     running: false,
     agent: "codex",

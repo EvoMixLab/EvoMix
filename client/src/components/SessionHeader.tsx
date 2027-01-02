@@ -5,9 +5,10 @@ import { t } from "nsh/i18n";
 import type { SessionSummary } from "evomix-native";
 import { shortPath } from "../format";
 import { showInFinder } from "../reveal";
+import { askForTitle } from "../store/renaming";
 import { canStop, stopAgent } from "../store/sessions";
 import { Button } from "../ui/button";
-import { Menu, MenuItem } from "../ui/menu";
+import { Menu, MenuItem, MenuSeparator } from "../ui/menu";
 
 /** What is open: its title, who works on it and where, and what else can be done with it. */
 export function SessionHeader(props: { session: SessionSummary }) {
@@ -44,6 +45,8 @@ export function SessionHeader(props: { session: SessionSummary }) {
             disabled={!canStop(props.session)}
             onSelect={() => void stopAgent(props.session.id)}
           />
+          <MenuSeparator />
+          <MenuItem label={t("rename.ask")} onSelect={() => askForTitle(props.session.id)} />
         </Menu>
       </View>
     </TitleBar>

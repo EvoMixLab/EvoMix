@@ -57,6 +57,15 @@
     "tryAgain": "Try Again",
     "notSaved": "EvoMix could not save what the agent did, so it stopped the agent."
   },
+  "rename": {
+    "ask": "Rename…",
+    "title": "Rename Session",
+    "field": "Title",
+    "hint": "Leave it empty for the automatic title.",
+    "cancel": "Cancel",
+    "yes": "Rename",
+    "failed": "EvoMix could not save the title."
+  },
   "tool": {
     "input": "Input",
     "output": "Output",

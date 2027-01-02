@@ -5,6 +5,7 @@ mod conversation;
 mod leaving;
 mod new_session;
 mod opening;
+mod renaming;
 mod requests;
 #[path = "../../../../../crates/evomix-host/tests/stand-in/mod.rs"]
 mod stand_in;

@@ -4,7 +4,8 @@ import { openScreens, session } from "../open-screens";
 import { allowed, calm, command, openPanel, sameCommand } from "../requests-for-tests";
 
 interface Item {
-  label: string;
+  /** A separator has none. */
+  label?: string;
   shortcut?: string;
   disabled?: boolean;
   submenu?: Item[];
@@ -20,14 +21,19 @@ async function openWithMenus(sessions: SessionSummary[]) {
 
 test("the menus tell the keys", async () => {
   const { menus } = await openWithMenus([]);
-  const items = menus().map(({ label, submenu }) => [
-    label,
-    ...submenu!.map((item) => `${item.label} ${item.shortcut}`),
-  ]);
+  const keys = ({ label, shortcut }: Item) => [label, shortcut].filter(Boolean).join(" ");
+  const items = menus().map(({ label, submenu }) => [label, ...submenu!.map(keys)]);
 
   expect(items).toEqual([
     ["File", "New Session mod+n"],
-    ["Session", "Stop Agent mod+.", "Allow Once mod+alt+enter", "Refuse mod+alt+backspace"],
+    [
+      "Session",
+      "Stop Agent mod+.",
+      "Allow Once mod+alt+enter",
+      "Refuse mod+alt+backspace",
+      "",
+      "Rename…",
+    ],
   ]);
 });
 
@@ -42,6 +48,23 @@ test("Stop Agent is on only while the agent of the open session can be stopped",
   await app.press("role:treeitem[/^Fix the login/]");
   expect(isOff()).toBe(false);
   await tell([session({ running: false })]);
+
+  expect(isOff()).toBe(true);
+});
+
+test("Rename is on while a session is open, and nothing of EvoMix asks first", async () => {
+  const { app, menus } = await openWithMenus([session()]);
+  const isOff = () => menus()[1]?.submenu?.at(-1)?.disabled;
+  expect(isOff()).toBe(true);
+
+  await app.press("role:treeitem[/^Fix the login/]");
+  expect(isOff()).toBe(false);
+  await app.press("role:button[More]");
+  await app.press("role:menuitem[Rename…]");
+  expect(isOff()).toBe(true);
+  await app.press("role:button[Cancel]");
+  expect(isOff()).toBe(false);
+  await app.press("role:button[Server]");
 
   expect(isOff()).toBe(true);
 });
@@ -67,7 +90,7 @@ test("the menu Session says what the buttons of the open request say", async () 
     { modules },
   );
   const items = () =>
-    shown[1]!.submenu!.slice(1).map(({ label, disabled }) => [label, Boolean(disabled)]);
+    shown[1]!.submenu!.slice(1, 3).map(({ label, disabled }) => [label, Boolean(disabled)]);
 
   await app.waitUntil(() => !items()[0]![1]);
   expect(items()).toEqual([["Allow Once", false], ["Refuse", false]]);
@@ -92,4 +115,20 @@ test("the menu Session says what the buttons of the open request say", async () 
 
   expect(given).toEqual([[2, allowed(0)]]);
   expect(items()).toEqual([["Allow Once", true], ["Refuse", true]]);
+});
+
+test("the keys of a request are off while its session gets a new title", async () => {
+  let shown: Item[] = [];
+  const show = (items: Item[]) => void (shown = items);
+  const modules = { "nsh/desktop": { "Menu.setApplicationMenu": show } };
+  const { app } = await openPanel({ 2: command() }, { modules });
+  const areOff = () => shown[1]!.submenu!.slice(1, 3).map(({ disabled }) => Boolean(disabled));
+  await app.waitUntil(() => !areOff()[0]);
+
+  await app.press("role:button[More]");
+  await app.press("role:menuitem[Rename…]");
+  expect(areOff()).toEqual([true, true]);
+  await app.press("role:button[Cancel]");
+
+  expect(areOff()).toEqual([false, false]);
 });

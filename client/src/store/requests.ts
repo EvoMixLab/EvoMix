@@ -4,6 +4,7 @@ import { Host } from "evomix-native";
 import type { Answer, OpenRequest, Problem } from "evomix-native";
 import { mistake } from "./mistake";
 import { quitQuestion } from "./quitting";
+import { renaming } from "./renaming";
 import { session } from "./sessions";
 import { askedAbout } from "./trust";
 
@@ -131,7 +132,8 @@ export function requestsOf(session: string): OpenRequests {
 }
 
 /** Whether a question of EvoMix stands in front of the request. */
-export const isCovered = () => askedAbout() !== null || quitQuestion() !== null;
+export const isCovered = () =>
+  askedAbout() !== null || quitQuestion() !== null || renaming() !== null;
 
 /** The two buttons with which a person decides, for the menus and their keys. */
 export interface Decision {

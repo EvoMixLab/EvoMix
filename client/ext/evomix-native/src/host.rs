@@ -115,6 +115,14 @@ impl Host {
             .err()
     }
 
+    /// Gives a session a title. An empty one brings the automatic title back.
+    pub async fn rename(session: String, title: String) -> Option<Problem> {
+        let session = SessionId(session);
+        ask(|host| async move { host.rename(&session, &title).await })
+            .await
+            .err()
+    }
+
     /// Stops the agent of a session, and returns when it is gone.
     pub async fn stop(session: String) {
         if let Some(host) = opened() {
