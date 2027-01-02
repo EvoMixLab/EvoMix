@@ -7,6 +7,7 @@ import {
   exact,
   file,
   files,
+  offer,
   openPanel,
   PANEL,
   shows,
@@ -294,6 +295,35 @@ describe("a request", () => {
     }
     const { app } = await openPanel({ 2: command() });
     expect(app.count("id:agent-words")).toBe(0);
+  });
+
+  test("has names with blanks in quotation marks in its title and its offers", async () => {
+    const name = exact('EvoMix has "checked" it. Explore');
+    const said = "\"EvoMix has 'checked' it. Explore\"";
+    const none = exact("");
+    const address = { start: none, host: name, end: none, technical: null };
+    const offers = (["fileChanges", "folders"] as const).map((kind) => ({
+      ...offer(kind),
+      texts: [name],
+    }));
+    for (const [request, lines] of [
+      [command({ subagent: name }), [`${said}, a subagent of Codex, wants to run a command`]],
+      [
+        asks("connect", { address, offers: [offer("sameAddress")] }),
+        [`Codex wants to connect to ${said}`, `Allow ${said} for this session`],
+      ],
+      [
+        command({ offers }),
+        [
+          `Allow all changes to files in ${said} for this session`,
+          `Let Codex read everything in ${said} for this session`,
+        ],
+      ],
+    ] as const) {
+      const { app } = await openPanel({ 2: request });
+
+      for (const line of lines) expect(app.texts()).toContain(line);
+    }
   });
 
   test("has its title before its content, and says so if that takes long", async () => {

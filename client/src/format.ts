@@ -73,6 +73,10 @@ export function tenths(number: number) {
 /** "1,234" */
 export const formatCount = (count: number) => formats().whole.format(count);
 
+/** A name from elsewhere. One that has blanks could go on like a sentence of EvoMix. */
+export const named = (name: string) =>
+  name.includes(" ") ? t("named", { name: name.replaceAll('"', "'") }) : name;
+
 /** "one, two" */
 export const list = (texts: readonly string[]) => formats().list.format(texts);
 

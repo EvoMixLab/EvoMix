@@ -42,7 +42,7 @@ export const command = (change: Partial<OpenRequest> = {}): OpenRequest => ({
   reason: null,
   refusals: { endsTurn: true, goesOn: true, withReason: true },
   text: exact("npm test"),
-  hidesParts: false,
+  markdown: null,
   folder: exact("/code/web-shop"),
   shell: exact("/bin/zsh"),
   target: null,

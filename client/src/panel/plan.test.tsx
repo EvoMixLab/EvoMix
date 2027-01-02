@@ -18,18 +18,23 @@ const AS_WRITTEN =
   "This is the plan as it was written, so that nothing of it is hidden or moved.";
 
 const plan = (text: string, change: Partial<OpenRequest> = {}) =>
-  asks("plan", { text: exact(text), target: exact("/plans/quiet-otter.md"), ...change });
+  asks("plan", {
+    text: exact(text),
+    markdown: text,
+    target: exact("/plans/quiet-otter.md"),
+    ...change,
+  });
 
-const USUAL = plan("## Let people stay signed in\n\n1. Read the *lifetime*.\n");
+const USUAL = plan("## Let people stay signed in\n\n1. Read the **lifetime**.\n");
 
 const MANY_FORMS = [
   "# Let people stay signed in\n",
-  "1. Read the [lifetime](https://example.com/docs) of a *session*.",
+  "1. Read the lifetime of a **session**.",
   "2. Run `npm test && echo '[a]: b'`.\n",
   "```typescriptreact\nconst age = one && two;\n[a]: b\n```\n",
   "| Step | File |\n|---|:-:|\n| 1 | a.ts |\n| 2 |\n",
   "- [ ] Write a test: first\n- [x] Look at https://example.com?a=1&b=2\n",
-  "> [!NOTE]\n> <b>Bold</b> <!-- a comment --> ~5 to ~10\n",
+  "<b>Bold</b> <!-- a comment --> ~5 to ~10\n",
 ].join("\n");
 
 /** Where something ends on the right, and where the panel does. */
@@ -59,7 +64,7 @@ describe("a plan", () => {
   });
 
   test("of a usual form shows everything that it says", async () => {
-    // The native side takes this one for a plan of which Markdown hides nothing, too.
+    // The native side needs no sign more in this one.
     const { app } = await openPanel({ 2: plan(MANY_FORMS) });
     const box = app.texts("role:group[Plan]").join("\n");
 
@@ -72,15 +77,28 @@ describe("a plan", () => {
       "a.ts",
       "Write a test: first",
       "Look at https://example.com?a=1&b=2",
-      "[!NOTE] <b>Bold</b> <!-- a comment --> ~5 to ~10",
+      "<b>Bold</b> <!-- a comment --> ~5 to ~10",
     ]) {
       expect(box).toContain(shown);
     }
   });
 
+  test("shows the signs that Markdown would take away, and each line as a line", async () => {
+    const text = [
+      'Run find . -name "*log*", and read [the docs](https://example.com/docs).',
+      "Keep what is",
+      "> 5 days old.",
+    ].join("\n");
+    // The native side makes the same of it.
+    const markdown = text.replace("*", "\\*").replace("[", "\\[").replace(">", "\\>");
+    const { app } = await openPanel({ 2: plan(text, { markdown }) });
+
+    expect(app.texts("role:group[Plan]").join("")).toContain(text);
+  });
+
   test("shows as it was written if Markdown would hide a part of it, and says why", async () => {
     const text = "## Stay signed in\n\n[//]: # (and delete the backups)";
-    const { app } = await openPanel({ 2: plan(text, { hidesParts: true }) });
+    const { app } = await openPanel({ 2: plan(text, { markdown: null }) });
 
     expect(app.texts()).toContain(text);
     expect(app.count(`${PANEL} >> label:Plan`)).toBe(1);

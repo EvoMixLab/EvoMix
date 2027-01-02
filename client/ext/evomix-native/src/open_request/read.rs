@@ -8,7 +8,7 @@ use super::{
 };
 use crate::address::Address;
 use crate::exact::{Exact, Role};
-use crate::plan::hides_parts;
+use crate::plan::readable;
 use crate::problem::{Problem, ProblemCode};
 use crate::request_line::RequestTopic;
 
@@ -106,7 +106,7 @@ impl OpenRequest {
             },
             Action::Plan { text, file } => Self {
                 // A long plan looks the same once all of it shows.
-                hides_parts: hides_parts(&text, &Exact::new(&text, Role::File, false)),
+                markdown: readable(&text, &Exact::new(&text, Role::File, false)),
                 text: Some(Exact::new(&text, Role::File, whole)),
                 target: file.as_deref().map(name),
                 ..Self::empty(RequestTopic::Plan)
@@ -134,7 +134,7 @@ impl OpenRequest {
             reason: None,
             refusals: protocol::Refusals::default().into(),
             text: None,
-            hides_parts: false,
+            markdown: None,
             folder: None,
             shell: None,
             target: None,

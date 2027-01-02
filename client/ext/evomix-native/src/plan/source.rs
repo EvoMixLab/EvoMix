@@ -1,274 +1,152 @@
-//! Reads the source of a plan next to what Markdown makes of it.
+//! A plan from which one sign after the other is taken.
 
-use nsh_base::text_view::{Block, CodeBlock, Document, Inline, ListItem, Table, TableCell};
-
-use super::words::{BLANKS, is_apart, is_clear_link, is_edge, is_slanted, plain_text};
-
-/// So wide, in points, is a plan in the smallest window.
-const ROOM: usize = 288;
-/// A text needs so much of it, and so does a column of a table, half of it for its frame.
-const TEXT: usize = 168;
-const COLUMN: usize = 48;
-/// So far to the right begins what is in a list or in a quote, and so much further for each digit
-/// more of a number.
-const LIST: usize = 21;
-const DIGIT: usize = 11;
-const QUOTE: usize = 16;
-
-/// Whether people see all of a plan: each character, in the same order, or what a mark such as "##"
-/// does. Only the address of a link shows once the pointer rests on it.
-pub fn shows_all(plan: &str, document: &Document) -> bool {
-    let mut source = Source {
-        rest: plan,
-        last: None,
-        is_line_new: true,
-    };
-    document.footnotes.is_empty() && source.blocks(&document.blocks, 0) && source.is_over()
-}
-
-/// What is left of the source. Each part of the document takes what it comes from, and returns false
-/// if something else comes next.
-struct Source<'a> {
-    rest: &'a str,
-    /// The character before the rest.
-    last: Option<char>,
+/// What has come of a plan, and which signs of it people would not see.
+pub struct Source<'a> {
+    plan: &'a str,
+    /// Everything before this place has come.
+    at: usize,
+    /// How far to the right the block begins.
+    column: usize,
     /// Nothing but the signs of quotes and lists has come in this line, so that ">" is one, too.
     is_line_new: bool,
+    /// Nothing of the block has come, so that lines can end in front of it.
+    is_block_new: bool,
+    gone: Vec<usize>,
 }
 
-impl Source<'_> {
-    fn blocks(&mut self, blocks: &[Block], inset: usize) -> bool {
-        inset + TEXT <= ROOM && blocks.iter().all(|block| self.block(block, inset))
+impl<'a> Source<'a> {
+    pub fn new(plan: &'a str) -> Self {
+        Self {
+            plan,
+            at: 0,
+            column: 0,
+            is_line_new: true,
+            is_block_new: true,
+            gone: Vec::new(),
+        }
     }
 
-    fn block(&mut self, block: &Block, inset: usize) -> bool {
-        match block {
-            Block::Paragraph { content, .. } => self.inlines(content),
-            Block::Heading { content, .. } => self.heading(content),
-            Block::List {
-                ordered,
-                start,
-                items,
-                ..
-            } => self.list(ordered.then_some(*start as usize), items, inset),
-            // Its signs pass with the blanks.
-            Block::Blockquote { children, .. } => self.blocks(children, inset + QUOTE),
-            Block::CodeBlock(code) => self.code_block(code),
-            Block::Table(table) => self.table(table, inset),
-            Block::Rule => {
-                self.pass_blanks();
-                self.pass(&['-', '*', '_', ' ', '\t']) > 2
-            }
+    /// The places of the signs that people would not see.
+    pub fn gone(self) -> Vec<usize> {
+        self.gone
+    }
+
+    pub fn place(&self) -> usize {
+        self.at
+    }
+
+    pub fn back_to(&mut self, place: usize) {
+        self.at = place;
+    }
+
+    /// What has come since this place.
+    pub fn since(&self, place: usize) -> &str {
+        &self.plan[place..self.at]
+    }
+
+    pub fn rest(&self) -> &str {
+        &self.plan[self.at..]
+    }
+
+    pub fn next(&self) -> Option<char> {
+        self.rest().chars().next()
+    }
+
+    pub fn last(&self) -> Option<char> {
+        self.plan[..self.at].chars().next_back()
+    }
+
+    /// Whether the next line begins at most as far to the right as its block.
+    pub fn is_in_column(&self) -> bool {
+        self.here() <= self.column
+    }
+
+    fn here(&self) -> usize {
+        self.at - self.plan[..self.at].rfind('\n').map_or(0, |end| end + 1)
+    }
+
+    /// People would not see these signs, which have come already.
+    pub fn miss_since(&mut self, place: usize, count: usize) {
+        self.gone.extend(place..place + count);
+    }
+
+    /// People would not see the next sign, if there is one.
+    pub fn miss_next(&mut self) {
+        let is_sign = |letter: Option<char>| letter.is_some_and(|sign| sign.is_ascii_punctuation());
+        let before = self.plan[..self.at].trim_end_matches(|last: char| last.is_alphanumeric());
+        // "&amp;" begins with the letter that it stands for.
+        if !is_sign(self.next()) && before.ends_with('&') {
+            self.at = before.len() - 1;
+        }
+        if is_sign(self.next()) {
+            self.gone.push(self.at);
+        }
+    }
+
+    pub fn is_blank(&self) -> bool {
+        match self.next() {
+            Some(' ' | '\t' | '\r') => true,
+            Some('\n') => self.is_block_new,
+            Some('>') => self.is_line_new,
             _ => false,
         }
     }
 
-    fn heading(&mut self, content: &[Inline]) -> bool {
-        self.pass_blanks();
-        let has_sign = self.pass(&['#']) > 0;
-        let is_shown = self.inlines(content);
-        if !has_sign {
-            self.pass_blanks();
-            self.pass(&['=', '-']);
+    pub fn pass_blank(&mut self) {
+        match self.next() {
+            // The sign of a quote can also say that something is larger.
+            Some('>') => self.gone.push(self.at),
+            Some('\n') => self.is_line_new = true,
+            _ => {}
         }
-        is_shown
+        self.at += 1;
     }
 
-    /// `first` is the number of the first item, if they have numbers.
-    fn list(&mut self, first: Option<usize>, items: &[ListItem], inset: usize) -> bool {
-        let last = first.map_or(0, |first| first + items.len());
-        let digits = last.saturating_sub(1).max(1).ilog10() as usize;
-        let inset = inset + LIST + digits * DIGIT;
-        items.iter().enumerate().all(|(place, item)| {
-            self.pass_blanks();
-            let has_sign = match first {
-                Some(first) => {
-                    self.take(&(first + place).to_string()) && self.pass(&['.', ')']) == 1
-                }
-                // "+" can stand for something new, and would be the same dot as "-".
-                None => self.pass(&['-', '*']) == 1,
-            };
-            self.is_line_new = true;
-            // A check box shows in the place of a number.
-            let is_clear = has_sign && (first.is_none() || item.checked.is_none());
-            is_clear && self.check_box(item.checked) && self.blocks(&item.children, inset)
-        })
-    }
-
-    fn check_box(&mut self, checked: Option<bool>) -> bool {
-        let Some(is_checked) = checked else {
-            return true;
-        };
-        self.pass_blanks();
-        let begins = self.take("[");
-        self.pass_blanks();
-        begins && (!is_checked || self.pass(&['x', 'X']) == 1) && self.take("]")
-    }
-
-    fn code_block(&mut self, code: &CodeBlock) -> bool {
-        self.pass_blanks();
-        let fence = self.next().unwrap_or_default();
-        if !matches!(fence, '`' | '~') {
-            return self.text(&code.code);
-        }
-        let mut words = code.language.iter().chain(&code.meta);
-        let is_shown = self.pass(&[fence]) > 2
-            && words.all(|words| self.words(words))
-            && self.text(&code.code);
-        self.pass_blanks();
-        self.pass(&[fence]);
-        is_shown
-    }
-
-    fn table(&mut self, table: &Table, inset: usize) -> bool {
-        inset + table.head.len() * COLUMN <= ROOM
-            && self.row(&table.head)
-            && self.pass(&['|', ':', '-', ' ', '\t']) > 0
-            && table.rows.iter().all(|row| self.row(row))
-    }
-
-    fn row(&mut self, cells: &[TableCell]) -> bool {
-        let is_shown = cells.iter().all(|cell| {
-            self.pass_borders();
-            self.inlines(&cell.content)
-        });
-        self.pass_borders();
-        is_shown
-    }
-
-    fn pass_borders(&mut self) {
-        self.pass_blanks();
-        while self.pass(&['|']) > 0 {
-            self.pass_blanks();
-        }
-    }
-
-    fn inlines(&mut self, content: &[Inline]) -> bool {
-        content.iter().all(|inline| self.inline(inline))
-    }
-
-    fn inline(&mut self, inline: &Inline) -> bool {
-        match inline {
-            Inline::Text { text } => self.words(text),
-            Inline::Code { code } => self.code(code),
-            Inline::Emphasis { content } => self.stressed("*", content),
-            Inline::Strong { content } => self.stressed("**", content),
-            Inline::Strikethrough { content } => {
-                self.pass_blanks();
-                self.take("~~") && self.inlines(content) && self.take("~~")
-            }
-            Inline::Link {
-                url,
-                title: None,
-                content,
-            } => self.link(url, content),
-            Inline::Break => true,
-            _ => false,
-        }
-    }
-
-    /// A tab far to the right is drawn as nothing, and the words around it seem to be one.
-    fn words(&mut self, shown: &str) -> bool {
-        !shown.contains('\t') && self.text(shown)
-    }
-
-    fn code(&mut self, code: &str) -> bool {
-        self.pass_blanks();
-        let signs = self.pass(&['`']);
-        let is_shown = signs > 0 && self.words(code);
-        self.pass_blanks();
-        is_shown && self.pass(&['`']) == signs
-    }
-
-    /// Markdown also takes the stars out of "tmp/*.log and cache/*.log", and underscores out of
-    /// "__init__.py". So stars count only around whole words, and underscores never.
-    fn stressed(&mut self, stars: &str, content: &[Inline]) -> bool {
-        self.pass_blanks();
-        // Of a single star, people see slanted letters, and macOS has no Chinese ones.
-        let has_effect = stars.len() > 1 || plain_text(content).contains(is_slanted);
-        has_effect
-            && is_apart(self.last, "([\"'|*~>", stars)
-            && self.take(stars)
-            && is_edge(self.next(), "([\"'`*$#@", stars)
-            && self.inlines(content)
-            && is_edge(self.last, ")]\"'`*.,:;!?%", stars)
-            && self.take(stars)
-            && self.is_word_over(stars)
-    }
-
-    fn is_word_over(&self, stars: &str) -> bool {
-        // A dot can end a sentence, and it can begin the next part of a name.
-        let rest = self.rest.trim_start_matches(['.', ',', ':', ';', '!', '?']);
-        is_apart(rest.chars().next(), ")]\"'|*~", stars)
-    }
-
-    fn link(&mut self, address: &str, content: &[Inline]) -> bool {
-        self.pass_blanks();
-        if self.take("<") {
-            return self.inlines(content) && self.take(">");
-        }
-        if !self.take("[") {
-            return self.inlines(content);
-        }
-        let is_shown = is_clear_link(&plain_text(content), address) && self.inlines(content);
-        self.pass_blanks();
-        is_shown && self.take("](") && self.take(address) && self.take(")")
-    }
-
-    /// Blanks can be others, because lines of the source do not end where lines on the screen do.
-    fn text(&mut self, shown: &str) -> bool {
-        let mut letters = shown.chars().filter(|letter| !BLANKS.contains(letter));
-        letters.all(|letter| {
-            // A line of code can begin with ">", too.
-            while !self.rest.starts_with(letter) && self.is_blank() {
-                self.step();
-            }
-            self.rest.starts_with(letter) && self.step()
-        })
-    }
-
-    fn is_blank(&self) -> bool {
-        self.rest.starts_with(BLANKS) || (self.is_line_new && self.rest.starts_with('>'))
-    }
-
-    fn pass_blanks(&mut self) {
+    pub fn pass_blanks(&mut self) {
         while self.is_blank() {
-            self.step();
+            self.pass_blank();
         }
     }
 
-    fn next(&self) -> Option<char> {
-        self.rest.chars().next()
+    /// Lines can end before the next letter.
+    pub fn expect_block(&mut self) {
+        self.is_block_new = true;
     }
 
-    /// Returns how many of these signs have passed.
-    fn pass(&mut self, signs: &[char]) -> usize {
+    /// Passes also the ends of lines.
+    pub fn begin_block(&mut self) {
+        self.expect_block();
+        self.pass_blanks();
+    }
+
+    /// A ">" behind the sign of a list is that of a quote.
+    pub fn expect_quote(&mut self) {
+        self.is_line_new = true;
+    }
+
+    /// Returns how many of these signs have come.
+    pub fn pass(&mut self, signs: &[char]) -> usize {
         let mut count = 0;
-        while self.rest.starts_with(signs) && self.step() {
+        while self.rest().starts_with(signs) {
+            self.step();
             count += 1;
         }
         count
     }
 
-    fn take(&mut self, sign: &str) -> bool {
-        self.rest.starts_with(sign) && sign.chars().all(|_| self.step())
+    pub fn take(&mut self, sign: &str) -> bool {
+        let is_next = self.rest().starts_with(sign);
+        if is_next {
+            sign.chars().for_each(|_| self.step());
+        }
+        is_next
     }
 
-    /// Returns false at the end.
-    fn step(&mut self) -> bool {
-        let mut letters = self.rest.chars();
-        let Some(letter) = letters.next() else {
-            return false;
-        };
-        self.rest = letters.as_str();
-        self.last = Some(letter);
-        let is_still_new = self.is_line_new && matches!(letter, ' ' | '\t' | '>');
-        self.is_line_new = letter == '\n' || is_still_new;
-        true
-    }
-
-    fn is_over(&mut self) -> bool {
-        self.pass_blanks();
-        self.rest.is_empty()
+    fn step(&mut self) {
+        if self.is_block_new {
+            self.column = self.here();
+        }
+        (self.is_block_new, self.is_line_new) = (false, false);
+        self.at += self.next().map_or(0, char::len_utf8);
     }
 }

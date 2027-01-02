@@ -47,7 +47,10 @@ export interface MarkdownProps {
   text: string;
   /** The text is still arriving, so what it leaves open is shown as it will look closed. */
   streaming?: boolean;
-  /** Code and tables are as wide as the text, so that nothing in them is out of sight. */
+  /**
+   * Nothing is out of sight: code and tables are as wide as the text, and each line of the source is
+   * a line of its own.
+   */
   wraps?: boolean;
 }
 
@@ -77,6 +80,7 @@ export function Markdown(props: MarkdownProps) {
         streaming: props.streaming ?? false,
         // Of a word such as "[!WARNING]", only an icon would show.
         alerts: !props.wraps,
+        preserveLineBreaks: props.wraps ?? false,
       }}
       onLinkPress={({ url }) => void openLink(url)}
       selectable
