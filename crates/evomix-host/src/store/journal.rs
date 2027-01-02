@@ -2,7 +2,7 @@ use std::os::unix::ffi::OsStrExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use evomix_protocol::{Request, SessionState};
-use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
+use sqlx::{Connection, QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
 use super::attachments::{claim, missing};
@@ -50,10 +50,14 @@ impl Journal {
         };
         let mut standing = Standing::new(SessionState::Working);
         standing.add(1, &first, now());
-        let number = insert_session(&store.pool, new, &standing, first)
+        // Kept until the list has the session too, or else a title that comes in between would not reach it there.
+        let acquired = store.pool.acquire().await;
+        let mut connection = acquired.map_err(|error| store.broken(error))?;
+        let number = insert_session(&mut connection, new, &standing, first)
             .await
             .map_err(|error| error.told(store))?;
         store.list.add(new, &standing);
+        drop(connection);
         store.news.add(&new.id, Ok(number));
         let progress = Progress { number, end: None };
         Ok(Self {
@@ -307,12 +311,12 @@ fn now() -> u64 {
 
 /// Stores a new session with its first event, and returns the number of that.
 async fn insert_session(
-    pool: &SqlitePool,
+    connection: &mut SqliteConnection,
     new: &NewSession,
     standing: &Standing,
     first: Event,
 ) -> Result<u64, Unstored> {
-    let mut transaction = pool.begin().await?;
+    let mut transaction = connection.begin().await?;
     let query = "INSERT INTO session \
                  (id, agent, folder, running, title, state, model, last_message) \
                  VALUES (?, ?, ?, 1, ?, ?, ?, ?)";
