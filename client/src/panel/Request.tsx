@@ -20,7 +20,7 @@ const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
 const LEAST = 280;
 /**
- * So much of what is asked stays in view, or a third of the room if that is less, except while
+ * So much of what is asked stays in view, or a fifth of the room if that is less, except while
  * somebody writes a reason.
  */
 const LEAST_CONTENT = 96;
@@ -107,7 +107,7 @@ export function Request(props: RequestProps) {
           />
           <Scrolled
             shrink={FIRST}
-            least={asked.reason() === null ? Math.min(LEAST_CONTENT, props.room / 3) : 0}
+            least={asked.reason() === null ? Math.min(LEAST_CONTENT, props.room / 5) : 0}
             contentClass="px-4 pb-3"
             turnRef={(way) => (turn = way)}
           >

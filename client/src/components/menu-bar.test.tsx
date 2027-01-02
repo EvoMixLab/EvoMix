@@ -107,7 +107,8 @@ test("the menu Session says what the buttons of the open request say", async () 
 });
 
 test("the keys of a request are off while a message of EvoMix stands in front of it", async () => {
-  const markdown = "Read <file:///etc/hosts> first.";
+  const address = "https://example.com/notes";
+  const markdown = `Read ${address} first.`;
   const plan = asks("plan", { text: exact(markdown), markdown });
   const { app, items } = await openWithRequest(plan);
   const seen: unknown[] = [];
@@ -117,7 +118,8 @@ test("the keys of a request are off while a message of EvoMix stands in front of
   });
   await app.waitUntil(() => !items()[0]![1]);
 
-  await app.press("text:file:///etc/hosts");
+  await app.failOpenUrls(address);
+  await app.press(`text:${address}`);
 
   const off = [["Allow Once", true], ["Refuse", true]];
   expect(seen).toEqual([["This link was not opened", ...off]]);

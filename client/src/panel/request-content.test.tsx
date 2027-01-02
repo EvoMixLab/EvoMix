@@ -11,6 +11,7 @@ import {
   openPanel,
   PANEL,
   shows,
+  tool,
 } from "../requests-for-tests";
 import { message, request } from "../rows-for-tests";
 
@@ -311,6 +312,21 @@ describe("a request", () => {
       [
         asks("connect", { address, offers: [offer("sameAddress")] }),
         [`Codex wants to connect to ${said}`, `Allow ${said} for this session`],
+      ],
+      [
+        tool({ tool: name, offers: [offer("sameTool")] }),
+        [`Codex wants to use ${said} of "github"`, `Allow ${said} of "github" for this session`],
+      ],
+      [
+        tool({ server: name, offers: [offer("sameTool")] }),
+        [
+          `Codex wants to use "create_issue" of ${said}`,
+          `Allow "create_issue" of ${said} for this session`,
+        ],
+      ],
+      [
+        tool({ server: null, tool: name, offers: [offer("sameTool")] }),
+        [`Codex wants to use ${said}`, `Allow ${said} for this session`],
       ],
       [
         command({ offers }),

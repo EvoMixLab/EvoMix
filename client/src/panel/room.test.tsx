@@ -78,17 +78,19 @@ describe("the panel", () => {
     const none = exact("");
     const address = { start: none, host: name("d"), end: none, technical: null };
     const connect = { address, protocol: exact("https"), offers: [offer("sameAddress")] };
-    for (const asked of [
-      tool({ subagent: name("a"), server: name("b"), tool: name("c") }),
-      asks("connect", { ...connect, subagent: name("a") }),
-      asks("connect", connect),
-    ]) {
+    const plan = { text: exact("Read it."), subagent: name("a") };
+    for (const [asked, allow] of [
+      [tool({ subagent: name("a"), server: name("b"), tool: name("c") }), ALLOW],
+      [asks("connect", { ...connect, subagent: name("a") }), ALLOW],
+      [asks("connect", connect), ALLOW],
+      [asks("plan", plan), "role:button[Approve Plan]"],
+    ] as const) {
       for (const open of [[2], [2, 3]]) {
         const { app } = await openPanel({ 2: asked, 3: asked }, { width: 720, open });
         await app.setViewport(720, 480);
-        await app.waitFor(ALLOW);
+        await app.waitFor(allow);
 
-        for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
+        for (const part of [REFUSE, allow]) expect(isInPanel(app, part)).toBe(true);
         expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
       }
     }
