@@ -1,19 +1,17 @@
 use std::collections::BTreeSet;
 use std::fs::File;
 use std::path::Path;
+use std::sync::Arc;
 
 use super::Work;
 use super::disk::{is_missing, on_disk};
 use super::index::{Index, set_back};
-use super::look::{Seen, are_same, look, look_again};
+use super::look::{Seen, are_same, is_any_there, look, look_again};
 use super::spelling::{Spelling, second_names};
 use super::status::Found;
 use crate::changes::git::run;
 use crate::changes::settings::disk_ignores_capitals;
 use crate::changes::{GitError, ObjectId, RepoPath};
-
-/// How many times the host tries it, because files can come and go while Git reads them.
-const TRIES: usize = 5;
 
 /// What has to happen to the index.
 #[derive(Default)]
@@ -46,13 +44,14 @@ impl Changes {
 impl Index {
     /// Brings it up to date with the files on the disk, and names all of them.
     pub async fn update(&mut self, work: &mut Work) -> Result<ObjectId, GitError> {
-        let mut tries = 1;
         loop {
-            let is_last = tries >= TRIES;
-            match self.take_in(work, is_last).await {
-                Ok(true) => break,
-                Err(error) if is_last => return Err(error),
-                _ => tries += 1,
+            work.tries += 1;
+            match self.take_in(work).await {
+                Ok(true) if !work.can_begin_again() || !self.is_known_again().await? => break,
+                // As a new file, Git could ignore it now, or give it another name.
+                Ok(true) => self.copy_again().await?,
+                Err(error) if work.is_last_try() => return Err(error),
+                _ => {}
             }
         }
         let tree = self.write_tree().await?;
@@ -66,14 +65,14 @@ impl Index {
         Ok(tree)
     }
 
-    /// Returns whether that was all. A file that has gone since Git has seen it can have another name now, so only
-    /// the last try goes on without it: in some folders, files come and go all the time.
-    async fn take_in(&mut self, work: &mut Work, is_last: bool) -> Result<bool, GitError> {
+    /// Returns whether that was all. What has gone since Git has seen it can have another name now.
+    async fn take_in(&mut self, work: &mut Work) -> Result<bool, GitError> {
         let found = self.status().await?;
         let changed = self.look(found.changed, look).await?;
         let new = self.look(found.new, look).await?;
         let has_gone = |(_, seen): &(_, Seen)| matches!(seen, Seen::Nothing);
-        if !is_last && changed.iter().chain(&new).any(has_gone) {
+        let has_gone = found.has_lost_something || changed.iter().chain(&new).any(has_gone);
+        if has_gone && work.can_begin_again() {
             return Ok(false);
         }
         let mut changes = Changes {
@@ -91,15 +90,33 @@ impl Index {
         changes.shows_more = has_removed && (changes.shows_more || self.hides_new_names().await?);
         changes.closed.extend(refused);
         for (path, seen) in self.as_git_writes_them(new).await? {
+            self.added.insert(path.clone());
             changes.add(path, seen);
         }
-        self.apply(&mut changes, is_last).await?;
+        self.apply(&mut changes, !work.can_begin_again()).await?;
         work.gaps.unreadable.extend(changes.closed);
         work.gaps.repositories.extend(found.repositories);
-        // Others can delete a file and write it again, and then it was away only while somebody looked.
-        let gone = self.look(changes.gone, look_again).await?;
-        let is_back = |(_, seen): &(_, Seen)| matches!(seen, Seen::Content | Seen::Closed);
-        Ok(!changes.shows_more && !gone.iter().any(is_back))
+        if work.can_begin_again() && self.is_new_again(changes.gone).await? {
+            return Ok(false);
+        }
+        Ok(!changes.shows_more)
+    }
+
+    /// Whether one of these files is there again, and Git does not know it. Others can delete a file and write it
+    /// again, and then it was away only while somebody looked.
+    async fn is_new_again(&self, gone: Vec<RepoPath>) -> Result<bool, GitError> {
+        let (folder, known) = (self.root.folder.clone(), Arc::clone(&self.gone));
+        on_disk(&self.root.folder, move || {
+            let new = gone.into_iter().filter(|path| !known.contains(path));
+            Ok(is_any_there(&folder, &new.collect()))
+        })
+        .await
+    }
+
+    /// The same for the files that Git knows.
+    async fn is_known_again(&self) -> Result<bool, GitError> {
+        let (folder, gone) = (self.root.folder.clone(), Arc::clone(&self.gone));
+        on_disk(&self.root.folder, move || Ok(is_any_there(&folder, &gone))).await
     }
 
     async fn status(&self) -> Result<Found, GitError> {

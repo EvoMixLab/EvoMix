@@ -16,6 +16,8 @@ pub(super) struct Found {
     pub repositories: BTreeSet<RepoPath>,
     /// The names of what Git could not read, and of what it never takes in.
     pub closed: BTreeSet<Vec<u8>>,
+    /// Git has read the name of something, and then it was not there any more.
+    pub has_lost_something: bool,
 }
 
 impl Found {
@@ -37,7 +39,7 @@ impl Found {
                 return Err(failed("status", format!("it printed {record:?}")));
             }
         }
-        found.closed.extend(closed(&printed.errors));
+        found.read_errors(&printed.errors);
         Ok(found)
     }
 
@@ -62,38 +64,38 @@ impl Found {
         };
         Some(())
     }
-}
 
-/// The names in messages such as `warning: could not open directory 'name/': Permission denied`, and in
-/// `name: Permission denied` of a file that Git knows. A name can also have a line break. In the place of other
-/// signs without a letter, Git prints a question mark.
-fn closed(errors: &[u8]) -> BTreeSet<Vec<u8>> {
-    let speaks = [&b"warning: "[..], b"error: ", b"fatal: ", b"hint: "];
-    let (mut names, mut rest) = (BTreeSet::new(), errors);
-    loop {
-        let (text, behind, has_name) =
-            match rest.strip_prefix(b"warning: could not open directory '") {
-                Some(text) => (text, &b"': "[..], true),
-                None => (
-                    rest,
-                    &b": "[..],
-                    !speaks.iter().any(|start| rest.starts_with(start)),
-                ),
+    /// Takes the names from messages such as `warning: could not open directory 'name/': Permission denied`, or
+    /// `name: Permission denied` for a file that Git knows. A name can also have a line break. In the place of other
+    /// signs without a letter, Git prints a question mark.
+    fn read_errors(&mut self, errors: &[u8]) {
+        let speaks = [&b"warning: "[..], b"error: ", b"fatal: ", b"hint: "];
+        let mut rest = errors;
+        loop {
+            let (text, behind, has_name) =
+                match rest.strip_prefix(b"warning: could not open directory '") {
+                    Some(text) => (text, &b"': "[..], true),
+                    None => (
+                        rest,
+                        &b": "[..],
+                        !speaks.iter().any(|start| rest.starts_with(start)),
+                    ),
+                };
+            let is_behind = |signs: &[u8]| signs == behind;
+            let Some(reason) = text.windows(behind.len()).position(is_behind) else {
+                return;
             };
-        let is_behind = |signs: &[u8]| signs == behind;
-        let Some(reason) = text.windows(behind.len()).position(is_behind) else {
-            return names;
-        };
-        let length = text[reason..].iter().position(|byte| *byte == b'\n');
-        let end = length.map_or(text.len(), |length| reason + length);
-        let name = text[..end].windows(behind.len()).rposition(is_behind);
-        if has_name
-            && let Some(name) = name
-            // Others make and delete folders while Git looks.
-            && &text[name + behind.len()..end] != b"No such file or directory"
-        {
-            names.insert(text[..name].to_vec());
+            let length = text[reason..].iter().position(|byte| *byte == b'\n');
+            let end = length.map_or(text.len(), |length| reason + length);
+            let name = text[..end].windows(behind.len()).rposition(is_behind);
+            if has_name && let Some(name) = name {
+                if &text[name + behind.len()..end] == b"No such file or directory" {
+                    self.has_lost_something = true;
+                } else {
+                    self.closed.insert(text[..name].to_vec());
+                }
+            }
+            rest = text.get(end + 1..).unwrap_or_default();
         }
-        rest = text.get(end + 1..).unwrap_or_default();
     }
 }

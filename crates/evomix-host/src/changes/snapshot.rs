@@ -26,6 +26,8 @@ mod update;
 
 /// How long a snapshot may take, together with waiting for the one before.
 const LIMIT: Duration = Duration::from_secs(10);
+/// How many times the host tries it, because files can come and go while Git reads them.
+const TRIES: usize = 5;
 
 /// The store and the index of one folder, which only EvoMix uses.
 pub struct FolderStore {
@@ -118,6 +120,7 @@ async fn in_time<T>(work: impl Future<Output = Result<T, GitError>>) -> Result<T
 /// What comes together while a snapshot is made.
 struct Work {
     begun: SystemTime,
+    tries: usize,
     gaps: Gaps,
 }
 
@@ -125,8 +128,20 @@ impl Work {
     fn new() -> Self {
         Self {
             begun: SystemTime::now(),
+            tries: 0,
             gaps: Gaps::default(),
         }
+    }
+
+    fn is_last_try(&self) -> bool {
+        self.tries >= TRIES
+    }
+
+    /// Whether to begin again because files have gone meanwhile. In some folders, files come and go all the time, and
+    /// for a large one there is only time for two tries. So in the end, the host goes on without them.
+    fn can_begin_again(&self) -> bool {
+        let passed = self.begun.elapsed().unwrap_or(LIMIT);
+        !self.is_last_try() && passed < LIMIT / 3
     }
 }
 
@@ -151,5 +166,23 @@ impl Gaps {
             gaps.push(SnapshotGap::Unreadable { names });
         }
         gaps
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_snapshot_begins_again_only_while_there_is_time() {
+        let mut work = Work::new();
+        assert!(work.can_begin_again());
+
+        work.begun -= LIMIT / 3;
+        assert!(!work.can_begin_again());
+
+        work.begun = SystemTime::now();
+        work.tries = TRIES;
+        assert!(!work.can_begin_again());
     }
 }

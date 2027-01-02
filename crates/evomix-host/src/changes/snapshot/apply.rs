@@ -1,4 +1,5 @@
 use std::mem::take;
+use std::sync::Arc;
 
 use super::index::{Index, list, name_in};
 use super::look::look_again;
@@ -50,7 +51,14 @@ impl Index {
         self.tree = None;
         let arguments = ["-z", "--index-info"];
         let ended = self.ask("update-index", &arguments, records.text).await?;
-        Ok(refused(&ended))
+        let refused = refused(&ended);
+        let is_taken_out = |path: &&RepoPath| !refused.iter().any(|name| name == path.as_bytes());
+        for path in gone.iter().filter(is_taken_out) {
+            if !self.added.remove(path) {
+                Arc::make_mut(&mut self.gone).insert(path.clone());
+            }
+        }
+        Ok(refused)
     }
 
     /// Takes in files with their contents. Returns the names that Git refuses, such as `.Git`.

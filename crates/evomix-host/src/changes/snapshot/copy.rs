@@ -1,9 +1,12 @@
+use std::collections::BTreeSet;
 use std::fs::{File, Metadata};
 use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use super::disk::{is_missing, named, on_disk, remove_if_there};
 use super::index::{Index, Stamp, set_back};
+use super::look::is_any_there;
 use super::objects::Objects;
 use super::stores::{add_contents, lay_out};
 use crate::changes::git::{ended, failed};
@@ -31,8 +34,15 @@ impl Index {
             commit,
             has_folders: false,
             copied,
+            added: BTreeSet::new(),
+            gone: Arc::default(),
             tree: None,
         })
+    }
+
+    pub async fn copy_again(&mut self) -> Result<(), GitError> {
+        *self = Self::copy(&self.objects, self.root.clone(), self.settings.clone()).await?;
+        Ok(())
     }
 
     /// Whether this index can stay, or has to be copied again. Also brings its rules up to date.
@@ -44,9 +54,11 @@ impl Index {
             return Ok(true);
         };
         let (copied, place) = (self.copied.clone(), self.place.clone());
+        let (folder, gone) = (root.folder.clone(), Arc::clone(&self.gone));
         on_disk(&self.place, move || {
             copy_rules(&git, &place)?;
-            Ok(Stamp::of(&git.own.join("index"))? == copied)
+            let is_same = Stamp::of(&git.own.join("index"))? == copied;
+            Ok(is_same && !is_any_there(&folder, &gone))
         })
         .await
     }

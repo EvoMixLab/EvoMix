@@ -2,7 +2,7 @@
 
 use std::fs::{self, File};
 use std::io::Write;
-use std::os::unix::fs::MetadataExt;
+use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
@@ -78,6 +78,64 @@ async fn a_file_that_is_away_for_a_moment_is_there() -> TestResult {
     Ok(())
 }
 
+/// As a new file, Git would ignore it.
+#[tokio::test]
+async fn a_known_file_that_is_away_for_a_moment_stays_known() -> TestResult {
+    for moment in [
+        ["status", "status"],
+        ["status", "--index-info"],
+        ["--add", "--add"],
+    ] {
+        let lab = Lab::new()?;
+        let shop = lab.repository("shop")?;
+        write(&shop, &[("known.log", "one")])?;
+        lab.commit(&shop)?;
+        write(&shop, &[(".gitignore", "*.log\n"), ("known.log", "two")])?;
+        let git = git_that_misses(&lab, &shop.join("known.log"), moment).await?;
+        let store = lab.store_with(&shop, git).await?;
+
+        let found = taken(&lab, &store).await?;
+
+        let found = found.get("known.log").map(String::as_str);
+        assert_eq!(found, Some("two"), "{moment:?}");
+        assert!(lab.place.join("once").exists(), "{moment:?}");
+    }
+    Ok(())
+}
+
+/// Git knows a file as long as it is in the index of the repository. As a new one, it could be ignored, or have
+/// another name.
+#[tokio::test]
+async fn git_still_knows_a_file_that_comes_back() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let known = [
+        "dist/app.js",
+        "dist/deep/er.js",
+        "dist/link.js",
+        "Docs/a.md",
+    ];
+    write(&shop, &known.map(|name| (name, "one")))?;
+    lab.commit(&shop)?;
+    let ignored = ("dist/new.js", "ignored");
+    write(&shop, &[(".gitignore", "dist/\n"), ignored])?;
+    let store = lab.store(&shop).await?;
+    let before = snapshot_of(&store).await?.tree;
+    assert_eq!(before.as_str(), lab.tree_of_git(&shop)?);
+
+    Lab::shell(&shop, "rm -r dist Docs")?;
+    assert_eq!(taken(&lab, &store).await?.len(), 2);
+
+    let files = [("dist/app.js", "one"), ("dist/deep/er.js", "two")];
+    write(&shop, &files)?;
+    write(&shop, &[ignored, ("docs/a.md", "one")])?;
+    symlink("app.js", shop.join("dist/link.js"))?;
+    let back = snapshot_of(&store).await?.tree;
+    assert_eq!(back.as_str(), lab.tree_of_git(&shop)?);
+    assert_eq!(lab.entries(&back)?.len(), 6);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_file_that_gets_another_name_meanwhile_is_there() -> TestResult {
     for has_looked in [false, true] {
@@ -130,6 +188,32 @@ async fn files_that_go_while_git_reads_them_do_no_harm() -> TestResult {
     let all = expected(&[("file.txt", "two"), ("new.txt", "new")]);
     assert_eq!(found, all);
     assert!(!shop.join("known.tmp").exists());
+    Ok(())
+}
+
+/// Git has read the old name of this folder, and cannot open it any more.
+#[tokio::test]
+async fn a_folder_that_gets_another_name_meanwhile_is_there() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let moving = lab.place.join("moving");
+    write(&moving, &[("new.txt", "new")])?;
+    let script = format!(
+        r#"case " $* " in *" status "*) [ ! -e "{moving}" ] || {{
+  mv "{moving}" "{shop}/moved"
+  echo "warning: could not open directory 'src/': No such file or directory" >&2
+}};; esac"#,
+        moving = moving.display(),
+        shop = shop.display()
+    );
+    let store = lab
+        .store_with(&shop, git_and_then(&lab, &script).await?)
+        .await?;
+
+    let found = taken(&lab, &store).await?;
+
+    let all = expected(&[("file.txt", "one\n"), ("moved/new.txt", "new")]);
+    assert_eq!(found, all);
     Ok(())
 }
 
@@ -297,7 +381,9 @@ case " $* " in *" update-index "*" --stdin "*) [ -e "{done}" ] || {{
         .await?;
     loop {
         let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH)?;
-        sleep(Duration::from_secs(1) - Duration::from_nanos(now.subsec_nanos().into())).await;
+        // On Linux, the times of files can be some milliseconds behind the clock.
+        let rest = Duration::from_millis(1020) - Duration::from_nanos(now.subsec_nanos().into());
+        sleep(rest).await;
         fs::write(&file, "one")?;
         let written = fs::metadata(&file)?.ctime();
 

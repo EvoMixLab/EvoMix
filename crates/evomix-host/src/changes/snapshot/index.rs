@@ -1,7 +1,9 @@
+use std::collections::BTreeSet;
 use std::fs::{File, Metadata};
 use std::io;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use tokio::process::Command;
@@ -26,6 +28,10 @@ pub(super) struct Index {
     pub has_folders: bool,
     /// The repository's index when this one began as its copy.
     pub copied: Option<Stamp>,
+    /// Files that the repository's index does not have.
+    pub added: BTreeSet<RepoPath>,
+    /// Files that it has, and that have gone since. As new ones, Git could ignore them when they come back.
+    pub gone: Arc<BTreeSet<RepoPath>>,
     /// Everything in it, unless something has changed since.
     pub tree: Option<ObjectId>,
 }

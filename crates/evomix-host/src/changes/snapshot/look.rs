@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
@@ -61,6 +62,12 @@ pub(super) fn look_again(folder: &Path, path: &RepoPath) -> Seen {
         _ if is_beyond_a_link(folder, path) => Seen::Nothing,
         seen => seen,
     }
+}
+
+/// Whether one of these files is there again.
+pub(super) fn is_any_there(folder: &Path, gone: &BTreeSet<RepoPath>) -> bool {
+    let mut seen = gone.iter().map(|path| look_again(folder, path));
+    seen.any(|seen| matches!(seen, Seen::Content | Seen::Closed))
 }
 
 pub(super) fn is_beyond_a_link(folder: &Path, path: &RepoPath) -> bool {
