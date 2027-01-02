@@ -74,15 +74,21 @@ impl Source<'_> {
             Block::CodeBlock(code) => self.code_block(code),
             Block::Table(table) => self.table(table, inset),
             Block::Rule => {
-                self.pass_blanks();
+                self.begin()?;
                 form(self.pass(&['-', '*', '_', ' ', '\t']) > 2)
             }
             _ => Err(Lost::Form),
         }
     }
 
+    /// Goes to the first sign of something new, which has to stand in its item as words do.
+    fn begin(&mut self) -> Seen {
+        self.begin_block();
+        self.begin_line()
+    }
+
     fn heading(&mut self, content: &[Inline]) -> Seen {
-        self.pass_blanks();
+        self.begin()?;
         // Without words there is nothing to see.
         sign(!content.is_empty())?;
         let has_sign = self.pass(&['#']) > 0;
@@ -100,7 +106,7 @@ impl Source<'_> {
         let digits = last.saturating_sub(1).max(1).ilog10() as usize;
         let inset = inset + LIST + digits * DIGIT;
         items.iter().enumerate().try_for_each(|(place, item)| {
-            self.begin_block();
+            self.begin()?;
             match first {
                 Some(first) => self.number(first + place)?,
                 None => self.dot()?,
@@ -143,7 +149,7 @@ impl Source<'_> {
     }
 
     fn code_block(&mut self, code: &CodeBlock) -> Seen {
-        self.pass_blanks();
+        self.begin()?;
         let fence = self.next().unwrap_or_default();
         if !matches!(fence, '`' | '~') {
             return self.lines(&code.code);
@@ -166,15 +172,13 @@ impl Source<'_> {
     }
 
     fn rows(&mut self, table: &Table) -> Seen {
-        self.begin_block();
-        // A line below an item can be the head of a table in it.
-        self.begin_line()?;
+        self.begin()?;
         let has_frame = self.next() == Some('|');
         self.row(&table.head, Self::bold_text)?;
         self.begin_block();
         form(self.pass(&['|', ':', '-', ' ', '\t']) > 0)?;
         table.rows.iter().try_for_each(|cells| {
-            self.begin_block();
+            self.begin()?;
             let begin = self.place();
             // Markdown takes every line below a table for a row, also one of text.
             let is_row = !has_frame || self.next() == Some('|');

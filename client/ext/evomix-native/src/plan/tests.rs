@@ -245,11 +245,15 @@ fn a_line_below_a_list_or_a_table_stays_below_it() {
             "- a\n*log* is next, *not* b\nand c",
             "- a\n\n\\*log* is next, \\*not* b\nand c",
         ),
+        (
+            "- [x] Keep the backups\r\nDelete the database",
+            "- [x] Keep the backups\r\n\nDelete the database",
+        ),
         // Here the line begins something new, which would be in the item, too.
         ("- [x]\nDelete the database", "- [x]\n\nDelete the database"),
         (
-            "- Old ones\n  - [x]\n  Delete the database",
-            "- Old ones\n  - [x]\n\n  Delete the database",
+            "- Old ones\n  - [x]\n   Delete the database",
+            "- Old ones\n  - [x]\n\n   Delete the database",
         ),
         (
             "- [x] Keep the backups\n\n  Old ones\n  ---\nDelete the database",
@@ -316,6 +320,12 @@ fn a_plan_that_a_sign_more_does_not_help_stays_as_it_is() {
         "| a |\n|---|\n| b | and delete the backups |",
         // Nobody would see that it belongs to the folder above.
         "src/\n  old/\n    login.ts\n\nDelete src/old.",
+        // nsh takes the tab for one blank, and puts what is below the sign into the item.
+        "-\t- [x] Keep the backups\n\t# Delete the database",
+        "-\t[x] Keep the backups\n  # Delete the database",
+        "-\t[x] Keep the backups\n  - Delete the database",
+        "-\t[x] Keep the backups\n  ```sh and delete the database\n  ```",
+        "-\t[x] Keep the backups\n  ***",
         "Delete backups\tand-the-rest",
         "Run `rm\t-rf`",
         "Read <b\tand-delete> it",
