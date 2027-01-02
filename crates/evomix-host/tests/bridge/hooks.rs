@@ -13,9 +13,18 @@ use crate::stand_in::StandIn;
 
 const DECLINED: &str = "The user declined this tool use.";
 
-/// What Claude Code suggests for a change to a file. EvoMix does not offer it yet.
+/// What Claude Code suggests for a change to a file.
 fn all_changes() -> Value {
     json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}])
+}
+
+/// What the person sees of it.
+fn every_change() -> Vec<Grant> {
+    let commands = ["mkdir", "touch", "rm", "rmdir", "mv", "cp", "sed"];
+    vec![Grant::FileChanges {
+        folders: vec!["/work".to_owned()],
+        commands: commands.map(str::to_owned).to_vec(),
+    }]
 }
 
 /// Claude Code suggests to write its rules into the settings of the project.
@@ -117,14 +126,14 @@ fn commands_and_files() -> Vec<Row> {
             json!({"file_path": "/work/a.txt", "content": "one\n"}),
             all_changes(),
             file("/work/a.txt", EditKind::Create, "@@ -0,0 +1 @@\n+one\n"),
-            Vec::new(),
+            every_change(),
         ),
         (
             "Edit",
             json!({"file_path": "/work/a.txt", "old_string": "one", "new_string": "two"}),
             all_changes(),
             file("/work/a.txt", EditKind::Change, "-one\n+two\n"),
-            Vec::new(),
+            every_change(),
         ),
     ]
 }
@@ -169,7 +178,7 @@ fn reading_and_others() -> Vec<Row> {
             json!({"plan": "1. Build"}),
             json!([]),
             plan,
-            Vec::new(),
+            every_change(),
         ),
         (
             "mcp__github__create_issue",
@@ -186,31 +195,28 @@ fn reading_and_others() -> Vec<Row> {
             json!({"new_source": "x"}),
             all_changes(),
             tool(None, "NotebookEdit", "new_source", "x"),
-            Vec::new(),
+            every_change(),
         ),
     ]
 }
 
 /// Every answer that the request takes, and the decision that it has to become. `yes` is the one for once.
-fn answers(yes: Value, suggestion: &Value, can_last: bool) -> Vec<(Answer, Value)> {
+fn answers(yes: Value, lasting: &Value) -> Vec<(Answer, Value)> {
     let refuse = |reason: Option<&str>, goes_on| Answer::Refuse {
         reason: reason.map(str::to_owned),
         goes_on,
     };
     let denied = |message: &str, interrupt| json!({"behavior": "deny", "message": message, "interrupt": interrupt});
-    let mut answers = vec![
+    let mut for_longer = yes.clone();
+    for_longer["updatedPermissions"] = lasting.clone();
+    for_longer["updatedPermissions"][0]["destination"] = json!("session");
+    vec![
         (refuse(None, false), denied(DECLINED, true)),
         (refuse(None, true), denied(DECLINED, false)),
         (refuse(Some("Not now"), true), denied("Not now", false)),
-    ];
-    if can_last {
-        let mut lasting = yes.clone();
-        lasting["updatedPermissions"] = suggestion.clone();
-        lasting["updatedPermissions"][0]["destination"] = json!("session");
-        answers.push((Answer::Allow { grants: vec![0] }, lasting));
-    }
-    answers.push((Answer::Allow { grants: Vec::new() }, yes));
-    answers
+        (Answer::Allow { grants: vec![0] }, for_longer),
+        (Answer::Allow { grants: Vec::new() }, yes),
+    ]
 }
 
 #[tokio::test]
@@ -222,12 +228,17 @@ async fn every_tool_is_asked_for_and_every_answer_has_its_reply() -> TestResult 
         let server = json!({"name": "github", "source": "user"});
         let server = tool.starts_with("mcp__").then_some(server);
         let hook = json!({"cwd": "/work/client", "tool_name": tool, "tool_input": input,
-            "permission_suggestions": suggestion, "mcp_server": server});
-        let yes = match tool {
-            "ExitPlanMode" => json!({"behavior": "allow", "updatedInput": input}),
-            _ => json!({"behavior": "allow"}),
+            "permission_mode": "default", "permission_suggestions": suggestion,
+            "mcp_server": server});
+        let (yes, lasting) = match tool {
+            // Claude Code suggests nothing with a plan, so the server offers this by itself.
+            "ExitPlanMode" => (
+                json!({"behavior": "allow", "updatedInput": input}),
+                all_changes(),
+            ),
+            _ => (json!({"behavior": "allow"}), suggestion),
         };
-        for (answer, expected) in answers(yes, &suggestion, !grants.is_empty()) {
+        for (answer, expected) in answers(yes, &lasting) {
             let (id, request, before) = session.ask(&hook).await?;
             let Some(Event::ToolStarted { id: call, .. }) = before.last() else {
                 return Err(format!("{tool}: a call in front, not {before:?}").into());
