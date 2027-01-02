@@ -9,7 +9,7 @@ use nsh_testing::Headless;
 use crate::TestResult;
 use crate::world::{PATIENCE, Patient, World};
 
-const COMPOSER: &str = "label:Message Codex";
+pub const COMPOSER: &str = "label:Message Codex";
 const SEND: &str = "role:button[Send]";
 const SEND_AGAIN: &str = "role:button[Send Again]";
 const STOP: &str = "role:button[Stop]";
@@ -17,7 +17,7 @@ const LIST: &str = "id:conversation";
 const TO_END: &str = "role:button[Go to the End]";
 
 /// The app with the session that began with this text.
-fn open(world: &World, text: &str) -> TestResult<Headless> {
+pub fn open(world: &World, text: &str) -> TestResult<Headless> {
     let mut app = world.start()?;
     let line = format!("role:treeitem[/^{text}, /]");
     app.expect(&line)?;

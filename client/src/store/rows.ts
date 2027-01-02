@@ -1,6 +1,14 @@
 import { signal, untracked } from "nsh";
 import type { Signal } from "nsh";
-import type { Blocked, News, RequestNews, Row, RowKind, ToolNews } from "evomix-native";
+import type {
+  Blocked,
+  News,
+  RequestLine,
+  RequestNews,
+  Row,
+  RowKind,
+  ToolNews,
+} from "evomix-native";
 
 /** A row in its place. Only its content changes, and that has a signal of its own. */
 export interface Entry {
@@ -43,6 +51,19 @@ export class Rows {
   has(message: string) {
     this.all();
     return this.#messages.has(message);
+  }
+
+  /** Whether the agent has not taken a message yet. It takes them in their order. */
+  isMessageWaiting(): boolean {
+    const last = this.all().findLast(({ kind }) => kind === "message");
+    return last !== undefined && this.mark(last.row()) === "waiting";
+  }
+
+  /** What the conversation says about the request with this number, which is near its end. */
+  request(number: number): RequestLine | undefined {
+    const find = ({ row }: Entry) => row().requests.find((line) => line.number === number);
+    const found = this.all().findLast(find);
+    return found && find(found);
   }
 
   addEarlier(rows: readonly Row[]) {
