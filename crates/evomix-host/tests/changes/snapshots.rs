@@ -287,18 +287,22 @@ async fn a_folder_with_only_new_files_has_its_new_name() -> TestResult {
 
 /// A name can change only in its capitals, or in how an accent or a letter such as `ß` is written. On many disks,
 /// the old name still leads to the file then, and Git takes the new one for another file. With the setting of such a
-/// disk on one that is different, Git says nothing of the new name.
+/// disk on one that is different, Git says nothing of the new name. And if Git has to put accents together, each
+/// name that the index has in another way is new to it.
 #[tokio::test]
 async fn every_file_has_one_name() -> TestResult {
-    for ignores_capitals in ["true", "false"] {
+    for (ignores_capitals, composes) in [("true", "false"), ("false", "true")] {
         let lab = Lab::new()?;
         let shop = lab.repository("shop")?;
+        lab.git(&shop, &["config", "core.precomposeUnicode", "false"])?;
         write(&shop, &[("Docs/a.txt", "a"), ("Übungen/b.txt", "b")])?;
         write(&shop, &[("übersicht.md", "c"), ("gr\u{fc}n.txt", "d")])?;
-        write(&shop, &[("Straße.md", "f"), ("files.md", "g")])?;
+        write(&shop, &[("Straße.md", "f"), ("one;two.md", "g")])?;
+        write(&shop, &[("ru\u{308}ben.txt", "h"), ("öl.md", "i")])?;
+        fs::hard_link(shop.join("öl.md"), shop.join("also oil.md"))?;
         lab.commit(&shop)?;
         lab.git(&shop, &["config", "core.ignoreCase", ignores_capitals])?;
-        lab.git(&shop, &["config", "core.precomposeUnicode", "false"])?;
+        lab.git(&shop, &["config", "core.precomposeUnicode", composes])?;
         write(&shop, &[("über.txt", "e")])?;
         let store = lab.store(&shop).await?;
         taken(&lab, &store).await?;
@@ -309,7 +313,9 @@ async fn every_file_has_one_name() -> TestResult {
             ("übersicht.md", "Übersicht.md"),
             ("gr\u{fc}n.txt", "gru\u{308}n.txt"),
             ("Straße.md", "STRASSE.md"),
-            ("files.md", "\u{fb01}les.md"),
+            // Another sign that looks the same, for Greek.
+            ("one;two.md", "one\u{37e}two.md"),
+            ("öl.md", "Öl.md"),
             ("über.txt", "Über.txt"),
         ] {
             fs::rename(shop.join(old), shop.join(new))?;
@@ -319,7 +325,7 @@ async fn every_file_has_one_name() -> TestResult {
 
         let mut texts: Vec<&str> = found.values().map(String::as_str).collect();
         texts.sort_unstable();
-        let all = ["a", "b", "c", "d", "e", "f", "g", "one\n"];
+        let all = ["a", "b", "c", "d", "e", "f", "g", "h", "i", "i", "one\n"];
         assert_eq!(texts, all, "{found:?}");
         assert_eq!(taken(&lab, &store).await?, found);
     }

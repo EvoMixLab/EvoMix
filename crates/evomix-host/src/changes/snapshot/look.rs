@@ -17,13 +17,17 @@ pub(super) enum Seen {
     Closed,
 }
 
+/// What tells a file or a folder from all others, whatever its name is.
+pub(super) type Number = (u64, u64);
+
+pub(super) fn number(place: &Path) -> Option<Number> {
+    let about = place.symlink_metadata().ok()?;
+    Some((about.dev(), about.ino()))
+}
+
 /// Whether both are names of the same file.
 pub(super) fn are_same(folder: &Path, paths: [&RepoPath; 2]) -> bool {
-    let number = |path: &RepoPath| {
-        let about = folder.join(path.as_path()).symlink_metadata().ok()?;
-        Some((about.dev(), about.ino()))
-    };
-    let [one, other] = paths.map(number);
+    let [one, other] = paths.map(|path| number(&folder.join(path.as_path())));
     one.is_some() && one == other
 }
 
