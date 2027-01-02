@@ -15,9 +15,9 @@ const HANGING: usize = 64;
 pub(super) const LATE: &str = "it did not answer in time";
 
 /// Does work that looks at files. Clones share the threads.
-#[derive(Clone)]
+#[derive(Debug, Clone)]
 pub(crate) struct Disks {
-    pub(super) threads: Arc<Semaphore>,
+    pub(crate) threads: Arc<Semaphore>,
 }
 
 impl Disks {
@@ -27,12 +27,16 @@ impl Disks {
         }
     }
 
-    /// None if a disk does not answer in time. The work then keeps its thread.
+    /// None if a disk does not answer in time. The work then keeps its thread. A deadline that has
+    /// already passed starts no work at all.
     pub async fn ask<T: Send + 'static>(
         &self,
         deadline: Instant,
         work: impl FnOnce() -> T + Send + 'static,
     ) -> Option<T> {
+        if Instant::now() >= deadline {
+            return None;
+        }
         let threads = self.threads.clone();
         let asking = async {
             let thread = threads.acquire_owned().await;
@@ -161,5 +165,18 @@ mod tests {
         let result: Result<Option<()>, JoinError> = tokio::spawn(asked).await;
 
         assert!(result.is_err_and(|error| error.is_panic()));
+    }
+
+    #[tokio::test]
+    async fn a_deadline_that_has_passed_starts_no_work() {
+        let disks = Disks::new();
+        let (release, wait) = mpsc::channel::<()>();
+        let work = move || {
+            let _ = wait.recv();
+        };
+        assert_eq!(disks.ask(Instant::now(), work).await, None);
+        // Work that had started would hold its thread until the release, so a thread in use shows here.
+        assert_eq!(disks.threads.available_permits(), HANGING);
+        drop(release);
     }
 }

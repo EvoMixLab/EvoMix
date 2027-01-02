@@ -19,7 +19,7 @@ use tokio::time::{Instant, timeout_at};
 
 use self::delivery::{Delivery, Reaction};
 use crate::attachments::Files;
-use crate::disk::Disk;
+use crate::disk::{Disk, batch_deadline};
 use crate::message::Message;
 use crate::process::{Process, Streams};
 use crate::running::{Over, Running};
@@ -75,14 +75,14 @@ pub struct Conversation<A> {
 
 impl<A: Agent> Conversation<A> {
     /// Begins with the messages that the agent does not know. The journal has stored them already.
-    pub fn new(agent: A, setup: &Setup, journal: Journal, unread: Unread) -> Self {
+    pub fn new(agent: A, setup: &Setup, journal: Journal, unread: Unread, disk: Disk) -> Self {
         let mut conversation = Self {
             files: unread.files.clone(),
             looking: None,
             delivery: Delivery::new(agent, unread),
             unsent: VecDeque::new(),
             journal,
-            disk: Disk::new(setup.folder.clone()),
+            disk,
             must_stop: false,
         };
         let first = conversation.delivery.start(setup);
@@ -266,11 +266,13 @@ impl<A: Agent> Conversation<A> {
     }
 
     /// Takes in what the agent wrote, line by line. The disk is looked at for the requests of each line
-    /// before the line is taken in, so the lines keep their order.
+    /// before the line is taken in, so the lines keep their order. The lines that came together share
+    /// one deadline for the disk.
     async fn receive(&mut self, lines: Vec<Vec<u8>>) {
+        let deadline = batch_deadline();
         for line in lines {
             let step = self.delivery.parse(&String::from_utf8_lossy(&line));
-            let checked = self.disk.check(&step).await;
+            let checked = self.disk.check(&step, deadline).await;
             let reaction = self.delivery.take(step, checked);
             self.apply(reaction);
         }
