@@ -229,7 +229,7 @@ async fn late_pre_tool_and_jsonl_registration_pair_without_synthetic_ids() -> Te
         ..receiver_config("acp-live", LONG_EXPIRY)
     };
     let setup =
-        ReceiverSetup::start_with(MockPermissionChannel::new(false), config, AMPLE_QUEUE).await?;
+        ReceiverSetup::start_with(MockPermissionChannel::new(), config, AMPLE_QUEUE).await?;
 
     // PreToolUse may arrive after the permission request, but within the wait that it allows.
     let input = json!({"command": "cargo test"});

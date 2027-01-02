@@ -7,10 +7,11 @@ use serde_json::{Map, Value, json};
 use tempfile::TempDir;
 
 /// Every HTTP hook event routed on `/hook/<token>/<event>` (`SessionStart` arrives via curl POST).
-pub const HOOK_EVENTS: [&str; 13] = [
+pub const HOOK_EVENTS: [&str; 14] = [
     "SessionStart",
     "PreToolUse",
     "PermissionRequest",
+    "Elicitation",
     "PostToolUse",
     "PostToolUseFailure",
     "PermissionDenied",
@@ -24,9 +25,10 @@ pub const HOOK_EVENTS: [&str; 13] = [
 ];
 
 /// Turn-time HTTP hooks (`SessionStart` uses the single command curl bridge instead).
-pub const HTTP_HOOK_EVENTS: [&str; 12] = [
+pub const HTTP_HOOK_EVENTS: [&str; 13] = [
     "PreToolUse",
     "PermissionRequest",
+    "Elicitation",
     "PostToolUse",
     "PostToolUseFailure",
     "PermissionDenied",
@@ -45,7 +47,7 @@ pub const DEFAULT_APPROVAL_EXPIRY_SECS: u64 = 1800;
 /// The file next to the settings file from which `curl` reads its options.
 const BRIDGE_OPTIONS_FILE: &str = "session-start.curl";
 
-/// Extra seconds added to `PermissionRequest.timeout` so HTTP deny wins over hook timeout.
+/// Extra seconds added to the timeout of a hook that waits for a person, so HTTP deny wins over hook timeout.
 pub const PERMISSION_TIMEOUT_MARGIN_SECS: u64 = 60;
 
 /// The agent reads a hook timeout as milliseconds in a 32-bit number, so this value stays below 2^31 ms.
@@ -54,8 +56,8 @@ pub const NO_EXPIRY_TIMEOUT_SECS: u64 = 2_000_000;
 /// Settings timeout in seconds for one hook event. `approval_expiry == 0` disables adapter expiry.
 pub fn hook_timeout_secs(event: &str, approval_expiry: Duration) -> u64 {
     match event {
-        "PermissionRequest" if approval_expiry.is_zero() => NO_EXPIRY_TIMEOUT_SECS,
-        "PermissionRequest" => approval_expiry
+        "PermissionRequest" | "Elicitation" if approval_expiry.is_zero() => NO_EXPIRY_TIMEOUT_SECS,
+        "PermissionRequest" | "Elicitation" => approval_expiry
             .as_secs()
             .saturating_add(PERMISSION_TIMEOUT_MARGIN_SECS),
         "Interrupt" => 30,

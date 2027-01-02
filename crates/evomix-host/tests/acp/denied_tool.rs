@@ -95,7 +95,7 @@ async fn deny_with_our_reason(
 
 #[tokio::test]
 async fn denied_tool_keeps_our_reason_when_jsonl_template_arrives() -> TestResult {
-    let mock = MockPermissionChannel::new(false);
+    let mock = MockPermissionChannel::new();
     let tools = ToolHandle::new(
         SessionId::new(SESSION),
         mock.updates_sender(),
@@ -107,7 +107,7 @@ async fn denied_tool_keeps_our_reason_when_jsonl_template_arrives() -> TestResul
             session_id: SessionId::new(SESSION),
             approval_expiry: Duration::from_secs(1800),
             pairing_wait: Duration::from_millis(50),
-            home: None,
+            ..Default::default()
         },
         mock.clone() as Arc<dyn PermissionChannel>,
         tools.clone(),

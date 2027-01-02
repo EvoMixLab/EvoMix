@@ -1,22 +1,28 @@
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
 
-use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
+use agent_client_protocol::Error as AcpError;
+use agent_client_protocol::v1::schema::{RequestPermissionRequest, ToolCallUpdate};
+use evomix_protocol::Why;
 use serde_json::Value;
 use tokio::sync::{oneshot, watch};
 
+use self::questions::Questions;
 use crate::acp::hook_types::PermissionRequestHook;
+use crate::acp::hooks::HookReceiverConfig;
 use crate::acp::permission_race::{RaceResult, race_request};
 use crate::acp::permissions::{
     CANCELLED_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionChannel, PermissionContext,
-    PermissionTicket, TicketOutcome, deny_decision, is_unsupported_ask_user,
-    multi_question_deny_reply, permission_hook_reply, permission_options, withdrawn_reply,
+    PermissionRequestHandle, PermissionTicket, TicketOutcome, deny_decision,
+    is_unsupported_ask_user, multi_question_deny_reply, permission_hook_reply, permission_options,
+    withdrawn_reply,
 };
 use crate::acp::tools::ToolHandle;
 
 mod changes;
+pub(crate) mod elicitation;
+mod form;
+mod questions;
 mod reads;
 mod subagent;
 pub(crate) mod terminal;
@@ -44,22 +50,20 @@ impl SharedTicket {
         }
     }
 
-    fn cancel_outstanding(&self, channel: &dyn PermissionChannel) {
+    fn cancel_outstanding(&self, channel: &dyn PermissionChannel, why: Why) {
         if self.cancel_sent.swap(true, Ordering::SeqCst) {
             return;
         }
         if let Some(request_id) = lock(&self.acp_request_id).clone() {
-            channel.cancel_request(&request_id);
+            channel.cancel_request(&request_id, why);
         }
     }
 }
 
 pub(crate) struct FlowInner {
-    session_id: SessionId,
+    config: HookReceiverConfig,
     channel: Arc<dyn PermissionChannel>,
     tools: ToolHandle,
-    approval_expiry: Duration,
-    home: Option<PathBuf>,
     cancel_epoch: watch::Sender<u64>,
     active_count: AtomicUsize,
     /// Set by a turn cancel and cleared when that turn ends, so its late hooks are denied and later ones are asked.
@@ -69,19 +73,15 @@ pub(crate) struct FlowInner {
 
 impl FlowInner {
     pub(crate) fn new(
-        session_id: SessionId,
+        config: HookReceiverConfig,
         channel: Arc<dyn PermissionChannel>,
         tools: ToolHandle,
-        approval_expiry: Duration,
-        home: Option<PathBuf>,
     ) -> Arc<Self> {
         let (cancel_epoch, _receiver) = watch::channel(0_u64);
         Arc::new(Self {
-            session_id,
+            config,
             channel,
             tools,
-            approval_expiry,
-            home,
             cancel_epoch,
             active_count: AtomicUsize::new(0),
             turn_cancelled: AtomicBool::new(false),
@@ -107,6 +107,17 @@ impl FlowInner {
     pub(crate) fn end_turn(&self) {
         self.turn_cancelled.store(false, Ordering::SeqCst);
     }
+
+    /// Whether nobody waits for an answer any more.
+    fn is_over(&self) -> bool {
+        self.closed.load(Ordering::SeqCst) || self.turn_cancelled.load(Ordering::SeqCst)
+    }
+
+    /// What the client can show as a form. `None` if it cannot, or if Claude asks nothing.
+    fn questions_in(&self, tool: &str, input: &Value) -> Option<Questions> {
+        let questions = self.config.forms.fields.then(|| Questions::of(tool, input));
+        questions.flatten()
+    }
 }
 
 /// Always releases the active counter; runs disconnect cleanup only if `finished` was left false.
@@ -114,6 +125,8 @@ struct TicketGuard {
     flow: Arc<FlowInner>,
     shared: Arc<SharedTicket>,
     finished: bool,
+    /// What it means if Claude Code hangs up.
+    gone: Why,
 }
 
 impl TicketGuard {
@@ -123,6 +136,7 @@ impl TicketGuard {
             flow: flow.clone(),
             shared,
             finished: false,
+            gone: Why::Elsewhere,
         }
     }
 }
@@ -133,8 +147,13 @@ impl Drop for TicketGuard {
         if self.finished {
             return;
         }
+        let why = if self.flow.is_over() {
+            Why::Over
+        } else {
+            self.gone
+        };
         // Its call can still run, for example after a yes in the terminal, so only its own end gives it a status.
-        self.shared.cancel_outstanding(&*self.flow.channel);
+        self.shared.cancel_outstanding(&*self.flow.channel, why);
     }
 }
 
@@ -149,7 +168,8 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
         return permission_hook_reply(deny_decision(CLOSED_DENY_MESSAGE, false));
     }
 
-    if is_unsupported_ask_user(&hook.tool_name, &hook.tool_input) {
+    let (tool, input) = (&hook.tool_name, &hook.tool_input);
+    if is_unsupported_ask_user(tool, input) && flow.questions_in(tool, input).is_none() {
         deny_unsupported_question(&flow, &hook).await;
         guard.finished = true;
         return multi_question_deny_reply();
@@ -171,9 +191,12 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     };
 
     let request = permission_request(&flow, &context, tool_update);
-    let ended = flow.tools.watch_call_end(&tool_id);
-    let outcome =
-        run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard, ended).await;
+    let wait = Wait {
+        ended: flow.tools.watch_call_end(&tool_id),
+        cancel_rx: &mut cancel_rx,
+        guard: &guard,
+    };
+    let outcome = run_standard_permission(&flow, &context, request, wait).await;
     let shared = guard.shared.clone();
     let http_body = apply_outcome(&flow, &shared, &tool_id, outcome).await;
     guard.finished = true;
@@ -196,7 +219,7 @@ fn permission_request(
     tool_update: ToolCallUpdate,
 ) -> RequestPermissionRequest {
     RequestPermissionRequest::new(
-        flow.session_id.clone(),
+        flow.config.session_id.clone(),
         tool_update,
         context.options.clone(),
     )
@@ -209,7 +232,7 @@ fn fallback_cancel_outcome() -> TicketOutcome {
             CANCELLED_MESSAGE,
             false,
         ))),
-        cancel_acp_request: true,
+        withdraws: Some(Why::Over),
         tool_allowed: false,
         tool_message: CANCELLED_MESSAGE.to_owned(),
         call_ended: false,
@@ -232,44 +255,73 @@ async fn deny_unsupported_question(flow: &FlowInner, hook: &PermissionRequestHoo
     }
 }
 
+/// What can end the wait for an answer.
+struct Wait<'hook> {
+    cancel_rx: &'hook mut watch::Receiver<u64>,
+    guard: &'hook TicketGuard,
+    /// The call that waits has ended.
+    ended: oneshot::Receiver<()>,
+}
+
+impl Wait<'_> {
+    /// `answer` settles the ticket with what the client has answered.
+    async fn settle<Answer>(
+        mut self,
+        flow: &FlowInner,
+        mut handle: PermissionRequestHandle<Answer>,
+        answer: impl FnOnce(&mut PermissionTicket, Result<Answer, AcpError>) -> Option<TicketOutcome>,
+    ) -> TicketOutcome {
+        *lock(&self.guard.shared.acp_request_id) = Some(handle.request_id.clone());
+        let mut ticket = PermissionTicket::new();
+        match race_request(
+            flow.config.approval_expiry,
+            &mut handle.response,
+            self.cancel_rx,
+            &mut self.ended,
+        )
+        .await
+        {
+            RaceResult::Response(result) => answer(&mut ticket, result),
+            RaceResult::Cancelled => ticket.cancel(),
+            RaceResult::Expired => ticket.expire(),
+            RaceResult::Ended => ticket.withdraw(),
+        }
+        .unwrap_or_else(fallback_cancel_outcome)
+    }
+}
+
 async fn run_standard_permission(
     flow: &FlowInner,
     context: &PermissionContext,
     mut request: RequestPermissionRequest,
-    cancel_rx: &mut watch::Receiver<u64>,
-    guard: &TicketGuard,
-    mut ended: oneshot::Receiver<()>,
+    wait: Wait<'_>,
 ) -> TicketOutcome {
-    if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
+    if flow.is_over() {
         return fallback_cancel_outcome();
     }
+    if let Some(questions) = flow.questions_in(&context.tool_name, &context.tool_input) {
+        let handle = flow.channel.send_form(questions.form(&request));
+        return wait
+            .settle(flow, handle, |ticket, result| {
+                ticket.answer(questions.decision(&context.tool_input, result, &request))
+            })
+            .await;
+    }
     let look_at_disk = async {
-        reads::add_place(&mut request, context, flow.home.as_deref()).await;
+        reads::add_place(&mut request, context, flow.config.home.as_deref()).await;
         changes::add_difference(&mut request, context).await;
     };
     // Asked after that, because a cancelled turn can end while the disk is slow.
     tokio::select! {
         biased;
-        _ = cancel_rx.changed() => return fallback_cancel_outcome(),
+        _ = wait.cancel_rx.changed() => return fallback_cancel_outcome(),
         () = look_at_disk => {}
     }
-    let mut handle = flow.channel.send_permission_request(request);
-    *lock(&guard.shared.acp_request_id) = Some(handle.request_id.clone());
-    let mut ticket = PermissionTicket::new();
-    match race_request(
-        flow.approval_expiry,
-        &mut handle.response,
-        cancel_rx,
-        &mut ended,
-    )
+    let handle = flow.channel.send_permission_request(request);
+    wait.settle(flow, handle, |ticket, result| {
+        ticket.settle_response(&result, context)
+    })
     .await
-    {
-        RaceResult::Response(result) => ticket.settle_response(&result, context),
-        RaceResult::Cancelled => ticket.cancel(),
-        RaceResult::Expired => ticket.expire(),
-        RaceResult::Ended => ticket.withdraw(),
-    }
-    .unwrap_or_else(fallback_cancel_outcome)
 }
 
 /// Sends cancel notifications and tool status updates before the HTTP hook reply leaves the socket.
@@ -279,8 +331,8 @@ async fn apply_outcome(
     tool_id: &str,
     outcome: TicketOutcome,
 ) -> Value {
-    if outcome.cancel_acp_request {
-        shared.cancel_outstanding(&*flow.channel);
+    if let Some(why) = outcome.withdraws {
+        shared.cancel_outstanding(&*flow.channel, why);
     }
     if outcome.call_ended {
         // The call ended on its own, so its status is final and nothing more is written to it.

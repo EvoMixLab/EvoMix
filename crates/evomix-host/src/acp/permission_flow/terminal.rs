@@ -12,6 +12,7 @@ use agent_client_protocol::v1::schema::{
 use agent_client_protocol::{
     Error as AcpError, is_connection_terminated, is_incoming_transport_closed,
 };
+use evomix_protocol::Why;
 use serde_json::{Value, json};
 use tokio::sync::watch;
 
@@ -74,7 +75,7 @@ impl TerminalQuestions {
         let call_id = token::random_call_id().map_err(|error| {
             DriverError::general(format!("the question could not get a call id: {error}"))
         })?;
-        let request = terminal_request(&self.flow.session_id, call_id);
+        let request = terminal_request(&self.flow.config.session_id, call_id);
         let channel = self.flow.channel.clone();
         let handle = channel.send_permission_request(request);
         Ok(TerminalQuestion {
@@ -128,7 +129,7 @@ impl TerminalQuestion {
                 // The client answered before the withdrawal reached it, so its answer counts.
                 Some(result) => answer_of(result),
                 None => {
-                    sent.cancel();
+                    sent.cancel(Why::Over);
                     TerminalAnswer::Cancelled
                 }
             },
@@ -137,26 +138,26 @@ impl TerminalQuestion {
         answer
     }
 
-    /// Withdraws the question, unless the client has answered it.
+    /// Withdraws the question, which has gone from the terminal, unless the client has answered it.
     pub fn withdraw(mut self) {
-        self.withdraw_unanswered();
+        self.withdraw_unanswered(Why::Elsewhere);
     }
 
-    fn withdraw_unanswered(&mut self) {
+    fn withdraw_unanswered(&mut self, why: Why) {
         if self.settled.is_some() {
             return;
         }
         if let Some(mut sent) = self.sent.take()
             && sent.take_ready().is_none()
         {
-            sent.cancel();
+            sent.cancel(why);
         }
     }
 }
 
 impl Drop for TerminalQuestion {
     fn drop(&mut self) {
-        self.withdraw_unanswered();
+        self.withdraw_unanswered(Why::Over);
     }
 }
 
@@ -173,9 +174,9 @@ impl SentQuestion {
         }
     }
 
-    /// Asks the client to stop waiting; the SDK sends the notification at most once for the request.
-    fn cancel(&self) {
-        self.channel.cancel_request(&self.request_id);
+    /// Asks the client to stop waiting; the channel does so at most once for the request.
+    fn cancel(&self, why: Why) {
+        self.channel.cancel_request(&self.request_id, why);
     }
 }
 

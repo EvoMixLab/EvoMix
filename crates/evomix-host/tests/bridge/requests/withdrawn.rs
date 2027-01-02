@@ -57,6 +57,24 @@ fn a_cancelled_request_is_withdrawn_once() -> TestResult {
 }
 
 #[test]
+fn a_withdrawn_request_says_why() -> TestResult {
+    for (said, why) in [
+        (json!("elsewhere"), Why::Elsewhere),
+        (json!("over"), Why::Over),
+        (json!("expired"), Why::Expired),
+        // From another version of the server.
+        (json!("later"), Why::Over),
+        (Value::Null, Why::Over),
+    ] {
+        let mut talk = waiting_for([bash("ls")])?;
+        let params = json!({"requestId": "p1", "_meta": {"evomix/why": said}});
+        talk.notify("$/cancel_request", params);
+        assert_eq!(talk.take_events(), [withdrawn("p1", why)], "{said}");
+    }
+    Ok(())
+}
+
+#[test]
 fn only_the_cancelled_request_ends() -> TestResult {
     let mut talk = waiting_for([bash("a"), numbered(bash("b"), "p2")])?;
     cancel(&mut talk, "p2");

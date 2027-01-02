@@ -123,6 +123,8 @@ async fn withdrawing_sends_one_cancel_request() -> TestResult {
     // The round trip orders the count after anything else the withdrawal could still send.
     session.prompt("after").await?;
     assert_eq!(session.client.cancels_of(&request["id"]), 1);
+    let why = session.client.why_cancelled(&request["id"]);
+    assert_eq!(why, Some(json!("elsewhere")));
     session.client.shutdown_and_join().await??;
     Ok(())
 }
@@ -136,6 +138,8 @@ async fn dropping_an_unanswered_question_withdraws_it_once() -> TestResult {
     eventually(|| session.client.cancels_of(&request["id"]) == 1).await?;
     session.prompt("after").await?;
     assert_eq!(session.client.cancels_of(&request["id"]), 1);
+    let why = session.client.why_cancelled(&request["id"]);
+    assert_eq!(why, Some(json!("over")));
     session.client.shutdown_and_join().await??;
     Ok(())
 }

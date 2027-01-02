@@ -10,7 +10,6 @@ use crate::http_client::post_url;
 use crate::mock_driver::MockDriver;
 use crate::permission_hook::{PostedHook, decision_of, denied};
 use crate::wire_frames::offered_option_ids;
-use crate::wire_harness::WireClient;
 use crate::wire_session::WireSession;
 
 /// Checks that Claude Code gets guidance at once, and the client no request at all.
@@ -31,15 +30,6 @@ async fn assert_answered_with_guidance(
         "no session/request_permission for unsupported AskUserQuestion"
     );
     Ok(())
-}
-
-async fn session_with_form_capability() -> TestResult<WireSession> {
-    let driver = MockDriver::new();
-    let client = WireClient::start(driver.clone());
-    client
-        .initialize_with(json!(1), json!({"elicitation": {"form": {}}}))
-        .await?;
-    WireSession::open_first(client, &driver).await
 }
 
 /// Posts an `ExitPlanMode` hook with an empty input and without the key `permission_suggestions`.
@@ -72,40 +62,36 @@ async fn assert_array_tool_response_is_accepted(session: &WireSession) -> TestRe
     Ok(())
 }
 
+/// A permission request has room for one question with one answer.
 #[tokio::test]
-async fn multi_question_ask_user_uses_guidance_or_elicitation_form_capability() -> TestResult {
-    let plain = WireSession::start(MockDriver::new()).await?;
-    let two_questions = json!({
-        "questions": [
-            {"question": "Pick color?", "header": "Color", "options": [{"label": "Red", "description": "r"}, {"label": "Blue", "description": "b"}], "multiSelect": false},
-            {"question": "Pick size?", "header": "Size", "options": [{"label": "S", "description": "s"}, {"label": "L", "description": "l"}], "multiSelect": false}
-        ]
-    });
-    assert_answered_with_guidance(&plain, two_questions, json!([])).await?;
-    plain.client.shutdown_and_join().await??;
-
-    // Even a client that can show forms gets no question with several answers in the first milestone.
-    let with_forms = session_with_form_capability().await?;
+async fn more_questions_get_guidance_if_the_client_has_no_forms() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    let red = json!([{"label": "Red", "description": "r"}]);
     for questions in [
         json!({"questions": [
-            {"question": "Pick color?", "header": "Color", "options": [{"label": "Red"}]},
-            {"question": "Pick size?", "header": "Size", "options": [{"label": "L"}]}
+            {"question": "Pick color?", "header": "Color", "options": red, "multiSelect": false},
+            {"question": "Pick size?", "header": "Size", "options": [{"label": "S"}]}
         ]}),
-        json!({"questions": [{"question": "Multi?", "header": "M", "options": [{"label": "Red"}], "multiSelect": true}]}),
+        json!({"questions": [
+            {"question": "Multi?", "header": "M", "options": red, "multiSelect": true}
+        ]}),
     ] {
-        assert_answered_with_guidance(&with_forms, questions, Value::Null).await?;
+        for suggestions in [json!([]), Value::Null] {
+            assert_answered_with_guidance(&session, questions.clone(), suggestions).await?;
+        }
     }
-    assert!(
-        with_forms
-            .client
-            .agent_requests("elicitation/create")
-            .is_empty(),
-        "no elicitation/create in M1 even with form capability"
-    );
+    let forms = session.client.agent_requests("elicitation/create");
+    assert!(forms.is_empty(), "{forms:?}");
+    session.client.shutdown_and_join().await??;
+    Ok(())
+}
 
-    assert_empty_plan_is_allowed_unchanged(&with_forms).await?;
-    assert_array_tool_response_is_accepted(&with_forms).await?;
-    with_forms.client.shutdown_and_join().await??;
+#[tokio::test]
+async fn an_empty_plan_and_a_list_as_a_result_are_taken_as_they_are() -> TestResult {
+    let session = WireSession::start(MockDriver::new()).await?;
+    assert_empty_plan_is_allowed_unchanged(&session).await?;
+    assert_array_tool_response_is_accepted(&session).await?;
+    session.client.shutdown_and_join().await??;
     Ok(())
 }
 

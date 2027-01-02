@@ -153,11 +153,11 @@ async fn http_disconnect_settles_ticket_and_ignores_late_answer() -> TestResult 
     Ok(())
 }
 
-/// Checks that Claude Code gets guidance at once, although the client could show a form.
+/// Checks that Claude Code gets guidance at once if the client cannot show a form.
 async fn assert_declined_without_request(questions: Value) -> TestResult {
     let config = receiver_config("acp-live", LONG_EXPIRY);
     let setup =
-        ReceiverSetup::start_with(MockPermissionChannel::new(true), config, AMPLE_QUEUE).await?;
+        ReceiverSetup::start_with(MockPermissionChannel::new(), config, AMPLE_QUEUE).await?;
     let hook = setup.post_permission("AskUserQuestion", questions, Value::Null);
     let reply = hook
         .reply_within(Duration::from_millis(500))
@@ -174,7 +174,7 @@ async fn assert_declined_without_request(questions: Value) -> TestResult {
     let order = setup.mock.order_summary();
     assert!(
         !order.iter().any(|tag| tag == "elicitation/create"),
-        "no elicitation/create sent in M1"
+        "the client cannot show a form"
     );
     assert!(
         !setup.tools_updated_to("failed").is_empty(),

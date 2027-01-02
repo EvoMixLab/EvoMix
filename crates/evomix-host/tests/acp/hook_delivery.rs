@@ -122,7 +122,7 @@ async fn setup_with_full_queue() -> TestResult<ReceiverSetup> {
         pairing_wait: Duration::from_millis(10),
         ..receiver_config("s-full", Duration::from_secs(60))
     };
-    let setup = ReceiverSetup::start_with(MockPermissionChannel::new(false), config, 2).await?;
+    let setup = ReceiverSetup::start_with(MockPermissionChannel::new(), config, 2).await?;
     for agent_id in ["a0", "a1"] {
         let body = json!({"session_id": "s-full", "agent_id": agent_id, "agent_type": "Explore"});
         assert_eq!(setup.post("SubagentStart", &body).await?.status, 200);

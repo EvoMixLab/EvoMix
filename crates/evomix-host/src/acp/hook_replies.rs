@@ -13,6 +13,7 @@ use crate::acp::hook_ingress::{
     parse_non_permission_event,
 };
 use crate::acp::hook_types::{HookEventSender, PermissionRequestHook};
+use crate::acp::permission_flow::elicitation::run_elicitation;
 use crate::acp::permission_flow::{CLOSED_DENY_MESSAGE, FlowInner, run_permission};
 use crate::acp::permissions::{
     INVALID_REQUEST_MESSAGE, PERMISSION_UNREADABLE_MESSAGE, deny_decision, permission_hook_reply,
@@ -78,10 +79,10 @@ pub(crate) async fn hook_endpoint(
             return refused_body_reply(&state, &event).await;
         }
     };
-    if event == "PermissionRequest" {
-        permission_reply(&state, &body).await
-    } else {
-        non_permission_reply(&state, &event, &body)
+    match event.as_str() {
+        "PermissionRequest" => permission_reply(&state, &body).await,
+        "Elicitation" => elicitation_reply(&state, &body).await,
+        _ => non_permission_reply(&state, &event, &body),
     }
 }
 
@@ -127,6 +128,19 @@ async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
     };
     let reply = run_permission(state.flow.clone(), hook).await;
     (StatusCode::OK, Json(reply)).into_response()
+}
+
+/// With an error status, Claude Code asks in its terminal.
+async fn elicitation_reply(state: &RouteState, body: &[u8]) -> Response {
+    match serde_json::from_slice(body) {
+        Ok(hook) => Json(run_elicitation(&state.flow, hook).await).into_response(),
+        Err(_) => refuse_hook_body(
+            state,
+            "Elicitation",
+            "body does not match its event schema",
+            StatusCode::BAD_REQUEST,
+        ),
+    }
 }
 
 fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Response {

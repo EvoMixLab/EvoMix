@@ -10,6 +10,7 @@ use agent_client_protocol::v1::schema::{
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
 };
 use evomix_protocol::{About, Answer, Approval, Grant, Refusals, Request, Why};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::grant::Offer;
@@ -17,7 +18,7 @@ use self::marks::Marks;
 use super::{ClaudeCode, failures, message};
 use crate::acp::permissions::{
     ALLOW_FOLDER, ALLOW_ONCE, ALSO_ALLOW_META_KEY, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
-    REJECT_WITH_REASON,
+    REJECT_WITH_REASON, WHY_META_KEY,
 };
 use crate::agent::NOT_SHOWN;
 use crate::fields::Unclear;
@@ -183,7 +184,9 @@ impl ClaudeCode {
 
     /// `$/cancel_request`: the server does not wait for the answer any more.
     pub(super) fn cancelled(&mut self, params: &Value) -> Step {
-        self.requests.end(|open| open.id == params["requestId"])
+        let why = Why::deserialize(&params["_meta"][WHY_META_KEY]).unwrap_or(Why::Over);
+        self.requests
+            .end(why, |open| open.id == params["requestId"])
     }
 }
 
@@ -211,19 +214,17 @@ impl Requests {
 
     /// Withdraws what Claude Code itself has asked in a turn that is over.
     pub fn end_turn(&mut self) -> Step {
-        self.end(|open| !open.is_subagent)
+        self.end(Why::Over, |open| !open.is_subagent)
     }
 
     /// The server still gets an answer to each request, as the protocol wants it.
-    fn end(&mut self, is_over: impl Fn(&Open) -> bool) -> Step {
+    fn end(&mut self, why: Why, is_over: impl Fn(&Open) -> bool) -> Step {
         let mut step = Step::default();
         for open in self.open.extract_if(.., |open| is_over(open)) {
             let cancelled = RequestPermissionOutcome::Cancelled;
             step.lines.push(respond(&open.id, cancelled, None));
-            step.events.push(Event::Withdrawn {
-                id: open.name,
-                why: Why::Over,
-            });
+            let id = open.name;
+            step.events.push(Event::Withdrawn { id, why });
         }
         step
     }

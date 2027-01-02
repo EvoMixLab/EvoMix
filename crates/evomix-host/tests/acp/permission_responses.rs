@@ -7,6 +7,7 @@ use evomix_host::acp::permissions::{
     PermissionTicket, REASON_META_KEY, TicketState, allow_decision, decision_for_option,
     decision_from_response, extract_refusal_reason, permission_hook_reply,
 };
+use evomix_protocol::Why;
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -163,7 +164,7 @@ fn assert_answered_ticket_stays_answered(
         .ok_or("first answer must produce outcome")?;
     assert_eq!(ticket.state(), TicketState::Answered);
     assert!(outcome.tool_allowed);
-    assert!(!outcome.cancel_acp_request);
+    assert_eq!(outcome.withdraws, None);
     assert_eq!(
         outcome.http_body,
         Some(permission_hook_reply(allow_decision(None, None)))
@@ -183,7 +184,7 @@ fn assert_expired_ticket_denies_for_good(
     let mut ticket = PermissionTicket::new();
     let outcome = ticket.expire().ok_or("expiry must settle pending ticket")?;
     assert_eq!(ticket.state(), TicketState::Expired);
-    assert!(outcome.cancel_acp_request);
+    assert_eq!(outcome.withdraws, Some(Why::Expired));
     assert!(!outcome.tool_allowed);
     assert_eq!(
         outcome

@@ -10,6 +10,7 @@ use axum::routing::post;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::acp::capabilities::ClientForms;
 use crate::acp::driver::TerminalQuestions;
 use crate::acp::hook_ingress::{QueuedAction, ToolAction, spawn_tool_worker};
 use crate::acp::hook_replies::{RouteState, hook_endpoint, not_found};
@@ -29,6 +30,8 @@ pub struct HookReceiverConfig {
     pub pairing_wait: Duration,
     /// The home folder of Claude Code, if it is known.
     pub home: Option<PathBuf>,
+    /// What the client can show.
+    pub forms: ClientForms,
 }
 
 impl Default for HookReceiverConfig {
@@ -38,6 +41,7 @@ impl Default for HookReceiverConfig {
             approval_expiry: Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS),
             pairing_wait: Duration::from_millis(50),
             home: None,
+            forms: ClientForms::default(),
         }
     }
 }
@@ -116,13 +120,7 @@ impl HookReceiver {
         .await
         .map_err(std::io::Error::other)??;
         let settings_path = temp_settings.settings_path().to_path_buf();
-        let flow = FlowInner::new(
-            config.session_id,
-            permission_channel,
-            tools.clone(),
-            config.approval_expiry,
-            config.home,
-        );
+        let flow = FlowInner::new(config, permission_channel, tools.clone());
         let closed = Arc::new(AtomicBool::new(false));
 
         let (tool_action_tx, tool_task) = spawn_tool_worker(tools.clone());

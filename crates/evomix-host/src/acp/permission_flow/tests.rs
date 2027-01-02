@@ -1,4 +1,8 @@
-use agent_client_protocol::v1::schema::{RequestPermissionResponse, ToolCallUpdateFields};
+use std::time::Duration;
+
+use agent_client_protocol::v1::schema::{
+    RequestPermissionResponse, SessionId, ToolCallUpdateFields,
+};
 use serde_json::json;
 use tokio::sync::mpsc;
 
@@ -22,7 +26,15 @@ impl PermissionChannel for Silent {
         }
     }
 
-    fn cancel_request(&self, _request_id: &Value) {}
+    fn send_form(&self, _params: Value) -> PermissionRequestHandle<Value> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        PermissionRequestHandle {
+            request_id: json!(1),
+            response: Box::pin(std::future::pending()),
+        }
+    }
+
+    fn cancel_request(&self, _request_id: &Value, _why: Why) {}
 }
 
 /// A turn can be cancelled and end while the disk still says where a link leads.
@@ -33,7 +45,11 @@ async fn nobody_is_asked_for_a_turn_that_is_over() {
     let updates = UpdateSender::from_channel(updates);
     let session = SessionId::new("s");
     let tools = ToolHandle::new(session.clone(), updates, Duration::ZERO);
-    let flow = FlowInner::new(session, channel.clone(), tools, Duration::ZERO, None);
+    let config = HookReceiverConfig {
+        session_id: session,
+        ..Default::default()
+    };
+    let flow = FlowInner::new(config, channel.clone(), tools);
     let context = permission_context_of(&PermissionRequestHook {
         cwd: Some("/".to_owned()),
         tool_name: "Read".to_owned(),
@@ -45,11 +61,15 @@ async fn nobody_is_asked_for_a_turn_that_is_over() {
     let guard = TicketGuard::new(&flow, Arc::new(SharedTicket::new()));
     let mut cancel_rx = flow.cancel_epoch.subscribe();
     let (_call, ended) = oneshot::channel();
+    let wait = Wait {
+        cancel_rx: &mut cancel_rx,
+        guard: &guard,
+        ended,
+    };
 
     flow.cancel_all_pending();
     flow.end_turn();
-    let outcome =
-        run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard, ended).await;
+    let outcome = run_standard_permission(&flow, &context, request, wait).await;
 
     assert!(!outcome.tool_allowed);
     assert_eq!(channel.0.load(Ordering::SeqCst), 0);

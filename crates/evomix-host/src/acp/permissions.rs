@@ -2,6 +2,7 @@ use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
     PermissionOption, RequestPermissionRequest, RequestPermissionResponse,
 };
+use evomix_protocol::Why;
 use serde_json::{Value, json};
 
 use crate::acp::driver::BoxFuture;
@@ -30,6 +31,8 @@ pub const REASON_META_KEY: &str = "evomix/reason";
 pub const ALSO_ALLOW_META_KEY: &str = "evomix/alsoAllow";
 /// What Claude Code gets for an option of the kind `allow_always`.
 pub const SUGGESTION_META_KEY: &str = "evomix/suggestion";
+/// In `$/cancel_request`: why nobody waits for the answer any more.
+pub const WHY_META_KEY: &str = "evomix/why";
 pub const DEFAULT_DENY_MESSAGE: &str = "The user declined this tool use.";
 pub const CANCELLED_MESSAGE: &str = "Cancelled by user";
 pub const INVALID_OPTION_MESSAGE: &str = "Invalid permission option";
@@ -51,7 +54,10 @@ pub trait PermissionChannel: Send + Sync {
         &self,
         request: RequestPermissionRequest,
     ) -> PermissionRequestHandle<RequestPermissionResponse>;
-    fn cancel_request(&self, request_id: &Value);
+    /// Sends `elicitation/create` with these parameters. They are raw, so that a form of somebody else keeps
+    /// the order of its fields.
+    fn send_form(&self, params: Value) -> PermissionRequestHandle<Value>;
+    fn cancel_request(&self, request_id: &Value, why: Why);
 }
 
 /// Static tool data for one permission decision, keeping function parameter counts small.
@@ -109,7 +115,8 @@ pub enum TicketState {
 #[derive(Debug)]
 pub struct TicketOutcome {
     pub http_body: Option<Value>,
-    pub cancel_acp_request: bool,
+    /// Why the client gets a cancel. `None` if it has answered.
+    pub withdraws: Option<Why>,
     pub tool_allowed: bool,
     pub tool_message: String,
     /// The call ended while its question waited, so its status is final and nothing is written to it.
@@ -157,7 +164,7 @@ impl PermissionTicket {
         &mut self,
         next: TicketState,
         decision: Value,
-        cancel_acp_request: bool,
+        withdraws: Option<Why>,
     ) -> Option<TicketOutcome> {
         let tool_allowed = decision.get("behavior").and_then(Value::as_str) == Some("allow");
         let tool_message = if tool_allowed {
@@ -174,7 +181,7 @@ impl PermissionTicket {
             next,
             TicketOutcome {
                 http_body,
-                cancel_acp_request,
+                withdraws,
                 tool_allowed,
                 tool_message,
                 call_ended: false,
@@ -189,18 +196,19 @@ impl PermissionTicket {
     ) -> Option<TicketOutcome> {
         let decision = match result {
             Ok(response) => decision_from_response(response, context),
-            Err(error) if is_request_cancelled(error) => deny_decision(CANCELLED_MESSAGE, false),
-            Err(error) => {
-                tracing::warn!(code = %error.code, message = %error.message, "client failed a permission request");
-                deny_decision(INVALID_OUTCOME_MESSAGE, false)
-            }
+            Err(error) => deny_decision(message_for(error), false),
         };
-        self.settle_decision(TicketState::Answered, decision, false)
+        self.answer(decision)
+    }
+
+    /// The client has answered, and this is what Claude Code gets for it.
+    pub fn answer(&mut self, decision: Value) -> Option<TicketOutcome> {
+        self.settle_decision(TicketState::Answered, decision, None)
     }
 
     pub fn expire(&mut self) -> Option<TicketOutcome> {
         let decision = deny_decision(EXPIRED_MESSAGE, false);
-        self.settle_decision(TicketState::Expired, decision, true)
+        self.settle_decision(TicketState::Expired, decision, Some(Why::Expired))
     }
 
     /// The call of the question ended first: the hook gets an empty reply and the question is cancelled at the client.
@@ -209,7 +217,7 @@ impl PermissionTicket {
             TicketState::Withdrawn,
             TicketOutcome {
                 http_body: Some(withdrawn_reply()),
-                cancel_acp_request: true,
+                withdraws: Some(Why::Over),
                 tool_allowed: false,
                 tool_message: String::new(),
                 call_ended: true,
@@ -219,8 +227,17 @@ impl PermissionTicket {
 
     pub fn cancel(&mut self) -> Option<TicketOutcome> {
         let decision = deny_decision(CANCELLED_MESSAGE, false);
-        self.settle_decision(TicketState::Cancelled, decision, true)
+        self.settle_decision(TicketState::Cancelled, decision, Some(Why::Over))
     }
+}
+
+/// What Claude Code reads if the client has answered with an error.
+pub(crate) fn message_for(error: &AcpError) -> &'static str {
+    if is_request_cancelled(error) {
+        return CANCELLED_MESSAGE;
+    }
+    tracing::warn!(code = %error.code, message = %error.message, "client failed a request");
+    INVALID_OUTCOME_MESSAGE
 }
 
 pub(crate) fn is_request_cancelled(error: &AcpError) -> bool {
