@@ -118,7 +118,7 @@ test("the keys of a request are off while a message of EvoMix stands in front of
 
   await app.press("text:notes");
 
-  const off = [["Approve Plan", true], ["Refuse", true]];
+  const off = [["Allow Once", true], ["Refuse", true]];
   expect(seen).toEqual([["This link was not opened", ...off]]);
   expect(items()).toEqual([["Approve Plan", false], ["Refuse", false]]);
 });

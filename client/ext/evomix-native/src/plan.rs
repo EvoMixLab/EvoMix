@@ -3,6 +3,7 @@
 mod source;
 #[cfg(test)]
 mod tests;
+mod words;
 
 use std::sync::mpsc;
 use std::thread;

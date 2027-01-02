@@ -2,6 +2,8 @@
 
 use nsh_base::text_view::{Block, CodeBlock, Document, Inline, ListItem, Table, TableCell};
 
+use super::words::{BLANKS, is_apart, is_clear_link, is_edge, is_slanted, plain_text};
+
 /// So wide, in points, is a plan in the smallest window.
 const ROOM: usize = 288;
 /// A text needs so much of it, and so does a column of a table, half of it for its frame.
@@ -12,7 +14,6 @@ const COLUMN: usize = 48;
 const LIST: usize = 21;
 const DIGIT: usize = 11;
 const QUOTE: usize = 16;
-const BLANKS: [char; 4] = [' ', '\t', '\n', '\r'];
 
 /// Whether people see all of a plan: each character, in the same order, or what a mark such as "##"
 /// does. Only the address of a link shows once the pointer rests on it.
@@ -209,11 +210,7 @@ impl Source<'_> {
         if !self.take("[") {
             return self.inlines(content);
         }
-        let words = plain_text(content);
-        // Nobody sees a link without words, and words that are an address say where it leads.
-        let is_clear =
-            words.contains(char::is_alphanumeric) && (!words.contains("://") || words == address);
-        let is_shown = is_clear && self.inlines(content);
+        let is_shown = is_clear_link(&plain_text(content), address) && self.inlines(content);
         self.pass_blanks();
         is_shown && self.take("](") && self.take(address) && self.take(")")
     }
@@ -274,31 +271,4 @@ impl Source<'_> {
         self.pass_blanks();
         self.rest.is_empty()
     }
-}
-
-fn plain_text(content: &[Inline]) -> String {
-    content.iter().map(Inline::plain_text).collect()
-}
-
-/// Whether macOS has a slanted one, which is so for Latin, Greek and Cyrillic.
-fn is_slanted(letter: char) -> bool {
-    letter.is_alphanumeric() && letter < '\u{530}'
-}
-
-/// Whether stressed words can stand beside this letter, or at an end of the plan.
-fn is_apart(letter: Option<char>, signs: &str, stars: &str) -> bool {
-    letter.is_none_or(|letter| {
-        // Chinese and Japanese have no blanks between words, and a single star is rare there.
-        let is_other = !letter.is_ascii() && (stars.len() > 1 || !letter.is_alphanumeric());
-        BLANKS.contains(&letter) || is_other || signs.contains(letter)
-    })
-}
-
-/// Whether stressed words can begin or end with this letter.
-fn is_edge(letter: Option<char>, signs: &str, stars: &str) -> bool {
-    letter.is_some_and(|letter| {
-        // In paths, two stars always stand beside a "/".
-        let is_word = stars.len() > 1 && letter != '/';
-        is_word || letter.is_alphanumeric() || !letter.is_ascii() || signs.contains(letter)
-    })
 }
