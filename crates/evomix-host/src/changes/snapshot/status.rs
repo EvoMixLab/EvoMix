@@ -16,9 +16,12 @@ pub(super) struct Found {
     pub repositories: BTreeSet<RepoPath>,
     /// The names of what Git could not read, and of what it never takes in.
     pub closed: BTreeSet<Vec<u8>>,
-    /// Git has read the name of something, and then it was not there any more.
-    pub has_lost_something: bool,
+    /// The names of what Git has seen, and then it was not there any more.
+    pub lost: BTreeSet<Vec<u8>>,
 }
+
+/// Also if something else has taken the place of a folder.
+const HAS_GONE: [&[u8]; 2] = [b"No such file or directory", b"Not a directory"];
 
 impl Found {
     /// Reads what `--porcelain=v2 -z --no-renames` prints.
@@ -89,11 +92,13 @@ impl Found {
             let end = length.map_or(text.len(), |length| reason + length);
             let name = text[..end].windows(behind.len()).rposition(is_behind);
             if has_name && let Some(name) = name {
-                if &text[name + behind.len()..end] == b"No such file or directory" {
-                    self.has_lost_something = true;
+                let has_gone = HAS_GONE.contains(&&text[name + behind.len()..end]);
+                let names = if has_gone {
+                    &mut self.lost
                 } else {
-                    self.closed.insert(text[..name].to_vec());
-                }
+                    &mut self.closed
+                };
+                names.insert(text[..name].to_vec());
             }
             rest = text.get(end + 1..).unwrap_or_default();
         }

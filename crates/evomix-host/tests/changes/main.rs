@@ -12,5 +12,6 @@ mod snapshots;
 mod speed;
 mod stores;
 mod support;
+mod tries;
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;

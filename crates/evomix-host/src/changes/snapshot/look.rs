@@ -1,29 +1,21 @@
-use std::collections::BTreeSet;
-use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 
 use super::disk::is_missing;
 use crate::changes::RepoPath;
 use crate::changes::roots::open;
+use crate::changes::settings::number;
 
 /// What stands at a path.
 #[derive(Debug)]
 pub(super) enum Seen {
-    /// No file and no link. Git takes in nothing else, such as a pipe.
     Nothing,
+    /// Something that Git never takes in, such as a pipe.
+    Other,
     Folder,
     /// A link, or a file that somebody can read.
     Content,
     /// Nobody can read it, or a folder on the way.
     Closed,
-}
-
-/// What tells a file or a folder from all others, whatever its name is.
-pub(super) type Number = (u64, u64);
-
-pub(super) fn number(place: &Path) -> Option<Number> {
-    let about = place.symlink_metadata().ok()?;
-    Some((about.dev(), about.ino()))
 }
 
 /// Whether both are names of the same file.
@@ -46,7 +38,7 @@ pub(super) fn look(folder: &Path, path: &RepoPath) -> Seen {
         return Seen::Content;
     }
     if !about.is_file() {
-        return Seen::Nothing;
+        return Seen::Other;
     }
     match open(&place) {
         Ok(_) => Seen::Content,
@@ -64,10 +56,14 @@ pub(super) fn look_again(folder: &Path, path: &RepoPath) -> Seen {
     }
 }
 
-/// Whether one of these files is there again.
-pub(super) fn is_any_there(folder: &Path, gone: &BTreeSet<RepoPath>) -> bool {
-    let mut seen = gone.iter().map(|path| look_again(folder, path));
-    seen.any(|seen| matches!(seen, Seen::Content | Seen::Closed))
+/// Those of these files that are there again.
+pub(super) fn there_again<'a>(
+    folder: &Path,
+    gone: impl IntoIterator<Item = &'a RepoPath>,
+) -> Vec<RepoPath> {
+    let is_there =
+        |path: &&RepoPath| matches!(look_again(folder, path), Seen::Content | Seen::Closed);
+    gone.into_iter().filter(is_there).cloned().collect()
 }
 
 pub(super) fn is_beyond_a_link(folder: &Path, path: &RepoPath) -> bool {

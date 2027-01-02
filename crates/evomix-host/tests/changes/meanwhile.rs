@@ -6,42 +6,24 @@ use std::os::unix::fs::{MetadataExt, symlink};
 use std::os::unix::process::CommandExt;
 use std::path::Path;
 use std::process::Command;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
-use evomix_host::changes::{Git, GitError};
+use evomix_host::changes::Git;
 use tokio::time::sleep;
 
 use crate::TestResult;
 use crate::support::{Lab, expected, program, snapshot_of, start, taken, write};
 
-/// Files come and go while Git reads them, and then it gives up.
-#[tokio::test]
-async fn a_failure_that_passes_does_no_harm() -> TestResult {
-    let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
-    write(&shop, &[("new.txt", "new")])?;
-    let once = lab.place.join("once").display().to_string();
-    let script = format!(r#"[ -e "{once}" ] || {{ touch "{once}"; exit 1; }}"#);
-    let store = lab
-        .store_with(&shop, lab.git_with("update-index", &script).await?)
-        .await?;
-
-    let all = expected(&[("file.txt", "one\n"), ("new.txt", "new")]);
-    assert_eq!(taken(&lab, &store).await?, all);
-    assert!(Path::new(&once).exists());
-    Ok(())
-}
-
-/// The `git` of this person. This file goes away right before the first command with the word `from`, and comes
-/// back right after the next one with the word `until`.
+/// The `git` of this person. Once the file `armed` is there, this file goes away right before the next command with
+/// the word `from`, and comes back right after the next one with the word `until`.
 async fn git_that_misses(lab: &Lab, file: &Path, [from, until]: [&str; 2]) -> TestResult<Git> {
     let git = lab.found_git(None).await?;
     let script = format!(
-        r#"case " $* " in *" {from} "*) [ -e "{once}" ] || {{ touch "{once}"; mv "{file}" "{away}"; }};; esac
+        r#"case " $* " in *" {from} "*) [ ! -e "{armed}" ] || {{ rm "{armed}"; mv "{file}" "{away}"; }};; esac
 "{git}" "$@"; code=$?
 case " $* " in *" {until} "*) [ ! -e "{away}" ] || mv "{away}" "{file}";; esac
 exit $code"#,
-        once = lab.place.join("once").display(),
+        armed = lab.place.join("armed").display(),
         file = file.display(),
         away = lab.place.join("away").display(),
         git = git.path().display()
@@ -68,13 +50,35 @@ async fn a_file_that_is_away_for_a_moment_is_there() -> TestResult {
         write(&shop, &[("file.txt", "two"), ("new.txt", "new")])?;
         let git = git_that_misses(&lab, &shop.join("file.txt"), moment).await?;
         let store = lab.store_with(&shop, git).await?;
+        write(&lab.place, &[("armed", "")])?;
 
         let found = taken(&lab, &store).await?;
 
         let all = expected(&[("file.txt", "two"), ("new.txt", "new")]);
         assert_eq!(found, all, "{moment:?}");
-        assert!(lab.place.join("once").exists(), "{moment:?}");
+        assert!(!lab.place.join("armed").exists(), "{moment:?}");
     }
+    Ok(())
+}
+
+/// Only the index of EvoMix has this file.
+#[tokio::test]
+async fn a_new_file_that_is_away_for_a_moment_is_there() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    write(&shop, &[("new.txt", "one")])?;
+    let moment = ["status", "--index-info"];
+    let git = git_that_misses(&lab, &shop.join("new.txt"), moment).await?;
+    let store = lab.store_with(&shop, git).await?;
+    taken(&lab, &store).await?;
+    write(&shop, &[("new.txt", "two")])?;
+    write(&lab.place, &[("armed", "")])?;
+
+    let found = taken(&lab, &store).await?;
+
+    let all = expected(&[("file.txt", "one\n"), ("new.txt", "two")]);
+    assert_eq!(found, all);
+    assert!(!lab.place.join("armed").exists());
     Ok(())
 }
 
@@ -93,12 +97,13 @@ async fn a_known_file_that_is_away_for_a_moment_stays_known() -> TestResult {
         write(&shop, &[(".gitignore", "*.log\n"), ("known.log", "two")])?;
         let git = git_that_misses(&lab, &shop.join("known.log"), moment).await?;
         let store = lab.store_with(&shop, git).await?;
+        write(&lab.place, &[("armed", "")])?;
 
         let found = taken(&lab, &store).await?;
 
         let found = found.get("known.log").map(String::as_str);
         assert_eq!(found, Some("two"), "{moment:?}");
-        assert!(lab.place.join("once").exists(), "{moment:?}");
+        assert!(!lab.place.join("armed").exists(), "{moment:?}");
     }
     Ok(())
 }
@@ -162,35 +167,6 @@ async fn a_file_that_gets_another_name_meanwhile_is_there() -> TestResult {
     Ok(())
 }
 
-/// A compiler, for example, makes files and deletes them again all the time.
-#[tokio::test]
-async fn files_that_go_while_git_reads_them_do_no_harm() -> TestResult {
-    let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
-    write(&shop, &[("known.tmp", "one")])?;
-    lab.commit(&shop)?;
-    write(&shop, &[("file.txt", "two"), ("new.txt", "new")])?;
-    write(&shop, &[("known.tmp", "two")])?;
-    for number in 0..8 {
-        write(&shop, &[(&format!("{number}.tmp"), "text")])?;
-    }
-    // One more each time.
-    let script = format!(
-        r#"for file in "{}"/*.tmp; do rm -f "$file"; break; done"#,
-        shop.display()
-    );
-    let store = lab
-        .store_with(&shop, lab.git_with("--add", &script).await?)
-        .await?;
-
-    let found = taken(&lab, &store).await?;
-
-    let all = expected(&[("file.txt", "two"), ("new.txt", "new")]);
-    assert_eq!(found, all);
-    assert!(!shop.join("known.tmp").exists());
-    Ok(())
-}
-
 /// Git has read the old name of this folder, and cannot open it any more.
 #[tokio::test]
 async fn a_folder_that_gets_another_name_meanwhile_is_there() -> TestResult {
@@ -214,21 +190,6 @@ async fn a_folder_that_gets_another_name_meanwhile_is_there() -> TestResult {
 
     let all = expected(&[("file.txt", "one\n"), ("moved/new.txt", "new")]);
     assert_eq!(found, all);
-    Ok(())
-}
-
-/// Other programs make and delete folders all the time.
-#[tokio::test]
-async fn a_folder_that_goes_meanwhile_is_no_gap() -> TestResult {
-    let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
-    let reason = "No such file or directory";
-    let script = format!(r#"echo "warning: could not open directory 'gone/': {reason}" >&2"#);
-    let store = lab
-        .store_with(&shop, lab.git_with("status", &script).await?)
-        .await?;
-
-    assert_eq!(snapshot_of(&store).await?.gaps, []);
     Ok(())
 }
 
@@ -302,52 +263,6 @@ async fn a_locked_or_moving_index_does_no_harm() -> TestResult {
     for snapshot in trees {
         assert_eq!(snapshot?, before);
     }
-    Ok(())
-}
-
-/// Waiting for the one before counts, too.
-#[tokio::test]
-async fn takes_at_most_ten_seconds() -> TestResult {
-    let lab = Lab::new()?;
-    let shop = lab.repository("shop")?;
-    let started = lab.place.join("started");
-    let script = format!(r#"echo $$ >> "{}"; sleep 6"#, started.display());
-    let git = lab.git_with("status", &script).await?;
-    let (one, other) = (
-        lab.store_with(&shop, git.clone()).await?,
-        lab.store_with(&shop, git).await?,
-    );
-    let begun = Instant::now();
-
-    let (one, other) = tokio::join!(snapshot_of(&one), snapshot_of(&other));
-
-    let took = begun.elapsed().as_secs();
-    assert!((10..15).contains(&took), "{took} seconds");
-    assert_eq!(one?.tree.as_str(), lab.tree_of_git(&shop)?);
-    assert_eq!(other.err(), Some(GitError::TimedOut));
-    let started = fs::read_to_string(started)?;
-    assert_eq!(started.lines().count(), 2);
-    for number in started.lines() {
-        let begun = Instant::now();
-        while Command::new("kill")
-            .args(["-0", number])
-            .output()?
-            .status
-            .success()
-        {
-            assert!(
-                begun.elapsed() < Duration::from_secs(10),
-                "{number} still runs"
-            );
-            sleep(Duration::from_millis(20)).await;
-        }
-    }
-    // The next one begins again.
-    let store = lab.store(&shop).await?;
-    assert_eq!(
-        taken(&lab, &store).await?,
-        expected(&[("file.txt", "one\n")])
-    );
     Ok(())
 }
 

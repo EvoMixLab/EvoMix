@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::Work;
 use super::disk::{is_missing, on_disk};
 use super::index::{Index, set_back};
-use super::look::{Seen, are_same, is_any_there, look, look_again};
+use super::look::{Seen, are_same, look, look_again, there_again};
 use super::spelling::{Spelling, second_names};
 use super::status::Found;
 use crate::changes::git::run;
@@ -23,14 +23,14 @@ pub(super) struct Changes {
     /// Git shows more files when these changes are in the index, such as those in a folder that has taken the
     /// place of a file.
     shows_more: bool,
-    /// What nobody can read.
+    /// What nobody can read, and what was there only for a moment.
     pub closed: BTreeSet<Vec<u8>>,
 }
 
 impl Changes {
     pub fn add(&mut self, path: RepoPath, seen: Seen) {
         match seen {
-            Seen::Nothing => self.gone.push(path),
+            Seen::Nothing | Seen::Other => self.gone.push(path),
             Seen::Folder => {
                 self.shows_more = true;
                 self.gone.push(path);
@@ -41,15 +41,21 @@ impl Changes {
     }
 }
 
+/// The names of what has gone since Git or the host has seen it. It can have another name now.
+pub(super) fn lost(looked: &[(RepoPath, Seen)]) -> impl Iterator<Item = Vec<u8>> + '_ {
+    let gone = looked
+        .iter()
+        .filter(|(_, seen)| matches!(seen, Seen::Nothing));
+    gone.map(|(path, _)| path.as_bytes().to_vec())
+}
+
 impl Index {
     /// Brings it up to date with the files on the disk, and names all of them.
     pub async fn update(&mut self, work: &mut Work) -> Result<ObjectId, GitError> {
         loop {
             work.tries += 1;
             match self.take_in(work).await {
-                Ok(true) if !work.can_begin_again() || !self.is_known_again().await? => break,
-                // As a new file, Git could ignore it now, or give it another name.
-                Ok(true) => self.copy_again().await?,
+                Ok(true) => break,
                 Err(error) if work.is_last_try() => return Err(error),
                 _ => {}
             }
@@ -65,18 +71,17 @@ impl Index {
         Ok(tree)
     }
 
-    /// Returns whether that was all. What has gone since Git has seen it can have another name now.
+    /// Returns whether that was all. What it has missed is a gap if the host cannot begin again.
     async fn take_in(&mut self, work: &mut Work) -> Result<bool, GitError> {
-        let found = self.status().await?;
+        let mut found = self.status().await?;
         let changed = self.look(found.changed, look).await?;
         let new = self.look(found.new, look).await?;
-        let has_gone = |(_, seen): &(_, Seen)| matches!(seen, Seen::Nothing);
-        let has_gone = found.has_lost_something || changed.iter().chain(&new).any(has_gone);
-        if has_gone && work.can_begin_again() {
+        found.lost.extend(lost(&changed).chain(lost(&new)));
+        if !found.lost.is_empty() && work.can_begin_again() {
             return Ok(false);
         }
         let mut changes = Changes {
-            closed: found.closed,
+            closed: &found.closed | &found.lost,
             ..Changes::default()
         };
         let gone = self.look(found.gone, look_again).await?;
@@ -94,29 +99,30 @@ impl Index {
             changes.add(path, seen);
         }
         self.apply(&mut changes, !work.can_begin_again()).await?;
-        work.gaps.unreadable.extend(changes.closed);
-        work.gaps.repositories.extend(found.repositories);
-        if work.can_begin_again() && self.is_new_again(changes.gone).await? {
+        let back = self.back_again(changes.gone).await?;
+        if !back.is_empty() && work.can_begin_again() {
+            if back.iter().any(|path| self.gone.contains(path)) {
+                // As a new file, Git could ignore it now, or give it another name.
+                self.copy_again().await?;
+            }
             return Ok(false);
         }
+        let back = back.iter().map(|path| path.as_bytes().to_vec());
+        work.gaps.unreadable.extend(changes.closed);
+        work.gaps.unreadable.extend(back);
+        work.gaps.repositories.extend(found.repositories);
         Ok(!changes.shows_more)
     }
 
-    /// Whether one of these files is there again, and Git does not know it. Others can delete a file and write it
-    /// again, and then it was away only while somebody looked.
-    async fn is_new_again(&self, gone: Vec<RepoPath>) -> Result<bool, GitError> {
+    /// Which files are there again, of these and of all that Git knows. Others can delete a file and write it again,
+    /// and then it was away only while somebody looked.
+    async fn back_again(&self, gone: Vec<RepoPath>) -> Result<Vec<RepoPath>, GitError> {
         let (folder, known) = (self.root.folder.clone(), Arc::clone(&self.gone));
         on_disk(&self.root.folder, move || {
-            let new = gone.into_iter().filter(|path| !known.contains(path));
-            Ok(is_any_there(&folder, &new.collect()))
+            let new = gone.iter().filter(|path| !known.contains(*path));
+            Ok(there_again(&folder, known.iter().chain(new)))
         })
         .await
-    }
-
-    /// The same for the files that Git knows.
-    async fn is_known_again(&self) -> Result<bool, GitError> {
-        let (folder, gone) = (self.root.folder.clone(), Arc::clone(&self.gone));
-        on_disk(&self.root.folder, move || Ok(is_any_there(&folder, &gone))).await
     }
 
     async fn status(&self) -> Result<Found, GitError> {

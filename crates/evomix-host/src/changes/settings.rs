@@ -225,7 +225,10 @@ fn has_two_names(place: &Path) -> Option<bool> {
     Some(number(&other) == Some(this))
 }
 
-fn number(place: &Path) -> Option<(u64, u64)> {
+/// What tells a file or a folder from all others, whatever its name is.
+pub(super) type Number = (u64, u64);
+
+pub(super) fn number(place: &Path) -> Option<Number> {
     let about = place.symlink_metadata().ok()?;
     Some((about.dev(), about.ino()))
 }

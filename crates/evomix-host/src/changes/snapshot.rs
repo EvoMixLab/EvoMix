@@ -50,7 +50,8 @@ pub struct Snapshot {
 pub enum SnapshotGap {
     /// These repositories are missing.
     Repositories { names: Vec<String>, reason: String },
-    /// Files and folders that nobody can read, or that Git never takes in.
+    /// Files and folders that nobody can read, that Git never takes in, or that have gone or come back while the host
+    /// was looking for the last time.
     Unreadable { names: Vec<String> },
 }
 
@@ -137,11 +138,11 @@ impl Work {
         self.tries >= TRIES
     }
 
-    /// Whether to begin again because files have gone meanwhile. In some folders, files come and go all the time, and
-    /// for a large one there is only time for two tries. So in the end, the host goes on without them.
+    /// Whether to begin again because files have gone or come back meanwhile. In some folders they do that all the
+    /// time, and a try can take long in a large one. So in the end, the host goes on without them.
     fn can_begin_again(&self) -> bool {
         let passed = self.begun.elapsed().unwrap_or(LIMIT);
-        !self.is_last_try() && passed < LIMIT / 3
+        !self.is_last_try() && passed < LIMIT / 2
     }
 }
 
@@ -176,9 +177,10 @@ mod tests {
     #[test]
     fn a_slow_snapshot_begins_again_only_while_there_is_time() {
         let mut work = Work::new();
+        work.begun -= LIMIT * 2 / 5;
         assert!(work.can_begin_again());
 
-        work.begun -= LIMIT / 3;
+        work.begun -= LIMIT / 10;
         assert!(!work.can_begin_again());
 
         work.begun = SystemTime::now();

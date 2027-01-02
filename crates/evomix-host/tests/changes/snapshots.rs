@@ -332,21 +332,57 @@ async fn every_file_has_one_name() -> TestResult {
     Ok(())
 }
 
+/// The disk can write each of both in another way than Git.
 #[tokio::test]
 async fn two_names_for_one_file_can_be_two_files() -> TestResult {
+    for (known, now, new) in [
+        ("für alle.txt", "für alle.txt", "für mich.txt"),
+        ("README.md", "Readme.md", "copy.md"),
+        ("u\u{308}ber.txt", "u\u{308}ber.txt", "copy.txt"),
+        ("one.txt", "one.txt", "u\u{308}ber.txt"),
+        ("one.txt", "one.txt", "One.txt"),
+    ] {
+        let lab = Lab::new()?;
+        let shop = lab.repository("shop")?;
+        write(&shop, &[(known, "text")])?;
+        lab.commit(&shop)?;
+        let store = lab.store(&shop).await?;
+        fs::rename(shop.join(known), shop.join(now))?;
+        if shop.join(new).exists() {
+            continue;
+        }
+        fs::hard_link(shop.join(now), shop.join(new))?;
+
+        let found = snapshot_of(&store).await?.tree;
+
+        assert_eq!(found.as_str(), lab.tree_of_git(&shop)?, "{now} and {new}");
+        assert_eq!(lab.entries(&found)?.len(), 3, "{now} and {new}");
+    }
+    Ok(())
+}
+
+/// Git would take the new name for one more file.
+#[tokio::test]
+async fn a_file_can_get_a_second_name_together_with_new_capitals() -> TestResult {
     let lab = Lab::new()?;
     let shop = lab.repository("shop")?;
-    write(&shop, &[("für alle.txt", "text")])?;
+    write(&shop, &[("öl.md", "text")])?;
     lab.commit(&shop)?;
     let store = lab.store(&shop).await?;
-    fs::hard_link(shop.join("für alle.txt"), shop.join("für mich.txt"))?;
+    fs::rename(shop.join("öl.md"), shop.join("Öl.md"))?;
+    for second in ["also oil.md", "ω.md"] {
+        fs::hard_link(shop.join("Öl.md"), shop.join(second))?;
+    }
 
     let found = taken(&lab, &store).await?;
 
+    let is_same = shop.join("öl.md").exists();
+    let name = if is_same { "öl.md" } else { "Öl.md" };
     let all = [
         ("file.txt", "one\n"),
-        ("für alle.txt", "text"),
-        ("für mich.txt", "text"),
+        (name, "text"),
+        ("also oil.md", "text"),
+        ("ω.md", "text"),
     ];
     assert_eq!(found, expected(&all));
     Ok(())
@@ -358,9 +394,10 @@ async fn two_names_for_one_file_can_be_two_files() -> TestResult {
 async fn a_link_to_a_folder_that_has_moved_hides_no_file() -> TestResult {
     let lab = Lab::new()?;
     let shop = lab.repository("shop")?;
-    write(&shop, &[("für/alle.txt", "text")])?;
+    write(&shop, &[("für/uns/alle.txt", "text")])?;
     lab.commit(&shop)?;
-    lab.git(&shop, &["update-index", "--skip-worktree", "für/alle.txt"])?;
+    let marks = ["update-index", "--skip-worktree", "für/uns/alle.txt"];
+    lab.git(&shop, &marks)?;
     fs::rename(shop.join("für"), shop.join("büro"))?;
     symlink("büro", shop.join("für"))?;
     let store = lab.store(&shop).await?;
@@ -369,7 +406,7 @@ async fn a_link_to_a_folder_that_has_moved_hides_no_file() -> TestResult {
 
     let all = [
         ("file.txt", "one\n"),
-        ("büro/alle.txt", "text"),
+        ("büro/uns/alle.txt", "text"),
         ("für", "-> büro"),
     ];
     assert_eq!(found, expected(&all));

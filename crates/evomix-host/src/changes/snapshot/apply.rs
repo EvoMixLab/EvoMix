@@ -5,7 +5,7 @@ use super::index::{Index, list, name_in};
 use super::look::look_again;
 use super::objects::{MANY, Objects};
 use super::records::Records;
-use super::update::Changes;
+use super::update::{Changes, lost};
 use crate::changes::git::{failed, run};
 use crate::changes::{GitError, ObjectId, RepoPath};
 use crate::output::Ended;
@@ -28,7 +28,9 @@ impl Index {
                 Err(error) => return Err(error),
             };
             let (tried, gone) = (paths.len(), changes.gone.len());
-            for (path, seen) in self.look(paths, look_again).await? {
+            let looked = self.look(paths, look_again).await?;
+            changes.closed.extend(lost(&looked));
+            for (path, seen) in looked {
                 changes.add(path, seen);
             }
             if changes.changed.len() == tried {

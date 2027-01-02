@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use super::disk::{is_missing, named, on_disk, remove_if_there};
 use super::index::{Index, Stamp, set_back};
-use super::look::is_any_there;
+use super::look::there_again;
 use super::objects::Objects;
 use super::stores::{add_contents, lay_out};
 use crate::changes::git::{ended, failed};
@@ -58,7 +58,7 @@ impl Index {
         on_disk(&self.place, move || {
             copy_rules(&git, &place)?;
             let is_same = Stamp::of(&git.own.join("index"))? == copied;
-            Ok(is_same && !is_any_there(&folder, &gone))
+            Ok(is_same && there_again(&folder, &*gone).is_empty())
         })
         .await
     }
