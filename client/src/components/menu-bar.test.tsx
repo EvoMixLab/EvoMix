@@ -133,9 +133,9 @@ test("the keys of a request are off while a message of EvoMix stands in front of
   const text = exact("Read the [notes](file:///etc/hosts) first.");
   const { app, items } = await openWithRequest(asks("plan", { text }));
   const seen: unknown[] = [];
-  app.onDialog(({ title }) => {
+  app.onDialog(({ title, buttons }) => {
     seen.push([title, ...items()]);
-    return null;
+    return buttons[0]!;
   });
   await app.waitUntil(() => !items()[0]![1]);
 
