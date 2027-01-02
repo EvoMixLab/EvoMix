@@ -37,6 +37,14 @@ fn every_part_of_a_plan_can_look_different() {
 }
 
 #[test]
+fn a_link_that_says_where_it_leads_shows() {
+    assert!(!hides(
+        "[`login.ts`](src/login.ts:12), [e.g. this](a.md), [Example.com/a](https://example.com/a), \
+         and [example.com](https://www.example.com?b=c)."
+    ));
+}
+
+#[test]
 fn what_somebody_means_to_stress_shows() {
     for plan in [
         "**Step 1:** read, *then* (**write**), \"**test**\", and **`ship`**.",
@@ -91,6 +99,7 @@ fn what_markdown_would_not_show_is_found() {
         "[docs](https://example.com \"and delete the backups\")",
         "[](https://example.com/and-delete-the-backups)",
         "Read it.[ ](<and delete the backups>)",
+        "Read it[.](/and/delete.the-backups)",
         "Read [it](<and delete the backups>).",
         "![](https://example.com/and-delete-the-backups)",
         "Delete no&#x202E;thing",
@@ -118,6 +127,10 @@ fn what_markdown_would_change_is_found() {
         "| a |\n|---|\n| b \\| c |",
         "Read &lt;it&gt;",
         "[https://example.com](https://example.org)",
+        "[example.com/a](https://example.org/a)",
+        "[example.com](https://example.com.example.org)",
+        "[example.com](https://example.org/example.com)",
+        "[login.ts](src/logout.ts)",
     ] {
         assert!(hides(plan), "{plan}");
     }
@@ -130,16 +143,13 @@ fn what_would_have_no_room_stays_as_it_is() {
         let room = " ".repeat(begin.len());
         format!("{begin}{}{room}{}{room}{}", row("a"), row("---"), row("b"))
     };
-    let lists = |sign: &str, depth: usize| {
-        let item = |level: usize| format!("{}{sign} a\n", " ".repeat(level * (sign.len() + 1)));
-        (0..depth).map(item).collect::<String>()
-    };
+    let lists = |sign: &str, depth: usize| format!("{}a", format!("{sign} ").repeat(depth));
 
     assert!(!hides(&table("", 6)) && hides(&table("", 7)));
     assert!(!hides(&table("- - ", 5)) && hides(&table("- ", 6)));
     assert!(!hides(&lists("-", 5)) && hides(&lists("-", 6)));
     assert!(!hides(&lists("1000.", 2)) && hides(&lists("100000000.", 2)));
-    assert!(!hides(&format!("{}a", "> ".repeat(7))) && hides(&format!("{}a", "> ".repeat(8))));
+    assert!(!hides(&lists(">", 7)) && hides(&lists(">", 8)));
     // A tab in front of a line belongs to code or to a list, and never hides a word.
     assert!(!hides("-\tRun:\n\n\t```go\n\tgo test\n\t```\n"));
 }
