@@ -150,8 +150,7 @@ async fn a_person_row_that_is_not_the_message_does_not_count_as_taken() -> TestR
     let message = error_message(&failed);
     assert!(message.contains("send the message again"), "{failed}");
     assert!(!message.contains("had already taken it"), "{failed}");
-    // The work that the fake leaves running never stops, so the close waits out the stop window.
-    client.shutdown_with_work_that_does_not_stop().await??;
+    client.shutdown_and_join().await??;
     Ok(())
 }
 

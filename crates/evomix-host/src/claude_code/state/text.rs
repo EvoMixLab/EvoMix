@@ -274,7 +274,8 @@ impl Shared {
     }
 
     /// Claude Code has ended: first gives out what the transcript still has, then ends the running
-    /// turn with the reason.
+    /// turn with the reason. Work that Claude Code started itself ends with it, also while a
+    /// message holds the turn.
     pub(crate) async fn agent_ended(&self, detail: String) {
         let chunks = lock(&self.display).flush_all();
         self.show(chunks).await;
@@ -285,8 +286,12 @@ impl Shared {
             // Work that Claude Code started itself ends with it.
             self.finish_own_work(TurnEnd::AgentEnded(detail)).await;
         } else {
+            let end = TurnEnd::AgentEnded(detail);
+            let outcome = self.own_outcome(&end);
             self.finish_turn(false).await;
-            self.turns().end(TurnEnd::AgentEnded(detail));
+            // The client learns how the work beside the message ended before the prompt answers.
+            self.tell_own_work_ended(outcome).await;
+            self.turns().end(end);
         }
     }
 }

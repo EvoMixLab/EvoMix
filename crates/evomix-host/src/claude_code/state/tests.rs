@@ -422,3 +422,21 @@ async fn own_work_without_a_prompt_id_ends_with_the_prompt() -> std::io::Result<
     assert_eq!(*lock(&notices), ["started", "ended"]);
     Ok(())
 }
+
+#[tokio::test]
+async fn own_work_beside_a_message_ends_when_claude_code_ends() -> std::io::Result<()> {
+    let (fixture, notices) = recording()?;
+    let shared = &fixture.shared;
+    let Ok(_turn) = shared.turns().begin() else {
+        panic!("no turn runs yet");
+    };
+    shared.begin_turn().await;
+    shared.tell_own_work_started(None).await;
+    shared.agent_ended("Claude Code ended.".to_owned()).await;
+    assert_eq!(
+        *lock(&notices),
+        ["started", "ended"],
+        "Claude Code ended, so the work that ran beside the message ends too"
+    );
+    Ok(())
+}

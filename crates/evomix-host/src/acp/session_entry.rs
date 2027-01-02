@@ -19,7 +19,8 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How long a close waits for the running prompt to be answered before it closes the driver anyway.
+/// How long a close waits for the running prompt to be answered, and for the work that Claude
+/// Code started itself to end, before it closes the driver anyway.
 pub(crate) const PROMPT_STOP_WAIT: Duration = Duration::from_secs(5);
 
 pub(crate) struct SessionEntry {
