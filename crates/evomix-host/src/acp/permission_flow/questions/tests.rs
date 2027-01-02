@@ -90,6 +90,7 @@ fn only_questions_that_somebody_can_answer_are_a_form() {
         ("AskUserQuestion", one(json!([{"label": ""}])), false),
         ("AskUserQuestion", json!({"questions": []}), false),
         ("AskUserQuestion", json!({}), false),
+        ("AskUserQuestion", json!([asked()["questions"]]), false),
         ("Bash", asked(), false),
     ] {
         assert_eq!(Questions::of(tool, &input).is_some(), is_form, "{input}");

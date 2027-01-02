@@ -51,7 +51,8 @@ struct Reply {
 impl Questions {
     /// `None` if this is something else, or if nobody could answer it.
     pub fn of(tool: &str, input: &Value) -> Option<Self> {
-        if tool != "AskUserQuestion" {
+        // Serde would also read a list, but the answers go into an object.
+        if tool != "AskUserQuestion" || !input.is_object() {
             return None;
         }
         let questions = Self::deserialize(input).ok()?;
