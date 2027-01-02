@@ -246,7 +246,12 @@ async fn run_standard_permission(
         return fallback_cancel_outcome();
     }
     // Asked after that, because a cancelled turn can end while the disk is slow.
-    if let Some(place) = reads::real_place(context, flow.home.as_deref()).await {
+    let place = tokio::select! {
+        biased;
+        _ = cancel_rx.changed() => return fallback_cancel_outcome(),
+        place = reads::real_place(context, flow.home.as_deref()) => place,
+    };
+    if let Some(place) = place {
         let meta = request.meta.get_or_insert_default();
         meta.insert("evomix/reads".to_owned(), json!(place));
     }

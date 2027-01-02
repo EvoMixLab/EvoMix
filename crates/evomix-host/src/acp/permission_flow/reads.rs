@@ -18,9 +18,19 @@ static DISKS: LazyLock<Disks> = LazyLock::new(Disks::new);
 
 const LIMIT: Duration = Duration::from_secs(2);
 
-/// A path in these names another computer, and only looking it up can already contact that computer. The
-/// second one is where macOS keeps the first.
-const NETWORK: [&str; 2] = ["/net", "/System/Volumes/Data/net"];
+/// Nobody can tell from a path in these what it is. The first two, which are the same on macOS, name another
+/// computer, and only looking such a path up can already contact it. The next three are other names of macOS
+/// for any file. And in the last three, each program finds something else.
+const UNCLEAR: [&str; 8] = [
+    "/net",
+    "/System/Volumes/Data/net",
+    "/.vol",
+    "/.nofollow",
+    "/.resolve",
+    "/proc/self",
+    "/proc/thread-self",
+    "/dev/fd",
+];
 
 /// As many as Linux follows in one path.
 const MOST_LINKS: usize = 40;
@@ -33,15 +43,16 @@ pub(super) async fn real_place(context: &PermissionContext, home: Option<&Path>)
     let named = |field| context.tool_input.get(field).and_then(Value::as_str);
     let path = match context.tool_name.as_str() {
         "Read" => named("file_path")?,
-        "Glob" => named("pattern")
-            .and_then(folder_of)
-            .or(named("path"))
-            .unwrap_or_default(),
+        "Glob" => {
+            let pattern = named("pattern").unwrap_or_default();
+            if is_strange(pattern) {
+                return None;
+            }
+            folder_of(pattern).or(named("path")).unwrap_or_default()
+        }
         "Grep" => named("path").unwrap_or_default(),
         _ => return None,
     };
-    // Claude Code can leave these out, and then reads another place than the one that stands there.
-    let is_blank = |letter: char| letter.is_whitespace() || letter == '\u{feff}';
     if path.starts_with(is_blank) || path.ends_with(is_blank) {
         return None;
     }
@@ -53,7 +64,7 @@ pub(super) async fn real_place(context: &PermissionContext, home: Option<&Path>)
         _ => folder.join(path),
     };
     let path = without_dots(&path);
-    let look = move || real(&path, &NETWORK);
+    let look = move || real(&path, &UNCLEAR);
     let place = DISKS.ask(Instant::now() + LIMIT, look).await;
     let place = place.unwrap_or_else(|| Err(io::ErrorKind::TimedOut.into()));
     let place = place.inspect_err(|error| {
@@ -62,11 +73,26 @@ pub(super) async fn real_place(context: &PermissionContext, home: Option<&Path>)
     place.ok()?.into_os_string().into_string().ok()
 }
 
+/// Claude Code can leave these out, and then reads another place than the one that stands there.
+fn is_blank(letter: char) -> bool {
+    letter.is_whitespace() || letter == '\u{feff}'
+}
+
 /// Where an absolute pattern says to search. Then Claude Code leaves the path aside.
 fn folder_of(pattern: &str) -> Option<&str> {
-    let fixed = pattern.split(SIGNS).next()?;
-    let end = fixed.rfind('/')?;
+    let end = before_signs(pattern).rfind('/')?;
     pattern.starts_with('/').then(|| &pattern[..=end])
+}
+
+/// Nobody has tried where Claude Code searches for such a pattern.
+fn is_strange(pattern: &str) -> bool {
+    let folder = before_signs(pattern);
+    let is_plain = !folder.contains('\\') && folder.split('/').all(|part| part != "..");
+    pattern.starts_with(is_blank) || pattern.starts_with('/') && !is_plain
+}
+
+fn before_signs(pattern: &str) -> &str {
+    pattern.split(SIGNS).next().unwrap_or_default()
 }
 
 /// Claude Code does that before it follows links, so `..` removes the part before it, even if that is one.
@@ -82,8 +108,8 @@ fn without_dots(path: &Path) -> PathBuf {
     plain
 }
 
-/// Not `canonicalize`, which looks up everything in `network` too, and fails if nothing is there.
-fn real(path: &Path, network: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
+/// Not `canonicalize`, which looks up everything in `unclear` too, and fails if nothing is there.
+fn real(path: &Path, unclear: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
     let mut place = PathBuf::new();
     let mut parts: Vec<OsString> = backwards(path).collect();
     let mut links = 0;
@@ -93,11 +119,8 @@ fn real(path: &Path, network: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
             continue;
         }
         place.push(part);
-        if network
-            .iter()
-            .any(|network| is_in(&place, network.as_ref()))
-        {
-            return Err(io::Error::other("it is on another computer"));
+        if unclear.iter().any(|folder| is_in(&place, folder.as_ref())) {
+            return Err(io::Error::other("a path there can be anything"));
         }
         match place.read_link() {
             Ok(target) if links < MOST_LINKS => {
@@ -113,10 +136,10 @@ fn real(path: &Path, network: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
     Ok(place)
 }
 
-/// For some disks, big and small letters are the same.
+/// For some disks, big and small letters are the same, and so are `s` and the old letter `\u{17f}`.
 fn is_in(path: &Path, folder: &Path) -> bool {
-    let small = |path: &Path| PathBuf::from(path.as_os_str().to_ascii_lowercase());
-    small(path).starts_with(small(folder))
+    let big = |path: &Path| PathBuf::from(path.to_string_lossy().to_uppercase());
+    big(path).starts_with(big(folder))
 }
 
 fn backwards(path: &Path) -> impl Iterator<Item = OsString> {

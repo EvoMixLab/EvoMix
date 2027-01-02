@@ -98,9 +98,33 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
             Some(work.clone()),
         ),
         (("Glob", json!({"pattern": "/*.txt"})), Some("/".into())),
+        (
+            ("Glob", json!({"pattern": work.join("a..b/*.txt")})),
+            Some(work.join("a..b")),
+        ),
         (("Bash", json!({"command": "cat notes.txt"})), None),
     ];
-    for (call, place) in cases {
+    // Nobody has tried what Claude Code makes of these.
+    let strange = [
+        json!(" /etc/*.txt"),
+        json!(work.join("folder/../*.txt")),
+        json!(work.join("fold\\er/*.txt")),
+        json!(work.join("fold\\*er/a.txt")),
+    ];
+    let strange = strange.map(|pattern| (("Glob", json!({"pattern": pattern})), None));
+    // The first ones are on another computer or are other names of macOS for any file. And the last ones
+    // are something else for each program.
+    let unclear = [
+        "/net/example.invalid/notes",
+        "/System/Volumes/Data/net/example.invalid/notes",
+        "/.vol/16777234/2",
+        "/.nofollow/etc/hosts",
+        "/.resolve/0/etc/hosts",
+        "/proc/self/environ",
+        "/dev/fd/3",
+    ];
+    let unclear = unclear.map(|path| (("Read", json!({"file_path": path})), None));
+    for (call, place) in cases.into_iter().chain(strange).chain(unclear) {
         let name = format!("{call:?}");
         let expected = place.map(|place| json!(place));
         assert_eq!(
