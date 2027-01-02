@@ -108,12 +108,22 @@ async fn keys_go_on_waiting_if_there_is_no_question() -> TestResult {
 
 #[tokio::test]
 async fn a_message_that_was_given_up_is_written_whole() -> TestResult {
-    let file = NamedTempFile::new()?;
-    let (terminal, _window, _program) = start(&file).await?;
+    let (file, folder) = (NamedTempFile::new()?, tempfile::tempdir()?);
+    let begins = folder.path().join("begins");
+    // A program that reads could have read everything before the message is given up.
+    let waits = format!(
+        "printf ready; until [ -e '{}' ]; do sleep 0.01; done",
+        begins.display()
+    );
+    let terminal = Terminal::new(OPTIONS);
+    let _program = run(&terminal, &format!("{waits}; {}", reader("", &file))).await?;
+    // Until the terminal is in raw mode, it throws away what is too long for a line.
+    Window::open(&terminal).await.shows("ready").await?;
     let writing = in_time(terminal.take()).await?;
     let message = "x".repeat(200_000);
     let whole = writing.bytes(message.clone().into_bytes());
     assert!(timeout(Duration::ZERO, whole).await.is_err());
+    std::fs::write(&begins, "")?;
     in_time(writing.bytes(b"end".to_vec())).await??;
     arrives(file.path(), [&message, "end"].concat().as_bytes()).await
 }

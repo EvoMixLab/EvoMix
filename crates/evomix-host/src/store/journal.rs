@@ -1,7 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use evomix_protocol::{Mode, Request, SessionState, SessionSummary, Uses};
+use evomix_protocol::{Request, SessionState};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
@@ -10,7 +10,10 @@ use super::list::stored_state;
 use super::state::{Standing, for_the_next_agent};
 use super::{Store, StoreError, Stored, integer};
 use crate::message::Message;
-use crate::{Attachment, Event, MessageId, NewSession, SendError, SessionEvent, SessionId};
+use crate::{
+    Attachment, Event, MessageId, Mode, NewSession, SendError, SessionEvent, SessionId,
+    SessionSummary, Uses,
+};
 
 const ROWS_PER_STATEMENT: usize = 500;
 

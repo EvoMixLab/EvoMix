@@ -82,7 +82,14 @@ impl Host {
             messages: launch.waiting,
             files: self.attachments.files().clone(),
         };
-        Session::run(ClaudeCode::new(), &setup, start, launch.journal, unread)
+        Session::run(
+            ClaudeCode::new(),
+            &setup,
+            start,
+            launch.journal,
+            unread,
+            self.checks.clone(),
+        )
     }
 
     fn run<A: Agent>(&self, agent: A, launch: Launch) -> Session {
@@ -103,7 +110,14 @@ impl Host {
             messages: launch.waiting,
             files: self.attachments.files().clone(),
         };
-        Session::run(agent, &setup, start, launch.journal, unread)
+        Session::run(
+            agent,
+            &setup,
+            start,
+            launch.journal,
+            unread,
+            self.checks.clone(),
+        )
     }
 
     /// Finds the program of an agent with the variables that are known.

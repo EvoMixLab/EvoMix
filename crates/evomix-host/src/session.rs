@@ -7,7 +7,9 @@ use tokio::process::Command;
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::attachments::Files;
+use crate::attachments::disks::Disks;
 use crate::conversation::{Conversation, Request};
+use crate::disk::Disk;
 use crate::message::Message;
 use crate::server::Serve;
 use crate::store::{Journal, Progress};
@@ -55,13 +57,14 @@ pub struct Session {
 impl Session {
     /// Runs an agent for a session that is stored already, and returns at once. `start` finds what
     /// runs the agent, and its error is for people to read. The agent does not know the messages in
-    /// `unread`, the oldest first.
+    /// `unread`, the oldest first. `checks` are the threads of the host that wait for disks.
     pub(crate) fn run<A: Agent>(
         agent: A,
         setup: &Setup,
         start: impl Future<Output = Result<Start, String>> + Send + 'static,
         journal: Journal,
         unread: Unread,
+        checks: Disks,
     ) -> Self {
         let (requests, queue) = mpsc::unbounded_channel();
         let run = Self {
@@ -70,7 +73,8 @@ impl Session {
             requests,
             progress: journal.progress(),
         };
-        let conversation = Conversation::new(agent, setup, journal, unread);
+        let disk = Disk::new(setup.folder.clone(), checks);
+        let conversation = Conversation::new(agent, setup, journal, unread, disk);
         tokio::spawn(conversation.run(start, queue));
         run
     }
@@ -105,7 +109,14 @@ impl Session {
             files: Files::new(setup.folder.as_path().into(), [].into()),
         };
         let start = ready(Ok(Start::Program(command)));
-        Ok(Self::run(agent, &setup, start, journal, unread))
+        Ok(Self::run(
+            agent,
+            &setup,
+            start,
+            journal,
+            unread,
+            Disks::new(),
+        ))
     }
 
     /// The name of this session in the store.

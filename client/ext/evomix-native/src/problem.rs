@@ -2,8 +2,8 @@ use std::io;
 use std::path::Path;
 
 use evomix_host::{
-    AnswerError, EnvironmentError, ModelsError, NotOffered, NotTrusted, SendError, StartError,
-    StoreError, TrustError, Unsendable,
+    AnswerError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError,
+    TrustError, Unsendable,
 };
 use evomix_protocol::{Misfit, What};
 use nsh_core::prelude::*;
@@ -156,9 +156,9 @@ impl From<SendError> for Problem {
     }
 }
 
-impl From<NotOffered> for Problem {
+impl From<evomix_host::NotOffered> for Problem {
     /// The screens offer only models yet, and the host takes every model.
-    fn from(value: NotOffered) -> Self {
+    fn from(value: evomix_host::NotOffered) -> Self {
         Self::new(ProblemCode::Database, None, Some(value.to_string()))
     }
 }

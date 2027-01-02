@@ -55,6 +55,7 @@ export const file = (change: Partial<FileChange> = {}): FileChange => ({
   path: exact("/code/web-shop/src/cookie.ts"),
   kind: "change",
   to: null,
+  toLeadsTo: null,
   leadsTo: null,
   isOutside: false,
   difference: exact("@@ -1 +1 @@\n-old\n+new\n"),

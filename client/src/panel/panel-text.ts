@@ -108,11 +108,12 @@ export function fate({ kind, to }: FileChange): string {
 
 /** Why somebody should look twice at a file. */
 export function fileWarnings(file: FileChange, folder: string): string[] {
-  const { isOutside, leadsTo, path, to } = file;
+  const { isOutside, leadsTo, path, to, toLeadsTo } = file;
   return [
     isOutside ? t("panel.outside", { folder: folderName(folder) }) : "",
     leadsTo ? t("panel.leadsTo", { path: shortPath(plain(leadsTo)) }) : "",
-    [path, to, leadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
+    toLeadsTo ? t("panel.leadsTo", { path: shortPath(plain(toLeadsTo)) }) : "",
+    [path, to, leadsTo, toLeadsTo].some((name) => name?.hasMarks) ? t("ui.hasHidden") : "",
   ].filter(Boolean);
 }
 
