@@ -129,7 +129,11 @@ impl Attachments {
         unsent
             .map(|id| {
                 let (attachments, owned) = (self.clone(), id.clone());
-                let work = async move { attachments.forget_unsent_copy(&owned, deadline).await };
+                let work = async move {
+                    // It can have been in the draft of a deleted session.
+                    attachments.store.mark().await?;
+                    attachments.forget_unsent_copy(&owned, deadline).await
+                };
                 (id.clone(), boxed(work))
             })
             .collect()
@@ -148,6 +152,7 @@ impl Attachments {
             attachments
                 .delete_with(&owned, deadline, remove_copy)
                 .await?;
+            attachments.store.mark().await?;
             attachments.store.forget_abandoned(&owned).await
         };
         (id.to_owned(), boxed(work))

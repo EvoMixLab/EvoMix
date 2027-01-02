@@ -129,16 +129,12 @@ impl World {
             host.start(new).await?;
             let mut revision = 0;
             loop {
-                let changed = host.sessions_after(revision).await;
-                revision = changed
-                    .iter()
-                    .map(|session| session.revision)
-                    .max()
-                    .unwrap_or(1);
+                let news = host.sessions_after(revision).await;
+                revision = news.revision;
                 let has_ended = |session: &SessionSummary| {
                     session.id.0 == text && session.state != SessionState::Working
                 };
-                if changed.iter().any(has_ended) {
+                if news.sessions.iter().any(has_ended) {
                     break;
                 }
             }

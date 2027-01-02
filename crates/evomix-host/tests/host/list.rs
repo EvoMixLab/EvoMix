@@ -38,8 +38,9 @@ async fn until(
     let search = async {
         let mut revision = 0;
         loop {
-            for summary in store.sessions_after(revision).await {
-                revision = revision.max(summary.revision);
+            let news = store.sessions_after(revision).await;
+            revision = news.revision;
+            for summary in news.sessions {
                 if summary.id == *session && (summary.state, summary.running) == (state, running) {
                     return summary;
                 }
@@ -53,7 +54,7 @@ async fn until(
 async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
     let data = tempfile::tempdir()?;
     let store = database(data.path()).await?;
-    assert_eq!(store.sessions_after(0).await, []);
+    assert_eq!(store.sessions_after(0).await.sessions, []);
     let new = NewSession {
         agent: AgentKind::ClaudeCode,
         model: Some("m1".to_owned()),
@@ -64,7 +65,7 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
     let agent = Scripted::default();
     let _session = Session::start(agent, &program().await?, &new, None, &store).await?;
 
-    let listed = in_time(store.sessions_after(1)).await?;
+    let listed = in_time(store.sessions_after(1)).await?.sessions;
     let last_message = listed[0].last_message;
     assert!((before..=now()?).contains(&last_message), "{last_message}");
     let expected = SessionSummary {
@@ -101,7 +102,7 @@ async fn the_list_tells_only_what_has_changed() -> TestResult {
     let number = say(&first, "say hi").await?;
     until_waiting(&first, number).await?;
 
-    let changed = store.sessions_after(revision).await;
+    let changed = store.sessions_after(revision).await.sessions;
     let ids: Vec<_> = changed.iter().map(|summary| &summary.id).collect();
     assert_eq!(ids, [first.id()]);
     // The message and the end of the answer. The list shows nothing of the text in between.
@@ -132,7 +133,7 @@ async fn the_list_is_the_same_after_a_restart() -> TestResult {
     let failed = Session::start(agent, &program().await?, &new, None, &store).await?;
     until(&store, failed.id(), SessionState::Failed, false).await?;
 
-    let before = store.sessions_after(0).await;
+    let before = store.sessions_after(0).await.sessions;
     let id = finished.id().clone();
     let events = stored(&store, &id).await?;
     drop((finished, stopped, failed, store));
@@ -143,7 +144,10 @@ async fn the_list_is_the_same_after_a_restart() -> TestResult {
         revision: 1,
         ..summary
     });
-    assert_eq!(store.sessions_after(0).await, before.collect::<Vec<_>>());
+    assert_eq!(
+        store.sessions_after(0).await.sessions,
+        before.collect::<Vec<_>>()
+    );
     Ok(())
 }
 
@@ -169,7 +173,7 @@ async fn a_failed_write_shows_the_session_as_failed() -> TestResult {
         drop((session, store));
         let store = database(data.path()).await?;
         assert_eq!(
-            store.sessions_after(0).await[0].state,
+            store.sessions_after(0).await.sessions[0].state,
             after_a_restart,
             "{unstored}"
         );
@@ -252,7 +256,7 @@ async fn a_database_from_before_the_list_opens() -> TestResult {
         revision: 1,
     };
     assert_eq!(
-        store.sessions_after(0).await,
+        store.sessions_after(0).await.sessions,
         std::slice::from_ref(&expected)
     );
     assert_eq!(stored(&store, &expected.id).await?.len(), 1);
@@ -270,7 +274,7 @@ async fn a_session_that_was_cut_off_has_failed_only_if_it_was_working() -> TestR
                    ('c', 'codex', x'2f', 0, 'working');";
     let store = opened_after(data.path(), cut_off).await?;
 
-    let sessions = store.sessions_after(0).await;
+    let sessions = store.sessions_after(0).await.sessions;
     let states: Vec<_> = sessions.iter().map(|summary| summary.state).collect();
     let expected = [
         SessionState::Failed,

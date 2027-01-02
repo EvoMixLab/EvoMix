@@ -32,7 +32,7 @@ async fn a_session_and_its_events_survive_a_restart() -> TestResult {
     drop(store);
 
     let store = database(data.path()).await?;
-    let id = &store.sessions_after(0).await[0].id;
+    let id = &store.sessions_after(0).await.sessions[0].id;
     assert_eq!(store.events_after(id, 0).await?, events);
     assert_eq!(store.events_after(id, 3).await?, events[3..]);
     assert_eq!(numbers(&events), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
@@ -65,7 +65,7 @@ async fn each_session_numbers_its_events_from_one() -> TestResult {
 
     assert_eq!(numbers(&first), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
     assert_eq!(numbers(&second), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    assert_eq!(store.sessions_after(0).await.len(), 2);
+    assert_eq!(store.sessions_after(0).await.sessions.len(), 2);
     Ok(())
 }
 
@@ -247,7 +247,7 @@ async fn an_answer_that_cannot_be_stored_stops_the_session_and_says_why() -> Tes
     drop((session, store));
 
     let store = database(data.path()).await?;
-    let session = store.sessions_after(0).await.remove(0).id;
+    let session = store.sessions_after(0).await.sessions.remove(0).id;
     let events = store.events_after(&session, number).await?;
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].event, Event::Interrupted);
@@ -276,7 +276,7 @@ async fn a_session_that_cannot_be_recorded_does_not_start() -> TestResult {
             return Err(format!("started, though {reason}").into());
         };
         assert!(error.to_string().contains(reason), "{error}");
-        assert!(store.sessions_after(0).await.is_empty());
+        assert!(store.sessions_after(0).await.sessions.is_empty());
         assert!(!is_running_with(&argument).await?);
     }
     Ok(())

@@ -6,7 +6,7 @@ use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
-use evomix_host::{Event, MessageId, NewSession, SendError, SessionState, StartError};
+use evomix_host::{Event, MessageId, NewSession, SendError, SessionState, StartError, StoreError};
 use sqlx::sqlite::SqliteConnectOptions;
 use sqlx::{ConnectOptions, Connection};
 use tokio::process::Command;
@@ -53,7 +53,7 @@ async fn the_same_start_twice_starts_one_agent() -> TestResult {
 
     let after = events_until(&host, &new.id, SessionState::Finished, true).await?;
     assert_eq!(after, events);
-    assert_eq!(host.sessions_after(0).await.len(), 1);
+    assert_eq!(host.sessions_after(0).await.sessions.len(), 1);
     assert_eq!(computer.starts()?.len(), 1);
     Ok(())
 }
@@ -151,7 +151,7 @@ async fn a_text_that_is_too_long_is_not_stored() -> TestResult {
 
     let result = host.start(computer.session("s", &too_long)).await;
     assert!(matches!(result, Err(StartError::TooLong)), "{result:?}");
-    assert_eq!(host.sessions_after(0).await, []);
+    assert_eq!(host.sessions_after(0).await.sessions, []);
 
     let new = computer.session("s", &longest);
     host.start(new.clone()).await?;
@@ -169,10 +169,10 @@ async fn a_message_needs_a_session() -> TestResult {
     let host = computer.trusting_host().await?;
     let session = computer.session("s", "").id;
 
-    let error = send(&host, &session, "1", "say hi").await?.err();
+    let result = send(&host, &session, "1", "say hi").await?;
 
-    let error = error.ok_or("there is no session")?.to_string();
-    assert!(error.ends_with(": it has no session s"), "{error}");
+    let is_gone = matches!(result, Err(SendError::Store(StoreError::Gone)));
+    assert!(is_gone, "{result:?}");
     Ok(())
 }
 

@@ -204,7 +204,7 @@ async fn a_message_with_too_much_is_not_stored() -> TestResult {
     let too_long = refused(&host, &new, &longest, &many[..1]).await?;
     assert!(matches!(too_long, SendError::TooLong), "{too_long:?}");
 
-    assert_eq!(host.sessions_after(0).await.len(), 1);
+    assert_eq!(host.sessions_after(0).await.sessions.len(), 1);
     let events = events_until(&host, &new.id, SessionState::Finished, true).await?;
     assert_eq!(events.last(), Some(&Event::Waiting));
     assert_eq!(
@@ -257,7 +257,7 @@ async fn a_message_needs_all_of_its_attachments() -> TestResult {
         assert_is_missing(&error, id);
     }
 
-    assert_eq!(host.sessions_after(0).await.len(), 2);
+    assert_eq!(host.sessions_after(0).await.sessions.len(), 2);
     send(&host, &new.id, "2", "say ho").await??;
     let events = events_until(&host, &new.id, SessionState::Finished, true).await?;
     assert_eq!(events[5], said("say ho"), "nothing came before it");

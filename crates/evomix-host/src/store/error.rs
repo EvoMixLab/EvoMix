@@ -23,6 +23,20 @@ pub enum StoreError {
     Removal { path: PathBuf, reason: String },
     /// What earlier hosts have left could not be looked for, so nothing has been removed.
     Leftovers(Box<StoreError>),
+    /// The session has been deleted. An identifier that no session ever had gets this too.
+    Gone,
+}
+
+/// Why pieces of deleted sessions can still be in the gaps of the database file. The next start tries
+/// again to remove them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TracesError {
+    /// The disk has only `free` bytes left, and writing the file anew takes more.
+    NoRoom {
+        needed: u64,
+        free: u64,
+    },
+    Store(StoreError),
 }
 
 impl StoreError {
@@ -83,8 +97,29 @@ impl fmt::Display for StoreError {
             }
             Self::Leftovers(reason) => reason.fmt(formatter),
             Self::Unsaved(reason) => reason.fmt(formatter),
+            Self::Gone => formatter.write_str("the session has been deleted"),
         }
     }
 }
 
 impl std::error::Error for StoreError {}
+
+impl fmt::Display for TracesError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NoRoom { needed, free } => write!(
+                formatter,
+                "the disk needs {needed} free bytes and has only {free}"
+            ),
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for TracesError {}
+
+impl From<StoreError> for TracesError {
+    fn from(failure: StoreError) -> Self {
+        Self::Store(failure)
+    }
+}

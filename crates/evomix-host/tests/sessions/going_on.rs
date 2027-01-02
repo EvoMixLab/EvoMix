@@ -85,7 +85,7 @@ async fn a_message_goes_on_with_the_same_session() -> TestResult {
     assert_eq!(computer.opened()?, expected);
     let messages = ["say one", "say two", "crash", "say three", "say four"];
     assert_eq!(computer.known(&thread)?, messages);
-    assert_eq!(host.sessions_after(0).await[0].title, "say one");
+    assert_eq!(host.sessions_after(0).await.sessions[0].title, "say one");
     Ok(())
 }
 

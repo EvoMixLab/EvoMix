@@ -5,7 +5,7 @@ use crate::SessionSummary;
 
 /// The only session, as the list has it.
 async fn listed(host: &Host) -> TestResult<SessionSummary> {
-    let sessions = host.sessions_after(0).await.into_iter();
+    let sessions = host.sessions_after(0).await.sessions.into_iter();
     Ok(sessions.last().ok_or("the list is empty")?)
 }
 
@@ -28,7 +28,9 @@ async fn a_given_title_counts_until_it_is_taken_back() -> TestResult {
     assert_eq!(before.title, before.automatic_title);
 
     host.rename(&session(), " The\tlogin \n page ").await?;
-    let renamed = in_time(host.sessions_after(before.revision)).await?;
+    let renamed = in_time(host.sessions_after(before.revision))
+        .await?
+        .sessions;
     let expected = SessionSummary {
         title: "The login page".to_owned(),
         revision: before.revision + 1,
@@ -37,7 +39,9 @@ async fn a_given_title_counts_until_it_is_taken_back() -> TestResult {
     assert_eq!(renamed, [expected]);
 
     host.rename(&session(), " \n").await?;
-    let taken_back = in_time(host.sessions_after(before.revision + 1)).await?;
+    let taken_back = in_time(host.sessions_after(before.revision + 1))
+        .await?
+        .sessions;
     let expected = SessionSummary {
         revision: before.revision + 2,
         ..before
@@ -141,7 +145,7 @@ async fn a_title_is_kept_even_if_nobody_waits_for_it() -> TestResult {
         assert!(poll.is_pending(), "{poll:?}");
     }
 
-    let renamed = in_time(host.sessions_after(revision)).await?;
+    let renamed = in_time(host.sessions_after(revision)).await?.sessions;
     assert_eq!(renamed[0].title, title);
     Ok(())
 }
