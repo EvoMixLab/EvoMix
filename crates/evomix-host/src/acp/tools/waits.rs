@@ -41,16 +41,24 @@ impl ToolHandle {
         receiver
     }
 
-    pub(crate) fn end_subagent_call(&self, agent_id: &str, tool_use_id: &str) {
+    /// `result` is what the tool has returned, if it has.
+    pub(crate) fn end_subagent_call(
+        &self,
+        agent_id: &str,
+        tool_use_id: &str,
+        result: Option<&Value>,
+    ) {
         self.inner.pool.end_subagent_call(agent_id, tool_use_id);
-        // Removing a wait drops its sender, which ends the question that waits on the call.
-        lock_states(&self.inner)
-            .subagent_waits
-            .retain(|(_, id, _)| id != tool_use_id);
+        let waits = &mut lock_states(&self.inner).subagent_waits;
+        for (_, _, ended) in waits.extract_if(.., |(_, id, _)| id == tool_use_id) {
+            // Nobody reads this if the question has been answered.
+            let _ = ended.send(why_over(result));
+        }
     }
 
     pub(crate) fn forget_subagent(&self, agent_id: &str) {
         self.inner.pool.forget_subagent(agent_id);
+        // Removing a wait drops its sender, which ends the question that waits on the call.
         lock_states(&self.inner)
             .subagent_waits
             .retain(|(agent, _, _)| agent != agent_id);

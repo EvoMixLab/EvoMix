@@ -110,8 +110,10 @@ fn more_folders(suggestion: &Value, known: &Folders) -> Option<Grant> {
     let is_added = |one: &Addition| one.kind == "addDirectories" && one.destination == "session";
     let is_all_added = additions.iter().all(is_added);
     let folders = additions.into_iter().flat_map(|one| one.directories);
+    // In a worktree, the folder of the session does not count until Claude Code goes back.
+    let is_away = !known.current.is_empty();
     let folders: Vec<_> = folders
-        .filter(|folder| !is_in(&known.lasting, folder))
+        .filter(|folder| is_away || !is_in(&known.lasting, folder))
         .collect();
     let is_new = folders.iter().any(|folder| !is_in(&known.current, folder));
     (is_all_added && is_new).then_some(Grant::MoreFolders(folders))

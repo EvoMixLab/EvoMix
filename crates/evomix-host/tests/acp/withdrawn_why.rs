@@ -177,17 +177,44 @@ async fn the_end_of_a_session_ends_all_its_questions() -> TestResult {
     Ok(())
 }
 
-/// Claude Code goes on without an answer if the person has set a time limit in its settings.
+/// What the result of a question is without an answer. Claude Code goes on with the second one if the person has
+/// set a time limit in its settings.
+fn without_an_answer() -> [(Value, &'static str); 2] {
+    let too_late = json!({"questions": [], "answers": {}, "afkTimeoutMs": 60000});
+    [(json!("ok"), "over"), (too_late, "expired")]
+}
+
 #[tokio::test]
 async fn a_question_ends_with_its_call() -> TestResult {
-    let too_late = json!({"questions": [], "answers": {}, "afkTimeoutMs": 60000});
-    for (response, expected) in [(json!("ok"), "over"), (too_late, "expired")] {
+    for (response, expected) in without_an_answer() {
         let session = WireSession::with_forms(fast_config()).await?;
         let (hook, form) = ask(&session, "AskUserQuestion").await?;
         let body = json!({"session_id": "s", "tool_name": "AskUserQuestion", "tool_input": {},
             "tool_use_id": form["params"]["toolCallId"], "tool_response": response});
         let url = session.record.hook_url("PostToolUse")?;
         assert_eq!(post_url(&url, &body).await?.status, 200);
+        assert_eq!(hook.reply().await?.json()?, json!({}));
+        assert_eq!(why(&session, &form).await?, json!(expected));
+        session.client.shutdown_and_join().await??;
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_question_of_a_subagent_ends_with_its_call() -> TestResult {
+    for (response, expected) in without_an_answer() {
+        let session = WireSession::with_forms(fast_config()).await?;
+        let body = json!({"session_id": "s", "agent_id": "a1", "agent_type": "Explore", "tool_use_id": "t1",
+            "tool_name": "AskUserQuestion", "tool_response": response,
+            "tool_input": {"questions": [{"question": "Which?", "options": [{"label": "Red"}]}]}});
+        let url = |event: &str| session.record.hook_url(event);
+        post_url(&url("PreToolUse")?, &body).await?;
+        let hook = PostedHook::post(url("PermissionRequest")?, body.clone());
+        let form = session
+            .client
+            .agent_request("elicitation/create", 0)
+            .await?;
+        post_url(&url("PostToolUse")?, &body).await?;
         assert_eq!(hook.reply().await?.json()?, json!({}));
         assert_eq!(why(&session, &form).await?, json!(expected));
         session.client.shutdown_and_join().await??;

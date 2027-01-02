@@ -41,19 +41,25 @@ fn goes_to_the_background(call: &str) -> Said {
     (event, body)
 }
 
-/// The end of a turn, while calls of these servers go on in the background.
-fn stops(agent: &str, servers: &[&str]) -> Said {
+/// The end of a turn, while these agents, and calls of these servers, go on in the background.
+fn stops(agent: &str, agents: &[&str], servers: &[&str]) -> Said {
     let event = if agent.is_empty() {
         "Stop"
     } else {
         "SubagentStop"
     };
-    let tasks = servers
+    let agents = agents
+        .iter()
+        .map(|agent| json!({"id": agent, "type": "subagent"}));
+    let servers = servers
         .iter()
         .map(|server| json!({"id": "k1", "type": "MCP task", "server": server}));
+    // What a server reports, without a call of Claude.
+    let news = json!({"id": "m1", "type": "monitor", "server": "reports"});
     let (event, mut body) = said(event, agent, "");
-    body["background_tasks"] = tasks
-        .chain([json!({"id": "b1", "type": "shell"})])
+    body["background_tasks"] = agents
+        .chain(servers)
+        .chain([json!({"id": "b1", "type": "shell"}), news])
         .collect();
     (event, body)
 }
@@ -127,9 +133,11 @@ async fn a_form_ends_with_the_last_call_that_could_have_asked() -> TestResult {
 #[tokio::test]
 async fn a_form_of_a_subagent_ends_with_its_call_or_with_the_subagent() -> TestResult {
     let call = || vec![begins("a/1")];
-    let others = [stops("", &[]), stops("b/", &[])];
+    let others = [stops("", &["a"], &[]), stops("b/", &["a"], &[])];
     ends(&call(), &others, returns("a/1")).await?;
-    ends(&call(), &[], stops("a/", &[])).await?;
+    ends(&call(), &[], stops("a/", &[], &[])).await?;
+    // No hook says that a subagent was stopped. Then it is missing at the end of the next turn of Claude.
+    ends(&call(), &others, stops("", &[], &[])).await?;
     // A subagent that fails does not end the calls of Claude.
     ends(
         &[begins("1")],
@@ -144,13 +152,13 @@ async fn a_form_of_a_subagent_ends_with_its_call_or_with_the_subagent() -> TestR
 #[tokio::test]
 async fn a_form_of_a_call_in_the_background_ends_after_it() -> TestResult {
     let moved = || vec![begins("1"), goes_to_the_background("1")];
-    let meanwhile = [begins("2"), returns("2"), stops("", &["reports"])];
-    ends(&moved(), &meanwhile, stops("", &["other"])).await?;
+    let meanwhile = [begins("2"), returns("2"), stops("", &[], &["reports"])];
+    ends(&moved(), &meanwhile, stops("", &[], &["other"])).await?;
     let both = [moved(), vec![begins("2")]].concat();
-    ends(&both, &[returns("2")], stops("", &[])).await?;
+    ends(&both, &[returns("2")], stops("", &[], &[])).await?;
     // EvoMix has not seen the call, because it is older than this start of Claude Code.
-    let older = [stops("", &["reports"])];
-    ends(&older, &[], stops("", &[])).await
+    let older = [stops("", &[], &["reports"])];
+    ends(&older, &[], stops("", &[], &[])).await
 }
 
 /// Nothing says then when the form is over.
@@ -158,7 +166,7 @@ async fn a_form_of_a_call_in_the_background_ends_after_it() -> TestResult {
 async fn a_form_without_a_call_waits_for_its_answer() -> TestResult {
     let session = WireSession::with_forms(fast_config()).await?;
     let (hook, form) = ask(&session).await?;
-    say(&session, &[begins("1"), returns("1"), stops("", &[])]).await?;
+    say(&session, &[begins("1"), returns("1"), stops("", &[], &[])]).await?;
     assert_eq!(withdrawn(&session, &form).await?, 0);
     let answer = json!({"action": "decline"});
     session.client.respond(form["id"].clone(), answer).await?;

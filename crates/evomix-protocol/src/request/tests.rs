@@ -42,6 +42,7 @@ fn every_action_keeps_its_stored_form() -> Result<(), Error> {
         r#"{"type":"files","data":[{"path":"/a","kind":{"type":"create"},"difference":"","not_compared":"too_big"},{"path":"/b","kind":{"type":"delete"},"difference":"","not_compared":"not_text"}]}"#,
         r#"{"type":"files","data":[{"path":"/c","kind":{"type":"change"},"difference":"","not_compared":"not_readable"}]}"#,
         r#"{"type":"files","data":[{"path":"/c","kind":{"type":"change"},"difference":"-a\n+b\n","not_compared":"unclear"}]}"#,
+        r#"{"type":"files","data":[{"path":"/c","kind":{"type":"replace"},"difference":"+a","not_compared":"too_big"}]}"#,
         r#"{"type":"fetch","data":{"address":"https://a.b"}}"#,
         r#"{"type":"connect","data":{"host":"a.b","protocol":"https"}}"#,
         r#"{"type":"tool","data":{"name":"Skill"}}"#,

@@ -9,6 +9,11 @@ use tokio::sync::oneshot;
 
 use super::{ToolHandle, lock_states};
 
+/// The kind of a task in the background that is a call of a server.
+const SERVER_CALL: &str = "MCP task";
+/// Kinds of tasks in which no agent works.
+const WITHOUT_AGENT: [&str; 3] = [SERVER_CALL, "shell", "monitor"];
+
 pub(super) struct ServerCall {
     server: String,
     waits: Waits,
@@ -77,9 +82,13 @@ impl ToolHandle {
             }
             _ => {}
         }
-        if let Some(tasks) = hook["background_tasks"].as_array() {
-            keep_in_background(calls, tasks);
+        let Some(tasks) = hook["background_tasks"].as_array() else {
+            return;
+        };
+        if event == "Stop" && agent_id.is_empty() {
+            end_without_agents(calls, tasks);
         }
+        keep_in_background(calls, tasks);
     }
 
     /// For a call that was refused, of which no hook tells the end.
@@ -106,10 +115,21 @@ fn goes_on(hook: &Value) -> bool {
     hook["tool_response"].to_string().contains("background")
 }
 
-/// Takes over what Claude Code says at the end of a turn about all that goes on.
+/// No hook says that a subagent was stopped. But at the end of Claude's own turn, every agent that still works has a
+/// task. One task can have several agents, such as that of a workflow.
+fn end_without_agents(calls: &mut Vec<ServerCall>, tasks: &[Value]) {
+    let has_agent = |task: &Value| !WITHOUT_AGENT.iter().any(|kind| task["type"] == *kind);
+    if !tasks.iter().any(has_agent) {
+        calls.retain(|call| call.waits == Waits::Nobody);
+    }
+}
+
+/// Takes over what Claude Code says at the end of a turn about the calls that go on.
 fn keep_in_background(calls: &mut Vec<ServerCall>, tasks: &[Value]) {
-    let servers = tasks.iter().filter_map(|task| task["server"].as_str());
-    let servers: Vec<_> = servers.collect();
+    let calls_of_servers = tasks.iter().filter(|task| task["type"] == SERVER_CALL);
+    let servers: Vec<_> = calls_of_servers
+        .filter_map(|task| task["server"].as_str())
+        .collect();
     calls.retain(|call| call.waits != Waits::Nobody || servers.contains(&call.server.as_str()));
     for server in servers {
         let is_known = |call: &ServerCall| call.waits == Waits::Nobody && call.server == server;

@@ -294,15 +294,15 @@ fn all_changes_to_files_name_the_worktree_in_which_claude_code_works() -> TestRe
     Ok(())
 }
 
-/// A folder in the worktree changes nothing now, but it still counts after Claude Code has gone back.
+/// A folder in the worktree changes nothing now, but it still counts after Claude Code has gone back. The folder of
+/// the session does not count until then.
 #[test]
 fn a_folder_in_the_worktree_is_only_offered_together_with_another() -> TestResult {
+    let mixed = ["/worktree/a", "/home", "/work/a"];
     for (suggested, offered) in [
         (&["/worktree"][..], vec![]),
-        (
-            &["/worktree/a", "/home", "/work/a"],
-            vec![more_folders(&["/worktree/a", "/home"])],
-        ),
+        (&["/work/a"], vec![more_folders(&["/work/a"])]),
+        (&mixed, vec![more_folders(&mixed)]),
     ] {
         let request = offering(bash("touch ../a"), "allow-folder", folders(suggested));
         let request = in_worktree(request, "/worktree", "/worktree/client");

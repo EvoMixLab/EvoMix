@@ -1,0 +1,3 @@
+-- Changes no table. From here on, a request says more about the change of a file, such as where a moved file
+-- leads and whether all of a file is replaced, and a person can give an agent access to more folders. An older
+-- EvoMix cannot read that. It does not know this file, so it says that the database is from a newer version.
