@@ -11,6 +11,11 @@ use crate::rows::RowKind;
 
 const PAGE: usize = 1_000;
 
+/// The attachments in these tests have no copy.
+fn no_copy(_: &protocol::Attachment) -> Option<String> {
+    None
+}
+
 /// A stored session, which gives at most 1,000 events at once.
 struct Stored {
     events: Vec<SessionEvent>,
@@ -105,7 +110,7 @@ async fn opening_reads_only_the_end() {
     let reader = Reader::default();
     let read = |number| ready(stored.before(number));
 
-    let part = reader.earlier(read).await;
+    let part = reader.earlier(read, no_copy).await;
     assert_eq!(stored.reads.get(), 1);
     assert!(part.more);
     assert!(part.rows[0].number > 9_000.0, "{:?}", part.rows[0]);
@@ -113,7 +118,7 @@ async fn opening_reads_only_the_end() {
     let mut rows = part.rows;
     let mut more = part.more;
     while more {
-        let part = reader.earlier(read).await;
+        let part = reader.earlier(read, no_copy).await;
         rows.splice(0..0, part.rows);
         more = part.more;
     }
@@ -121,7 +126,7 @@ async fn opening_reads_only_the_end() {
     assert!(rows.is_sorted_by(|one, next| one.number < next.number));
     // Nothing is left, so nothing is read.
     let reads = stored.reads.get();
-    assert_eq!(reader.earlier(read).await.rows, []);
+    assert_eq!(reader.earlier(read, no_copy).await.rows, []);
     assert_eq!(stored.reads.get(), reads);
 }
 
@@ -131,7 +136,7 @@ async fn the_first_part_fills_the_window() {
     let stored = Stored::new(talks.chain(long_talk(980)));
 
     let part = Reader::default()
-        .earlier(|number| ready(stored.before(number)))
+        .earlier(|number| ready(stored.before(number)), no_copy)
         .await;
 
     // The last thousand events have only twelve rows.
@@ -143,7 +148,7 @@ async fn few_rows_are_enough_after_many_events() {
     let stored = Stored::new((0..20).flat_map(|_| long_talk(1_200)));
 
     let part = Reader::default()
-        .earlier(|number| ready(stored.before(number)))
+        .earlier(|number| ready(stored.before(number)), no_copy)
         .await;
 
     assert_eq!(stored.reads.get(), 10);
@@ -160,7 +165,7 @@ async fn the_beginning_of_a_very_long_answer_is_found() {
     let stored = Stored::new(talk().chain(long_talk(12_000)));
 
     let part = Reader::default()
-        .earlier(|number| ready(stored.before(number)))
+        .earlier(|number| ready(stored.before(number)), no_copy)
         .await;
 
     let kinds: Vec<_> = part
@@ -181,7 +186,7 @@ async fn a_read_that_fails_loses_no_row() {
     let read = |number| ready(stored.before(number));
     stored.failing.set(Some(2));
 
-    let part = reader.earlier(read).await;
+    let part = reader.earlier(read, no_copy).await;
     assert_eq!(part.rows.len(), 2);
     assert!(part.more);
     assert_eq!(
@@ -189,7 +194,7 @@ async fn a_read_that_fails_loses_no_row() {
         Some(ProblemCode::Database)
     );
 
-    let part = reader.earlier(read).await;
+    let part = reader.earlier(read, no_copy).await;
     assert_eq!(
         (part.rows.len(), part.more, part.problem),
         (12, false, None)
@@ -201,7 +206,9 @@ async fn news_begin_after_the_first_part() {
     let mut stored = Stored::new(steps(500));
     let reader = Reader::default();
     for more in [true, false] {
-        let part = reader.earlier(|number| ready(stored.before(number))).await;
+        let part = reader
+            .earlier(|number| ready(stored.before(number)), no_copy)
+            .await;
         assert_eq!(part.more, more);
     }
     let usage = Event::Usage {
@@ -218,14 +225,17 @@ async fn news_begin_after_the_first_part() {
 
     // One event at a time. The first of them changes nothing.
     let next = |number: u64| ready(Ok(vec![stored.events[number as usize].clone()]));
-    let told = [reader.later(next).await, reader.later(next).await];
+    let told = [
+        reader.later(next, no_copy).await,
+        reader.later(next, no_copy).await,
+    ];
 
     assert_eq!(
         told.map(texts),
         [Ok(vec!["more".to_owned()]), Ok(vec!["y".to_owned()])]
     );
     assert_eq!(
-        reader.later(|_| ready(Err(failure()))).await,
+        reader.later(|_| ready(Err(failure())), no_copy).await,
         Err(failure())
     );
 }
@@ -238,8 +248,13 @@ async fn news_wait_until_the_end_has_been_read() {
     let reader = Reader::default();
     let read = |number| ready(stored.before(number));
 
-    let news = reader.later(|number| ready(now.after(number)));
-    let parts = async { [reader.earlier(read).await, reader.earlier(read).await] };
+    let news = reader.later(|number| ready(now.after(number)), no_copy);
+    let parts = async {
+        [
+            reader.earlier(read, no_copy).await,
+            reader.earlier(read, no_copy).await,
+        ]
+    };
     let (news, [refused, part]) = tokio::join!(news, parts);
 
     assert!(refused.problem.is_some());
@@ -252,7 +267,9 @@ async fn two_listeners_do_not_get_the_same_news() {
     let stored = Stored::new(talk());
     let now = Stored::new(talk().chain([message("one"), message("two")]));
     let reader = Reader::default();
-    reader.earlier(|number| ready(stored.before(number))).await;
+    reader
+        .earlier(|number| ready(stored.before(number)), no_copy)
+        .await;
 
     // Both ask before the first of them has an answer, and an answer has one event.
     let next = |number: u64| {
@@ -262,7 +279,7 @@ async fn two_listeners_do_not_get_the_same_news() {
             events
         }
     };
-    let (one, two) = tokio::join!(reader.later(next), reader.later(next));
+    let (one, two) = tokio::join!(reader.later(next, no_copy), reader.later(next, no_copy));
 
     let told = [texts(one), texts(two)].into_iter().flatten().flatten();
     let mut told: Vec<_> = told.collect();

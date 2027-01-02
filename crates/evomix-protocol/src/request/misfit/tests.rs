@@ -365,6 +365,37 @@ fn a_number_beyond_64_bits_does_not_fit_even_when_it_need_not_be_whole()
 }
 
 #[test]
+fn a_float_from_2_pow_53_on_does_not_fit_even_when_it_need_not_be_whole()
+-> Result<(), serde_json::Error> {
+    let input = Input::Number {
+        whole: false,
+        least: None,
+        most: None,
+        preset: None,
+    };
+    let asks = request(form(vec![question(input, true)]), Refusals::default());
+    let give = |value: Value| Answer::Reply(vec![Some(value)]);
+    let float: Number = serde_json::from_str("9007199254740993.0")?;
+    assert_eq!(
+        asks.misfits(&give(Value::Number(float))),
+        vec![misfit(Some(0), What::TooBig)]
+    );
+    let below: Number = serde_json::from_str("-9007199254740993.0")?;
+    assert_eq!(
+        asks.misfits(&give(Value::Number(below))),
+        vec![misfit(Some(0), What::TooSmall)]
+    );
+    let exact: Number = serde_json::from_str("9007199254740991.0")?;
+    assert_eq!(asks.misfits(&give(Value::Number(exact))), Vec::new());
+    let integer_literal: Number = serde_json::from_str("9007199254740993")?;
+    assert_eq!(
+        asks.misfits(&give(Value::Number(integer_literal))),
+        Vec::new()
+    );
+    Ok(())
+}
+
+#[test]
 fn a_secret_comes_as_text_and_is_never_offered_as_hidden() {
     let input = Input::Text {
         secret: true,

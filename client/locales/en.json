@@ -434,6 +434,11 @@
     "remove": "Remove %{name}",
     "previous": "Previous Picture",
     "next": "Next Picture",
-    "position": "%{number} of %{count}"
+    "position": "%{number} of %{count}",
+    "about": "%{kind}, %{size}",
+    "folder": "Folder",
+    "file": "File",
+    "megabytes": "%{number} MB",
+    "gigabytes": "%{number} GB"
   }
 }

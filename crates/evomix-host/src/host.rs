@@ -118,6 +118,11 @@ impl Host {
         self.attachments.add(source).await
     }
 
+    /// Where the copy of an attachment is, if there is one.
+    pub fn copy_of(&self, attachment: &Attachment) -> Option<String> {
+        self.attachments.files().copy(attachment)
+    }
+
     /// Removes something that was attached and never sent. Does nothing if it was.
     pub async fn detach(&self, attachment: &str) -> Result<(), StoreError> {
         self.attachments.remove(attachment).await
