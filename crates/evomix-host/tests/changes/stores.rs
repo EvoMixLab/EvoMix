@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use evomix_host::changes::{FolderStore, Root, repository_in};
 
 use crate::TestResult;
-use crate::support::{Lab, expected, files, snapshot_of, taken, write};
+use crate::support::{Lab, copy, expected, files, fill, snapshot_of, taken, write};
 
 /// The folder of the only store.
 fn only_store(lab: &Lab) -> TestResult<PathBuf> {
@@ -85,26 +85,37 @@ async fn a_snapshot_keeps_its_folders() -> TestResult {
 #[tokio::test]
 async fn git_waits_until_the_disk_has_everything() -> TestResult {
     let lab = Lab::new()?;
-    let version = lab.git(&lab.place, &["version"])?;
-    let mut numbers = version
-        .split([' ', '.'])
-        .filter_map(|word| word.parse().ok());
-    if (numbers.next(), numbers.next()) < (Some(2), Some(37)) {
+    if !lab.git_has_batches()? {
         return Ok(());
     }
     let shop = lab.repository("shop")?;
-    write(&shop, &[("new.txt", "new")])?;
-    for command in ["update-index", "write-tree"] {
-        let report = lab.place.join(command);
+    for number in 0..100 {
+        write(
+            &shop,
+            &[(&format!("{number}/file.txt"), &number.to_string())],
+        )?;
+    }
+    lab.commit(&shop)?;
+    // Many contents come in one pack, and so do the 100 folders of the last commit.
+    for (number, command, count) in [
+        (1, "update-index", 1),
+        (2, "update-index", 150),
+        (3, "write-tree", 1),
+        (4, "pack-objects", 1),
+    ] {
+        let report = lab.place.join(number.to_string());
         let script = format!(r#"export GIT_TRACE2_EVENT="{}""#, report.display());
         let git = lab.git_with(command, &script).await?;
-        let store = lab.store_with(&shop, git).await?;
-        write(&shop, &[("new.txt", command)])?;
+        // Each folder has a store of its own, which is still empty.
+        let folder = lab.place.join(format!("shop {number}"));
+        copy(&shop, &folder)?;
+        let store = lab.store_with(&folder, git).await?;
+        fill(&folder.join("new"), count, command)?;
 
         snapshot_of(&store).await?;
 
         let report = fs::read_to_string(report)?;
-        assert!(report.contains("hardware-flush"), "{command}: {report}");
+        assert!(report.contains("hardware-flush"), "{number}: {report}");
     }
     Ok(())
 }
@@ -153,6 +164,37 @@ async fn a_failed_snapshot_leaves_nothing_behind() -> TestResult {
         assert_eq!(error.to_string(), "git status failed: no luck");
         let roots = only_store(&lab)?.join("roots");
         assert_eq!(fs::read_dir(roots)?.count(), 1);
+    }
+    Ok(())
+}
+
+/// Git leaves them when it is ended in the middle of its work, and never looks at them again.
+#[tokio::test]
+async fn unfinished_contents_go() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    write(&shop, &[("new.txt", "new")])?;
+    let store = lab.store(&shop).await?;
+    let before = snapshot_of(&store).await?;
+    let place = only_store(&lab)?;
+    let unfinished = [
+        "taken/tmp_objdir-bulk-fsync-a/12/3456",
+        "taken/pack/tmp_pack_b",
+        "taken/56/tmp_obj_c",
+        "objects/pack/tmp_pack_d",
+    ];
+    write(&place, &unfinished.map(|path| (path, "half")))?;
+    let failing = lab.git_with("status", "exit 1").await?;
+    let failing = lab.store_with(&shop, failing).await?;
+    assert!(snapshot_of(&failing).await.is_err());
+
+    assert_eq!(snapshot_of(&store).await?, before);
+
+    for path in unfinished {
+        let first = path.split('/').take(2).collect::<Vec<_>>().join("/");
+        let is_folder = !first.contains("tmp_");
+        assert_eq!(place.join(&first).exists(), is_folder, "{first}");
+        assert!(!place.join(path).exists(), "{path}");
     }
     Ok(())
 }

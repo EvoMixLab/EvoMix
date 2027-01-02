@@ -65,7 +65,8 @@ impl Found {
 }
 
 /// The names in messages such as `warning: could not open directory 'name/': Permission denied`, and in
-/// `name: Permission denied` of a file that Git knows. Git prints every letter of a name, also a line break.
+/// `name: Permission denied` of a file that Git knows. A name can also have a line break. In the place of other
+/// signs without a letter, Git prints a question mark.
 fn closed(errors: &[u8]) -> BTreeSet<Vec<u8>> {
     let speaks = [&b"warning: "[..], b"error: ", b"fatal: ", b"hint: "];
     let (mut names, mut rest) = (BTreeSet::new(), errors);
@@ -86,7 +87,11 @@ fn closed(errors: &[u8]) -> BTreeSet<Vec<u8>> {
         let length = text[reason..].iter().position(|byte| *byte == b'\n');
         let end = length.map_or(text.len(), |length| reason + length);
         let name = text[..end].windows(behind.len()).rposition(is_behind);
-        if has_name && let Some(name) = name {
+        if has_name
+            && let Some(name) = name
+            // Others make and delete folders while Git looks.
+            && &text[name + behind.len()..end] != b"No such file or directory"
+        {
             names.insert(text[..name].to_vec());
         }
         rest = text.get(end + 1..).unwrap_or_default();

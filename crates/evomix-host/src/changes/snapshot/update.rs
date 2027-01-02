@@ -1,10 +1,12 @@
 use std::collections::BTreeSet;
 use std::fs::File;
+use std::mem::take;
+use std::path::Path;
 
 use super::Work;
 use super::disk::{is_missing, on_disk};
 use super::index::{Index, set_back};
-use super::look::{Seen, are_same, look};
+use super::look::{Seen, are_same, look, look_again};
 use super::spelling::Spelling;
 use super::status::Found;
 use crate::changes::git::run;
@@ -16,7 +18,7 @@ const TRIES: usize = 5;
 /// What has to happen to the index.
 #[derive(Default)]
 pub(super) struct Changes {
-    pub gone: Vec<RepoPath>,
+    gone: Vec<RepoPath>,
     /// Files and links that Git has to read.
     pub changed: Vec<RepoPath>,
     /// A folder has taken the place of a file. Git shows what is in it when the file is out of the index.
@@ -70,14 +72,20 @@ impl Index {
     async fn take_in(&mut self, work: &mut Work) -> Result<bool, GitError> {
         let found = self.status().await?;
         let mut changes = Changes {
-            gone: found.gone.into_iter().collect(),
             closed: found.closed,
             ..Changes::default()
         };
-        let new = self.look(found.new).await?;
-        let new = self.as_git_writes_them(new).await?;
-        let looked = self.look(found.changed).await?;
-        for (path, seen) in looked.into_iter().chain(new) {
+        let mut known = self.look(found.gone, look_again).await?;
+        known.extend(self.look(found.changed, look).await?);
+        for (path, seen) in known {
+            changes.add(path, seen);
+        }
+        // First of all, because Git forgets the name of a folder with its last file, and because the attributes in
+        // a deleted file count as long as it is in the index.
+        let refused = self.remove(&take(&mut changes.gone)).await?;
+        changes.closed.extend(refused);
+        let new = self.look(found.new, look).await?;
+        for (path, seen) in self.as_git_writes_them(new).await? {
             changes.add(path, seen);
         }
         let is_all = !changes.has_folder;
@@ -120,7 +128,11 @@ impl Index {
         .await
     }
 
-    async fn look(&self, paths: BTreeSet<RepoPath>) -> Result<Vec<(RepoPath, Seen)>, GitError> {
+    async fn look(
+        &self,
+        paths: BTreeSet<RepoPath>,
+        look: fn(&Path, &RepoPath) -> Seen,
+    ) -> Result<Vec<(RepoPath, Seen)>, GitError> {
         if paths.is_empty() {
             return Ok(Vec::new());
         }

@@ -4,17 +4,7 @@ use std::fs;
 use std::path::Path;
 
 use crate::TestResult;
-use crate::support::{Lab, program, snapshot_of, taken, write};
-
-/// Files with 4 KB of a text of their own, 20 in each folder.
-fn fill(folder: &Path, count: usize, name: &str) -> TestResult {
-    for number in 0..count {
-        let path = format!("{}/{number}.txt", number / 20);
-        let text = format!("This is a line of file {number} in {name}.\n").repeat(100);
-        write(folder, &[(&path, &text)])?;
-    }
-    Ok(())
-}
+use crate::support::{Lab, fill, program, snapshot_of, taken, write};
 
 /// How often Git has been started since the last time.
 fn started(list: &Path) -> TestResult<usize> {
@@ -88,6 +78,27 @@ fn stored(store: &Path) -> TestResult<(usize, usize)> {
 }
 
 /// Git would write each of them into a file of its own, and there can be thousands.
+#[tokio::test]
+async fn new_files_come_in_one_pack() -> TestResult {
+    let lab = Lab::new()?;
+    if !lab.git_has_batches()? {
+        return Ok(());
+    }
+    let shop = lab.repository("shop")?;
+    fill(&shop, 150, "the shop")?;
+    let store = lab.store(&shop).await?;
+
+    let tree = snapshot_of(&store).await?.tree;
+
+    assert_eq!(tree.as_str(), lab.tree_of_git(&shop)?);
+    let [place] = &lab.stores()?[..] else {
+        return Err("one store".into());
+    };
+    // The 8 folders, and the one around them.
+    assert_eq!(stored(place)?, (9, 1));
+    Ok(())
+}
+
 #[tokio::test]
 async fn unchanged_folders_come_in_one_pack() -> TestResult {
     let lab = Lab::new()?;

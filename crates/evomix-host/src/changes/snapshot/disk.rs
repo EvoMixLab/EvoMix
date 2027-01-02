@@ -1,5 +1,6 @@
-use std::fs;
+use std::fs::{self, DirEntry};
 use std::io::{self, ErrorKind};
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use tokio::task::spawn_blocking;
@@ -33,6 +34,31 @@ pub(super) fn remove_if_there(file: &Path) -> io::Result<()> {
         Err(error) if !is_missing(&error) => Err(error),
         _ => Ok(()),
     }
+}
+
+/// Deletes what a Git that was ended in the middle of its work has left in these folders of contents. It never
+/// looks at that again.
+pub(super) fn remove_unfinished(contents: &[PathBuf]) -> io::Result<()> {
+    let is_unfinished = |entry: &DirEntry| entry.file_name().as_bytes().starts_with(b"tmp_");
+    for folder in contents {
+        for entry in fs::read_dir(folder)? {
+            let entry = entry?;
+            if !entry.file_type()?.is_dir() {
+                continue;
+            }
+            if is_unfinished(&entry) {
+                fs::remove_dir_all(entry.path())?;
+                continue;
+            }
+            for file in fs::read_dir(entry.path())? {
+                let file = file?;
+                if is_unfinished(&file) {
+                    remove_if_there(&file.path())?;
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Deletes everything in a folder except this.

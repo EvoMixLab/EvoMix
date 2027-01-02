@@ -94,6 +94,14 @@ impl Lab {
         Ok(String::from_utf8(output.stdout)?.trim_end().to_owned())
     }
 
+    /// Older versions store each content in a file of its own.
+    pub fn git_has_batches(&self) -> TestResult<bool> {
+        let version = self.git(&self.place, &["version"])?;
+        let words = version.split([' ', '.']);
+        let mut numbers = words.filter_map(|word| word.parse().ok());
+        Ok((numbers.next(), numbers.next()) >= (Some(2), Some(37)))
+    }
+
     pub fn git_command(&self, folder: &Path) -> Command {
         let mut command = start("git", folder);
         command
@@ -263,6 +271,16 @@ pub fn write(folder: &Path, files: &[(&str, &str)]) -> TestResult {
         let path = folder.join(path);
         fs::create_dir_all(path.parent().ok_or("no folder")?)?;
         fs::write(path, text)?;
+    }
+    Ok(())
+}
+
+/// Files with 4 KB of a text of their own, 20 in each folder.
+pub fn fill(folder: &Path, count: usize, name: &str) -> TestResult {
+    for number in 0..count {
+        let path = format!("{}/{number}.txt", number / 20);
+        let text = format!("This is a line of file {number} in {name}.\n").repeat(100);
+        write(folder, &[(&path, &text)])?;
     }
     Ok(())
 }

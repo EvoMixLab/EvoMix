@@ -159,3 +159,22 @@ async fn a_name_that_git_refuses_is_a_gap() -> TestResult {
     assert_eq!(gaps, unreadable(&[hidden, short]));
     Ok(())
 }
+
+/// A repository can have such a file if the person's Git allows it. Ours cannot take it out either.
+#[tokio::test]
+async fn a_file_that_git_cannot_take_out_is_a_gap() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    write(&shop, &[("git~1/config", "known")])?;
+    let adds = ["-c", "core.protectNTFS=false", "add", "--all"];
+    lab.git(&shop, &adds)?;
+    let store = lab.store(&shop).await?;
+    let all = expected(&[("file.txt", "one\n"), ("git~1/config", "known")]);
+    assert_eq!(taken(&lab, &store).await?, all);
+    fs::remove_dir_all(shop.join("git~1"))?;
+
+    let (found, gaps) = taken_with_gaps(&lab, &store).await?;
+
+    assert_eq!((found, gaps), (all, unreadable(&["git~1/config"]).to_vec()));
+    Ok(())
+}

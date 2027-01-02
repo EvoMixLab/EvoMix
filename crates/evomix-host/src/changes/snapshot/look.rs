@@ -49,3 +49,20 @@ pub(super) fn look(folder: &Path, path: &RepoPath) -> Seen {
         Err(_) => Seen::Closed,
     }
 }
+
+/// Looks where Git has found nothing, because some programs delete a file and then write it again.
+pub(super) fn look_again(folder: &Path, path: &RepoPath) -> Seen {
+    match look(folder, path) {
+        // Git has seen already what is in the folder.
+        Seen::Folder => Seen::Nothing,
+        _ if is_beyond_a_link(folder, path) => Seen::Nothing,
+        seen => seen,
+    }
+}
+
+fn is_beyond_a_link(folder: &Path, path: &RepoPath) -> bool {
+    let around = path.as_path().ancestors().skip(1);
+    around
+        .filter(|around| !around.as_os_str().is_empty())
+        .any(|around| folder.join(around).is_symlink())
+}

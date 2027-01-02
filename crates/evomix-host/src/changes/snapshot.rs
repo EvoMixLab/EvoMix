@@ -88,8 +88,11 @@ impl FolderStore {
         let mut settings = Settings::read(&self.objects.git, &root).await?;
         if settings.sha256 != self.sha256 {
             if root.git.is_some() {
-                let reason = "its object format is not that of the store";
-                return Err(failed("status", reason.to_owned()));
+                let [own, first] = [settings.sha256, self.sha256]
+                    .map(|sha256| if sha256 { "SHA-256" } else { "SHA-1" });
+                let reason =
+                    format!("this repository uses {own}, but EvoMix began with {first} here");
+                return Err(failed("status", reason));
             }
             settings.sha256 = self.sha256;
         }

@@ -32,6 +32,44 @@ async fn a_failure_that_passes_does_no_harm() -> TestResult {
     Ok(())
 }
 
+/// Some editors delete a file before they write it again. Without this, it would be new in the next snapshot.
+#[tokio::test]
+async fn a_file_that_is_away_for_a_moment_is_there() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let git = lab.found_git(None).await?;
+    let script = format!(
+        r#"mv "{file}" "{away}"; "{git}" "$@"; code=$?; mv "{away}" "{file}"; exit $code"#,
+        file = shop.join("file.txt").display(),
+        away = lab.place.join("away").display(),
+        git = git.path().display()
+    );
+    let store = lab
+        .store_with(&shop, lab.git_with("status", &script).await?)
+        .await?;
+
+    assert_eq!(
+        taken(&lab, &store).await?,
+        expected(&[("file.txt", "one\n")])
+    );
+    Ok(())
+}
+
+/// Other programs make and delete folders all the time.
+#[tokio::test]
+async fn a_folder_that_goes_meanwhile_is_no_gap() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    let reason = "No such file or directory";
+    let script = format!(r#"echo "warning: could not open directory 'gone/': {reason}" >&2"#);
+    let store = lab
+        .store_with(&shop, lab.git_with("status", &script).await?)
+        .await?;
+
+    assert_eq!(snapshot_of(&store).await?.gaps, []);
+    Ok(())
+}
+
 /// The new index has the size, the time and the number of the old one.
 #[tokio::test]
 async fn every_change_of_the_index_counts() -> TestResult {
@@ -167,11 +205,11 @@ async fn a_change_while_git_writes_its_index_counts() -> TestResult {
     let lab = Lab::new()?;
     let shop = lab.repository("shop")?;
     let (file, done) = (shop.join("file.txt"), lab.place.join("done"));
-    // The index comes more than a second after the change.
+    // The index comes more than two seconds after the change, because it is set back by one.
     let script = format!(
         r#"for word; do case $word in --git-dir=*) index=${{word#*=}}/index;; esac; done
 case " $* " in *" update-index "*" --stdin "*) [ -e "{done}" ] || {{
-  printf two > "{file}"; touch "{done}"; sleep 1.2; touch "$index"
+  printf two > "{file}"; touch "{done}"; sleep 2.2; touch "$index"
 }};; esac"#,
         file = file.display(),
         done = done.display()

@@ -6,6 +6,8 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
+use tempfile::NamedTempFile;
+
 use super::FolderStore;
 use super::disk::{is_missing, on_disk};
 use super::index::Index;
@@ -14,13 +16,15 @@ use crate::changes::{Git, GitError, ObjectId, Root, Settings};
 
 /// The file with the label of a store.
 const LABEL: &str = "folder";
+/// The file in which Git looks for more places with contents.
+const CONTENTS: &str = "objects/info/alternates";
 
 type Shared = Arc<tokio::sync::Mutex<Option<Index>>>;
 
 /// What is known of each store that was used since the start. Two sessions in a folder share it.
 static USED: LazyLock<Mutex<HashMap<PathBuf, Shared>>> = LazyLock::new(Mutex::default);
 
-/// Held while a store is made or found.
+/// Held while a store is made or found, or gets more places with contents.
 static STORES: Mutex<()> = Mutex::new(());
 
 impl FolderStore {
@@ -87,7 +91,12 @@ fn make(data: &Path, folder: &Path, sha256: bool) -> io::Result<PathBuf> {
     fs::create_dir(place.join("roots"))?;
     fs::create_dir_all(place.join("taken/pack"))?;
     fs::create_dir_all(place.join("objects/info"))?;
-    fs::write(place.join("objects/info/alternates"), "../taken\n")?;
+    fs::write(place.join(CONTENTS), "../taken\n")?;
+    // Before the label is there. If a power cut took one of them, Git would fail, or nobody could read what it
+    // stores.
+    for file in ["HEAD", "config", CONTENTS] {
+        File::open(place.join(file))?.sync_all()?;
+    }
     fs::write(place.join(LABEL), label(folder, sha256))?;
     Ok(store.keep())
 }
@@ -112,7 +121,7 @@ pub(super) fn lay_out(place: &Path, sha256: bool, commit: Option<&ObjectId>) -> 
 
 /// Lets a store see the contents of a repository, which has them in this folder.
 pub(super) fn add_contents(store: &Path, objects: &Path) -> io::Result<()> {
-    let list = store.join("objects/info/alternates");
+    let list = store.join(CONTENTS);
     // In quotes, a path can have any letter.
     let mut line = vec![b'"'];
     for letter in objects.as_os_str().as_bytes() {
@@ -123,12 +132,19 @@ pub(super) fn add_contents(store: &Path, objects: &Path) -> io::Result<()> {
         }
     }
     line.extend(b"\"\n");
-    let known = fs::read(&list)?;
+    let _alone = STORES.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut known = fs::read(&list)?;
     if known
         .split_inclusive(|byte| *byte == b'\n')
         .any(|known| known == line)
     {
         return Ok(());
     }
-    File::options().append(true).open(list)?.write_all(&line)
+    known.extend(line);
+    // In one step, because half a line would spoil the next one, too.
+    let mut new = NamedTempFile::new_in(list.parent().unwrap_or(store))?;
+    new.write_all(&known)?;
+    new.as_file().sync_all()?;
+    new.persist(list)?;
+    Ok(())
 }

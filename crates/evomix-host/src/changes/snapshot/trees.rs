@@ -11,11 +11,16 @@ impl FolderStore {
         Ok(printed.await?.output)
     }
 
-    /// Deletes the folders of all other indexes, also those that an earlier start has left.
+    /// Deletes the folders of all other indexes, also those that an earlier start has left. If there is no
+    /// index, the last snapshot can have failed while it stored something.
     pub(super) async fn keep_only(&self, index: Option<&Index>) -> Result<(), GitError> {
         let used = index.map(|index| index.place.clone());
-        let roots = self.objects.place.join("roots");
+        let [roots, taken, objects] =
+            ["roots", "taken", "objects"].map(|name| self.objects.place.join(name));
         on_disk(&roots.clone(), move || {
+            if used.is_none() {
+                disk::remove_unfinished(&[taken, objects])?;
+            }
             disk::keep_only(&roots, used.as_ref())
         })
         .await

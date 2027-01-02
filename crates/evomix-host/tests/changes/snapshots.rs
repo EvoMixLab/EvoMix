@@ -259,6 +259,32 @@ async fn a_new_file_goes_into_the_folder_that_git_knows() -> TestResult {
     Ok(())
 }
 
+/// Git knows nothing of a folder any more when all its files have gone.
+#[tokio::test]
+async fn a_folder_with_only_new_files_has_its_new_name() -> TestResult {
+    let lab = Lab::new()?;
+    for (shop, old, new) in [
+        ("one", "src/Parts/one.txt", "src/parts/two.txt"),
+        ("two", "Tests/one.txt", "tests/two.txt"),
+    ] {
+        let shop = lab.repository(shop)?;
+        write(&shop, &[(old, "one")])?;
+        lab.commit(&shop)?;
+        let store = lab.store(&shop).await?;
+        snapshot_of(&store).await?;
+        let folder = shop.join(old);
+        fs::remove_dir_all(folder.parent().ok_or("no folder")?)?;
+        write(&shop, &[(new, "two")])?;
+
+        let changed = snapshot_of(&store).await?.tree;
+
+        assert_eq!(changed.as_str(), lab.tree_of_git(&shop)?, "{new}");
+        lab.commit(&shop)?;
+        assert_eq!(snapshot_of(&store).await?.tree, changed, "{new}");
+    }
+    Ok(())
+}
+
 /// Git still reads the attributes of a file that has gone, as long as its index has that file.
 #[tokio::test]
 async fn rules_count_as_they_are_now() -> TestResult {
