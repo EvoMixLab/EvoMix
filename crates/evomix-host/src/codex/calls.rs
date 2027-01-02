@@ -34,9 +34,9 @@ struct Call {
     /// Whether Codex has reported that it begins. Otherwise only its request is known.
     is_reported: bool,
     is_asked: bool,
-    /// The rules of a company want a person to decide on it. Codex reports that it begins only after the
-    /// yes, if at all.
-    begins_later: bool,
+    /// The request by which the rules of a company let a person decide on it. Codex reports that it begins
+    /// only after the yes, if at all.
+    needs: Option<String>,
 }
 
 impl Calls {
@@ -53,10 +53,16 @@ impl Calls {
             item: item.clone(),
             is_reported: true,
             is_asked: false,
-            begins_later: false,
+            needs: None,
         };
-        let waits = |call: &&mut Call| call.begins_later && hides(item, &call.item);
-        match known.iter_mut().find(waits) {
+        let waits = |call: &&mut Call| call.needs.is_some() && hides(item, &call.item);
+        let mut waiting: Vec<_> = known.iter_mut().filter(waits).collect();
+        // Nobody can tell which of them begins, so all get these words.
+        for call in &mut waiting {
+            call.item["command"] = item["command"].clone();
+        }
+        let first = waiting.into_iter().next();
+        match first {
             Some(waiting) => *waiting = call,
             None => known.push(call),
         }
@@ -64,8 +70,9 @@ impl Calls {
 
     /// Codex asks for a command. Other requests in this form are about a program that runs already.
     pub fn ask(&mut self, params: &Value) {
-        let begins_later = params["kind"] == "humanCommand";
-        let is_first = begins_later || params["approvalId"].is_null();
+        let approval = params["approvalId"].as_str().map(str::to_owned);
+        let needs = approval.filter(|_| params["kind"] == "humanCommand");
+        let is_first = needs.is_some() || params["approvalId"].is_null();
         if !(is_first && params["networkApprovalContext"].is_null()) {
             return;
         }
@@ -91,7 +98,17 @@ impl Calls {
             item,
             is_reported: false,
             is_asked: true,
-            begins_later,
+            needs,
+        });
+    }
+
+    /// The command of this request never begins, and Codex does not say so.
+    pub fn refuse(&mut self, thread: &str, request: &str) {
+        self.0.retain(|name, calls| {
+            let is_refused =
+                |call: &Call| name.thread == thread && call.needs.as_deref() == Some(request);
+            calls.retain(|call| !is_refused(call));
+            !calls.is_empty()
         });
     }
 
