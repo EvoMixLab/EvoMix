@@ -138,19 +138,25 @@ describe("the focus", () => {
     await app.waitUntil(() => shows(app, "rm"));
   });
 
-  test("follows a reason into the composer once a large picture is gone", async () => {
-    const { app, wait } = await openPanel({ 2: command() }, { rows: [withPicture(1)] });
-    await writeReason(app);
-    await app.type(FIELD, "We use pnpm");
-    await app.press(PICTURE);
-    await app.waitFor(LARGE);
+  test("follows a reason into the composer once what stands in front of it is gone", async () => {
+    const inFront: [string, (app: App) => Promise<void>, string][] = [
+      [LARGE, (app) => app.press(PICTURE), "Close"],
+      ["role:dialog[An agent is still working]", (app) => app.quitRequest(), "Cancel"],
+    ];
+    for (const [dialog, show, close] of inFront) {
+      const { app, wait } = await openPanel({ 2: command() }, { rows: [withPicture(1)] });
+      await writeReason(app);
+      await app.type(FIELD, "We use pnpm");
+      await show(app);
+      await app.waitFor(dialog);
 
-    await wait([]);
-    await app.waitUntil(() => app.value(COMPOSER) === "We use pnpm");
-    await app.press(`${LARGE} >> role:button[Close]`);
-    await app.waitFor(LARGE, { state: "gone" });
+      await wait([]);
+      await app.waitUntil(() => app.value(COMPOSER) === "We use pnpm");
+      await app.press(`${dialog} >> role:button[${close}]`);
+      await app.waitFor(dialog, { state: "gone" });
 
-    expect(await isInComposer(app)).toBe(true);
+      expect(await isInComposer(app)).toBe(true);
+    }
   });
 
   test("stays with somebody who has gone on before the host has the answer", async () => {
