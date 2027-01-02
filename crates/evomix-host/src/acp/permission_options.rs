@@ -44,7 +44,7 @@ pub fn permission_options(hook: &PermissionRequestHook) -> Vec<PermissionOption>
 }
 
 /// What counts until the session ends. Claude Code gets exactly what the client sees in `_meta`.
-fn lasting_options(hook: &PermissionRequestHook) -> impl Iterator<Item = PermissionOption> {
+fn lasting_options(hook: &PermissionRequestHook) -> Vec<PermissionOption> {
     let suggestions = &hook.permission_suggestions;
     let is_plan = hook.tool_name == "ExitPlanMode";
     let rules = for_the_session(suggestions, is_allow_rule).filter(|_| !is_plan);
@@ -59,15 +59,25 @@ fn lasting_options(hook: &PermissionRequestHook) -> impl Iterator<Item = Permiss
         for_the_session(suggestions, accepts_edits).filter(|_| is_manual)
     };
     let folders = for_the_session(suggestions, adds_folders);
+    let added = folder_name(folders.as_deref());
     let all = [
         (ALLOW_SESSION, "Allow for this session", rules),
         (ALLOW_EDITS, "Allow all edits for this session", edits),
-        (ALLOW_FOLDER, "Allow this folder for this session", folders),
+        (ALLOW_FOLDER, added.as_str(), folders),
     ];
-    all.into_iter().filter_map(|(id, name, updates)| {
+    let options = all.into_iter().filter_map(|(id, name, updates)| {
         let meta = Meta::from_iter([(SUGGESTION_META_KEY.to_owned(), json!(updates?))]);
         Some(option(id, name, PermissionOptionKind::AllowAlways).meta(meta))
-    })
+    });
+    options.collect()
+}
+
+/// A client may show nothing else of it.
+fn folder_name(updates: Option<&[Value]>) -> String {
+    let updates = updates.unwrap_or_default().iter();
+    let folders = updates.filter_map(|update| update["directories"].as_array());
+    let folders: Vec<&str> = folders.flatten().filter_map(Value::as_str).collect();
+    format!("Allow {} for this session", folders.join(" and "))
 }
 
 /// The suggestions that fit, without a trace in any settings file. `None` if there is none.

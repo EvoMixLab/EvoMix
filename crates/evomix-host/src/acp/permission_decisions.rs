@@ -7,9 +7,10 @@ use serde_json::{Map, Value, json};
 
 use crate::acp::permission_options::questions_of;
 use crate::acp::permissions::{
-    ALLOW_ONCE, ALSO_ALLOW_META_KEY, CANCELLED_MESSAGE, CHOICE_PREFIX, DEFAULT_DENY_MESSAGE,
-    INVALID_OPTION_MESSAGE, INVALID_OUTCOME_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionContext,
-    REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON,
+    ALLOW_EDITS, ALLOW_FOLDER, ALLOW_ONCE, ALLOW_SESSION, ALSO_ALLOW_META_KEY, CANCELLED_MESSAGE,
+    CHOICE_PREFIX, DEFAULT_DENY_MESSAGE, INVALID_OPTION_MESSAGE, INVALID_OUTCOME_MESSAGE,
+    MULTI_QUESTION_GUIDANCE, PermissionContext, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
+    REJECT_WITH_REASON,
 };
 
 /// With an input, even the same one, Claude Code goes through its rules again. If one says to ask, it asks
@@ -59,8 +60,9 @@ pub fn decision_for_option(
         REJECT_ONCE => deny_decision(DEFAULT_DENY_MESSAGE, false),
         REJECT_WITH_REASON => deny_decision(reason, false),
         REJECT_AND_STOP => deny_decision(reason, true),
+        ALLOW_ONCE | ALLOW_SESSION | ALLOW_EDITS | ALLOW_FOLDER => allowed(&[option_id], context),
         choice if choice.starts_with(CHOICE_PREFIX) => choice_decision(choice, &context.tool_input),
-        _ => allowed(&[option_id], context),
+        _ => deny_decision(INVALID_OPTION_MESSAGE, false),
     }
 }
 
@@ -119,7 +121,11 @@ pub fn decision_from_response(
     match &response.outcome {
         RequestPermissionOutcome::Selected(selected) => {
             let option_id = selected.option_id.0.as_ref();
-            let others = also_allowed(response.meta.as_ref(), context);
+            let meta = response.meta.as_ref();
+            // A refusal stays as it is, whatever else the client names.
+            let is_refusal =
+                [REJECT_ONCE, REJECT_WITH_REASON, REJECT_AND_STOP].contains(&option_id);
+            let others = also_allowed(meta.filter(|_| !is_refusal), context);
             let (true, Some(mut chosen)) = (context.has_option(option_id), others) else {
                 tracing::warn!("permission response named an option the request did not offer");
                 return deny_decision(INVALID_OPTION_MESSAGE, false);
@@ -129,7 +135,7 @@ pub fn decision_from_response(
                 chosen.push(option_id);
                 return allowed(&chosen, context);
             }
-            let reason = extract_refusal_reason(response.meta.as_ref());
+            let reason = extract_refusal_reason(meta);
             decision_for_option(option_id, reason.as_deref(), context)
         }
         RequestPermissionOutcome::Cancelled => deny_decision(CANCELLED_MESSAGE, false),
