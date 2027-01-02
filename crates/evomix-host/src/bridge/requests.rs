@@ -4,8 +4,6 @@ mod action;
 mod change;
 mod grant;
 
-use std::path::Path;
-
 use agent_client_protocol::v1::schema::{
     Meta, PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
@@ -53,6 +51,8 @@ struct Marks {
     tool: Option<String>,
     #[serde(rename = "evomix/cwd")]
     folder: Option<String>,
+    #[serde(rename = "evomix/workFolder")]
+    work_folder: Option<String>,
     #[serde(rename = "evomix/reads")]
     reads: Option<String>,
     #[serde(rename = "evomix/mcpServer")]
@@ -146,12 +146,12 @@ impl ClaudeCode {
         let (action, details) = action::read(&tool, input, place, marks.server)?;
         let mut folders = vec![self.folder.display().to_string()];
         folders.extend_from_slice(&self.requests.folders);
-        // In a worktree, Claude Code works in another place, and all that it may do counts there.
-        let place = marks.folder.as_deref().filter(|place| {
-            let mut known = folders.iter();
-            !known.any(|folder| Path::new(place).starts_with(folder))
-        });
-        folders.extend(place.map(str::to_owned));
+        // All that Claude Code may do also counts where it works, which can be a worktree.
+        for place in [marks.work_folder, marks.folder].into_iter().flatten() {
+            if !folders.iter().any(|folder| grant::covers(folder, &place)) {
+                folders.push(place);
+            }
+        }
         let offers = grant::read(&asked.options, &tool, &action, &folders);
         let has = |id: &str| asked.options.iter().any(|option| is(option, id));
         let call = call.tool_call_id.0.to_string();

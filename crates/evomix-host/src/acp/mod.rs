@@ -39,6 +39,7 @@ mod session_entry;
 mod session_parts;
 mod session_setup;
 pub mod transport;
+mod work_folder;
 
 pub use agent_end::AgentEnd;
 pub use capabilities::initialize_response;

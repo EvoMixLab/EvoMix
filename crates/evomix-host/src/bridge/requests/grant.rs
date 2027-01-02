@@ -72,6 +72,12 @@ pub fn read(
     offers.collect()
 }
 
+/// Claude Code protects `.claude`, but not its worktrees there, so nobody would expect those.
+pub fn covers(folder: &str, place: &str) -> bool {
+    let rest = Path::new(place).strip_prefix(folder);
+    rest.is_ok_and(|rest| !rest.to_string_lossy().contains(".claude/worktrees/"))
+}
+
 fn all_edits(suggestion: &Value, folders: &[String]) -> Option<Grant> {
     let expected = json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]);
     (*suggestion == expected).then(|| Grant::FileChanges {
