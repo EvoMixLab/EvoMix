@@ -112,8 +112,13 @@ async fn a_message_that_was_given_up_is_written_whole() -> TestResult {
     let (terminal, _window, _program) = start(&file).await?;
     let writing = in_time(terminal.take()).await?;
     let message = "x".repeat(200_000);
-    let whole = writing.bytes(message.clone().into_bytes());
-    assert!(timeout(Duration::ZERO, whole).await.is_err());
+    // No timer here, because a fast program could have read everything before it goes off.
+    let is_given_up = tokio::select! {
+        biased;
+        _ = writing.bytes(message.clone().into_bytes()) => false,
+        () = std::future::ready(()) => true,
+    };
+    assert!(is_given_up);
     in_time(writing.bytes(b"end".to_vec())).await??;
     arrives(file.path(), [&message, "end"].concat().as_bytes()).await
 }

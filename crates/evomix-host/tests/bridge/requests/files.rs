@@ -39,6 +39,8 @@ fn a_written_file_is_new_and_has_its_whole_text() -> TestResult {
         let expected = (file(EditKind::Create, difference), Vec::new());
         assert_eq!(change("Write", input)?, expected);
     }
+    let input = json!({"file_path": "/work/a..b/..c", "content": ""});
+    assert_eq!(change("Write", input)?.0.path, "/work/a..b/..c");
     Ok(())
 }
 
