@@ -55,7 +55,7 @@ impl Settings {
         }
         if root.git.is_none() {
             let folder = root.folder.clone();
-            let asked = spawn_blocking(move || ignores_capitals(&folder)).await;
+            let asked = spawn_blocking(move || disk_ignores_capitals(&folder)).await;
             let asked = asked.map_err(|error| GitError::from_system("config", &error.into()))?;
             known.add_what_init_would(asked);
         }
@@ -201,7 +201,7 @@ fn is_on(value: &[u8]) -> bool {
 
 /// Whether the disk takes `Notes` and `nOTES` for the same name. Any name with a letter shows it, in the folder
 /// or in those around it on the same disk. Without one, it is taken for a disk as the system makes them.
-fn ignores_capitals(folder: &Path) -> bool {
+pub(super) fn disk_ignores_capitals(folder: &Path) -> bool {
     let disk = |place: &Path| number(place).map(|(disk, _)| disk);
     let around = folder
         .ancestors()

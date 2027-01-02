@@ -47,16 +47,12 @@ impl Index {
     pub async fn store(
         &self,
         name: &'static str,
-        options: &[&str],
         arguments: &[&str],
         input: Vec<u8>,
     ) -> Result<Ended, GitError> {
         let mut command = self.command();
         self.objects.hide_repositories(&mut command);
         self.objects.store_safely(&mut command);
-        for option in options {
-            command.args(["-c", option]);
-        }
         command.arg(name).args(arguments);
         run(name, command, input).await
     }

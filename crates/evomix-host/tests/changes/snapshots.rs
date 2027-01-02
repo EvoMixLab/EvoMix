@@ -285,6 +285,30 @@ async fn a_folder_with_only_new_files_has_its_new_name() -> TestResult {
     Ok(())
 }
 
+/// With the setting of a disk that ignores capitals, Git says nothing of such a name. So it is after somebody has
+/// copied a repository from macOS to Linux.
+#[tokio::test]
+async fn new_capitals_hide_no_file() -> TestResult {
+    let lab = Lab::new()?;
+    let shop = lab.repository("shop")?;
+    write(&shop, &[("Docs/a.txt", "a")])?;
+    lab.commit(&shop)?;
+    lab.git(&shop, &["config", "core.ignoreCase", "true"])?;
+    let store = lab.store(&shop).await?;
+    taken(&lab, &store).await?;
+    fs::rename(shop.join("file.txt"), shop.join("File.txt"))?;
+    fs::rename(shop.join("Docs"), shop.join("docs"))?;
+
+    let found = taken(&lab, &store).await?;
+
+    // On a disk that ignores them, the names stay as Git knows them.
+    let mut texts: Vec<&str> = found.values().map(String::as_str).collect();
+    texts.sort_unstable();
+    assert_eq!(texts, ["a", "one\n"], "{found:?}");
+    assert_eq!(taken(&lab, &store).await?, found);
+    Ok(())
+}
+
 /// Git still reads the attributes of a file that has gone, as long as its index has that file.
 #[tokio::test]
 async fn rules_count_as_they_are_now() -> TestResult {

@@ -18,6 +18,8 @@ use crate::changes::{Git, GitError, ObjectId, Root, Settings};
 const LABEL: &str = "folder";
 /// The file in which Git looks for more places with contents.
 const CONTENTS: &str = "objects/info/alternates";
+/// With these, which count before all others, Git takes in a file as it is.
+const ATTRIBUTES: &str = "* -text -ident -filter !working-tree-encoding\n";
 
 type Shared = Arc<tokio::sync::Mutex<Option<Index>>>;
 
@@ -92,6 +94,7 @@ fn make(data: &Path, folder: &Path, sha256: bool) -> io::Result<PathBuf> {
     fs::create_dir_all(place.join("taken/pack"))?;
     fs::create_dir_all(place.join("objects/info"))?;
     fs::write(place.join(CONTENTS), "../taken\n")?;
+    fs::write(place.join("info/attributes"), ATTRIBUTES)?;
     // Before the label is there. If a power cut took one of them, Git would fail, or nobody could read what it
     // stores.
     for file in ["HEAD", "config", CONTENTS] {

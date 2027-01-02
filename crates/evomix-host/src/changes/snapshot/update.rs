@@ -10,6 +10,7 @@ use super::look::{Seen, are_same, look, look_again};
 use super::spelling::Spelling;
 use super::status::Found;
 use crate::changes::git::run;
+use crate::changes::settings::disk_ignores_capitals;
 use crate::changes::{GitError, ObjectId, RepoPath};
 
 /// How often files may come and go while Git reads them.
@@ -21,8 +22,9 @@ pub(super) struct Changes {
     gone: Vec<RepoPath>,
     /// Files and links that Git has to read.
     pub changed: Vec<RepoPath>,
-    /// A folder has taken the place of a file. Git shows what is in it when the file is out of the index.
-    has_folder: bool,
+    /// Git shows more files when these changes are in the index, such as those in a folder that has taken the
+    /// place of a file.
+    shows_more: bool,
     /// What nobody can read.
     pub closed: BTreeSet<Vec<u8>>,
 }
@@ -32,7 +34,7 @@ impl Changes {
         match seen {
             Seen::Nothing => self.gone.push(path),
             Seen::Folder => {
-                self.has_folder = true;
+                self.shows_more = true;
                 self.gone.push(path);
             }
             Seen::Content => self.changed.push(path),
@@ -82,13 +84,15 @@ impl Index {
         }
         // First of all, because Git forgets the name of a folder with its last file, and because the attributes in
         // a deleted file count as long as it is in the index.
-        let refused = self.remove(&take(&mut changes.gone)).await?;
+        let gone = take(&mut changes.gone);
+        let refused = self.remove(&gone).await?;
+        changes.shows_more |= refused.len() < gone.len() && self.hides_new_names().await?;
         changes.closed.extend(refused);
         let new = self.look(found.new, look).await?;
         for (path, seen) in self.as_git_writes_them(new).await? {
             changes.add(path, seen);
         }
-        let is_all = !changes.has_folder;
+        let is_all = !changes.shows_more;
         work.gaps.unreadable.extend(self.apply(changes).await?);
         work.gaps.repositories.extend(found.repositories);
         Ok(is_all)
@@ -101,6 +105,19 @@ impl Index {
         command.args(["status", "--porcelain=v2", "-z", "--untracked-files=all"]);
         command.args(["--no-renames", "--ignore-submodules=all"]);
         Found::read(&run("status", command, Vec::new()).await?)
+    }
+
+    /// Whether Git takes a new name for a known one that has other capitals, although this disk tells them
+    /// apart. Then somebody has copied the repository with its settings from another disk.
+    async fn hides_new_names(&self) -> Result<bool, GitError> {
+        if !self.settings.ignores_capitals() {
+            return Ok(false);
+        }
+        let folder = self.root.folder.clone();
+        on_disk(&self.root.folder, move || {
+            Ok(!disk_ignores_capitals(&folder))
+        })
+        .await
     }
 
     /// `git add` puts a new file into the folder that Git knows, whatever its name is on the disk.

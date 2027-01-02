@@ -1,12 +1,15 @@
 use std::collections::BTreeSet;
 
 use super::index::{Index, list, name_in};
-use super::objects::MANY;
+use super::objects::{MANY, Objects};
 use super::records::Records;
 use super::update::Changes;
-use crate::changes::git::failed;
+use crate::changes::git::{failed, run};
 use crate::changes::{GitError, ObjectId, RepoPath};
 use crate::output::Ended;
+
+/// Takes in the files that `update-index` reads, or takes them out if they have gone.
+const TAKE_IN: [&str; 5] = ["--add", "--remove", "--replace", "-z", "--stdin"];
 
 impl Index {
     /// Returns the names of everything that is closed.
@@ -36,19 +39,27 @@ impl Index {
         if paths.is_empty() {
             return Ok(Vec::new());
         }
-        let is_one_pack = paths.len() >= MANY && self.objects.git.stores_many_at_once();
-        let options: &[&str] = if is_one_pack {
-            &["core.bigFileThreshold=1"]
-        } else {
-            &[]
-        };
+        if paths.len() >= MANY && self.objects.git.stores_many_at_once() {
+            self.store_at_once(paths).await?;
+        }
         self.tree = None;
-        let arguments = ["--add", "--remove", "--replace", "-z", "--stdin"];
-        let input = list(paths);
-        let ended = self
-            .store("update-index", options, &arguments, input)
-            .await?;
+        let ended = self.store("update-index", &TAKE_IN, list(paths)).await?;
         Ok(refused(&ended))
+    }
+
+    /// Stores files as they are on the disk, in one pack. Git would write a file for each one whose line ends it
+    /// could have to change, and that takes ten times as long. After this, it finds all others in the store.
+    async fn store_at_once(&self, paths: &[RepoPath]) -> Result<(), GitError> {
+        let Objects { git, place } = &self.objects;
+        // The attributes of the store itself turn off every conversion.
+        let mut command = git.command(place, Some(&self.root.folder));
+        command.env("GIT_INDEX_FILE", self.place.join("as-they-are"));
+        self.objects.hide_repositories(&mut command);
+        self.objects.store_safely(&mut command);
+        command.args(["-c", "core.bigFileThreshold=1", "update-index"]);
+        command.args(TAKE_IN);
+        run("update-index", command, list(paths)).await?;
+        Ok(())
     }
 
     /// Names everything that is in the index.
@@ -64,7 +75,7 @@ impl Index {
             // Git 2.50 to 2.54 take the names of folders from the index, also if the store does not have them.
             arguments.push("--ignore-cache-tree");
         }
-        let written = self.store("write-tree", &[], &arguments, Vec::new());
+        let written = self.store("write-tree", &arguments, Vec::new());
         let tree = name_in(&written.await?)
             .ok_or_else(|| failed("write-tree", "it printed no name".to_owned()))?;
         self.has_folders = true;

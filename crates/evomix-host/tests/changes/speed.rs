@@ -80,22 +80,26 @@ fn stored(store: &Path) -> TestResult<(usize, usize)> {
 /// Git would write each of them into a file of its own, and there can be thousands.
 #[tokio::test]
 async fn new_files_come_in_one_pack() -> TestResult {
-    let lab = Lab::new()?;
-    if !lab.git_has_batches()? {
-        return Ok(());
+    // The 8 folders, the one around them, and what is different in the store because of the attributes.
+    for (attributes, files) in [("*.none text\n", 9), ("* text=auto\n", 10)] {
+        let lab = Lab::new()?;
+        if !lab.git_has_batches()? {
+            return Ok(());
+        }
+        let shop = lab.repository("shop")?;
+        let lines = ("lines.txt", "one\r\ntwo\r\n");
+        write(&shop, &[(".gitattributes", attributes), lines])?;
+        fill(&shop, 150, "the shop")?;
+        let store = lab.store(&shop).await?;
+
+        let tree = snapshot_of(&store).await?.tree;
+
+        assert_eq!(tree.as_str(), lab.tree_of_git(&shop)?, "{attributes}");
+        let [place] = &lab.stores()?[..] else {
+            return Err("one store".into());
+        };
+        assert_eq!(stored(place)?, (files, 1), "{attributes}");
     }
-    let shop = lab.repository("shop")?;
-    fill(&shop, 150, "the shop")?;
-    let store = lab.store(&shop).await?;
-
-    let tree = snapshot_of(&store).await?.tree;
-
-    assert_eq!(tree.as_str(), lab.tree_of_git(&shop)?);
-    let [place] = &lab.stores()?[..] else {
-        return Err("one store".into());
-    };
-    // The 8 folders, and the one around them.
-    assert_eq!(stored(place)?, (9, 1));
     Ok(())
 }
 
