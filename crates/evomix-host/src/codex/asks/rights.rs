@@ -6,7 +6,7 @@ use evomix_protocol::{Detail, Place, Right};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::fields::{Fields, Unclear};
+use crate::fields::{Fields, Unclear};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

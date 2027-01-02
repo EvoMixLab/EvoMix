@@ -30,7 +30,8 @@ impl Form {
         }
     }
 
-    /// `None` if Codex never uses the same name for two of them.
+    /// Only for a decision. With rights, the answer itself says which ones, and `Calls` knows the names of
+    /// the tools.
     pub fn name(&self, params: &Value) -> Option<Name> {
         let Self::Decision = self else {
             return None;

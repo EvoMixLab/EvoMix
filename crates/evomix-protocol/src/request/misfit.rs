@@ -184,6 +184,8 @@ fn number_what(input: &Input, number: &Number) -> Option<What> {
     };
     if *whole && !is_whole(number) {
         Some(What::NotWhole)
+    } else if let Some(what) = inexact_float(number) {
+        Some(what)
     } else if least
         .as_ref()
         .is_some_and(|least| compare(number, least) == Some(Ordering::Less))
@@ -205,6 +207,22 @@ fn is_whole(number: &Number) -> bool {
         || number
             .as_f64()
             .is_some_and(|value| value.fract() == 0.0 && value.abs() < WHOLE_FLOAT_LIMIT)
+}
+
+/// A float from 2^53 on is not kept exactly, so it is too big or too small whatever the bounds,
+/// which also covers integers beyond 64 bits, since they arrive as such floats.
+fn inexact_float(number: &Number) -> Option<What> {
+    if integer(number).is_some() {
+        return None;
+    }
+    let value = number.as_f64()?;
+    if value >= WHOLE_FLOAT_LIMIT {
+        Some(What::TooBig)
+    } else if value <= -WHOLE_FLOAT_LIMIT {
+        Some(What::TooSmall)
+    } else {
+        None
+    }
 }
 
 fn integer(number: &Number) -> Option<i128> {

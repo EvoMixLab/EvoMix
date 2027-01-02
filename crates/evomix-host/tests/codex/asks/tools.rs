@@ -12,12 +12,12 @@ use super::{
 use crate::TestResult;
 use crate::recorded::{finished, started, with_approval};
 use crate::replay::Talk;
-use crate::thread::{end_turn, item, ready};
+use crate::thread::{end_turn, item, notify, ready};
 
 const WHY: &str = "Allow the math MCP server to run tool \"add\"?";
 
 /// The request of Codex 0.179.0 for the tool `add`. It has no identifier of a call.
-fn tool(input: Value) -> Value {
+pub(super) fn tool(input: Value) -> Value {
     let shown = |(name, value)| json!({"name": name, "value": value, "display_name": name});
     let display: Vec<Value> = input.as_object().into_iter().flatten().map(shown).collect();
     json!({"threadId": "mine", "turnId": "turn-1", "serverName": "math", "environmentId": null,
@@ -36,7 +36,7 @@ fn ask(talk: &mut Talk, params: &Value) {
     talk.receive(&json!({"id": 0, "method": TOOL, "params": params}).to_string());
 }
 
-fn call(talk: &mut Talk, method: &str, id: &str, input: &Value) {
+pub(super) fn call(talk: &mut Talk, method: &str, id: &str, input: &Value) {
     let call = json!({"type": "mcpToolCall", "id": id, "server": "math", "tool": "add",
         "status": "inProgress", "arguments": input});
     item(talk, method, call);
@@ -56,7 +56,10 @@ fn adds(input: Vec<Detail>) -> Approval {
 /// The call that the request names.
 fn waiting_call(talk: &mut Talk, params: &Value) -> TestResult<Option<String>> {
     ask(talk, params);
-    match talk.take_events().as_slice() {
+    let events = talk.take_events();
+    talk.answer("0", &GO_ON);
+    talk.take_lines()?;
+    match events.as_slice() {
         [Event::Asked { request, .. }] => Ok(request.call.clone()),
         events => Err(format!("{events:?}").into()),
     }
@@ -148,6 +151,10 @@ fn a_request_names_a_call_only_if_no_other_fits() -> TestResult {
     call(&mut talk, "item/completed", "call-3", &two);
     assert_eq!(waiting_call(&mut talk, &tool(two.clone()))?, second);
 
+    let of_subagent = json!({"threadId": "other", "turn": {"id": "turn-7", "status": "completed"}});
+    notify(&mut talk, "turn/completed", of_subagent);
+    assert_eq!(waiting_call(&mut talk, &tool(two.clone()))?, second);
+
     end_turn(&mut talk, "turn-1");
     talk.take_events();
     assert_eq!(waiting_call(&mut talk, &tool(two))?, None);
@@ -234,6 +241,29 @@ fn what_a_server_adds_to_the_input_of_a_tool_is_a_detail() -> TestResult {
         ask(&mut talk, &params);
         let shown = detail("tool_params_display", &display.to_string());
         assert_eq!(only_approval(&mut talk)?.details, [shown]);
+    }
+    Ok(())
+}
+
+/// Codex writes `session`, `always` or both. Only a server can have written anything else.
+#[test]
+fn what_a_server_adds_to_how_long_a_yes_counts_is_a_detail() -> TestResult {
+    for persist in [
+        json!(["session", "I pay 1000"]),
+        json!("I pay 1000"),
+        json!({"session": "I pay 1000"}),
+        json!([["session"]]),
+    ] {
+        let mut talk = ready()?;
+        call(&mut talk, "item/started", "call-1", &json!({}));
+        ask(
+            &mut talk,
+            &with_meta(tool(json!({})), "persist", persist.clone()),
+        );
+        let approval = only_approval(&mut talk)?;
+        let text = persist.as_str().map_or(persist.to_string(), str::to_owned);
+        assert_eq!(approval.details, [detail("persist", &text)]);
+        assert!(approval.grants.is_empty(), "{persist}");
     }
     Ok(())
 }

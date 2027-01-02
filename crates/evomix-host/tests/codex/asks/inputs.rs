@@ -14,11 +14,11 @@ use crate::recorded::with_approval;
 use crate::replay::Talk;
 use crate::thread::{end_turn, item, notify, ready};
 
-const NO_PROGRAM: &str = "Codex asked without saying what it wants to do.\nEvoMix refused it.\n\
+pub(super) const NO_PROGRAM: &str = "Codex asked without saying what it wants to do.\nEvoMix refused it.\n\
     Codex has not said which program gets this text.";
 
 /// An input as Codex 0.179.0 asks for it, for the program of `call-1`.
-fn input(line: &str) -> Value {
+pub(super) fn input(line: &str) -> Value {
     json!({"kind": "writeStdin", "approvalId": "call-2", "environmentId": "local",
         "command": line, "cwd": "/work", "availableDecisions": ["accept", "cancel"],
         "commandActions": [{"type": "unknown", "command": "x"}]})
@@ -102,15 +102,19 @@ fn the_text_is_what_the_program_gets() -> TestResult {
 #[test]
 fn a_program_is_known_until_it_has_ended() -> TestResult {
     let line = "write_stdin --session-id 7 a";
-    let mut talk = with_cat()?;
-    end_turn(&mut talk, "turn-1");
-    talk.take_events();
-    ask_in(&mut talk, "mine", "turn-2", 0, COMMAND, input(line));
-    assert_eq!(only_approval(&mut talk)?.action, types("a", "cat"));
+    for status in ["completed", "interrupted"] {
+        let mut talk = with_cat()?;
+        let over = json!({"threadId": "mine", "turn": {"id": "turn-1", "status": status}});
+        notify(&mut talk, "turn/completed", over);
+        talk.take_events();
+        ask_in(&mut talk, "mine", "turn-2", 0, COMMAND, input(line));
+        let action = only_approval(&mut talk)?.action;
+        assert_eq!(action, types("a", "cat"), "{status}");
+    }
 
     let mut talk = with_cat()?;
-    let ended = json!({"type": "commandExecution", "id": "call-1", "command": "x",
-        "status": "completed"});
+    let ended = json!({"type": "commandExecution", "id": "call-1",
+        "command": "/bin/zsh -lc cat", "status": "completed"});
     item(&mut talk, "item/completed", ended);
     talk.take_events();
     ask(&mut talk, 0, COMMAND, input(line));

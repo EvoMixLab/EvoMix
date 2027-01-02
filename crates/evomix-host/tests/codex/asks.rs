@@ -4,6 +4,7 @@ mod commands;
 mod connections;
 mod files;
 mod inputs;
+mod names;
 mod permissions;
 mod recorded;
 mod rights;
