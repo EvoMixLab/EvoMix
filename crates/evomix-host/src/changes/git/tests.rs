@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
-use std::fs;
 use std::time::Duration;
+use std::{env, fs};
 
 use rustix::process::{Pid, test_kill_process};
 use tempfile::TempDir;
@@ -35,7 +35,6 @@ fn stand_in(script: &str) -> TestResult<(TempDir, Git)> {
     let writes = format!("cat > git << 'END'\n#!/bin/sh\n{script}\nEND\nchmod 755 git");
     shell(folder.path(), &writes)?;
     let environment = [
-        ("PATH", ":.:bin:/usr/bin:/bin"),
         ("HOME", "/home/person"),
         ("XDG_CONFIG_HOME", "/home/person/settings"),
         ("GIT_CONFIG_GLOBAL", "/home/person/git"),
@@ -48,6 +47,8 @@ fn stand_in(script: &str) -> TestResult<(TempDir, Git)> {
     ];
     let git = Git {
         path,
+        version: LOWEST,
+        folders: "/usr/bin:/bin".into(),
         environment: environment.into_iter().collect(),
     };
     Ok((folder, git))
@@ -67,6 +68,19 @@ async fn variables(command: Command) -> Result<BTreeSet<String>, GitError> {
 
 fn expected(lines: &[&str]) -> BTreeSet<String> {
     lines.iter().map(|line| (*line).to_owned()).collect()
+}
+
+#[tokio::test]
+async fn only_programs_outside_the_folder_count() -> TestResult {
+    let folder = tempfile::tempdir()?;
+    let inside = folder.path().display();
+    let path = format!(":.:bin:{inside}:/usr/bin:{inside}/gone/../bin:/bin:{inside} 2");
+    let environment = [("PATH", path)].into_iter().collect();
+
+    let folders = find::outside(&environment, folder.path()).await?;
+
+    assert_eq!(folders, *format!("/usr/bin:/bin:{inside} 2"));
+    Ok(())
 }
 
 #[tokio::test]
@@ -220,7 +234,7 @@ async fn a_program_that_never_ends_takes_too_long() -> TestResult {
     assert_eq!(error, Some(GitError::TimedOut));
 
     // Before it is known to be Git, the error names it.
-    let error = find::version_of(&git.path, &git.environment).await.err();
+    let error = find::version_of(&git.path, &git.folders).await.err();
     let reason = format!("{}: it took too long", git.path.display());
     assert_eq!(error, Some(failed("--version", reason)));
     Ok(())

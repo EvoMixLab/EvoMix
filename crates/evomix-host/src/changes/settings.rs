@@ -9,6 +9,7 @@ use tokio::process::Command;
 use tokio::task::spawn_blocking;
 
 use super::git::{failed, run};
+use super::roots::identity;
 use super::{Git, GitError, Root};
 
 /// The settings that are passed on, and what Git does without them if the store could have another one.
@@ -49,9 +50,12 @@ impl Settings {
         // First, because without a repository that Git can use, the list would lack its settings.
         let sha256 = sha256?;
         let mut known = Known::from(list?.output.as_slice());
+        if known.get("core.worktree").is_some() {
+            has_its_files_here(git, root).await?;
+        }
         if root.git.is_none() {
             let folder = root.folder.clone();
-            let asked = spawn_blocking(move || ignores_capitals(&folder)).await;
+            let asked = spawn_blocking(move || disk_ignores_capitals(&folder)).await;
             let asked = asked.map_err(|error| GitError::from_system("config", &error.into()))?;
             known.add_what_init_would(asked);
         }
@@ -62,7 +66,8 @@ impl Settings {
         })
     }
 
-    /// Adds them to a command that does not have its name yet.
+    /// Adds them to a command that does not have its name yet. Not to one without a folder, because a
+    /// file that the repository names could then hide what has changed.
     pub fn apply(&self, command: &mut Command) {
         for (name, value) in &self.options {
             let mut option = OsString::from(name);
@@ -70,6 +75,15 @@ impl Settings {
             option.push(value);
             command.arg("-c").arg(option);
         }
+    }
+
+    pub(super) fn ignores_capitals(&self) -> bool {
+        self.is_on(IGNORE_CASE)
+    }
+
+    fn is_on(&self, name: &str) -> bool {
+        let mut options = self.options.iter();
+        options.any(|(known, value)| *known == name && is_on(value.as_bytes()))
     }
 }
 
@@ -91,6 +105,22 @@ async fn uses_sha256(git: &Git, root: &Root) -> Result<bool, GitError> {
         other => format!("it printed {:?}", String::from_utf8_lossy(other)),
     };
     Err(failed("rev-parse", reason))
+}
+
+/// Fails if the files of the repository are in another folder. In a submodule, the setting names this one.
+async fn has_its_files_here(git: &Git, root: &Root) -> Result<(), GitError> {
+    let mut command = git.reading(root);
+    command.args(["rev-parse", "--show-toplevel"]);
+    let printed = run("rev-parse", command, Vec::new()).await?.output;
+    let top = printed.strip_suffix(b"\n").unwrap_or(&printed);
+    let top = PathBuf::from(OsString::from_vec(top.to_vec()));
+    let reason = format!("the files of this repository are in {}", top.display());
+    let folder = root.folder.clone();
+    let asked = spawn_blocking(move || identity(&top) == identity(&folder)).await;
+    match asked.map_err(|error| GitError::from_system("rev-parse", &error.into()))? {
+        true => Ok(()),
+        false => Err(failed("rev-parse", reason)),
+    }
 }
 
 /// Names and values. The last one of a name counts.
@@ -171,7 +201,7 @@ fn is_on(value: &[u8]) -> bool {
 
 /// Whether the disk takes `Notes` and `nOTES` for the same name. Any name with a letter shows it, in the folder
 /// or in those around it on the same disk. Without one, it is taken for a disk as the system makes them.
-fn ignores_capitals(folder: &Path) -> bool {
+pub(super) fn disk_ignores_capitals(folder: &Path) -> bool {
     let disk = |place: &Path| number(place).map(|(disk, _)| disk);
     let around = folder
         .ancestors()
@@ -195,7 +225,10 @@ fn has_two_names(place: &Path) -> Option<bool> {
     Some(number(&other) == Some(this))
 }
 
-fn number(place: &Path) -> Option<(u64, u64)> {
+/// What tells a file or a folder from all others, whatever its name is.
+pub(super) type Number = (u64, u64);
+
+pub(super) fn number(place: &Path) -> Option<Number> {
     let about = place.symlink_metadata().ok()?;
     Some((about.dev(), about.ino()))
 }

@@ -91,7 +91,7 @@ fn around(folder: &Path, home: &Path) -> io::Result<Around> {
 
 /// The same for all names of a folder. There can be several that are no links, because most disks of
 /// macOS do not tell capitals apart.
-fn identity(folder: &Path) -> Option<(u64, u64)> {
+pub(super) fn identity(folder: &Path) -> Option<(u64, u64)> {
     let about = fs::metadata(folder).ok()?;
     Some((about.dev(), about.ino()))
 }
@@ -231,7 +231,7 @@ fn link_in(path: &Path) -> io::Result<Vec<u8>> {
 }
 
 /// Does not wait, because somebody can put a pipe in the place of any file.
-fn open(path: &Path) -> io::Result<File> {
+pub(super) fn open(path: &Path) -> io::Result<File> {
     let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
     Ok(rustix::fs::open(path, flags, Mode::empty())?.into())
 }

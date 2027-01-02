@@ -1,6 +1,6 @@
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
-use std::{env, fmt, io};
+use std::{fmt, io};
 
 use tokio::process::Command;
 
@@ -46,6 +46,9 @@ const OPTIONS: [&str; 9] = [
 #[derive(Debug, Clone)]
 pub struct Git {
     path: PathBuf,
+    version: Version,
+    /// Where it finds other programs.
+    folders: OsString,
     environment: Environment,
 }
 
@@ -53,19 +56,30 @@ impl Git {
     /// The first `git` in the folders of `PATH`, as a shell would find it. None from `root` counts, because
     /// an agent that works there could have written it.
     pub async fn find(environment: Environment, root: &Path) -> Result<Self, GitError> {
-        let path = find::path_of(&environment, root).await?;
-        let version = find::version_of(&path, &environment).await?;
+        let folders = find::outside(&environment, root).await?;
+        let path = find::path_of(&folders, root).await?;
+        let version = find::version_of(&path, &folders).await?;
         if version < LOWEST {
             return Err(GitError::TooOld {
                 path,
                 found: version,
             });
         }
-        Ok(Self { path, environment })
+        Ok(Self {
+            path,
+            version,
+            folders,
+            environment,
+        })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
+    }
+
+    /// Whether many contents need only one pack, and one time to wait for the disk.
+    pub(super) fn stores_many_at_once(&self) -> bool {
+        self.version >= Version::new(2, 37, 0)
     }
 
     /// What a variable of the person says.
@@ -80,12 +94,8 @@ impl Git {
     ///
     /// Submodules have settings of their own, which can name a program. So `status`, `diff`, `diff-files` and
     /// `diff-index` need `--ignore-submodules=all`, and no setting replaces it. Nothing keeps `add` out.
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "the snapshots of issue #15 come next")
-    )]
     pub(super) fn command(&self, store: &Path, root: Option<&Path>) -> Command {
-        let mut command = without_variables(&self.path, &self.environment);
+        let mut command = without_variables(&self.path, &self.folders);
         command.envs(VARIABLES);
         command.arg("-C").arg(root.unwrap_or(store));
         command.arg(with_path("--git-dir=", store));
@@ -101,7 +111,7 @@ impl Git {
     /// With the settings of the person, and of the repository in this folder. Only for `config --list`
     /// and `rev-parse`, which never start a program.
     pub(super) fn reading(&self, root: &Root) -> Command {
-        let mut command = without_variables(&self.path, &self.environment);
+        let mut command = without_variables(&self.path, &self.folders);
         command.envs([
             ("GIT_OPTIONAL_LOCKS", "0"),
             ("GIT_TERMINAL_PROMPT", "0"),
@@ -119,30 +129,23 @@ impl Git {
                 command.env(name, value);
             }
         }
-        // Some settings count only for files in certain folders.
+        // Some settings count only for certain folders or repositories, and `.git` can be a link.
         command.arg("-C").arg(&root.folder);
         // Without this, Git would also look for a repository in the folders around.
-        let own = root.git.as_ref().map(|git| git.own.as_path());
-        let own = own.unwrap_or(Path::new("/dev/null"));
-        command.arg(with_path("--git-dir=", own));
+        command.arg(match root.git {
+            Some(_) => "--git-dir=.git",
+            None => "--git-dir=/dev/null",
+        });
         command
     }
 }
 
-fn without_variables(git: &Path, environment: &Environment) -> Command {
+fn without_variables(git: &Path, folders: &OsStr) -> Command {
     let mut command = Command::new(git);
     // The folder in which the host was started can be gone.
     command.current_dir("/").env_clear().env("LC_ALL", "C");
-    if let Some(folders) = environment.get("PATH") {
-        command.env("PATH", absolute(folders));
-    }
+    command.env("PATH", folders);
     command
-}
-
-/// Leaves out folders such as `bin`. They would be those of the repository, because Git works there.
-fn absolute(folders: &OsStr) -> OsString {
-    let folders = env::split_paths(folders).filter(|folder| folder.is_absolute());
-    env::join_paths(folders).unwrap_or_default()
 }
 
 fn with_path(option: &str, path: &Path) -> OsString {
@@ -151,15 +154,23 @@ fn with_path(option: &str, path: &Path) -> OsString {
     argument
 }
 
-/// Runs it to its end. `input` goes to its standard input.
-pub(super) async fn run(
+/// Runs it to its end, also if that is an error. `input` goes to its standard input.
+pub(super) async fn ended(
     name: &'static str,
     mut command: Command,
     input: Vec<u8>,
 ) -> Result<Ended, GitError> {
-    let ended = answer_to(&mut command, input)
-        .await
-        .map_err(|error| GitError::from_system(name, &error))?;
+    let ended = answer_to(&mut command, input).await;
+    ended.map_err(|error| GitError::from_system(name, &error))
+}
+
+/// Runs it, and returns what it has printed if it has succeeded.
+pub(super) async fn run(
+    name: &'static str,
+    command: Command,
+    input: Vec<u8>,
+) -> Result<Ended, GitError> {
+    let ended = ended(name, command, input).await?;
     if ended.status.success() {
         return Ok(ended);
     }
@@ -187,6 +198,8 @@ pub enum GitError {
         command: &'static str,
         reason: String,
     },
+    /// A file or a folder that EvoMix cannot use. The text names it.
+    Disk(String),
     TimedOut,
 }
 
@@ -212,6 +225,7 @@ impl fmt::Display for GitError {
                 path.display()
             ),
             Self::Failed { command, reason } => write!(formatter, "git {command} failed: {reason}"),
+            Self::Disk(reason) => formatter.write_str(reason),
             Self::TimedOut => formatter.write_str("git took too long"),
         }
     }
