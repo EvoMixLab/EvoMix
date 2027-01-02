@@ -1,6 +1,5 @@
-use std::time::Instant;
-
 use super::*;
+use crate::exact::Role;
 
 fn hides(plan: &str) -> bool {
     hides_parts(plan, &Exact::new(plan, Role::File, true))
@@ -145,10 +144,8 @@ fn a_plan_that_is_hard_to_read_as_markdown_stays_as_it_is() {
 }
 
 #[test]
-fn nobody_waits_long_for_a_plan_that_takes_minutes_to_read() {
-    let begin = Instant::now();
+fn nobody_waits_long_for_a_plan_that_takes_long_to_read() {
+    let marks = "> ".repeat(2_000);
 
-    assert!(hides(&"> ".repeat(30_000)));
-
-    assert!(begin.elapsed() < 5 * LONGEST_WAIT);
+    assert_eq!(is_shown(&marks, Duration::from_millis(1)), None);
 }

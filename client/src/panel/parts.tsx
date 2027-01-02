@@ -12,11 +12,32 @@ export function Line(props: { children: JSX.Element }) {
   return <Text class="max-w-full text-sm text-muted-foreground">{props.children}</Text>;
 }
 
+const BAR = "max-w-full border-l-2 border-border pl-2.5";
+
 /** What the agent has said has a bar, so that no line of it looks like one of EvoMix. */
 export function Words(props: { children: JSX.Element }) {
   return (
-    <View class="border-l-2 border-border pl-2.5" testID="agent-words">
+    <View class={BAR} testID="agent-words">
       <Line>{props.children}</Line>
+    </View>
+  );
+}
+
+export interface NamedProps {
+  /** What the agent has named in the line. */
+  names: readonly (Exact | null)[];
+  children: JSX.Element;
+}
+
+/** A line with names. One that has blanks could go on like a line of EvoMix, so it gets the bar. */
+export function Named(props: NamedProps) {
+  const hasBlanks = () => props.names.some((name) => name && plain(name).includes(" "));
+  return (
+    <View
+      class={hasBlanks() ? BAR : "max-w-full"}
+      testID={hasBlanks() ? "agent-words" : undefined}
+    >
+      {props.children}
     </View>
   );
 }

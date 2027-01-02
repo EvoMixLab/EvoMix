@@ -11,19 +11,33 @@ import { flow, hostName, plain, shortName } from "./names";
 /** With more lines than this, nobody sees at once how many there are. */
 const FEW_LINES = 5;
 
+/** With more letters of names in the title, the smallest window has no room for the buttons. */
+const MOST_OF_NAMES = 60;
+
 /** Who asks: the agent, or its subagent. */
 export function asker({ subagent }: OpenRequest, agent: string): string {
   return subagent === null ? agent : shortName(subagent);
 }
 
-function subject({ topic, files, subagent, server, tool, address }: OpenRequest): Subject {
+const NAMES = ["subagent", "server", "tool"] as const;
+
+/** So many letters of each name have room in the title. */
+function share(request: OpenRequest): number {
+  const names = NAMES.flatMap((whose) => request[whose] ?? []);
+  const letters = names.reduce((sum, name) => sum + plain(name).length, 0);
+  return letters > MOST_OF_NAMES ? Math.floor(MOST_OF_NAMES / names.length) : letters;
+}
+
+function subject(request: OpenRequest): Subject {
+  const { topic, files, subagent, server, tool, address } = request;
+  const most = share(request);
   const host = topic === "connect" && address ? hostName(address) : "";
   return {
     topic,
-    summary: tool ? shortName(tool) : host,
+    summary: tool ? shortName(tool, most) : host,
     count: files.length,
-    subagent: subagent && shortName(subagent),
-    server: server && shortName(server),
+    subagent: subagent && shortName(subagent, most),
+    server: server && shortName(server, most),
   };
 }
 
@@ -31,12 +45,14 @@ function subject({ topic, files, subagent, server, tool, address }: OpenRequest)
 export const title = (request: OpenRequest, agent: string) => question(subject(request), agent);
 
 /** The names that the title has no room for, each with what it belongs to. */
-export const longNames = (request: OpenRequest): string[] =>
-  (["subagent", "server", "tool"] as const).flatMap((whose) => {
+export function longNames(request: OpenRequest): string[] {
+  const most = share(request);
+  return NAMES.flatMap((whose) => {
     const name = request[whose];
-    if (!name || shortName(name) === plain(name)) return [];
+    if (!name || shortName(name, most) === plain(name)) return [];
     return t(`panel.fullName.${whose}`, { name: plain(name) });
   });
+}
 
 /** What screen readers say when the request comes into view: its title and what it is about. */
 export function announcement(request: OpenRequest, agent: string, folder: string): string {
@@ -48,7 +64,11 @@ export function announcement(request: OpenRequest, agent: string, folder: string
 function spokenSummary(request: OpenRequest, folder: string): string {
   const { topic, text, files, address, rights } = request;
   if (topic === "read" && text) return spokenText(wholePath(text));
-  if (text) return spokenText(firstLine(text)).replace(/^#+ /, "").split("\n", 1)[0]!.trimEnd();
+  if (text) {
+    const [line = ""] = spokenText(firstLine(text)).split("\n", 1);
+    // Only a plan has headings. In a command, the sign begins a comment.
+    return (topic === "plan" ? line.replace(/^#+ /, "") : line).trimEnd();
+  }
   if (address) return spokenText([address.start, address.host, address.end].flatMap(flow));
   if (files.length > 0) return list(files.map(({ path }) => spokenText(pathPieces(path, folder))));
   return list(rights.map(rightText));

@@ -54,6 +54,7 @@ export function ExactTexts(props: { onChoose: (name: string) => void }) {
           end={[text("/cookies")]}
           technical="xn--pple-43d.com"
           original={`https://${t("gallery.exactTexts.host")}/cookies`}
+          hasMarks={false}
         />
         <ExactFields
           label={t("gallery.exactTexts.fields")}

@@ -130,7 +130,7 @@
       "tool": "Full name of the tool: %{name}"
     },
     "tooLong": "Some of this is too long to show at once.",
-    "planAsWritten": "The plan stands here as it was written, because Markdown would hide or move a part of it.",
+    "planAsWritten": "This is the plan as it was written, so that nothing of it is hidden or moved.",
     "position": "%{number} of %{count}",
     "previous": "Previous Request",
     "next": "Next Request",
