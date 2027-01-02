@@ -1,4 +1,4 @@
-> {"id":1,"method":"initialize","params":{"clientInfo":{"name":"evomix","title":"EvoMix","version":"{version}"}}}
+> {"id":1,"method":"initialize","params":{"clientInfo":{"name":"evomix","title":"EvoMix","version":"{version}"},"capabilities":{"experimentalApi":true,"requiredHumanApproval":true}}}
 < {"id":1,"result":{"userAgent":"evomix/0.179.0","codexHome":"/codex-home","platformFamily":"unix","platformOs":"macos"}}
 > {"method":"initialized"}
 > {"id":2,"method":"thread/start","params":{"model":"example-model","approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write"}}

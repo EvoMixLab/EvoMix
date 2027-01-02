@@ -19,12 +19,19 @@ export interface Run {
   look: "plain" | "mark" | "invisible";
 }
 
+/** Characters written from right to left: the Unicode bidi classes R and AL, in these blocks. */
 const FROM_RIGHT =
-  "[\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufefe\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}]+";
-const PHRASES = new RegExp(`${FROM_RIGHT}(?: +${FROM_RIGHT})*`, "gu");
+  "\\u0590-\\u08ff\\ufb1d-\\ufdff\\ufe70-\\ufefe\\u{10800}-\\u{10fff}\\u{1e800}-\\u{1efff}";
+/** A character from right to left, with the marks and joiners that belong to it. */
+const LETTER = `[${FROM_RIGHT}][\\p{Mn}\\p{Me}\\u200c\\u200d]*`;
+const PHRASE = `(?:${LETTER})+(?: +(?:${LETTER})+)*`;
+const BREAKS = new RegExp(`${PHRASE}|\\t`, "gu");
 
 // Without this mark, words from right to left also turn the numbers and quotation marks after them.
 const LEFT_TO_RIGHT: Run = { text: "\u200e", look: "invisible" };
+
+// macOS gives a tab no width beyond its last tab stop, so this blank keeps the words apart.
+const BLANK: Run = { text: " ", look: "invisible" };
 
 /** Making one takes much longer than using it. */
 const numbers = computed(() => new Intl.NumberFormat(locale()));
@@ -39,9 +46,10 @@ export function runs(pieces: readonly ExactPiece[]): Run[] {
 function textRuns(text: string): Run[] {
   const found: Run[] = [];
   let start = 0;
-  for (const phrase of text.matchAll(PHRASES)) {
-    const end = phrase.index + phrase[0].length;
-    found.push({ text: text.slice(start, end), look: "plain" }, LEFT_TO_RIGHT);
+  for (const match of text.matchAll(BREAKS)) {
+    const end = match.index + match[0].length;
+    const behind = match[0] === "\t" ? BLANK : LEFT_TO_RIGHT;
+    found.push({ text: text.slice(start, end), look: "plain" }, behind);
     start = end;
   }
   if (start < text.length) found.push({ text: text.slice(start), look: "plain" });

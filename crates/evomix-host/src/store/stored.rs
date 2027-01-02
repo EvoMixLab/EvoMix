@@ -38,16 +38,20 @@ type Row = (
 impl Store {
     pub(crate) async fn session(&self, id: &SessionId) -> Result<Stored, StoreError> {
         let pool = self.pool.clone();
-        let query = "SELECT agent, folder, mode, model, effort, title, state, resume, taken, last_message, \
+        let query = "SELECT agent, folder, mode, model, effort, title, state, resume, taken, \
+                     last_message, \
                      (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = session.id) \
                      FROM session WHERE id = ?";
         let query = query_as(query).bind(id.0.clone());
         let row = self.read(async move { query.fetch_optional(&pool).await });
         let Some(row) = row.await? else {
-            let reason = format!("it has no session {}", id.0);
-            return Err(StoreError::failed(&self.path, reason));
+            return Err(self.unknown(id));
         };
         stored(id, row).map_err(|error| self.broken(error))
+    }
+
+    pub(super) fn unknown(&self, session: &SessionId) -> StoreError {
+        StoreError::failed(&self.path, format!("it has no session {}", session.0))
     }
 
     /// The messages with a higher number than this, and which of them a hook has blocked. A long

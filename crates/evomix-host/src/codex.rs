@@ -1,5 +1,8 @@
 //! Codex through `codex app-server`, which exchanges one JSON message per line.
 
+mod asks;
+mod calls;
+mod changes;
 mod given;
 mod hook;
 mod input;
@@ -13,8 +16,10 @@ mod settings;
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use evomix_protocol::Answer;
 use serde_json::{Value, json};
 
+use self::asks::{Asks, INTERRUPT};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
@@ -35,11 +40,15 @@ pub struct Codex {
     thread: Option<String>,
     last_id: u64,
     turns: Turns,
+    asks: Asks,
 }
 
 /// The identifiers of the two requests that open a thread. Those of turns follow them.
 const INITIALIZE: u64 = 1;
 const OPEN: u64 = 2;
+
+const NOT_ENDED: &str =
+    "Codex could not end its turn.\nStop the agent, and then send a message to go on.";
 
 impl Codex {
     /// The host calls `start` before anything else.
@@ -48,23 +57,50 @@ impl Codex {
     }
 
     fn read(&mut self, line: &str) -> Step {
-        let Ok(message) = serde_json::from_str::<Message>(line) else {
+        let Ok(mut message) = serde_json::from_str::<Message>(line) else {
             return message::unreadable(line);
         };
         let request = message.id.as_ref().and_then(Value::as_u64);
-        match (&message.method, request) {
-            (Some(method), _) if message.id.is_some() => request::refuse(method, &message),
+        match (message.method.take(), request) {
+            (Some(method), _) if message.id.is_some() => self.asked(&method, message),
             (Some(method), _) => {
+                let over = self.asks.notice(&method, &message.params);
                 let thread = self.thread.as_deref();
-                let uses = self.settings.notice(method, &message.params, thread);
-                Step {
-                    uses,
-                    ..self.turns.notice(method, message.params, thread)
-                }
+                let uses = self.settings.notice(&method, &message.params, thread);
+                let mut step = self.turns.notice(&method, message.params, thread);
+                // These come first, because nothing may be open when Codex waits.
+                step.events.splice(0..0, over);
+                Step { uses, ..step }
             }
             (None, Some(request)) => self.response(request, message),
-            (None, None) => message::unreadable(line),
+            (None, None) => {
+                let step = self.answered(&message);
+                step.unwrap_or_else(|| message::unreadable(line))
+            }
         }
+    }
+
+    fn asked(&mut self, method: &str, message: Message) -> Step {
+        if asks::can_be_shown(method, &message.params) {
+            self.asks.asked(method, message, self.thread.as_deref())
+        } else {
+            request::refuse(method, &message)
+        }
+    }
+
+    /// Codex answers a request that is not about a message. `None` if there was none.
+    fn answered(&mut self, message: &Message) -> Option<Step> {
+        let request = message.id.as_ref()?.as_str()?;
+        let Some(turn) = request.strip_prefix(INTERRUPT) else {
+            let thread = self.thread.as_deref();
+            return self.asks.named(request, &message.result, thread);
+        };
+        // The turn can also have ended by itself in the meantime.
+        let error = message.error.as_ref();
+        let error = error.filter(|_| self.turns.is_running(turn));
+        Some(error.map_or_else(Step::default, |error| {
+            message::failed(format!("{NOT_ENDED}\n{}", error.message))
+        }))
     }
 
     fn response(&mut self, request: u64, message: Message) -> Step {
@@ -146,6 +182,7 @@ impl Agent for Codex {
     const TAKES_MESSAGES_WHILE_WORKING: bool = true;
     /// `MAX_USER_INPUT_TEXT_CHARS` in the source of Codex.
     const LONGEST_TEXT: usize = 1 << 20;
+    const TAKES_REASONS: bool = false;
     const MODES: &'static [Mode] = &[Mode::ReadOnly, Mode::Auto, Mode::FullAccess];
     const EFFORTS: Option<&'static [&'static str]> = None;
 
@@ -175,6 +212,7 @@ impl Agent for Codex {
         self.last_id += 1;
         let name = messages.end().to_string();
         self.turns.sent(messages, self.last_id);
+        self.settings.sent();
         let input = input::items(input);
         let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
         let Choices { model, effort, .. } = &self.settings.chosen;
@@ -198,8 +236,18 @@ impl Agent for Codex {
         self.turns.is_at_work()
     }
 
+    fn answer(&mut self, request: &str, answer: &Answer) -> Step {
+        let mut step = self.asks.answer(request, answer);
+        if let Answer::Refuse { goes_on: false, .. } = answer {
+            // If no turn runs, none will end, and the host would wait for that.
+            step.events.extend(self.turns.waiting());
+        }
+        step
+    }
+
     fn receive(&mut self, line: &str) -> Step {
         let step = self.read(line);
+        self.asks.told(&step);
         self.turns.answer.end_at(&step);
         step
     }

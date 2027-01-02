@@ -28,6 +28,8 @@ pub struct SessionSummary {
     pub folder: String,
     /// When the latest message of the person was stored, in milliseconds since 1970.
     pub last_message: f64,
+    /// The numbers of its open requests, the oldest first.
+    pub requests: Vec<f64>,
 }
 
 /// What a session is doing.
@@ -65,6 +67,11 @@ impl From<Summary> for SessionSummary {
             model: summary.choices.model,
             folder: summary.folder,
             last_message: summary.last_message as f64,
+            requests: summary
+                .requests
+                .into_iter()
+                .map(|number| number as f64)
+                .collect(),
         }
     }
 }

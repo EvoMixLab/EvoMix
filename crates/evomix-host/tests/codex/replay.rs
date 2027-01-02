@@ -1,6 +1,7 @@
 use std::collections::VecDeque;
 
 use evomix_host::{Agent, Choices, Codex, Counts, Event, Mode, Part, Setup, Step, Uses};
+use evomix_protocol::Answer;
 use serde_json::Value;
 
 use crate::TestResult;
@@ -69,6 +70,12 @@ impl Talk {
         self.codex.is_at_work()
     }
 
+    /// What a person answers to the request with this identifier.
+    pub fn answer(&mut self, request: &str, answer: &Answer) {
+        let step = self.codex.answer(request, answer);
+        self.apply(step);
+    }
+
     pub fn receive(&mut self, line: &str) {
         let step = self.codex.receive(line);
         self.apply(step);
@@ -98,9 +105,9 @@ impl Talk {
         std::mem::take(&mut self.events)
     }
 
-    /// Plays a recorded session back. `! send` is a message of a person, and `! choose` what they have
-    /// chosen for the next one. `<` is a line of Codex, and `>` one that has to be written to Codex at
-    /// this point.
+    /// Plays a recorded session back. `! send` is a message of a person, `! choose` what they have chosen
+    /// for the next one, and `! answer` what they answer to a request. `<` is a line of Codex, and `>` one
+    /// that has to be written to Codex at this point.
     pub fn replay(&mut self, recording: &str) -> TestResult<Vec<Event>> {
         let recording = recording.replace("{version}", env!("CARGO_PKG_VERSION"));
         for (number, line) in (1..).zip(recording.lines()) {
@@ -110,6 +117,9 @@ impl Talk {
                 let counts = self.choose(&read(choices)?);
                 let place = format!("line {number} of the recording");
                 assert_eq!(counts, Counts::WithNextText, "{place}");
+            } else if let Some(line) = line.strip_prefix("! answer ") {
+                let (request, answer) = line.split_once(' ').ok_or("an answer to what?")?;
+                self.answer(request, &serde_json::from_str(answer)?);
             } else if let Some(line) = line.strip_prefix("< ") {
                 self.receive(line);
             } else if let Some(expected) = line.strip_prefix("> ") {

@@ -56,6 +56,8 @@ export interface ButtonProps {
   tooltip?: string;
   /** Its action is under way, so a press does nothing. A menu that it triggers still opens. */
   loading?: boolean;
+  /** Dim for a while, and a press does nothing. Unlike a disabled one, it keeps the focus. */
+  paused?: boolean;
   disabled?: boolean;
   /** Layout only, such as `flex-1`. */
   class?: string;
@@ -70,7 +72,8 @@ export function Button(props: ButtonProps) {
     const direction = props.iconAtEnd ? "flex-row-reverse" : "flex-row";
     const { look, feedback } = BOXES[props.variant ?? "primary"];
     // Disabling would drop the keyboard focus, and dimming would fade its ring.
-    const state = props.loading ? "" : `${feedback} active:scale-[0.97]`;
+    const resting = props.paused ? "opacity-60" : `${feedback} active:scale-[0.97]`;
+    const state = props.loading ? "" : resting;
     return `${direction} ${BASE} ${look} ${state} ${shape} ${props.class ?? ""}`;
   };
   return (
@@ -79,10 +82,10 @@ export function Button(props: ButtonProps) {
       accessibilityLabel={props.label}
       accessibilityHint={props.tooltip}
       disabled={props.disabled}
-      busy={Boolean(props.loading)}
+      busy={Boolean(props.loading || props.paused)}
       tooltip={hint(props)}
       onPress={() => {
-        if (!props.loading) props.onPress?.();
+        if (!props.loading && !props.paused) props.onPress?.();
       }}
     >
       <If

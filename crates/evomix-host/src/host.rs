@@ -8,6 +8,7 @@ mod models;
 mod runs;
 #[cfg(test)]
 mod tests;
+mod titles;
 mod trust;
 
 use std::path::Path;
@@ -17,12 +18,16 @@ use tokio::sync::Mutex;
 
 use crate::attachments::{Attachments, Uncleaned};
 use crate::{
-    AttachError, Attachment, SessionEvent, SessionId, SessionSummary, Source, Store, StoreError,
+    AttachError, Attachment, Event, SessionEvent, SessionId, SessionSummary, Source, Store,
+    StoreError,
 };
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
-pub use error::{ChooseError, NotOffered, NotTrusted, SendError, StartError, TrustError};
+pub use error::{
+    AnswerError, ChooseError, NotOffered, NotTrusted, RenameError, SendError, StartError,
+    TrustError,
+};
 pub use models::{Model, ModelsError};
 use runs::Runs;
 
@@ -97,10 +102,30 @@ impl Host {
         self.store.event(session, number).await
     }
 
+    /// The request that the event with this number asks. Fails if that event asks nothing.
+    pub async fn request(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<evomix_protocol::Request, StoreError> {
+        match self.event(session, number).await? {
+            Some(SessionEvent {
+                event: Event::Asked { request, .. },
+                ..
+            }) => Ok(*request),
+            _ => Err(StoreError::NoRequest { number }),
+        }
+    }
+
     /// Keeps something that a person adds to a message, until that is sent. A picture, and whatever has
     /// no file of its own, is copied.
     pub async fn attach(&self, source: Source) -> Result<Attachment, AttachError> {
         self.attachments.add(source).await
+    }
+
+    /// Where the copy of an attachment is, if there is one.
+    pub fn copy_of(&self, attachment: &Attachment) -> Option<String> {
+        self.attachments.files().copy(attachment)
     }
 
     /// Removes something that was attached and never sent. Does nothing if it was.

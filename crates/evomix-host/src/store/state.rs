@@ -1,6 +1,6 @@
 mod requests;
 
-use evomix_protocol::{Answer, Event, SessionEvent, SessionState};
+use evomix_protocol::{Event, SessionEvent, SessionState};
 
 use self::requests::OpenRequests;
 
@@ -162,11 +162,8 @@ impl Standing {
             ..
         } = &mut self.run;
         match event {
-            Event::Asked { id, .. } => requests.ask(id, number, now),
-            Event::Answered { id, answer } => {
-                let ends_turn = matches!(answer, Answer::Refuse { goes_on: false, .. });
-                *is_refused |= requests.close(id) && ends_turn;
-            }
+            Event::Asked { id, request } => requests.ask(id, number, request, now),
+            Event::Answered { id, answer } => *is_refused |= requests.close_by(id, answer),
             Event::Withdrawn { id, .. } => {
                 requests.close(id);
             }

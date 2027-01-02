@@ -160,8 +160,12 @@ impl Turns {
         !(self.running.is_empty() && self.given.is_done())
     }
 
+    pub fn is_running(&self, turn: &str) -> bool {
+        self.running.iter().any(|run| run.turn == turn)
+    }
+
     /// A message that arrives when a turn ends gets the next turn, so Codex does not wait yet.
-    fn waiting(&self) -> Option<Event> {
+    pub fn waiting(&self) -> Option<Event> {
         (!self.is_at_work()).then_some(Event::Waiting)
     }
 

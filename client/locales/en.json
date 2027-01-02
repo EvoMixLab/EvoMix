@@ -122,6 +122,93 @@
     "nothing": "No answer",
     "hidden": "Answered, not saved"
   },
+  "panel": {
+    "says": "%{who}: \"%{words}\"",
+    "position": "%{number} of %{count}",
+    "previous": "Previous Request",
+    "next": "Next Request",
+    "larger": "Show Larger",
+    "smaller": "Show Smaller",
+    "command": "Command",
+    "folder": "In %{folder}",
+    "folderAndShell": "In %{folder}, with %{shell}",
+    "lines": "%{count} lines",
+    "noSandbox": "It may run without %{agent}'s sandbox, with access to your files and the network.",
+    "new": "New",
+    "deleted": "Deleted",
+    "moved": "Moved to %{path}",
+    "outside": "Outside %{folder}",
+    "leadsTo": "Leads to %{path}",
+    "added": "+%{count}",
+    "removed": "−%{count}",
+    "changes": "%{path}, lines added: %{added}, removed: %{removed}",
+    "tooBig": "This file is too large to compare.",
+    "notText": "This file is not text.",
+    "notFound": "The old text is not in this file.",
+    "grantRoot": "Wants to write everywhere in %{value}",
+    "environmentId": "Runs in another environment: %{value}",
+    "detail": "%{name}: %{value}",
+    "allowOnce": "Allow Once",
+    "allowSession": "Allow for This Session",
+    "allowKeys": "⌥⌘↩",
+    "refuse": "Refuse",
+    "waysToRefuse": "More Ways to Refuse",
+    "withReason": "Refuse with a Reason…",
+    "letGoOn": "Refuse and Let %{agent} Go On",
+    "stops": "%{agent} stops and waits for your next message",
+    "takesMessage": "%{agent} goes on with your message",
+    "withoutThis": "%{who} goes on without this",
+    "instead": "What should %{who} do instead?",
+    "asMessage": "%{agent} goes on right away and gets this as a message from you.",
+    "asReason": "%{who} goes on right away and reads this.",
+    "back": "Back",
+    "goOn": "Refuse and Go On",
+    "notSent": "EvoMix could not send this answer.",
+    "afterAnswer": "%{agent} gets this after your answer.",
+    "tellInstead": "Tell %{agent} what to do instead"
+  },
+  "offer": {
+    "sameCommand": "Allow exactly this command for this session",
+    "onlyFolder": "Only in this folder.",
+    "anyFolder": "In any folder, however it is run.",
+    "sameFile": "Allow more changes to this file for this session",
+    "sameFiles": "Allow more changes to these %{count} files for this session",
+    "onlySubagent": "Only when this subagent asks.",
+    "until": "Until you stop %{agent} or quit EvoMix."
+  },
+  "right": {
+    "read": {
+      "path": "Read %{name}",
+      "pattern": "Read files that match %{name}",
+      "wholeDisk": "Read the whole disk",
+      "systemFiles": "Read system files",
+      "project": "Read the project",
+      "projectFolder": "Read %{name} in the project",
+      "temporary": "Read temporary files",
+      "other": "Read \"%{name}\""
+    },
+    "write": {
+      "path": "Write in %{name}",
+      "pattern": "Write in files that match %{name}",
+      "wholeDisk": "Write on the whole disk",
+      "systemFiles": "Write in system files",
+      "project": "Write in the project",
+      "projectFolder": "Write in %{name} in the project",
+      "temporary": "Write temporary files",
+      "other": "Write in \"%{name}\""
+    },
+    "closed": {
+      "path": "No access to %{name}",
+      "pattern": "No access to files that match %{name}",
+      "wholeDisk": "No access to the disk",
+      "systemFiles": "No access to system files",
+      "project": "No access to the project",
+      "projectFolder": "No access to %{name} in the project",
+      "temporary": "No access to temporary files",
+      "other": "No access to \"%{name}\""
+    },
+    "network": "Use the network"
+  },
   "newSession": {
     "title": "What should the agent do?",
     "placeholder": "Describe the task",
@@ -424,7 +511,8 @@
     "done": "Done",
     "failed": "Failed",
     "refused": "Refused",
-    "stopped": "Stopped"
+    "stopped": "Stopped",
+    "moreBelow": "More Below"
   },
   "attachment": {
     "picture": "Picture %{name}",
@@ -434,6 +522,11 @@
     "remove": "Remove %{name}",
     "previous": "Previous Picture",
     "next": "Next Picture",
-    "position": "%{number} of %{count}"
+    "position": "%{number} of %{count}",
+    "about": "%{kind}, %{size}",
+    "folder": "Folder",
+    "file": "File",
+    "megabytes": "%{number} MB",
+    "gigabytes": "%{number} GB"
   }
 }

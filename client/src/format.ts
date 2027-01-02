@@ -44,6 +44,7 @@ const formats = computed(() => {
     day: new Intl.DateTimeFormat(locale(), day),
     date: new Intl.DateTimeFormat(locale(), { ...day, year: "numeric" }),
     whole: new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }),
+    tenths: new Intl.NumberFormat(locale(), { minimumFractionDigits: 1, maximumFractionDigits: 1 }),
     list: new Intl.ListFormat(locale(), { type: "unit", style: "short" }),
   };
 });
@@ -61,6 +62,11 @@ export function when(time: number, now: number) {
 /** "119 KB", which has 1,000 bytes as in the Finder. */
 export function size(bytes: number) {
   return t("size", { kilobytes: formats().whole.format(Math.ceil(bytes / 1_000)) });
+}
+
+/** "1.5", with one decimal place as the locale writes it. */
+export function tenths(number: number) {
+  return formats().tenths.format(number);
 }
 
 /** "1,234" */

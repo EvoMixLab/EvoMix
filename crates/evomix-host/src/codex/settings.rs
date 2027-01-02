@@ -68,6 +68,13 @@ impl Settings {
         }
     }
 
+    /// A text goes out with the chosen model and effort.
+    pub fn sent(&mut self) {
+        if mem::take(&mut self.is_forgotten) {
+            self.told = Uses::default();
+        }
+    }
+
     /// Reads the answer to the request that opens the thread. These functions return what Codex works with,
     /// if that is news.
     pub fn opened(&mut self, answer: &Value) -> Option<Box<Uses>> {
@@ -84,9 +91,6 @@ impl Settings {
         let Choices { model, effort, .. } = &self.chosen;
         self.uses.model = model.clone().or(self.uses.model.take());
         self.uses.effort = effort.clone().or(self.uses.effort.take());
-        if mem::take(&mut self.is_forgotten) {
-            self.told = Uses::default();
-        }
         self.news()
     }
 

@@ -78,6 +78,7 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
     let expected = SessionSummary {
         id: new.id,
         title: "hang".to_owned(),
+        automatic_title: "hang".to_owned(),
         state: SessionState::Working,
         running: true,
         agent: AgentKind::ClaudeCode,
@@ -249,6 +250,7 @@ async fn a_database_from_before_the_list_opens() -> TestResult {
     let expected = SessionSummary {
         id: SessionId("s".to_owned()),
         title: String::new(),
+        automatic_title: String::new(),
         state: SessionState::Finished,
         running: false,
         agent: AgentKind::Codex,

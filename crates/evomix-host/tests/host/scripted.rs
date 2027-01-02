@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
 use evomix_host::{Agent, AgentKind, Choices, Counts, Event, Mode, Part, Setup, Step, Version};
-use evomix_protocol::{About, Refusals, Request};
+use evomix_protocol::{About, Answer, Refusals, Request};
 
 /// The agent in `programs/scripted-agent`, which gets messages also while it works.
 pub type Scripted = Adapter<true>;
@@ -52,6 +52,7 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     const LOWEST_VERSION: Version = Version::new(1, 10, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = usize::MAX;
+    const TAKES_REASONS: bool = false;
     const MODES: &'static [Mode] = &[];
     const EFFORTS: Option<&'static [&'static str]> = None;
 
@@ -61,6 +62,15 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
 
     fn start(&mut self, _setup: &Setup) -> Step {
         line("hello")
+    }
+
+    fn answer(&mut self, _request: &str, _answer: &Answer) -> Step {
+        Step {
+            events: vec![Event::Failed(
+                "the scripted agent takes no answers".to_owned(),
+            )],
+            ..Step::default()
+        }
     }
 
     fn send(&mut self, numbers: RangeInclusive<u64>, input: &[Part]) -> Step {

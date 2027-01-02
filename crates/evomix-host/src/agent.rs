@@ -1,6 +1,8 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
+use evomix_protocol::Answer;
+
 use crate::{AgentKind, Choices, Event, Mode, Uses, Version};
 
 /// One kind of agent: its program, and the lines that it reads and writes.
@@ -34,6 +36,8 @@ pub trait Agent: Send + 'static {
     const TAKES_MESSAGES_WHILE_WORKING: bool;
     /// The most characters that it takes in one text, with the paths of attachments.
     const LONGEST_TEXT: usize;
+    /// Whether a refusal can have a reason. If not, the host sends the reason as a message.
+    const TAKES_REASONS: bool;
     /// The modes that a person can choose, the most careful one first.
     const MODES: &'static [Mode];
     /// The levels of effort, the lowest one first. None if they depend on the model.
@@ -60,6 +64,10 @@ pub trait Agent: Send + 'static {
 
     /// Reads a line that the agent wrote.
     fn receive(&mut self, line: &str) -> Step;
+
+    /// Passes on the answer to the open request with this identifier. The host stores the answer
+    /// before it calls this.
+    fn answer(&mut self, request: &str, answer: &Answer) -> Step;
 }
 
 /// From when on an agent works with what a person has chosen.
@@ -94,6 +102,18 @@ pub(crate) fn blocked(agent: AgentKind, messages: &RangeInclusive<u64>, said: &s
         first,
         through,
         reason,
+    }
+}
+
+/// What an agent says when its adapter does not take answers yet. It fails, so that nobody takes the
+/// answer for passed on.
+pub(crate) fn answers_unsupported(agent: AgentKind) -> Step {
+    Step {
+        events: vec![Event::Failed(format!(
+            "{} does not take answers yet.\nThe answer was not passed on.",
+            agent.name()
+        ))],
+        ..Step::default()
     }
 }
 

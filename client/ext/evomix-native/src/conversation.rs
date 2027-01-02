@@ -45,7 +45,8 @@ impl Conversation {
         let (session, reader) = this.with(Self::parts);
         let part = ask(|host| async move {
             let read = |number| host.events_before(&session, number);
-            Ok::<_, Problem>(reader.earlier(read).await)
+            let copy_of = |attachment: &protocol::Attachment| host.copy_of(attachment);
+            Ok::<_, Problem>(reader.earlier(read, copy_of).await)
         });
         part.await.unwrap_or_else(|problem| Part {
             rows: Vec::new(),
@@ -95,7 +96,8 @@ async fn tell_news(session: SessionId, reader: Arc<Reader>, listener: Callback<N
         let (session, reader) = (session.clone(), reader.clone());
         let news = ask(|host| async move {
             let read = |number| host.events_after(&session, number);
-            reader.later(read).await
+            let copy_of = |attachment: &protocol::Attachment| host.copy_of(attachment);
+            reader.later(read, copy_of).await
         });
         let news = news.await.unwrap_or_else(News::from);
         let is_over = news.problem.is_some();
@@ -133,11 +135,12 @@ impl Default for Known {
 }
 
 impl Reader {
-    /// `read` gives the last events before a number.
-    async fn earlier<F, R>(&self, read: F) -> Part
+    /// `read` gives the last events before a number, and `copy_of` where the copy of an attachment is.
+    async fn earlier<F, R, C>(&self, read: F, copy_of: C) -> Part
     where
         F: Fn(u64) -> R,
         R: Future<Output = Result<Vec<SessionEvent>, StoreError>>,
+        C: Fn(&protocol::Attachment) -> Option<String>,
     {
         let mut known = self.known.lock().await;
         let (mut rows, mut count) = (Vec::new(), 0);
@@ -165,17 +168,21 @@ impl Reader {
             let _ = self.has_end.set(());
         }
         Part {
-            rows: rows.into_iter().map(Row::from).collect(),
+            rows: rows
+                .into_iter()
+                .map(|row| Row::from_protocol(row, &copy_of))
+                .collect(),
             more: known.first > 1,
             problem,
         }
     }
 
     /// Waits for events that change something. `read` waits for the events after a number.
-    async fn later<F, R>(&self, read: F) -> Result<News, StoreError>
+    async fn later<F, R, C>(&self, read: F, copy_of: C) -> Result<News, StoreError>
     where
         F: Fn(u64) -> R,
         R: Future<Output = Result<Vec<SessionEvent>, StoreError>>,
+        C: Fn(&protocol::Attachment) -> Option<String>,
     {
         self.has_end.wait().await;
         loop {
@@ -189,7 +196,7 @@ impl Reader {
             known.last = events.last().map_or(last, |event| event.number);
             let news = known.transcript.later(events);
             if news != protocol::News::default() {
-                return Ok(news.into());
+                return Ok(News::from_protocol(news, &copy_of));
             }
         }
     }

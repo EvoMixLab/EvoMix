@@ -49,6 +49,11 @@ impl World {
         fs::read_to_string(self.0.path().join("codex-home/opened"))
     }
 
+    /// What the stand-in has asked and heard, a line for each answer.
+    pub fn answers(&self) -> io::Result<String> {
+        fs::read_to_string(self.0.path().join("codex-home/answers"))
+    }
+
     /// The process of the stand-in that has started last.
     pub fn last_agent(&self) -> TestResult<String> {
         let starts = fs::read_to_string(self.0.path().join("codex-home/starts"))?;

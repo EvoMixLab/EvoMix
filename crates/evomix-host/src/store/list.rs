@@ -13,9 +13,15 @@ pub(super) struct List(watch::Sender<Sessions>);
 
 struct Sessions {
     /// In the order in which they began.
-    summaries: Vec<SessionSummary>,
+    listed: Vec<Listed>,
     /// The highest one of a session.
     revision: u64,
+}
+
+struct Listed {
+    summary: SessionSummary,
+    /// The title that the person has given the session.
+    given_title: Option<String>,
 }
 
 type Row = (
@@ -23,6 +29,7 @@ type Row = (
     String,
     Vec<u8>,
     String,
+    Option<String>,
     String,
     Option<String>,
     Option<String>,
@@ -33,12 +40,12 @@ type Row = (
 impl List {
     /// Reads the sessions of a host that is starting.
     pub async fn read(pool: &SqlitePool) -> sqlx::Result<Self> {
-        let query = "SELECT id, agent, folder, title, state, mode, model, effort, last_message \
-                     FROM session ORDER BY rowid";
+        let query = "SELECT id, agent, folder, title, given_title, state, mode, model, effort, \
+                     last_message FROM session ORDER BY rowid";
         let rows: Vec<Row> = sqlx::query_as(query).fetch_all(pool).await?;
-        let summaries: sqlx::Result<_> = rows.into_iter().map(summary).collect();
+        let listed: sqlx::Result<_> = rows.into_iter().map(listed).collect();
         let sessions = Sessions {
-            summaries: summaries?,
+            listed: listed?,
             revision: 1,
         };
         Ok(Self(watch::Sender::new(sessions)))
@@ -53,17 +60,18 @@ impl List {
             .await;
         let has_changed = |summary: &&SessionSummary| summary.revision > revision;
         let sessions = sessions.borrow();
-        let changed = sessions.summaries.iter().filter(has_changed);
-        changed.cloned().collect()
+        let summaries = sessions.listed.iter().map(|listed| &listed.summary);
+        summaries.filter(has_changed).cloned().collect()
     }
 
     /// Adds a session that has just begun.
     pub fn add(&self, new: &NewSession, standing: &Standing) {
         self.0.send_modify(|sessions| {
             sessions.revision += 1;
-            sessions.summaries.push(SessionSummary {
+            let summary = SessionSummary {
                 id: new.id.clone(),
                 title: standing.title.clone(),
+                automatic_title: standing.title.clone(),
                 state: standing.state(),
                 running: true,
                 agent: new.agent,
@@ -75,20 +83,40 @@ impl List {
                 requests: standing.requests(),
                 waits_since: standing.waits_since(),
                 revision: sessions.revision,
+            };
+            sessions.listed.push(Listed {
+                summary,
+                given_title: None,
             });
         });
     }
 
-    /// Changes a session. Nobody learns of it if it is the same afterwards.
+    /// Changes a session, except for the title that people see. Nobody learns of it if the session is
+    /// the same afterwards.
     pub fn change(&self, session: &SessionId, change: impl FnOnce(&mut SessionSummary)) {
+        self.change_listed(session, |listed| change(&mut listed.summary));
+    }
+
+    /// Gives a session this title, or takes the given one back.
+    pub fn rename(&self, session: &SessionId, title: Option<String>) {
+        self.change_listed(session, |listed| listed.given_title = title);
+    }
+
+    fn change_listed(&self, session: &SessionId, change: impl FnOnce(&mut Listed)) {
         self.0.send_if_modified(|sessions| {
-            let mut summaries = sessions.summaries.iter_mut();
+            let mut all = sessions.listed.iter_mut();
             // From the end, because most changes are in new sessions.
-            let Some(summary) = summaries.rfind(|summary| summary.id == *session) else {
+            let Some(listed) = all.rfind(|listed| listed.summary.id == *session) else {
                 return false;
             };
-            let before = summary.clone();
-            change(summary);
+            let before = listed.summary.clone();
+            change(listed);
+            let Listed {
+                summary,
+                given_title,
+            } = listed;
+            let title = given_title.as_ref().unwrap_or(&summary.automatic_title);
+            summary.title = title.clone();
             if *summary == before {
                 return false;
             }
@@ -100,10 +128,12 @@ impl List {
 }
 
 /// A line of the list from its row in the database.
-fn summary(row: Row) -> sqlx::Result<SessionSummary> {
-    let (id, agent, folder, title, state, mode, model, effort, last_message) = row;
-    Ok(SessionSummary {
-        title,
+fn listed(row: Row) -> sqlx::Result<Listed> {
+    let (id, agent, folder, automatic_title, given_title, state, mode, model, effort, last_message) =
+        row;
+    let summary = SessionSummary {
+        title: given_title.as_ref().unwrap_or(&automatic_title).clone(),
+        automatic_title,
         state: stored_state(&id, &state)?,
         running: false,
         agent: stored_agent(&id, &agent)?,
@@ -116,6 +146,10 @@ fn summary(row: Row) -> sqlx::Result<SessionSummary> {
         waits_since: None,
         revision: 1,
         id: SessionId(id),
+    };
+    Ok(Listed {
+        summary,
+        given_title,
     })
 }
 
@@ -153,7 +187,7 @@ fn unknown(session: &str, what: &str, stored: &str) -> sqlx::Error {
 /// Leaves out the titles, because they are what people have written.
 impl fmt::Debug for List {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let sessions = self.0.borrow().summaries.len();
+        let sessions = self.0.borrow().listed.len();
         let mut list = formatter.debug_struct("List");
         list.field("sessions", &sessions).finish_non_exhaustive()
     }

@@ -1,4 +1,6 @@
-use evomix_protocol::{Event, Why};
+use evomix_protocol::{Answer, Event, Request, Why};
+
+use super::Standing;
 
 /// What a running agent has asked, and still waits for. The oldest comes first.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -11,6 +13,8 @@ struct OpenRequest {
     number: u64,
     /// When it was asked, in milliseconds since 1970.
     since: u64,
+    /// What the agent asked.
+    request: Request,
 }
 
 impl OpenRequests {
@@ -27,11 +31,12 @@ impl OpenRequests {
         })
     }
 
-    pub fn ask(&mut self, id: &str, number: u64, now: u64) {
+    pub fn ask(&mut self, id: &str, number: u64, request: &Request, now: u64) {
         self.0.push(OpenRequest {
             id: id.to_owned(),
             number,
             since: now,
+            request: request.clone(),
         });
     }
 
@@ -39,6 +44,26 @@ impl OpenRequests {
     pub fn close(&mut self, id: &str) -> bool {
         let place = self.0.iter().position(|request| request.id == id);
         place.map(|place| self.0.remove(place)).is_some()
+    }
+
+    /// Closes the request, and tells whether its refusal ends the turn of the session. A refusal in a
+    /// subagent ends only the subagent's turn.
+    pub fn close_by(&mut self, id: &str, answer: &Answer) -> bool {
+        let refuses_turn = matches!(answer, Answer::Refuse { goes_on: false, .. });
+        let ends_turn = refuses_turn && self.is_top_level(id);
+        self.close(id) && ends_turn
+    }
+
+    fn is_top_level(&self, id: &str) -> bool {
+        self.0
+            .iter()
+            .any(|request| request.id == id && request.request.subagent.is_none())
+    }
+
+    /// The identifier and the request of the open one with this number.
+    pub fn find(&self, number: u64) -> Option<(String, Request)> {
+        let open = self.0.iter().find(|request| request.number == number)?;
+        Some((open.id.clone(), open.request.clone()))
     }
 
     pub fn clear(&mut self) {
@@ -58,6 +83,13 @@ impl OpenRequests {
     }
 }
 
+impl Standing {
+    /// The open request with this number, and its identifier.
+    pub fn open_request(&self, number: u64) -> Option<(String, Request)> {
+        self.run.requests.find(number)
+    }
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use evomix_protocol::SessionState::{Failed, Finished, NeedsAnswer, Stopped, Working};
@@ -67,13 +99,27 @@ pub(super) mod tests {
     use crate::store::state::Standing;
     use crate::store::state::tests::{after, failed, message, taken, text};
 
-    pub fn asked(id: &str) -> Event {
-        let request = Request {
+    pub fn terminal() -> Request {
+        Request {
             subagent: None,
             call: None,
             reason: None,
             refusals: Refusals::default(),
             about: About::Terminal,
+        }
+    }
+
+    pub fn asked(id: &str) -> Event {
+        Event::Asked {
+            id: id.to_owned(),
+            request: Box::new(terminal()),
+        }
+    }
+
+    fn asked_by(subagent: &str, id: &str) -> Event {
+        let request = Request {
+            subagent: Some(subagent.to_owned()),
+            ..terminal()
         };
         Event::Asked {
             id: id.to_owned(),
@@ -215,6 +261,21 @@ pub(super) mod tests {
         ] {
             assert_eq!(after(&events).state(), expected, "{events:?}");
         }
+    }
+
+    #[test]
+    fn a_refusal_in_a_subagent_does_not_stop_the_session() {
+        let events = [asked_by("helper", "a"), refused("a", false), Event::Waiting];
+
+        assert_eq!(after(&events).state(), Finished);
+    }
+
+    #[test]
+    fn an_open_request_is_found_by_its_number_until_it_is_answered() {
+        let standing = after(&[text(), asked("a"), asked("b"), allowed("a")]);
+
+        assert_eq!(standing.open_request(2), None);
+        assert_eq!(standing.open_request(3), Some(("b".to_owned(), terminal())));
     }
 
     #[test]

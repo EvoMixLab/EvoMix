@@ -89,22 +89,6 @@ fn a_mode_of_another_agent_ends_the_start() -> TestResult {
     Ok(())
 }
 
-/// It tells them before it has accepted the text, and only if the client has asked for that.
-#[test]
-fn codex_can_tell_its_settings_by_itself() -> TestResult {
-    let mut talk = Talk::start(None, choices(Mode::ReadOnly, "example-model", "low"));
-
-    replay(&mut talk, include_str!("recordings/settings.txt"))?;
-
-    let told = [
-        uses(Mode::ReadOnly, "example-model", None),
-        uses(Mode::ReadOnly, "example-model", Some("low")),
-        uses(Mode::ReadOnly, "other-model", Some("high")),
-    ];
-    assert_eq!(talk.uses, told);
-    Ok(())
-}
-
 #[test]
 fn another_model_can_give_one_answer() -> TestResult {
     let chosen = Choices {

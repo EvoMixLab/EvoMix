@@ -5,6 +5,7 @@
 #   opened          the parameters with which each conversation was opened, a line of JSON for each
 #   inputs          what it got for each text, a line of JSON for each
 #   values          its process, the model and the effort for each text, a line of JSON for each
+#   answers         what it asked and what it heard, a line for each
 #   threads/<name>  the texts that this conversation has, a line of JSON for each
 use strict;
 use warnings;
@@ -20,7 +21,9 @@ if (@ARGV && $ARGV[0] eq '--version') {
 my $home = $ENV{CODEX_HOME} or die "CODEX_HOME is not set\n";
 
 my ($is_initialized, $thread, $turn, $is_signed_out, $lingers, $goes_on, %settings);
-my ($turns, $items) = (0, 0);
+my ($turns, $items, $requests) = (0, 0, 0);
+# What it has asked and not done yet, by the number of the request, and the texts that came meanwhile.
+my (%asked, @unread, %is_allowed);
 my %methods = (
     'model/list' => \&models,
     'thread/start' => \&open_thread,
@@ -29,6 +32,7 @@ my %methods = (
 );
 my %words = (
     become => \&become,
+    ask => sub { ask($_) for split /\n(?:ask )?/, $_[0] },
     use => sub { run_tool($_[0], "ran $_[0]\n") },
     print => sub { run_tool("print $_[0]", substr("0123456789\n" x (1 + $_[0] / 11), 0, $_[0])) },
     work => \&work,
@@ -44,6 +48,8 @@ while (my $line = <STDIN>) {
         $is_initialized = 1;
     } elsif (!$is_initialized) {
         refuse($id, 'Not initialized');
+    } elsif (!$method) {
+        take_answer($id, $message->{result});
     } elsif (my $does = $methods{$method}) {
         $does->($id, $message->{params}, $method);
     }
@@ -118,6 +124,13 @@ sub take_text {
     $turn ||= 'turn-' . ($turns + 1);
     answer($id, {turn => {id => $turn}});
     begin_turn() if $is_new;
+    # Codex reads it after the tool that it waits for.
+    return push @unread, [$name, $whole, $text] if %asked;
+    read_text($name, $whole, $text);
+}
+
+sub read_text {
+    my ($name, $whole, $text) = @_;
     # Codex does not say that it has it.
     return if $text eq 'overlook';
     exit 3 if $text eq 'crash early';
@@ -153,7 +166,7 @@ sub take_text {
         print STDERR "out of memory\n";
         exit 3;
     }
-    end_turn(status => 'completed') if $text ne 'wait';
+    end_turn(status => 'completed') if $text ne 'wait' && !%asked;
     go_on_when_told($1 eq 'think') if $text =~ /^(go on|think) when told\z/;
 }
 
@@ -166,6 +179,58 @@ sub go_on_when_told {
     }
     begin_turn();
     say_text('one more thing') if !$is_silent;
+}
+
+# Such as "to run: npm test" or "to change: notes.txt". It asks as Codex does, and does it only after a yes.
+sub ask {
+    my ($word, $what) = $_[0] =~ /^to (run|change): (.*)/ or return say_text("I cannot ask $_[0].");
+    my $path = getcwd() . "/$what";
+    my $item = $word eq 'run'
+        ? {type => 'commandExecution', command => in_shell($what), cwd => getcwd()}
+        : {type => 'fileChange', changes => [{path => $path, kind => {type => 'add'}, diff => "one\ntwo\n"}]};
+    $item->{id} = 'item-' . ++$items;
+    notify('item/started', turnId => $turn, item => {%$item, status => 'inProgress'});
+    my $does = $word eq 'run'
+        ? sub { local $ENV{PATH} = '/usr/bin:/bin'; (aggregatedOutput => scalar `$what 2>&1`) }
+        : sub { open my $file, '>', $path or die "$path: $!\n"; print $file "one\ntwo\n"; () };
+    return end_item($item, completed => $does->()) if $is_allowed{"$word $what"};
+    # Codex counts from 0, and apart from the requests of its client.
+    my $id = $requests++;
+    $asked{$id} = {item => $item, does => $does, what => "$word $what"};
+    my %params = (threadId => $thread, turnId => $turn, itemId => $item->{id});
+    @params{qw(kind command cwd)} = ('command', @$item{qw(command cwd)}) if $word eq 'run';
+    my $kind = $word eq 'run' ? 'commandExecution' : 'fileChange';
+    send_line({id => $id + 0, method => "item/$kind/requestApproval", params => \%params});
+}
+
+# Codex puts only a command of several words into quotation marks.
+sub in_shell {
+    my ($command) = @_;
+    return '/bin/zsh -lc ' . ($command =~ m{\A[\w+./:\@-]+\z}a ? $command : "'$command'");
+}
+
+# Like Codex, it forgets what it has not read when a turn is interrupted.
+sub take_answer {
+    my ($id, $result) = @_;
+    my $asked = delete $asked{$id} or return;
+    note('answers', "$asked->{what}: $result->{decision}");
+    notify('serverRequest/resolved', requestId => $id + 0);
+    my $is_yes = $result->{decision} =~ /^accept/;
+    $is_allowed{$asked->{what}} = 1 if $result->{decision} eq 'acceptForSession';
+    end_item($asked->{item}, $is_yes ? (completed => $asked->{does}->()) : 'declined');
+    if ($result->{decision} eq 'cancel') {
+        end_item($_->{item}, 'declined') for values %asked;
+        (%asked, @unread) = ();
+        return end_turn(status => 'interrupted');
+    }
+    return if %asked;
+    my $text = shift @unread or return say_text('I go on.'), end_turn(status => 'completed');
+    read_text(@$text);
+}
+
+sub end_item {
+    my ($item, $status, %result) = @_;
+    notify('item/completed', turnId => $turn, item => {%$item, status => $status, %result});
 }
 
 # A command, and what it prints.
