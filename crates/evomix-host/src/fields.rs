@@ -5,8 +5,7 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value};
 
-/// The most bytes that a request can have in its stored form.
-const LARGEST: usize = 32 << 20;
+use crate::agent::{LARGEST_REQUEST, stored_len};
 
 /// The fields of a request, in the order of the agent. Whoever understands one takes it out. What is
 /// left becomes details, so that the person sees everything that they allow.
@@ -78,8 +77,7 @@ impl Unclear {
 
     /// Fails if the request is too big for anybody to look at.
     pub fn check_size(request: &Request) -> Result<(), Self> {
-        let form = serde_json::to_string(request).unwrap_or_default();
-        if form.len() > LARGEST {
+        if stored_len(request) > LARGEST_REQUEST {
             return Err(Self::TooBig);
         }
         Ok(())

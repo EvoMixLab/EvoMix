@@ -1,6 +1,7 @@
 //! Sessions whose agent runs as a server in this process. The agent of these tests sends each text
 //! to the server as one line, and takes each line that the server writes as a piece of its answer.
-//! The line `end` finishes a turn, `asked <id>` asks a question, and `secret <id>` asks for a password.
+//! The line `end` finishes a turn, `asked <id>` asks a question, `secret <id>` asks for a password, and
+//! `files <id>` asks to change `a.txt`.
 
 use std::fmt::Display;
 use std::future::{Future, poll_fn, ready};
@@ -11,12 +12,16 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::task::Poll;
 use std::time::Duration;
 
-use evomix_protocol::{About, Input, Limits, Question, Refusals, Request};
+use evomix_protocol::{
+    About, Action, Approval, EditKind, FileEdit, Input, Limits, Question, Refusals, Request,
+};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::unix::{OwnedReadHalf, pipe};
 use tokio::sync::oneshot;
 use tokio::time::timeout;
+
+use crate::attachments::disks::Disks;
 
 use super::{Session, Start, Unread};
 use crate::attachments::Files;
@@ -78,6 +83,7 @@ impl Agent for Lines {
             None if line == "end" => Event::Waiting,
             Some(("asked", id)) => request_event(id, questions(Vec::new())),
             Some(("secret", id)) => request_event(id, questions(vec![password()])),
+            Some(("files", id)) => files_event(id),
             _ => Event::Text(line.to_owned()),
         };
         Step {
@@ -118,6 +124,15 @@ async fn session_with(
     first: &str,
     start: impl Future<Output = Result<Start, String>> + Send + 'static,
 ) -> TestResult<(TempDir, Session)> {
+    session_with_checks(first, start, Disks::new()).await
+}
+
+/// Like [`session_with`], with `checks` as the threads that wait for disks.
+async fn session_with_checks(
+    first: &str,
+    start: impl Future<Output = Result<Start, String>> + Send + 'static,
+    checks: Disks,
+) -> TestResult<(TempDir, Session)> {
     let folder = tempfile::tempdir()?;
     let store = Store::open(&folder.path().join("sessions.db")).await?;
     let new = NewSession {
@@ -144,7 +159,7 @@ async fn session_with(
         messages: vec![(1, first_message)],
         files: Files::new(setup.folder.as_path().into(), [].into()),
     };
-    let session = Session::run(Lines, &setup, start, journal, unread);
+    let session = Session::run(Lines, &setup, start, journal, unread, checks);
     Ok((folder, session))
 }
 
@@ -265,4 +280,51 @@ fn password() -> Question {
         is_needed: true,
         input,
     }
+}
+
+/// A request to change files, in which `a.txt` gets one line.
+fn files_event(id: &str) -> Event {
+    let edit = FileEdit {
+        path: "a.txt".to_owned(),
+        leads_to: None,
+        is_outside: false,
+        kind: EditKind::Create,
+        difference: "+one\n".to_owned(),
+        not_compared: None,
+    };
+    let approval = Approval {
+        action: Action::Files(vec![edit]),
+        details: Vec::new(),
+        grants: Vec::new(),
+        only_subagent: false,
+    };
+    request_event(id, About::Approval(approval))
+}
+
+#[tokio::test]
+async fn requests_that_arrive_together_share_one_wait_for_a_disk() -> TestResult {
+    let threads = Disks::new();
+    let free = u32::try_from(threads.threads.available_permits())?;
+    let _busy = threads.threads.clone().acquire_many_owned(free).await?;
+    // One write, so that the three lines reach the host in one batch.
+    let start = serving(|_incoming, mut outgoing| async move {
+        outgoing
+            .write_all(b"files a\nfiles b\nfiles c\n")
+            .await
+            .map_err(reason)?;
+        Ok(())
+    });
+    let began = std::time::Instant::now();
+    let (_folder, session) = session_with_checks("hello", ready(Ok(start)), threads).await?;
+    let events = all_events(&session).await?;
+    let elapsed = began.elapsed();
+    let timed_out = "your disk did not answer EvoMix in time";
+    let refused = events
+        .iter()
+        .filter(|event| matches!(event, Event::Failed(text) if text.contains(timed_out)))
+        .count();
+    assert_eq!(refused, 3, "{events:?}");
+    // The requests share the two seconds of their batch. Each one waiting for its own would take six.
+    assert!(elapsed < Duration::from_secs(4), "took {elapsed:?}");
+    Ok(())
 }

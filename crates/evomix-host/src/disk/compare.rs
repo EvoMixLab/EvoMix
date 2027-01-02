@@ -31,12 +31,17 @@ pub(super) fn compare(old: &Path, new: &str) -> (String, Option<NotCompared>) {
     }
 }
 
-/// The text of a new file. The adapter states it as a difference in which every line is added, so
-/// each line of content starts with `+`. Hunk headers do not, and are left out.
+/// The text of a new file, from the difference that the adapter states, in which every line of the
+/// text starts with `+`. A `\` line says that the text before it has no line end at its end. Other
+/// lines, such as hunk headers, are left out.
 pub(super) fn added_text(difference: &str) -> String {
-    difference
-        .lines()
-        .filter_map(|line| line.strip_prefix('+'))
-        .flat_map(|line| [line, "\n"])
-        .collect()
+    let mut text = String::new();
+    for line in difference.split_inclusive('\n') {
+        if let Some(content) = line.strip_prefix('+') {
+            text.push_str(content);
+        } else if line.starts_with('\\') && text.ends_with('\n') {
+            text.pop();
+        }
+    }
+    text
 }

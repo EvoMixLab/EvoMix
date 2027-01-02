@@ -2,7 +2,16 @@ use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
 use crate::{AgentKind, Event, Version};
-use evomix_protocol::Answer;
+use evomix_protocol::{Answer, Request};
+
+/// The most bytes that a request of an agent can have in its stored form.
+pub(crate) const LARGEST_REQUEST: usize = 32 << 20;
+
+/// The bytes that a request takes in its stored form. A form that cannot be written cannot be stored
+/// either, so it counts as too big.
+pub(crate) fn stored_len(request: &Request) -> usize {
+    serde_json::to_string(request).map_or(usize::MAX, |form| form.len())
+}
 
 /// One kind of agent: its program, and the lines that it reads and writes.
 ///
