@@ -3,7 +3,7 @@
 use evomix_protocol::{About, Answer, Grant};
 use serde_json::{Value, json};
 
-use super::{ID, bash, edits, folders, offering, only_request, permission, shown_approval};
+use super::{bash, edits, folders, offering, only_request, permission, shown_approval};
 use crate::TestResult;
 use crate::talk::ready;
 
