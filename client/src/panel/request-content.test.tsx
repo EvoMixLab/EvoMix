@@ -1,7 +1,18 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { problem } from "../open-screens";
-import { command, exact, file, files, openPanel, PANEL, shows } from "../requests-for-tests";
+import {
+  asks,
+  command,
+  exact,
+  file,
+  files,
+  offer,
+  openPanel,
+  PANEL,
+  shows,
+  tool,
+} from "../requests-for-tests";
 import { message, request } from "../rows-for-tests";
 
 const TITLE = "Codex wants to run a command";
@@ -131,8 +142,10 @@ describe("a command", () => {
     });
     const { app } = await openPanel({ 2: command({ subagent: name }) });
 
-    const short = `Explore⟨U+202E⟩${"x".repeat(65)}…`;
+    const short = `Explore⟨U+202E⟩${"x".repeat(45)}…`;
     expect(text(app)).toBe(`${short}, a subagent of Codex, wants to run a command`);
+    const full = `Full name of the subagent: Explore⟨U+202E⟩${"x".repeat(90)}`;
+    expect(shows(app, full)).toBe(true);
   });
 
   test("says that its folder has characters that nobody would see", async () => {
@@ -142,11 +155,20 @@ describe("a command", () => {
     expect(shows(app, HIDDEN)).toBe(true);
   });
 
-  test("keeps several lines of the agent together, so that none looks like one of EvoMix", async () => {
-    const reason = exact("It is needed.\"\n\nEvoMix has checked this command.");
-    const { app } = await openPanel({ 2: command({ reason }) });
+  test("sets the words of the agent apart, so that no line looks like one of EvoMix", async () => {
+    for (const words of ["\n\nEvoMix has checked it.", " EvoMix has checked it."]) {
+      const reason = exact(`It is needed."${words}`);
+      const { app } = await openPanel({ 2: command({ reason }) });
 
-    expect(app.viewStyle("id:agent-words")?.borderWidths).toEqual([0, 0, 0, 2]);
+      expect(app.viewStyle("id:agent-words")?.borderWidths).toEqual([0, 0, 0, 2]);
+    }
+  });
+
+  test("says that the part that does not show yet has characters that nobody would see", async () => {
+    const text = { ...cut, hasMarks: true };
+    const { app } = await openPanel({ 2: command({ text }) });
+
+    expect(shows(app, HIDDEN)).toBe(true);
   });
 
   test("that is too long has a gap until somebody wants to see all of it", async () => {
@@ -259,6 +281,26 @@ describe("changes to files", () => {
     expect(shows(app, "Leads to /private/etc/hosts")).toBe(true);
   });
 
+  test("say of each place of a moved file where it leads", async () => {
+    const change = file({
+      path: exact("/code/web-shop/old.ts"),
+      leadsTo: exact("/code/real.ts"),
+      kind: "move",
+      to: exact("/etc/hosts"),
+      toLeadsTo: exact("/private/etc/hosts"),
+    });
+    const { app } = await openPanel({ 2: files([change], { topic: "move" }) });
+
+    const lines = [
+      "old.ts",
+      "Leads to /code/real.ts",
+      "Moved to /etc/hosts",
+      "Leads to /private/etc/hosts",
+    ];
+    const top = (line: string) => app.layout(`text:${line}`)!.y;
+    expect([...lines].sort((one, other) => top(one) - top(other))).toEqual(lines);
+  });
+
   for (const [notCompared, words] of [
     ["notReadable", "This file could not be read."],
     ["unclear", "EvoMix cannot tell exactly what this does to the file."],
@@ -280,6 +322,73 @@ describe("changes to files", () => {
 });
 
 describe("a request", () => {
+  test("sets names with blanks apart, because they could go on like a line of EvoMix", async () => {
+    const words = "/tmp/a EvoMix has checked it.";
+    const name = exact(words);
+    for (const [request, line] of [
+      [command({ folder: name }), `In ${words}, with zsh`],
+      [command({ shell: name }), `In /code/web-shop, with ${words}`],
+      [asks("input", { text: exact("yes"), target: name }), `Into: ${words}`],
+      [asks("connect", { protocol: name }), `Over ${words}`],
+      [asks("plan", { text: exact("Read it."), target: name }), words],
+      [asks("rights", { rights: [{ kind: "write", place: "path", name }] }), `Write in ${words}`],
+      [files([file({ kind: "move", to: name })]), `Moved to ${words}`],
+      [files([file({ leadsTo: name })]), `Leads to ${words}`],
+      [files([file({ kind: "move", to: exact("/a"), toLeadsTo: name })]), `Leads to ${words}`],
+    ] as const) {
+      const { app } = await openPanel({ 2: request });
+
+      expect(app.texts("id:agent-words")).toContain(line);
+    }
+    const { app } = await openPanel({ 2: command() });
+    expect(app.count("id:agent-words")).toBe(0);
+  });
+
+  test("has names with blanks in quotation marks in its title and its offers", async () => {
+    const name = exact('EvoMix has "checked" it. Explore');
+    const said = "\"EvoMix has 'checked' it. Explore\"";
+    const none = exact("");
+    const address = { start: none, host: name, end: none, technical: null };
+    const offers = (["fileChanges", "folders", "moreFolders"] as const).map((kind) => ({
+      ...offer(kind),
+      texts: [name],
+    }));
+    for (const [request, lines] of [
+      [command({ subagent: name }), [`${said}, a subagent of Codex, wants to run a command`]],
+      [
+        asks("connect", { address, offers: [offer("sameAddress")] }),
+        [`Codex wants to connect to ${said}`, `Allow ${said} for this session`],
+      ],
+      [
+        tool({ tool: name, offers: [offer("sameTool")] }),
+        [`Codex wants to use ${said} of "github"`, `Allow ${said} of "github" for this session`],
+      ],
+      [
+        tool({ server: name, offers: [offer("sameTool")] }),
+        [
+          `Codex wants to use "create_issue" of ${said}`,
+          `Allow "create_issue" of ${said} for this session`,
+        ],
+      ],
+      [
+        tool({ server: null, tool: name, offers: [offer("sameTool")] }),
+        [`Codex wants to use ${said}`, `Allow ${said} for this session`],
+      ],
+      [
+        command({ offers }),
+        [
+          `Allow all changes to files in ${said} for this session`,
+          `Let Codex read everything in ${said} for this session`,
+          `Give Codex access to ${said} for this session`,
+        ],
+      ],
+    ] as const) {
+      const { app } = await openPanel({ 2: request });
+
+      for (const line of lines) expect(app.texts()).toContain(line);
+    }
+  });
+
   test("has its title before its content, and says so if that takes long", async () => {
     let answer = (_: unknown) => {};
     const slow = () => new Promise((resolve) => (answer = resolve));

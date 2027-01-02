@@ -3,6 +3,7 @@ import type { App } from "nsh/test";
 import { problem } from "../open-screens";
 import {
   ALLOW,
+  asks,
   calm,
   command,
   COMPOSER,
@@ -32,6 +33,7 @@ async function writeReason(app: App) {
   await app.press("role:button[More Ways to Refuse]");
   await app.press("role:menuitem[Refuse with a Reason…]");
   await app.waitFor(FIELD);
+  await calm(app);
 }
 
 /** The first stop of Tab after the title shows the panel larger, if no other request is open. */
@@ -101,6 +103,17 @@ describe("the focus", () => {
     await app.keyboard.press("escape");
 
     expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("goes into the field for what should change in a plan", async () => {
+    const { app } = await openPanel({ 2: asks("plan", { text: exact("Read it.") }) });
+    await calm(app);
+    await app.press("role:button[Say What to Change…]");
+    await app.waitFor("label:What should change?");
+
+    await app.keyboard.press("x");
+
+    expect(app.value("label:What should change?")).toBe("x");
   });
 
   test("stays with somebody who writes when a request comes back with its reason", async () => {

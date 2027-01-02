@@ -5,8 +5,10 @@ import type {
   Exact,
   FileChange,
   Offer,
+  OfferKind,
   OpenRequest,
   Problem,
+  RequestTopic,
   Row,
 } from "evomix-native";
 import { openSession, session } from "./open-screens";
@@ -40,8 +42,16 @@ export const command = (change: Partial<OpenRequest> = {}): OpenRequest => ({
   reason: null,
   refusals: { endsTurn: true, goesOn: true, withReason: true },
   text: exact("npm test"),
+  markdown: null,
   folder: exact("/code/web-shop"),
   shell: exact("/bin/zsh"),
+  target: null,
+  address: null,
+  protocol: null,
+  server: null,
+  tool: null,
+  about: null,
+  input: [],
   rights: [],
   files: [],
   details: [],
@@ -65,10 +75,24 @@ export const file = (change: Partial<FileChange> = {}): FileChange => ({
   ...change,
 });
 
-export const files = (changes: FileChange[], change: Partial<OpenRequest> = {}): OpenRequest =>
-  command({ topic: "change", text: null, folder: null, shell: null, files: changes, ...change });
+/** A request of another kind, with what it has to have. */
+export const asks = (topic: RequestTopic, change: Partial<OpenRequest> = {}): OpenRequest =>
+  command({ topic, text: null, folder: null, shell: null, ...change });
 
-export const sameCommand: Offer = { kind: "sameCommand", texts: [exact("/code/web-shop")] };
+export const files = (changes: FileChange[], change: Partial<OpenRequest> = {}): OpenRequest =>
+  asks("change", { files: changes, ...change });
+
+/** The tool "create_issue" of the MCP server "github". */
+export const tool = (change: Partial<OpenRequest> = {}): OpenRequest =>
+  asks("tool", { server: exact("github"), tool: exact("create_issue"), ...change });
+
+export const offer = (kind: OfferKind, ...texts: string[]): Offer => ({
+  kind,
+  texts: texts.map((text) => exact(text)),
+  commands: [],
+});
+
+export const sameCommand = offer("sameCommand", "/code/web-shop");
 
 /** The name is what screen readers say, and the text what people see. */
 export const shows = (app: App, text: string) => app.texts().includes(text);

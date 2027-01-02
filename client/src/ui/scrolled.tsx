@@ -37,8 +37,8 @@ export function Scrolled(props: ScrolledProps) {
   const turn: TurnPage = (to) => {
     const way = to === "down" ? PAGE : -PAGE;
     const end = Math.max(0, content() - size());
-    const y = Math.min(end, Math.max(0, offset() + way * size()));
-    view?.scrollTo({ y, animated: false });
+    const top = Math.min(end, Math.max(0, offset() + way * size()));
+    view?.scrollTo({ y: top, animated: false });
   };
   props.turnRef?.(turn);
   return (

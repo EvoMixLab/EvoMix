@@ -2,8 +2,10 @@ import { batch, cleanup, computed, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
 import { Host } from "evomix-native";
 import type { Answer, OpenRequest, Problem } from "evomix-native";
+import { hasFailure } from "../failure";
 import { mistake } from "./mistake";
 import { quitQuestion } from "./quitting";
+import type { Rows } from "./rows";
 import { session } from "./sessions";
 import { askedAbout } from "./trust";
 
@@ -20,6 +22,8 @@ export class Asked {
   readonly checked = signal<readonly number[]>([]);
   /** What the agent should do instead. Null while nobody wants to write that. */
   readonly reason = signal<string | null>(null);
+  /** What was in the field for the reason before somebody went back from it. */
+  #written = "";
   readonly #session: string;
 
   constructor(session: string, number: number) {
@@ -36,6 +40,15 @@ export class Asked {
       if (request) this.content.set(request);
       this.gap.set(problem);
     });
+  }
+
+  writeReason() {
+    this.reason.set(this.#written);
+  }
+
+  leaveReason() {
+    this.#written = untracked(this.reason) ?? "";
+    this.reason.set(null);
   }
 
   check(place: number, isChecked: boolean) {
@@ -71,7 +84,21 @@ export class OpenRequests {
   shown(): Asked | undefined {
     const numbers = this.numbers();
     const number = numbers.find((open) => open >= this.#chosen()) ?? numbers[0];
-    if (number === undefined) return undefined;
+    return number === undefined ? undefined : this.#asked(number);
+  }
+
+  /**
+   * Whether the agent itself waits for an answer. While only its subagents do, it goes on. `rows` are
+   * those of the conversation, and only the request on the screen has been read.
+   */
+  isAgentWaiting(rows: Rows): boolean {
+    return this.numbers().some((number) => {
+      const request = rows.request(number) ?? this.#asked(number).content();
+      return request?.subagent === null;
+    });
+  }
+
+  #asked(number: number): Asked {
     const asked = this.#known.get(number) ?? new Asked(this.#session, number);
     this.#known.set(number, asked);
     return asked;
@@ -130,8 +157,9 @@ export function requestsOf(session: string): OpenRequests {
   return known;
 }
 
-/** Whether a question of EvoMix stands in front of the request. */
-export const isCovered = () => askedAbout() !== null || quitQuestion() !== null;
+/** Whether a question or a message of EvoMix stands in front of the request. */
+export const isCovered = () =>
+  askedAbout() !== null || quitQuestion() !== null || hasFailure();
 
 /** The two buttons with which a person decides, for the menus and their keys. */
 export interface Decision {
@@ -145,7 +173,7 @@ export interface Decision {
 
 const offered = signal<{ next: () => Decision | null } | null>(null);
 
-/** Null while no request is in view. */
+/** Null while no request is in view, or while only its agent can be stopped. */
 export const decision: Accessor<Decision | null> = computed(() => offered()?.next() ?? null);
 
 /**

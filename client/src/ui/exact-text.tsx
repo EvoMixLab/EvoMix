@@ -1,20 +1,18 @@
-import { Copy } from "lucide";
 import { Text, View } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
-import { copy } from "./copy";
-import { runs, spokenText } from "./exact-runs";
+import { ExactBox, marked } from "./exact-box";
+import { spokenText } from "./exact-runs";
 import type { ExactPiece } from "./exact-runs";
 import { whenFocusGoes } from "./focus";
-import { Warning } from "./warning";
-
-export const LOOKS = { mark: "rounded-[3px] bg-warning/25", invisible: "invisible" };
 
 export interface ExactGap {
   /** Such as "119 KB are not shown." */
   message: string;
   /** What follows it. */
   end: readonly ExactPiece[];
+  /** Whether something in it gets a mark once it shows. */
+  hasMarks?: boolean;
   onShowAll: () => void;
 }
 
@@ -41,56 +39,54 @@ export type ExactTextProps = WholeText | GappedText;
 
 /** What an agent wants to run or send, so that nothing in it stays unseen. */
 export function ExactText(props: ExactTextProps) {
-  const hasHidden = () =>
-    [...props.pieces, ...(props.gap?.end ?? [])].some(({ kind }) => kind === "character");
   return (
-    <View
-      role="group"
-      accessibilityLabel={props.label}
-      class="flex-row items-start rounded-md border border-border bg-muted"
-    >
-      <View class="flex-1 gap-2 px-3 py-2">
-        <MarkedText pieces={props.pieces} />
-        <If when={props.gap}>
-          {(gap) => (
-            <>
-              <ShowAll gap={gap()} />
-              <MarkedText pieces={gap().end} />
-            </>
-          )}
-        </If>
-        <If when={hasHidden()}>
-          <Warning message={t("ui.hasHidden")} />
-        </If>
-      </View>
-      <If when={props.original}>
-        {(original) => (
-          <Button
-            label={t("ui.copy")}
-            icon={Copy}
-            iconOnly
-            variant="ghost"
-            size="small"
-            class="m-1"
-            onPress={() => void copy(original())}
-          />
-        )}
-      </If>
-    </View>
+    <ExactBox label={props.label} original={props.original} hasMarks={isMarked(props)}>
+      <GappedPieces pieces={props.pieces} gap={props.gap} />
+    </ExactBox>
   );
 }
 
-function ShowAll(props: { gap: ExactGap }) {
+export interface GappedPiecesProps {
+  pieces: readonly ExactPiece[];
+  /** What is left out after the pieces. */
+  gap?: ExactGap | null;
+}
+
+/** Whether a text has characters that nobody would see without their marks, also in its gap. */
+export const isMarked = ({ pieces, gap }: GappedPiecesProps) =>
+  Boolean(gap?.hasMarks) ||
+  [...pieces, ...(gap?.end ?? [])].some(({ kind }) => kind === "character");
+
+/** A text that can have a gap, with the button that closes it. */
+export function GappedPieces(props: GappedPiecesProps) {
+  return (
+    <>
+      <MarkedText pieces={props.pieces} />
+      <If when={props.gap}>
+        {(gap) => (
+          <>
+            <ShowAll message={gap().message} onPress={() => gap().onShowAll()} />
+            <MarkedText pieces={gap().end} />
+          </>
+        )}
+      </If>
+    </>
+  );
+}
+
+export interface ShowAllProps {
+  /** Says that something is missing. */
+  message: string;
+  onPress: () => void;
+}
+
+/** The button for what is too long to show at once. */
+export function ShowAll(props: ShowAllProps) {
   const focus = whenFocusGoes();
   return (
     <View class="flex-row flex-wrap items-center gap-3" {...focus}>
-      <Text class="text-xs text-muted-foreground">{props.gap.message}</Text>
-      <Button
-        label={t("ui.showAll")}
-        variant="outline"
-        size="small"
-        onPress={() => props.gap.onShowAll()}
-      />
+      <Text class="text-xs text-muted-foreground">{props.message}</Text>
+      <Button label={t("ui.showAll")} variant="outline" size="small" onPress={props.onPress} />
     </View>
   );
 }
@@ -106,9 +102,7 @@ export function MarkedText(props: { pieces: readonly ExactPiece[] }) {
       style={{ writingDirection: "ltr" }}
       accessibilityLabel={spokenText(props.pieces)}
     >
-      {runs(props.pieces).map(({ text, look }) =>
-        look === "plain" ? text : <Text class={LOOKS[look]}>{text}</Text>,
-      )}
+      {marked(props.pieces)}
     </Text>
   );
 }
