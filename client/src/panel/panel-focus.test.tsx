@@ -16,6 +16,7 @@ import {
   shows,
   stepBack,
 } from "../requests-for-tests";
+import { LARGE, PICTURE, withPicture } from "../rows-for-tests";
 
 const ALLOW_KEYS = "mod+alt+enter";
 const FIELD = "label:What should Codex do instead?";
@@ -129,6 +130,71 @@ describe("the focus", () => {
     await app.waitFor("role:button[Next Request]", { state: "gone" });
 
     expect(await isOnTitle(app)).toBe(true);
+  });
+
+  test("goes to the title when the way to the request before is turned off", async () => {
+    const { app, wait } = await openPanel({ ...two, 5: command({ text: exact("rm") }) });
+
+    await reachAllow(app);
+    // More ways, Refuse, Copy and Show Larger stand between it and the next request.
+    await stepBack(app, 5);
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "ls"));
+    await app.keyboard.press("tab");
+    await wait([3, 5]);
+    await app.waitUntil(() => shows(app, "1 of 2"));
+
+    // The first stop after the title leads to the next request.
+    await app.keyboard.press("tab");
+    await app.keyboard.press("enter");
+    await app.waitUntil(() => shows(app, "rm"));
+  });
+
+  test("follows a reason into the composer once a large picture is gone", async () => {
+    const { app, wait } = await openPanel({ 2: command() }, { rows: [withPicture(1)] });
+    await writeReason(app);
+    await app.type(FIELD, "We use pnpm");
+    await app.press(PICTURE);
+    await app.waitFor(LARGE);
+
+    await wait([]);
+    await app.waitUntil(() => app.value(COMPOSER) === "We use pnpm");
+    await app.press(`${LARGE} >> role:button[Close]`);
+    await app.waitFor(LARGE, { state: "gone" });
+
+    expect(await isInComposer(app)).toBe(true);
+  });
+
+  test("stays with somebody who has gone on before the host has the answer", async () => {
+    let arrive = () => {};
+    const takes = () => new Promise<null>((resolve) => (arrive = () => resolve(null)));
+    const { app } = await openPanel(two, { takes });
+    await calm(app);
+    await app.keyboard.press(ALLOW_KEYS);
+    await app.press("role:button[Next Request]");
+    await app.type(COMPOSER, "Al");
+
+    arrive();
+    await app.waitFor("role:button[Previous Request]", { state: "gone" });
+    await app.keyboard.press("l");
+
+    expect(app.value(COMPOSER)).toBe("All");
+  });
+
+  test("stays in a large picture that somebody opens before the host has the answer", async () => {
+    let arrive = () => {};
+    const takes = () => new Promise<null>((resolve) => (arrive = () => resolve(null)));
+    const { app } = await openPanel({ 2: command() }, { rows: [withPicture(1)], takes });
+    await calm(app);
+    await app.press("role:button[Refuse]");
+    await app.press(PICTURE);
+    await app.waitFor(LARGE);
+
+    arrive();
+    await app.waitFor(PANEL, { state: "gone" });
+    await app.keyboard.press("x");
+
+    expect(app.value(COMPOSER) ?? "").toBe("");
   });
 
   test("goes to the title when there is nothing more to show", async () => {

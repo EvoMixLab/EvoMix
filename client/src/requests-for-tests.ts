@@ -135,6 +135,7 @@ export async function openPanel(
       running: true,
       agent: agent ?? "codex",
       requests,
+      waitsSince: requests.length > 0 ? 1 : null,
     });
   const screens = await openSession(part(rows), {
     sessions: [waiting(open ?? Object.keys(asked).map(Number))],

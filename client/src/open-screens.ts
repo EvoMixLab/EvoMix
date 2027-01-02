@@ -92,6 +92,7 @@ export function session(change: Partial<SessionSummary> = {}): SessionSummary {
     folder: "/code/web-shop",
     lastMessage: at(30, 14, 32),
     requests: [],
+    waitsSince: null,
     ...change,
   };
 }

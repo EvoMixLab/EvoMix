@@ -1,4 +1,5 @@
 import type { Attachment, GrantLine, Part, RequestLine, Row, ToolText } from "evomix-native";
+import { LOGIN } from "./gallery/pictures";
 import { problem } from "./open-screens";
 
 export const DISK_FULL = problem("database", null, "disk is full");
@@ -29,6 +30,20 @@ export const answer = (number: number, text: string) => row(number, { text });
 /** A message that the person sent with these attachments. */
 export const sent = (number: number, text: string, attachments: readonly Attachment[]) =>
   row(number, { kind: "message", text, message: `m${number}`, attachments: [...attachments] });
+
+const login: Attachment = {
+  id: "7c9e",
+  kind: "picture",
+  name: "login.png",
+  path: null,
+  size: 1_500_000,
+  copy: LOGIN,
+};
+/** A message with the picture "login.png". */
+export const withPicture = (number: number) => sent(number, "Look", [login]);
+/** Opens that picture large. */
+export const PICTURE = "role:button[Picture login.png]";
+export const LARGE = "role:dialog[login.png]";
 
 /** A call of "shell" that has ended, with its output in the next event. */
 export const tool = (number: number, change: Partial<Row> = {}) =>

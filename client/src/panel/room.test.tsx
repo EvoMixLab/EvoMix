@@ -1,5 +1,6 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
+import { problem } from "../open-screens";
 import {
   ALLOW,
   calm,
@@ -19,6 +20,7 @@ const BOX = "role:checkbox[Allow exactly this command for this session]";
 const MORE_BELOW = "role:button[More Below]";
 const ROOM = "id:conversation-room";
 const AFTER_ANSWER = "Codex gets this after your answer.";
+const NOT_SENT = "text:EvoMix could not send this answer.";
 
 const lines = (count: number) =>
   exact(Array.from({ length: count }, (_, index) => `echo line ${index + 1}`).join("\n"));
@@ -107,6 +109,37 @@ describe("the panel", () => {
       expect(isInPanel(app, part)).toBe(true);
     }
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+  });
+
+  test("shows its buttons also if an answer was not sent in the smallest window", async () => {
+    const text = Array.from({ length: 8 }, (_, line) => `line ${line + 1}`).join("\n");
+    const storage = { "draft.s1": JSON.stringify({ text, message: "m9" }) };
+    const takes = () => problem("database", null, "disk is full");
+    const asked = { 2: command({ offers: [sameCommand] }) };
+    const { app } = await openPanel(asked, { width: 720, storage, takes });
+    await app.setViewport(720, 480);
+    await app.waitUntil(() => app.value(COMPOSER) === text);
+
+    await calm(app);
+    await app.press(ALLOW);
+    await app.waitFor(NOT_SENT);
+
+    for (const part of [NOT_SENT, REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
+    expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+  });
+
+  test("says that an answer was not sent where somebody who has scrolled down sees it", async () => {
+    const takes = () => problem("database", null, "disk is full");
+    const { app } = await openPanel({ 2: command({ text: lines(200) }) }, { takes });
+    await app.waitFor(ALLOW);
+    for (let page = 0; page < 3; page++) await app.press(MORE_BELOW);
+
+    await calm(app);
+    await app.press(ALLOW);
+    await app.waitFor(NOT_SENT);
+
+    expect(isInPanel(app, NOT_SENT)).toBe(true);
+    expect(bottom(app, NOT_SENT)).toBeLessThan(top(app, REFUSE));
   });
 
   test("says that there is more below until somebody has seen it", async () => {
