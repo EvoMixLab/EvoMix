@@ -22,8 +22,8 @@ fn a_usual_plan_shows_completely() {
 fn every_part_of_a_plan_can_look_different() {
     for plan in [
         "Goal\n====\n\nStay signed in\n---\n\nRead it.",
-        "## Steps ##\n\n* One\n\n  Two lines\n  of text\n* Two\n  1) a\n  2) b\n",
-        "3. Read the store\n4. Test it\n\n***\n\n+ The end",
+        "## Steps\n\n* One\n\n  Two lines\n  of text\n* Two\n  1) a\n  2) b\n",
+        "3. Read the store\n4. Test it\n\n***\n\n- The end",
         "> One\n> > Two\nthree\n>\n> ```\n> > ls\n> ```\n\n- > A quote in a list",
         "    npm test\n\n~~~\nls\n~~~\n\n```\nit is open",
         "One  \ntwo ~~three~~ <https://example.com> [four](a.md) `` a`b ``",
@@ -61,6 +61,8 @@ fn stars_and_underscores_of_names_do_not_get_lost() {
         "Compute (a)*b*(c).",
         "Delete tmp/*\u{65e5}\u{5fd7} and a/*\u{65e5}\u{5fd7}",
         "\u{5220}\u{9664}*\u{65e5}\u{5fd7}\u{548c}*\u{7f13}\u{5b58}",
+        // macOS has no slanted Chinese letters, so nobody would see that there were stars.
+        "\u{5220}\u{9664} *\u{65e5}\u{5fd7}* \u{6587}\u{4ef6}",
     ] {
         assert!(hides(plan), "{plan}");
     }
@@ -106,6 +108,10 @@ fn what_markdown_would_not_show_is_found() {
 fn what_markdown_would_change_is_found() {
     for plan in [
         "1. Delete the cache\n7. Delete the backups\n\nDo only step 1.",
+        // A check box stands in the place of the number, and both signs would be dots.
+        "1. [ ] Delete the cache\n2. [ ] Delete the backups\n\nDo only step 1.",
+        "- Keep the backups: yes\n+ Keep the backups: no",
+        "# Learn C #",
         // Letters from right to left, which change the order of the others.
         "&#x5D0; test data, not &#x5D0; production data",
         "Delete C:\\_old and a\\.log",
