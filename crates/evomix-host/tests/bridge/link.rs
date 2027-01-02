@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use evomix_host::acp::AcpServer;
 use evomix_host::{Agent, ClaudeCode, Event, Part, Setup, Step};
+use evomix_protocol::Answer;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 
 use crate::TestResult;
@@ -55,6 +56,11 @@ impl Link {
             .send(self.sent..=self.sent, &[Part::Text(words.to_owned())]);
         self.apply(step).await
     }
+    /// The person decides about a request.
+    pub async fn answer(&mut self, request: &str, answer: &Answer) -> TestResult {
+        let step = self.bridge.answer(request, answer);
+        self.apply(step).await
+    }
     /// Gives the server the lines of the bridge, and keeps what the bridge reports.
     async fn apply(&mut self, step: Step) -> TestResult {
         for line in step.lines {
@@ -87,6 +93,12 @@ pub fn has_ready(events: &[Event]) -> bool {
     events
         .iter()
         .any(|event| matches!(event, Event::Ready { .. }))
+}
+
+pub fn has_asked(events: &[Event]) -> bool {
+    events
+        .iter()
+        .any(|event| matches!(event, Event::Asked { .. }))
 }
 
 pub fn has_waiting(events: &[Event]) -> bool {

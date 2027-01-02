@@ -1,14 +1,14 @@
 //! From the request of an agent to what the panel shows.
 
-use evomix_protocol::{
-    self as protocol, About, Action, Approval, EditKind, FileEdit, Grant, Place, Request,
-};
+use evomix_protocol::{self as protocol, About, Action, Approval, FileEdit, Grant, Place, Request};
 
 use super::{
-    Answer, AnswerKind, Detail, FileChange, FileKind, NotCompared, Offer, OfferKind, OpenRequest,
-    PlaceKind, ReadRequest, Refusals, Right, RightKind,
+    Answer, AnswerKind, Detail, FileChange, Offer, OfferKind, OpenRequest, PlaceKind, ReadRequest,
+    Refusals, Right, RightKind,
 };
+use crate::address::Address;
 use crate::exact::{Exact, Role};
+use crate::plan::readable;
 use crate::problem::{Problem, ProblemCode};
 use crate::request_line::RequestTopic;
 
@@ -30,59 +30,100 @@ impl From<Result<OpenRequest, Problem>> for ReadRequest {
 impl OpenRequest {
     /// Fails if the panel cannot show it. Without `whole`, a long text has a gap.
     pub fn read(request: Request, whole: bool) -> Result<Self, Problem> {
-        let About::Approval(Approval {
-            action,
-            details,
-            grants,
-            only_subagent,
-        }) = request.about
-        else {
-            return Err(unknown());
+        let about = match request.about {
+            About::Approval(approval) => Self::approval(approval, whole),
+            About::Terminal => Self::empty(RequestTopic::Terminal),
+            About::Questions { .. } | About::Page { .. } => return Err(unknown()),
         };
-        let reason = request.reason.as_deref();
-        let details = details.iter().map(|detail| Detail {
-            name: name(&detail.name),
-            value: Exact::new(&detail.value, Role::Allowed, whole),
-        });
+        let words = |text: &str| Exact::new(text, Role::Words, whole);
         Ok(Self {
-            subagent: request.subagent.as_deref().map(name),
-            reason: reason.map(|reason| Exact::new(reason, Role::Words, whole)),
+            subagent: request.subagent.map(|text| name(&text, whole)),
+            reason: request.reason.as_deref().map(words),
             refusals: request.refusals.into(),
-            details: details.collect(),
-            offers: grants.iter().map(Offer::read).collect::<Result<_, _>>()?,
-            only_subagent,
-            ..Self::about(action, whole)?
+            ..about
         })
     }
 
+    fn approval(approval: Approval, whole: bool) -> Self {
+        Self {
+            details: fields(&approval.details, whole),
+            offers: offers(&approval.grants, whole),
+            only_subagent: approval.only_subagent,
+            ..Self::action(approval.action, whole)
+        }
+    }
+
     /// What the agent wants to do, and nothing else.
-    fn about(action: Action, whole: bool) -> Result<Self, Problem> {
+    fn action(action: Action, whole: bool) -> Self {
+        let name = |text: &str| name(text, whole);
         match action {
             Action::Command {
                 command,
                 folder,
                 shell,
                 rights,
-            } => Ok(Self {
+            } => Self {
                 text: Some(Exact::new(&command, Role::Allowed, whole)),
                 folder: Some(name(&folder)),
                 shell: shell.as_deref().map(name),
-                rights: rights.iter().map(Right::from).collect(),
+                rights: self::rights(&rights, whole),
                 ..Self::empty(RequestTopic::Command)
-            }),
-            Action::Files(edits) => {
-                let files = edits.into_iter().map(|edit| FileChange::new(edit, whole));
-                let files: Vec<FileChange> = files.collect();
-                let topic = match &files[..] {
-                    [file] => file.kind.into(),
-                    _ => RequestTopic::Change,
-                };
-                Ok(Self {
-                    files,
-                    ..Self::empty(topic)
-                })
-            }
-            _ => Err(unknown()),
+            },
+            Action::Input { text, program } => Self {
+                text: Some(Exact::new(&text, Role::Typed, whole)),
+                target: Some(name(&program)),
+                ..Self::empty(RequestTopic::Input)
+            },
+            Action::Files(edits) => Self::files(edits, whole),
+            Action::Read(path) => Self {
+                text: Some(name(&path)),
+                ..Self::empty(RequestTopic::Read)
+            },
+            Action::Fetch { address } => Self {
+                address: Some(Address::new(&address, whole)),
+                ..Self::empty(RequestTopic::Fetch)
+            },
+            Action::Connect { host, protocol } => Self {
+                address: Some(Address::of_host(&host, whole)),
+                protocol: Some(name(&protocol)),
+                ..Self::empty(RequestTopic::Connect)
+            },
+            Action::Tool {
+                server,
+                name: tool,
+                about,
+                input,
+            } => Self {
+                server: server.as_deref().map(name),
+                tool: Some(name(&tool)),
+                about: about.map(|text| Exact::new(&text, Role::Words, whole)),
+                input: fields(&input, whole),
+                ..Self::empty(RequestTopic::Tool)
+            },
+            Action::Rights(rights) => Self {
+                rights: self::rights(&rights, whole),
+                ..Self::empty(RequestTopic::Rights)
+            },
+            Action::Plan { text, file } => Self {
+                // A long plan looks the same once all of it shows.
+                markdown: readable(&text, &Exact::new(&text, Role::File, false)),
+                text: Some(Exact::new(&text, Role::File, whole)),
+                target: file.as_deref().map(name),
+                ..Self::empty(RequestTopic::Plan)
+            },
+        }
+    }
+
+    fn files(edits: Vec<FileEdit>, whole: bool) -> Self {
+        let files = edits.into_iter().map(|edit| FileChange::new(edit, whole));
+        let files: Vec<FileChange> = files.collect();
+        let topic = match &files[..] {
+            [file] => file.kind.into(),
+            _ => RequestTopic::Change,
+        };
+        Self {
+            files,
+            ..Self::empty(topic)
         }
     }
 
@@ -93,8 +134,16 @@ impl OpenRequest {
             reason: None,
             refusals: protocol::Refusals::default().into(),
             text: None,
+            markdown: None,
             folder: None,
             shell: None,
+            target: None,
+            address: None,
+            protocol: None,
+            server: None,
+            tool: None,
+            about: None,
+            input: Vec::new(),
             rights: Vec::new(),
             files: Vec::new(),
             details: Vec::new(),
@@ -110,75 +159,34 @@ fn unknown() -> Problem {
     Problem::new(ProblemCode::Database, None, Some(reason))
 }
 
-fn name(text: &str) -> Exact {
-    Exact::new(text, Role::Name, false)
+pub(super) fn name(text: &str, whole: bool) -> Exact {
+    Exact::new(text, Role::Name, whole)
 }
 
-impl FileChange {
-    fn new(edit: FileEdit, whole: bool) -> Self {
-        let (kind, to, to_leads_to) = match &edit.kind {
-            EditKind::Create => (FileKind::Create, None, None),
-            EditKind::Change => (FileKind::Change, None, None),
-            EditKind::Delete => (FileKind::Delete, None, None),
-            EditKind::Move { to, leads_to } => (
-                FileKind::Move,
-                Some(name(to)),
-                leads_to.as_deref().map(name),
-            ),
-        };
-        let [added, removed] = changed_lines(&edit.difference);
-        Self {
-            path: name(&edit.path),
-            kind,
-            to,
-            to_leads_to,
-            leads_to: edit.leads_to.as_deref().map(name),
-            is_outside: edit.is_outside,
-            difference: Exact::new(&edit.difference, Role::File, whole),
-            added: added as f64,
-            removed: removed as f64,
-            not_compared: edit.not_compared.map(NotCompared::from),
-        }
-    }
+fn names(texts: &[String], whole: bool) -> Vec<Exact> {
+    texts.iter().map(|text| name(text, whole)).collect()
 }
 
-/// How many lines are new, and how many are gone. The names of the two files can stand in front.
-fn changed_lines(difference: &str) -> [usize; 2] {
-    let begins = |line: &str| line.starts_with("@@");
-    let has_parts = difference.lines().any(begins);
-    let lines = difference.lines();
-    let lines = lines.skip_while(|line| has_parts && !begins(line));
-    let mut counts = [0; 2];
-    for line in lines {
-        match line.as_bytes().first() {
-            Some(b'+') => counts[0] += 1,
-            Some(b'-') => counts[1] += 1,
-            _ => {}
-        }
-    }
-    counts
+fn fields(details: &[protocol::Detail], whole: bool) -> Vec<Detail> {
+    let fields = details.iter().map(|detail| Detail {
+        name: name(&detail.name, whole),
+        value: Exact::new(&detail.value, Role::Allowed, whole),
+    });
+    fields.collect()
 }
 
-impl From<FileKind> for RequestTopic {
-    fn from(kind: FileKind) -> Self {
-        match kind {
-            FileKind::Create => Self::Create,
-            FileKind::Change => Self::Change,
-            FileKind::Delete => Self::Delete,
-            FileKind::Move => Self::Move,
-        }
-    }
+fn rights(rights: &[protocol::Right], whole: bool) -> Vec<Right> {
+    rights
+        .iter()
+        .map(|right| Right::new(right, whole))
+        .collect()
 }
 
-impl From<protocol::NotCompared> for NotCompared {
-    fn from(reason: protocol::NotCompared) -> Self {
-        match reason {
-            protocol::NotCompared::TooBig => Self::TooBig,
-            protocol::NotCompared::NotText => Self::NotText,
-            protocol::NotCompared::NotFound => Self::NotFound,
-            protocol::NotCompared::NotReadable => Self::NotReadable,
-        }
-    }
+fn offers(grants: &[Grant], whole: bool) -> Vec<Offer> {
+    grants
+        .iter()
+        .map(|grant| Offer::new(grant, whole))
+        .collect()
 }
 
 impl From<protocol::Refusals> for Refusals {
@@ -191,8 +199,8 @@ impl From<protocol::Refusals> for Refusals {
     }
 }
 
-impl From<&protocol::Right> for Right {
-    fn from(right: &protocol::Right) -> Self {
+impl Right {
+    fn new(right: &protocol::Right, whole: bool) -> Self {
         let (kind, place) = match right {
             protocol::Right::Read(place) => (RightKind::Read, Some(place)),
             protocol::Right::Write(place) => (RightKind::Write, Some(place)),
@@ -203,7 +211,7 @@ impl From<&protocol::Right> for Right {
         Self {
             kind,
             place,
-            name: text.flatten().map(name),
+            name: text.flatten().map(|text| name(text, whole)),
         }
     }
 }
@@ -221,14 +229,27 @@ fn named(place: &Place) -> (PlaceKind, Option<&str>) {
 }
 
 impl Offer {
-    fn read(grant: &Grant) -> Result<Self, Problem> {
-        let (kind, folder) = match grant {
-            Grant::SameCommand { folder } => (OfferKind::SameCommand, folder.as_deref()),
-            Grant::SameFiles => (OfferKind::SameFiles, None),
-            _ => return Err(unknown()),
+    fn new(grant: &Grant, whole: bool) -> Self {
+        let names = |texts: &[String]| names(texts, whole);
+        let (kind, texts) = match grant {
+            Grant::SameCommand { folder } => (OfferKind::SameCommand, names(folder.as_slice())),
+            Grant::SameFiles => (OfferKind::SameFiles, Vec::new()),
+            Grant::SameAddress => (OfferKind::SameAddress, Vec::new()),
+            Grant::SameTool => (OfferKind::SameTool, Vec::new()),
+            Grant::SameRights => (OfferKind::SameRights, Vec::new()),
+            Grant::Rules(rules) => (OfferKind::Rules, names(rules)),
+            Grant::FileChanges { folders, .. } => (OfferKind::FileChanges, names(folders)),
+            Grant::Folders(folders) => (OfferKind::Folders, names(folders)),
         };
-        let texts = folder.map(name).into_iter().collect();
-        Ok(Self { kind, texts })
+        let commands = match grant {
+            Grant::FileChanges { commands, .. } => names(commands),
+            _ => Vec::new(),
+        };
+        Self {
+            kind,
+            texts,
+            commands,
+        }
     }
 }
 

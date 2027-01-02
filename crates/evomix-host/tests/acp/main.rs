@@ -47,6 +47,7 @@ mod permission_decisions;
 mod permission_hook;
 mod permission_pairing;
 mod permission_questions;
+mod permission_reads;
 mod permission_responses;
 mod permission_settling;
 mod permission_wire;

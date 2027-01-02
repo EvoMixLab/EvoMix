@@ -100,6 +100,27 @@ describe("exact texts", () => {
     expect(app.texts()).toContain("Chosen: Show All");
   });
 
+  test("the host of an address stands out, with its technical form below", async () => {
+    const app = await openGallery();
+
+    const weight = (part: string) =>
+      app.spanStyle(`label:Address >> text:${part}`).fontWeight;
+
+    expect(weight("аpple.com")).toBeGreaterThan(weight("https://"));
+    expect(app.texts("label:Address")[0]).toMatch(/cookies.*xn--pple-43d\.com/s);
+  });
+
+  test("each field of a tool has its name, and shows what is hidden or missing in it", async () => {
+    const app = await openGallery();
+    const fields = "label:Fields";
+
+    expect(app.texts(fields)[0]).toMatch(/owner.*ada.*⟨U\+200B⟩.*body.*five.*119 KB.*nine/s);
+    expect(app.texts(fields)[0]).toContain(WARNING);
+    await app.press(`${fields} >> role:button[Show All]`);
+
+    expect(app.texts()).toContain("Chosen: body");
+  });
+
   test("a text with a gap has no Copy button", async () => {
     // count() sees only what is on screen, and at the default height the gapped text is below the window.
     const app = await openEdges({ height: 1600 });

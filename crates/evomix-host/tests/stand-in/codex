@@ -27,7 +27,17 @@ my %methods = (
     'model/list' => \&models,
     'thread/start' => \&open_thread,
     'thread/resume' => \&open_thread,
+    'turn/interrupt' => \&interrupt,
     'turn/start' => \&take_text,
+);
+# What it can ask for. Each word is one of a message such as "ask to run: npm test".
+my %kinds = (
+    run => \&to_run,
+    change => \&to_change,
+    type => \&to_type,
+    connect => \&to_connect,
+    use => \&to_use,
+    write => \&to_write,
 );
 my %words = (
     ask => sub { ask($_) for split /\n(?:ask )?/, $_[0] },
@@ -150,24 +160,74 @@ sub read_text {
 
 # Such as "to run: npm test" or "to change: notes.txt". It asks as Codex does, and does it only after a yes.
 sub ask {
-    my ($word, $what) = $_[0] =~ /^to (run|change): (.*)/ or return say_text("I cannot ask $_[0].");
-    my $path = getcwd() . "/$what";
-    my $item = $word eq 'run'
-        ? {type => 'commandExecution', command => in_shell($what), cwd => getcwd()}
-        : {type => 'fileChange', changes => [{path => $path, kind => {type => 'add'}, diff => "one\ntwo\n"}]};
+    my ($word, $what) = $_[0] =~ /^to (\w+): (.*)/;
+    my $kind = $word && $kinds{$word} or return say_text("I cannot ask $_[0].");
+    my ($item, $does, $method, %params) = $kind->($what);
     $item->{id} = 'item-' . ++$items;
     notify('item/started', turnId => $turn, item => {%$item, status => 'inProgress'});
-    my $does = $word eq 'run'
-        ? sub { local $ENV{PATH} = '/usr/bin:/bin'; (aggregatedOutput => scalar `$what 2>&1`) }
-        : sub { open my $file, '>', $path or die "$path: $!\n"; print $file "one\ntwo\n"; () };
     return end_item($item, completed => $does->()) if $is_allowed{"$word $what"};
     # Codex counts from 0, and apart from the requests of its client.
     my $id = $requests++;
     $asked{$id} = {item => $item, does => $does, what => "$word $what"};
-    my %params = (threadId => $thread, turnId => $turn, itemId => $item->{id});
-    @params{qw(kind command cwd)} = ('command', @$item{qw(command cwd)}) if $word eq 'run';
-    my $kind = $word eq 'run' ? 'commandExecution' : 'fileChange';
-    send_line({id => $id + 0, method => "item/$kind/requestApproval", params => \%params});
+    my %call = $method =~ /^item/ ? (itemId => $item->{id}) : ();
+    send_line({id => $id + 0, method => $method, params => {threadId => $thread, turnId => $turn, %call, %params}});
+}
+
+# What each kind gives: the item that waits, what follows after a yes, and the request.
+sub to_run {
+    my ($command) = @_;
+    my %call = (command => in_shell($command), cwd => getcwd());
+    my $does = sub { local $ENV{PATH} = '/usr/bin:/bin'; (aggregatedOutput => scalar `$command 2>&1`) };
+    return {type => 'commandExecution', %call}, $does, 'item/commandExecution/requestApproval', kind => 'command', %call;
+}
+
+sub to_change {
+    my ($path, $lines) = (getcwd() . "/$_[0]", "one\ntwo\n");
+    my $does = sub { open my $file, '>', $path or die "$path: $!\n"; print $file $lines; () };
+    my $item = {type => 'fileChange', changes => [{path => $path, kind => {type => 'add'}, diff => $lines}]};
+    return $item, $does, 'item/fileChange/requestApproval';
+}
+
+# A text for a program that runs already, which Codex writes like a command.
+sub to_type {
+    my ($text) = @_;
+    my $item = {type => 'commandExecution', command => "/bin/zsh -lc 'npm init'", cwd => getcwd()};
+    my %input = (approvalId => "input-$items", command => "write_stdin --session-id 7 '$text\n'", cwd => getcwd());
+    my $does = sub { (aggregatedOutput => "npm got $text\n") };
+    return $item, $does, 'item/commandExecution/requestApproval', kind => 'writeStdin', %input;
+}
+
+# Codex does not say which command needs the connection.
+sub to_connect {
+    my ($host) = @_;
+    my $item = {type => 'commandExecution', command => "/bin/zsh -lc 'npm install'", cwd => getcwd()};
+    my %target = (networkApprovalContext => {host => $host, protocol => 'https'}, command => undef, cwd => undef);
+    my $does = sub { (aggregatedOutput => "reached $host\n") };
+    return $item, $does, 'item/commandExecution/requestApproval',
+        kind => 'command', itemId => "network#local#https#$host#443#1", %target;
+}
+
+# Codex asks for the tools of a server with a form that has no fields.
+sub to_use {
+    my ($tool) = @_;
+    my $input = {owner => 'ada', title => 'Sessions end'};
+    my %about = (tool_name => $tool, tool_description => 'Creates a new issue', tool_params => $input);
+    my $item = {type => 'mcpToolCall', server => 'github', tool => $tool, arguments => $input};
+    my $does = sub { (result => {content => [{type => 'text', text => "used $tool"}]}) };
+    return $item, $does, 'mcpServer/elicitation/request', serverName => 'github', mode => 'form',
+        _meta => {codex_approval_kind => 'mcp_tool_call', persist => ['session', 'always'], %about},
+        message => "Allow the github MCP server to run tool \"$tool\"?",
+        requestedSchema => {type => 'object', properties => {}};
+}
+
+# More rights for what follows in this turn.
+sub to_write {
+    my ($folder) = @_;
+    my $item = {type => 'commandExecution', command => "/bin/zsh -lc 'npm install'", cwd => getcwd()};
+    my $places = [{path => {type => 'path', path => $folder}, access => 'write'}];
+    my %rights = (network => undef, fileSystem => {read => undef, write => [$folder], entries => $places});
+    return $item, sub { (aggregatedOutput => "wrote in $folder\n") }, 'item/permissions/requestApproval',
+        cwd => getcwd(), reason => 'To keep what it has loaded', permissions => \%rights;
 }
 
 # Codex puts only a command of several words into quotation marks.
@@ -180,19 +240,46 @@ sub in_shell {
 sub take_answer {
     my ($id, $result) = @_;
     my $asked = delete $asked{$id} or return;
-    note('answers', "$asked->{what}: $result->{decision}");
+    my $decision = decision($result);
+    note('answers', "$asked->{what}: $decision");
     notify('serverRequest/resolved', requestId => $id + 0);
-    my $is_yes = $result->{decision} =~ /^accept/;
-    $is_allowed{$asked->{what}} = 1 if $result->{decision} eq 'acceptForSession';
-    end_item($asked->{item}, $is_yes ? (completed => $asked->{does}->()) : 'declined');
-    if ($result->{decision} eq 'cancel') {
-        end_item($_->{item}, 'declined') for values %asked;
-        (%asked, @unread) = ();
-        return end_turn(status => 'interrupted');
-    }
+    my $is_yes = $decision =~ /^accept/;
+    $is_allowed{$asked->{what}} = 1 if $decision eq 'acceptForSession';
+    $is_yes ? end_item($asked->{item}, completed => $asked->{does}->()) : end_refused($asked->{item});
+    return forget() if $decision eq 'cancel';
     return if %asked;
     my $text = shift @unread or return say_text('I go on.'), end_turn(status => 'completed');
     read_text(@$text);
+}
+
+# Rights and tools have forms of their own for an answer.
+sub decision {
+    my ($result) = @_;
+    return $result->{decision} if $result->{decision};
+    return 'decline' if $result->{scope} ? !%{$result->{permissions}} : $result->{action} ne 'accept';
+    my $lasts = ($result->{scope} // $result->{_meta}{persist} // '') eq 'session';
+    return $lasts ? 'acceptForSession' : 'accept';
+}
+
+# Rights and tools have no answer that ends the turn, so Codex gets a request for that.
+sub interrupt {
+    my ($id, $params) = @_;
+    note('answers', "$asked{$_}{what}: interrupted") for sort keys %asked;
+    answer($id, {});
+    forget();
+}
+
+sub forget {
+    end_refused($_->{item}) for values %asked;
+    (%asked, @unread) = ();
+    end_turn(status => 'interrupted');
+}
+
+# To Codex, a refused tool of a server has failed.
+sub end_refused {
+    my ($item) = @_;
+    return end_item($item, 'declined') if $item->{type} ne 'mcpToolCall';
+    end_item($item, failed => (error => {message => 'user rejected MCP tool call'}));
 }
 
 sub end_item {

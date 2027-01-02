@@ -20,6 +20,7 @@ impl<A: Agent> Delivery<A> {
         if let Some(reason) = reason {
             // The reason is a message like any other, so it waits its turn and keeps its order.
             self.waiting.push_back(reason);
+            self.error_is_last = false;
             self.give(&mut reaction);
         }
         self.refused |= ends_turn;
@@ -28,8 +29,8 @@ impl<A: Agent> Delivery<A> {
         reaction
     }
 
-    /// Whether the agent has been given a text that it has not taken yet.
+    /// Whether the agent has been given a text that it can still take.
     pub fn has_open_text(&self) -> bool {
-        !self.given.is_empty()
+        !self.is_over && !self.given.is_empty()
     }
 }

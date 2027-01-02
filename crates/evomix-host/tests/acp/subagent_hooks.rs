@@ -83,9 +83,10 @@ async fn subagent_permission_request_names_the_subagents_own_call() -> TestResul
         "the title begins with the subagent type: {request}"
     );
     assert_eq!(
-        request["_meta"]["evomix/subagent"],
-        json!({"id": "agent-1", "type": "Explore"}),
-        "the request says which subagent asks: {request}"
+        request["_meta"],
+        json!({"evomix/tool": "Bash",
+            "evomix/subagent": {"id": "agent-1", "type": "Explore"}}),
+        "the request says which subagent asks, and for which tool: {request}"
     );
     assert_eq!(decision["behavior"], json!("allow"));
     assert!(

@@ -6,12 +6,14 @@ import { Button } from "../ui/button";
 import { Menu, MenuItem } from "../ui/menu";
 
 /** What does not fit into one line wraps. */
-const ROW = "shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3";
+export const ROW = "shrink-0 flex-row flex-wrap items-center justify-between gap-2 px-4 py-3";
 
 /** What a person can do about a request, apart from writing a reason. */
 export interface DecisionsProps {
   /** Undefined until the request has been read. */
   refusals?: Refusals;
+  /** Whether the person can ask for a change, which is the only other way to refuse a plan. */
+  isPlan: boolean;
   /** The name of the agent. */
   agent: string;
   /** What the button on the right says. */
@@ -39,9 +41,19 @@ export function Decisions(props: DecisionsProps) {
           paused={!props.isOn}
           onPress={props.onRefuse}
         />
-        <MoreWays {...props} />
+        <If when={!props.isPlan}>
+          <MoreWays {...props} />
+        </If>
       </View>
-      <View class="flex-row items-center gap-2">
+      <View class="flex-row flex-wrap items-center gap-2">
+        <If when={props.isPlan && props.refusals?.withReason}>
+          <Button
+            label={t("panel.sayChange")}
+            variant="outline"
+            paused={!props.isOn}
+            onPress={props.onWriteReason}
+          />
+        </If>
         <Text class="text-xs text-muted-foreground" accessibilityElementsHidden>
           {t("panel.allowKeys")}
         </Text>

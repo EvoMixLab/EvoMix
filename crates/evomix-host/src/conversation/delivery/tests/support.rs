@@ -45,9 +45,10 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
     }
 
     fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
-        // An agent that cannot take answers says so, as the real adapters do.
+        // An agent that cannot take answers has to say so.
         if request.starts_with("unanswerable") {
-            return crate::agent::answers_unsupported(Self::KIND);
+            let said = "Codex does not take answers yet.\nThe answer was not passed on.";
+            return step([], [Event::Failed(said.to_owned())]);
         }
         Step {
             lines: vec![format!("answer {request} {answer:?}")],

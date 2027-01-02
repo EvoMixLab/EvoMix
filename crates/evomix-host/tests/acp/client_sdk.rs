@@ -178,7 +178,7 @@ async fn official_client_allow_once_and_tool_ordering_over_byte_streams() -> Tes
     );
     assert_eq!(
         recorded_decision(&hook_reply)?,
-        json!({"behavior": "allow", "updatedInput": {"command": "ls -la"}})
+        json!({"behavior": "allow"})
     );
     let log = lock(&log).clone();
     assert_tool_call_logged_before_permission(&log)?;

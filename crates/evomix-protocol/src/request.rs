@@ -139,7 +139,8 @@ pub struct FileEdit {
     #[serde(default, skip_serializing_if = "Not::not")]
     pub is_outside: bool,
     pub kind: EditKind,
-    /// The changed parts of a unified diff, with three lines around each change.
+    /// The changed parts of a unified diff, with three lines around each change. Without a line that
+    /// begins with `@@`, nobody knows where in the file it is.
     pub difference: String,
     /// Why the change could not be compared with the file.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,6 +152,8 @@ pub struct FileEdit {
 pub enum EditKind {
     Create,
     Change,
+    /// All that is in the file goes, and nobody could compare the two.
+    Replace,
     Delete,
     Move {
         to: String,

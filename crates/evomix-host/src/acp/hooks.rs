@@ -27,6 +27,8 @@ pub struct HookReceiverConfig {
     pub session_id: SessionId,
     pub approval_expiry: Duration,
     pub pairing_wait: Duration,
+    /// The home folder of Claude Code, if it is known.
+    pub home: Option<PathBuf>,
 }
 
 impl Default for HookReceiverConfig {
@@ -35,6 +37,7 @@ impl Default for HookReceiverConfig {
             session_id: SessionId::new("session"),
             approval_expiry: Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS),
             pairing_wait: Duration::from_millis(50),
+            home: None,
         }
     }
 }
@@ -118,6 +121,7 @@ impl HookReceiver {
             permission_channel,
             tools.clone(),
             config.approval_expiry,
+            config.home,
         );
         let closed = Arc::new(AtomicBool::new(false));
 

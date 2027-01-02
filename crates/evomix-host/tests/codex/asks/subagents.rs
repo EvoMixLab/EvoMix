@@ -1,9 +1,10 @@
 use evomix_host::Event;
-use evomix_protocol::{Answer, Approval, Refusals, Request};
+use evomix_protocol::{About, Answer, Approval, Refusals, Request};
 use serde_json::{Value, json};
 
 use super::{
-    COMMAND, FILES, GO_ON, ONCE, ask_in, asked, command, for_the_session, line_for, request,
+    COMMAND, FILES, GO_ON, ONCE, RIGHTS, TOOL, ask_in, asked, command, for_the_session, line_for,
+    request,
 };
 use crate::TestResult;
 use crate::answers::say;
@@ -105,6 +106,32 @@ fn the_answers_to_a_subagent_have_the_same_lines() -> TestResult {
         talk.take_lines()?;
         let expected = json!({"id": 0, "result": {"decision": decision}});
         assert_eq!(line_for(&mut talk, &answer)?, expected);
+    }
+    Ok(())
+}
+
+/// It would not start again by itself, and nobody can send it a message.
+#[test]
+fn a_subagent_always_goes_on_after_a_refusal() -> TestResult {
+    let wanted = json!({"cwd": "/work", "permissions": {"network": {"enabled": true}}});
+    let connection = json!({"networkApprovalContext": {"host": "a", "protocol": "http"}});
+    let tool = json!({"serverName": "math", "mode": "form",
+        "requestedSchema": {"type": "object", "properties": {}},
+        "_meta": {"codex_approval_kind": "mcp_tool_call", "tool_name": "add"}});
+    for (method, params) in [(RIGHTS, wanted), (COMMAND, connection), (TOOL, tool)] {
+        let mut talk = ready()?;
+        ask_in(&mut talk, "other", "turn-7", 0, method, params);
+        says(&mut talk, "other", json!({"agentNickname": "Pauli"}));
+        let events = talk.take_events();
+        let [Event::Asked { request, .. }] = events.as_slice() else {
+            return Err(format!("{method}: {events:?}").into());
+        };
+        let expected = from("Pauli")?;
+        assert_eq!(request.refusals, expected.refusals, "{method}");
+        assert_eq!(request.subagent, expected.subagent, "{method}");
+        let is_its_own =
+            matches!(&request.about, About::Approval(approval) if approval.only_subagent);
+        assert!(is_its_own, "{method}");
     }
     Ok(())
 }

@@ -1,4 +1,4 @@
-use super::PieceKind::{Blanks, Character, EmptyLines, Spaces, Tabs, Text};
+use super::PieceKind::{Blanks, Character, EmptyLines, Return, Space, Spaces, Tab, Tabs, Text};
 use super::*;
 
 fn command(text: &str) -> Exact {
@@ -98,6 +98,49 @@ fn a_name_has_one_line() {
 
     let pieces = [text("a"), character("U+000A", 1.0), text("b")];
     assert_eq!(fields(&exact.pieces), pieces);
+}
+
+#[test]
+fn what_is_typed_has_a_mark_for_each_key_that_leaves_nothing_to_see() {
+    let many = " ".repeat(17);
+    for (whole, pieces) in [
+        (" a b ".to_owned(), vec![text(" a b"), room(Space, 1.0)]),
+        ("y\n".to_owned(), vec![text("y"), room(Return, 1.0)]),
+        ("\n".to_owned(), vec![room(Return, 1.0)]),
+        (" ".to_owned(), vec![room(Space, 1.0)]),
+        (
+            "src/ma\t\t \n".to_owned(),
+            vec![
+                text("src/ma"),
+                room(Tab, 2.0),
+                room(Space, 1.0),
+                room(Return, 1.0),
+            ],
+        ),
+        (
+            format!("a\n\n\n\n\nb{many}c{many}\n"),
+            vec![
+                text("a"),
+                room(Return, 5.0),
+                text("b"),
+                room(Spaces, 17.0),
+                text("c"),
+                room(Space, 17.0),
+                room(Return, 1.0),
+            ],
+        ),
+        (
+            "\u{3}\n".to_owned(),
+            vec![character("U+0003", 1.0), room(Return, 1.0)],
+        ),
+    ] {
+        let exact = Exact::new(&whole, Role::Typed, false);
+
+        assert_eq!(fields(&exact.pieces), pieces, "{whole:?}");
+        // Nobody hides something with such a key.
+        assert_eq!(exact.has_marks, whole.contains('\u{3}'), "{whole:?}");
+        assert_eq!(exact.original, Some(whole));
+    }
 }
 
 #[test]

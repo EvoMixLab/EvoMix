@@ -67,8 +67,12 @@ impl Host {
             let _trust = crate::claude_trust::trust_in_claude_code(&environment, &trusted)
                 .await
                 .map_err(|error| error.to_string())?;
+            let config = AcpServerConfig {
+                home: environment.get("HOME").map(PathBuf::from),
+                ..AcpServerConfig::default()
+            };
             let driver = ClaudeCodeDriver::with_program(path, version, environment);
-            let server = AcpServer::new(Arc::new(driver), AcpServerConfig::default());
+            let server = AcpServer::new(Arc::new(driver), config);
             Ok(Start::Server(Box::new(move |incoming, outgoing| {
                 Box::pin(async move {
                     server

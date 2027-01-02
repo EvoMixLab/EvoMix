@@ -21,8 +21,9 @@ pub(crate) fn stored_len(request: &Request) -> usize {
 ///
 /// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
 ///   agent cannot open its session. Every run uses the model of its [`Setup`], also when it resumes.
-/// - `Waiting` comes once, when no turn runs any more and the agent has dealt with every text that it
-///   got. Only the host itself reports [`Event::Message`] and how a run has ended.
+/// - `Waiting` comes when no turn runs any more and the agent has dealt with every text that it got.
+///   It can come again while no turn runs, after a tool call or after a refusal that should end the
+///   turn. Only the host itself reports [`Event::Message`] and how a run has ended.
 /// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
 ///   said.
 /// - The conversation shows the messages of the agent as one answer until a tool call, `Failed`,
@@ -67,6 +68,9 @@ pub trait Agent: Send + 'static {
     fn answer(&mut self, request: &str, answer: &Answer) -> Step;
 }
 
+/// What an agent reads if nobody could see its request.
+pub(crate) const NOT_SHOWN: &str = "EvoMix could not show this to the person, so it declined this.";
+
 /// A hook of the person's settings has blocked the messages with these numbers. What it said is
 /// left out when it is empty.
 pub(crate) fn blocked(agent: AgentKind, messages: &RangeInclusive<u64>, said: &str) -> Event {
@@ -90,18 +94,6 @@ pub(crate) fn blocked(agent: AgentKind, messages: &RangeInclusive<u64>, said: &s
         first,
         through,
         reason,
-    }
-}
-
-/// What an agent says when its adapter does not take answers yet. It fails, so that nobody takes the
-/// answer for passed on.
-pub(crate) fn answers_unsupported(agent: AgentKind) -> Step {
-    Step {
-        events: vec![Event::Failed(format!(
-            "{} does not take answers yet.\nThe answer was not passed on.",
-            agent.name()
-        ))],
-        ..Step::default()
     }
 }
 

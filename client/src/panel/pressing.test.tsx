@@ -21,6 +21,7 @@ const ALLOW_KEYS = "mod+alt+enter";
 const REFUSE_KEYS = "mod+alt+backspace";
 const BOX = "role:checkbox[Allow exactly this command for this session]";
 const WITH_REASON = "role:menuitem[Refuse with a Reason…]";
+const REASON = "label:What should Codex do instead?";
 const LARGE = "role:dialog[login.png]";
 const login: Attachment = {
   id: "7c9e",
@@ -129,6 +130,29 @@ describe("a press", () => {
     await app.press(REFUSE);
 
     expect(given).toEqual([[2, refused()]]);
+  });
+
+  test("that comes twice opens the reason, and does not send what was written before", async () => {
+    const { app, given } = await openPanel({ 2: command() });
+    const open = async () => {
+      await calm(app);
+      await app.press(MORE_WAYS);
+      await app.press(WITH_REASON);
+      await app.waitFor(REASON);
+    };
+
+    await open();
+    await app.type(REASON, "We use pnpm here");
+    await app.press("role:button[Back]");
+    await open();
+    await app.keyboard.press("enter");
+    await app.press("role:button[Refuse and Go On]");
+    expect(given).toEqual([]);
+    expect(app.value(REASON)).toBe("We use pnpm here");
+    await calm(app);
+    await app.press("role:button[Refuse and Go On]");
+
+    expect(given).toEqual([[2, refused(true, "We use pnpm here")]]);
   });
 
   test("that comes twice answers only one request", async () => {

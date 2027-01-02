@@ -3,6 +3,7 @@
 mod agents;
 mod attachments;
 mod claude;
+mod claude_asks;
 mod deleted;
 mod failures;
 mod fresh_start;
