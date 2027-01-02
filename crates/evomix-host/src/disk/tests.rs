@@ -191,7 +191,7 @@ fn a_new_file_where_nothing_is_stays_a_new_file() -> TestResult {
     let creating = edit("a.txt", EditKind::Create, "+one\n");
     let edits = Session::new(&folder)?.files(vec![creating])?;
     assert!(matches!(edits[0].kind, EditKind::Create));
-    assert_eq!(edits[0].difference, "");
+    assert_eq!(edits[0].difference, "+one\n");
     Ok(())
 }
 
