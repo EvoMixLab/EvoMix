@@ -280,7 +280,6 @@ fn a_request_for_an_unknown_place_is_declined() -> TestResult {
             json!({"pattern": "/work/lost/*.txt", "path": "src"}),
             "/work/lost/*.txt",
         ),
-        ("Glob", json!({"pattern": " /etc/*.txt"}), " /etc/*.txt"),
     ];
     for (tool, input, named) in cases {
         let said = format!(

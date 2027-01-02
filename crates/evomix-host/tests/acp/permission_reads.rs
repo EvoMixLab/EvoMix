@@ -80,8 +80,12 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
             root.join("outside/key"),
         ),
         (("Grep", json!({"path": "~a"})), work.join("~a")),
+        (
+            ("Grep", json!({"path": "cafe\u{301}"})),
+            work.join("caf\u{e9}"),
+        ),
         (("Glob", json!({"pattern": "*.txt"})), work.clone()),
-        (("Glob", json!({"pattern": " *.txt"})), work.clone()),
+        (("Glob", json!({"pattern": " /etc/*.txt"})), work.clone()),
         // An absolute pattern says itself where to search, whatever the path is.
         (
             (
@@ -96,8 +100,16 @@ async fn a_link_is_followed_to_what_claude_code_would_read() -> TestResult {
         ),
         (("Glob", json!({"pattern": "/*.txt"})), "/".into()),
         (
-            ("Glob", json!({"pattern": work.join("a..b/*.txt")})),
-            work.join("a..b"),
+            ("Glob", json!({"pattern": work.join("folder/../*.txt")})),
+            work.clone(),
+        ),
+        (
+            ("Glob", json!({"pattern": work.join("new/fold\\er/*.txt")})),
+            work.join("new/fold\\er"),
+        ),
+        (
+            ("Glob", json!({"pattern": work.join("new/fold\\*er/a.txt")})),
+            work.join("new"),
         ),
     ];
     for (call, place) in cases {
@@ -127,14 +139,6 @@ async fn a_place_that_nobody_can_tell_is_not_named() -> TestResult {
         ("Grep", json!({"path": " /etc"})),
         ("Glob", json!({"path": "\u{feff}/etc"})),
     ];
-    // Nobody has tried what Claude Code makes of these.
-    let strange = [
-        json!(" /etc/*.txt"),
-        json!(work.join("folder/../*.txt")),
-        json!(work.join("fold\\er/*.txt")),
-        json!(work.join("fold\\*er/a.txt")),
-    ];
-    let strange = strange.map(|pattern| ("Glob", json!({ "pattern": pattern })));
     // The first ones are on another computer or are other names of macOS for any file. And the last one is
     // something else for each program.
     let unclear = [
@@ -146,7 +150,7 @@ async fn a_place_that_nobody_can_tell_is_not_named() -> TestResult {
         "/dev/fd/3",
     ];
     let unclear = unclear.map(|path| ("Read", json!({ "file_path": path })));
-    for call in calls.into_iter().chain(strange).chain(unclear) {
+    for call in calls.into_iter().chain(unclear) {
         let name = format!("{call:?}");
         let found = place_of(&setup, &work, &json!({}), call).await?;
         assert_eq!(found, None, "{name}");
