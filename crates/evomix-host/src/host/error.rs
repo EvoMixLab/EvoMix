@@ -55,6 +55,16 @@ pub enum TrustError {
     Store(StoreError),
 }
 
+/// Why a session keeps the title that it has.
+#[derive(Debug)]
+pub enum RenameError {
+    /// The new one has more characters than this.
+    TooLong {
+        allowed: usize,
+    },
+    Store(StoreError),
+}
+
 /// Why an answer was not taken. It is not stored.
 #[derive(Debug)]
 pub enum AnswerError {
@@ -159,6 +169,19 @@ impl fmt::Display for TrustError {
 }
 
 impl std::error::Error for TrustError {}
+
+impl fmt::Display for RenameError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooLong { allowed } => {
+                write!(formatter, "the title has more than {allowed} characters")
+            }
+            Self::Store(failure) => failure.fmt(formatter),
+        }
+    }
+}
+
+impl std::error::Error for RenameError {}
 
 impl fmt::Display for AnswerError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
