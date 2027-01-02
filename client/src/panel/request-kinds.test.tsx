@@ -1,3 +1,4 @@
+import { homedir } from "os";
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import type { OpenRequest, Piece } from "evomix-native";
@@ -61,30 +62,20 @@ describe("a request", () => {
     }
   });
 
-  test("to read files says what is outside of the folder", async () => {
-    const inside = await openOne(asks("read", { text: exact("/code/web-shop/src") }));
-    expect(inside.title).toBe("Codex wants to read files");
-    expect(inside.has("src")).toBe(true);
-    expect(inside.has("Outside web-shop")).toBe(false);
-
+  test("to read files shows the whole path, wherever it leads, and what else the agent says", async () => {
+    const details = [{ name: exact("pattern"), value: exact("TODO") }];
     for (const [path, shown] of [
+      ["/code/web-shop/src", "/code/web-shop/src"],
+      ["/code/web-shop/", "/code/web-shop/"],
       ["/etc/hosts", "/etc/hosts"],
-      ["/code/web-shop-old/a", "/code/web-shop-old/a"],
-      ["/code/web-shop/../notes", "../notes"],
-      ["~/.ssh", "~/.ssh"],
-      ["/code", "/code"],
-    ]) {
-      const { has } = await openOne(asks("read", { text: exact(path!) }));
-      expect(has(shown!)).toBe(true);
-      expect(has("Outside web-shop")).toBe(true);
-    }
-  });
+      [`${homedir()}/notes`, "~/notes"],
+    ] as const) {
+      const { title, has } = await openOne(asks("read", { text: exact(path), details }));
 
-  test("to read the folder of the session names it, also with a slash at its end", async () => {
-    for (const path of ["/code/web-shop", "/code/web-shop/"]) {
-      const { has } = await openOne(asks("read", { text: exact(path) }));
-
-      expect(has(path)).toBe(true);
+      expect(title).toBe("Codex wants to read files");
+      expect(has(shown)).toBe(true);
+      expect(has("pattern: TODO")).toBe(true);
+      // The folder of the session can be a link, and then its real files would seem to be elsewhere.
       expect(has("Outside web-shop")).toBe(false);
     }
   });
@@ -306,7 +297,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
 
   expect(said).toEqual([
     "Codex wants to type into a running program: yes Return",
-    "Codex wants to read files: src",
+    "Codex wants to read files: /code/web-shop/src",
     "Codex wants to read a web page: https://example.com",
     "Codex wants to connect to example.com",
     "Codex wants to use \"create_issue\" of \"github\"",

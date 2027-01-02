@@ -1,18 +1,15 @@
-import { describe, expect, test } from "nsh/test";
+import { expect, test } from "nsh/test";
 import { exact } from "../requests-for-tests";
-import { isOutside } from "./file-text";
+import { spokenText } from "../ui/exact-runs";
+import { pathPieces } from "./file-text";
 
-describe("a path", () => {
-  test("is in the folder of the session, whatever the letters of the folder are", () => {
-    for (const folder of ["/code/web-shop", "/code/חנות"]) {
-      expect(isOutside(exact(`${folder}/src/a.ts`), folder)).toBe(false);
-      expect(isOutside(exact(`${folder}-old/a.ts`), folder)).toBe(true);
-    }
-  });
-
-  test("whose middle is missing could lead anywhere", () => {
-    const cut = exact("/code/web-shop/src", { missing: 118_500, original: null });
-
-    expect(isOutside(cut, "/code/web-shop")).toBe(true);
-  });
+test("the path of a file is short in the folder of the session, and whole elsewhere", () => {
+  for (const [path, shown] of [
+    ["/code/web-shop/src/a.ts", "src/a.ts"],
+    ["/code/web-shop-old/a.ts", "/code/web-shop-old/a.ts"],
+    ["/code/web-shop/", "/code/web-shop/"],
+    ["/etc/hosts", "/etc/hosts"],
+  ] as const) {
+    expect(spokenText(pathPieces(exact(path), "/code/web-shop"))).toBe(shown);
+  }
 });
