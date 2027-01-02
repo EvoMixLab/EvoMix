@@ -130,8 +130,8 @@ fn commands_and_files() -> Vec<Row> {
 }
 
 fn reading_and_others() -> Vec<Row> {
-    let notes = json!([{"toolName": "Read", "ruleContent": "//home/notes/**"}]);
-    let folder = vec![Grant::Folders(vec!["/home/notes".to_owned()])];
+    let notes = json!([{"toolName": "Read", "ruleContent": "//work/notes/**"}]);
+    let folder = vec![Grant::Folders(vec!["/work/notes".to_owned()])];
     let plan = Action::Plan {
         text: "1. Build".to_owned(),
         file: None,
@@ -142,16 +142,16 @@ fn reading_and_others() -> Vec<Row> {
     vec![
         (
             "Read",
-            json!({"file_path": "/home/notes/a.md"}),
+            json!({"file_path": "/work/notes/a.md"}),
             rules(notes.clone(), "session"),
-            Action::Read("/home/notes/a.md".to_owned()),
+            Action::Read("/work/notes/a.md".to_owned()),
             folder.clone(),
         ),
         (
             "Grep",
-            json!({"path": "/home/notes"}),
+            json!({"path": "/work/notes"}),
             rules(notes, "session"),
-            Action::Read("/home/notes".to_owned()),
+            Action::Read("/work/notes".to_owned()),
             folder,
         ),
         (

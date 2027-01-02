@@ -62,14 +62,24 @@ fn a_flag_that_is_off_is_no_detail() -> TestResult {
     Ok(())
 }
 
+/// The server says which file or folder that really is. What Claude Code calls it is only there if that is
+/// something else, such as a link.
 #[test]
 fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
+    let key = "/home/me/.ssh/id_rsa";
+    let link = "/work/client/notes.txt";
     let cases = [
         (
             "Read",
             json!({"file_path": "/etc/hosts", "offset": 10, "limit": 5}),
             "/etc/hosts",
             vec![detail("offset", "10"), detail("limit", "5")],
+        ),
+        (
+            "Read",
+            json!({ "file_path": link }),
+            key,
+            vec![detail("file_path", link)],
         ),
         (
             "Glob",
@@ -81,7 +91,11 @@ fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
             "Grep",
             json!({"pattern": "token", "path": "src", "-i": true}),
             "/work/client/src",
-            vec![detail("pattern", "token"), detail("-i", "true")],
+            vec![
+                detail("pattern", "token"),
+                detail("path", "src"),
+                detail("-i", "true"),
+            ],
         ),
         (
             "Glob",
@@ -89,17 +103,29 @@ fn reading_has_its_place_and_what_it_looks_for() -> TestResult {
             "/work/client",
             vec![detail("pattern", "*.ts")],
         ),
-        (
-            "Glob",
-            json!({"pattern": "/etc/**/*.pem", "path": "src"}),
-            "/etc/**/*.pem",
-            vec![detail("path", "src")],
-        ),
     ];
     for (tool, input, place, details) in cases {
-        let seen = shown_approval(permission(tool, input))?;
-        assert_eq!(seen, approval(Action::Read(place.to_owned()), details));
+        let mut wanted = permission(tool, input);
+        wanted["params"]["_meta"]["evomix/reads"] = json!(place);
+        let expected = approval(Action::Read(place.to_owned()), details);
+        assert_eq!(shown_approval(wanted)?, expected);
     }
+    Ok(())
+}
+
+/// Then Claude Code leaves the folder aside.
+#[test]
+fn a_pattern_with_its_own_place_is_the_place() -> TestResult {
+    let pattern = "/etc/**/*.pem";
+    let seen = shown_approval(permission(
+        "Glob",
+        json!({"pattern": pattern, "path": "src"}),
+    ))?;
+    let expected = approval(
+        Action::Read(pattern.to_owned()),
+        vec![detail("path", "src")],
+    );
+    assert_eq!(seen, expected);
     Ok(())
 }
 

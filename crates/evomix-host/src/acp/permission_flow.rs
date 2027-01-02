@@ -15,6 +15,7 @@ use crate::acp::permissions::{
 };
 use crate::acp::tools::ToolHandle;
 
+mod reads;
 mod subagent;
 pub(crate) mod terminal;
 
@@ -147,9 +148,9 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
         return multi_question_deny_reply();
     }
 
-    let context = permission_context_of(&hook);
-
+    // Subscribed before the disk is asked, so a cancel that lands meanwhile is still seen.
     let mut cancel_rx = flow.cancel_epoch.subscribe();
+    let context = permission_context_of(&hook).await;
     let prepared = flow
         .tools
         .prepare_permission(&hook)
@@ -172,9 +173,10 @@ pub(crate) async fn run_permission(flow: Arc<FlowInner>, hook: PermissionRequest
     http_body
 }
 
-fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
+async fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
     PermissionContext {
         cwd: hook.cwd.clone(),
+        reads: reads::real_place(hook).await,
         mcp_server: hook.extra.get("mcp_server").cloned(),
         tool_name: hook.tool_name.clone(),
         tool_input: hook.tool_input.clone(),

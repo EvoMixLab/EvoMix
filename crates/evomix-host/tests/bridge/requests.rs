@@ -20,8 +20,10 @@ const NOT_SHOWN: &str = "EvoMix could not show this to the person, so it decline
 const UNREADABLE: &str = "Claude Code asked for permission in a way that EvoMix cannot read.\n\
     If it happens again, update EvoMix.\n";
 
-/// What the server sends when Claude Code wants to use this tool. It works in `/work/client`.
+/// What the server sends when Claude Code wants to use this tool. It works in `/work/client`. Without a
+/// link on the way, a file is where its path says.
 fn permission(tool: &str, input: Value) -> Value {
+    let reads = (tool == "Read").then(|| input["file_path"].clone());
     let tool_call = json!({"toolCallId": "t1", "title": "x", "kind": "other", "status": "pending",
         "rawInput": input});
     let options = json!([
@@ -30,7 +32,7 @@ fn permission(tool: &str, input: Value) -> Value {
         {"optionId": "reject-with-reason", "name": "Reject with a reason", "kind": "reject_once"},
         {"optionId": "reject-and-stop", "name": "Reject and stop", "kind": "reject_once"},
     ]);
-    let meta = json!({"evomix/tool": tool, "evomix/cwd": "/work/client"});
+    let meta = json!({"evomix/tool": tool, "evomix/cwd": "/work/client", "evomix/reads": reads});
     let params =
         json!({"sessionId": "s1", "toolCall": tool_call, "options": options, "_meta": meta});
     json!({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": params})
@@ -232,6 +234,26 @@ fn a_command_without_its_folder_is_declined() -> TestResult {
         let mut request = permission(tool, json!({"command": "rm -rf build"}));
         request["params"]["_meta"] = json!({ "evomix/tool": tool });
         assert_declined(request, NOT_SHOWN, said)?;
+    }
+    Ok(())
+}
+
+/// Otherwise the person would not know that it is a link, or where it leads.
+#[test]
+fn a_read_from_an_unknown_place_is_declined() -> TestResult {
+    let cases = [
+        ("Read", json!({"file_path": "/work/lost"}), "/work/lost"),
+        ("Grep", json!({"pattern": "a", "path": "lost"}), "lost"),
+        ("Glob", json!({"pattern": "*.txt"}), "/work/client"),
+    ];
+    for (tool, input, named) in cases {
+        let said = format!(
+            "Claude Code asked for something that EvoMix cannot show.\nEvoMix refused it.\n\
+             It is not clear where {named} leads."
+        );
+        let mut request = permission(tool, input);
+        request["params"]["_meta"]["evomix/reads"] = Value::Null;
+        assert_declined(request, NOT_SHOWN, &said)?;
     }
     Ok(())
 }

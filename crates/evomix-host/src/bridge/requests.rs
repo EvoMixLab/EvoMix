@@ -53,6 +53,8 @@ struct Marks {
     tool: Option<String>,
     #[serde(rename = "evomix/cwd")]
     folder: Option<String>,
+    #[serde(rename = "evomix/reads")]
+    reads: Option<String>,
     #[serde(rename = "evomix/mcpServer")]
     server: Option<Fields>,
     #[serde(rename = "evomix/subagent")]
@@ -133,7 +135,11 @@ impl ClaudeCode {
         let call = &asked.tool_call;
         let input = call.fields.raw_input.clone().unwrap_or_default();
         let input = serde_json::from_value(input).map_err(|_| Unclear::unreadable("rawInput"))?;
-        let (action, details) = action::read(&tool, input, marks.folder.as_deref(), marks.server)?;
+        let place = action::Place {
+            folder: marks.folder.as_deref(),
+            reads: marks.reads,
+        };
+        let (action, details) = action::read(&tool, input, place, marks.server)?;
         let session = asked
             .options
             .iter()

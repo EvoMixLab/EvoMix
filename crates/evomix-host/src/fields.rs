@@ -15,7 +15,7 @@ pub struct Fields(Map<String, Value>);
 
 /// Why nobody can be asked.
 pub enum Unclear {
-    /// The name of a request that EvoMix does not know.
+    /// What EvoMix does not know: the kind of the request, or something in it.
     Unknown(String),
     /// What is missing, or cannot be read.
     Incomplete(String),

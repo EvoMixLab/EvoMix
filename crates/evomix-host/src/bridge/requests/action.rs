@@ -1,7 +1,5 @@
 //! What Claude Code wants to do, as a person sees it.
 
-use std::path::Path;
-
 use evomix_protocol::{Action, Detail, EditKind, FileEdit};
 use serde_json::Value;
 
@@ -16,18 +14,26 @@ const FLAGS: [&str; 3] = [
     "dangerouslyDisableSandbox",
 ];
 
-/// `folder` is where Claude Code works at the moment, and `server` has what it says about the MCP server
-/// of the tool. What it says besides the action becomes details.
+/// What the server says about places.
+pub struct Place<'server> {
+    /// Where Claude Code works at the moment.
+    pub folder: Option<&'server str>,
+    /// The real file or folder that it wants to read.
+    pub reads: Option<String>,
+}
+
+/// `server` has what Claude Code says about the MCP server of the tool. What it says besides the action
+/// becomes details.
 pub fn read(
     tool: &str,
     mut input: Fields,
-    folder: Option<&str>,
+    place: Place,
     server: Option<Fields>,
 ) -> Result<(Action, Vec<Detail>), Unclear> {
     if let Some(server) = server {
         return of_server(tool, input, server);
     }
-    let folder = folder.ok_or_else(|| Unclear::missing("cwd"));
+    let folder = place.folder.ok_or_else(|| Unclear::missing("cwd"));
     let action = match tool {
         "Bash" => Action::Command {
             command: input.need("command")?,
@@ -36,9 +42,9 @@ pub fn read(
             rights: Vec::new(),
         },
         "Write" | "Edit" => Action::Files(vec![file(tool, &mut input)?]),
-        "Read" => Action::Read(input.need("file_path")?),
+        "Read" => reading(&mut input, "file_path", None, place.reads)?,
         "Glob" if says_where(input.get("pattern")) => Action::Read(input.need("pattern")?),
-        "Glob" | "Grep" => Action::Read(place(input.take("path")?, folder?)),
+        "Glob" | "Grep" => reading(&mut input, "path", Some(folder?), place.reads)?,
         "WebFetch" => Action::Fetch {
             address: input.need("url")?,
         },
@@ -92,13 +98,24 @@ fn file(tool: &str, input: &mut Fields) -> Result<FileEdit, Unclear> {
     })
 }
 
-/// Claude Code searches in its folder, unless it names another place. `~` is the home folder for it.
-fn place(path: Option<String>, folder: &str) -> String {
-    match path {
-        Some(path) if path.starts_with('~') => path,
-        Some(path) => Path::new(folder).join(path).display().to_string(),
-        None => folder.to_owned(),
+/// The person sees the `real` place. What Claude Code calls it stays as a detail if that is another path,
+/// such as the one of a link. Without this `field` it means `folder`.
+fn reading(
+    input: &mut Fields,
+    field: &str,
+    folder: Option<&str>,
+    real: Option<String>,
+) -> Result<Action, Unclear> {
+    let named = input.get(field).as_str().or(folder);
+    let named = named.ok_or_else(|| Unclear::missing(field))?;
+    let Some(real) = real else {
+        let problem = format!("It is not clear where {named} leads.");
+        return Err(Unclear::Unknown(problem));
+    };
+    if *input.get(field) == *real {
+        input.leave_out(&[field]);
     }
+    Ok(Action::Read(real))
 }
 
 /// Whether the pattern itself says where to look, whatever the folder is.

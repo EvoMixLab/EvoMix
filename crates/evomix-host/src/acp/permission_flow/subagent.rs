@@ -79,7 +79,7 @@ pub(crate) async fn run_subagent_permission(
             return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
         }
     };
-    let context = subagent_context_of(&hook);
+    let context = subagent_context_of(&hook).await;
     let ended = flow
         .tools
         .watch_subagent_call_end(&subagent.id, &tool_use_id);
@@ -109,8 +109,8 @@ async fn subagent_call_id(
 }
 
 /// `reject-and-stop` is left out for a subagent: it would stop only the subagent, and the turn would go on.
-fn subagent_context_of(hook: &PermissionRequestHook) -> PermissionContext {
-    let mut context = permission_context_of(hook);
+async fn subagent_context_of(hook: &PermissionRequestHook) -> PermissionContext {
+    let mut context = permission_context_of(hook).await;
     context
         .options
         .retain(|option| option.option_id.0.as_ref() != REJECT_AND_STOP);
