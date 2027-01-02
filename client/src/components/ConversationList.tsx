@@ -7,6 +7,7 @@ import type { OpenConversation } from "../store/conversation";
 import { isBelow } from "../store/rows";
 import type { Rows } from "../store/rows";
 import { Button } from "../ui/button";
+import { whenFocusGoes } from "../ui/focus";
 import { goToEnd } from "../ui/scroll";
 import { ConversationRow } from "./ConversationRow";
 import { Gap, Loss } from "./ConversationEnds";
@@ -93,16 +94,26 @@ export function ConversationList(props: ConversationListProps) {
         )}
       </List>
       <If when={isFar()}>
-        <View class="pointer-events-box-none absolute inset-x-0 bottom-3 items-center">
-          <Button
-            label={t("session.toEnd")}
-            icon={ArrowDown}
-            iconOnly
-            variant="outline"
-            onPress={() => goToEnd(list)}
-          />
-        </View>
+        <ToEnd onPress={() => goToEnd(list)} />
       </If>
+    </View>
+  );
+}
+
+function ToEnd(props: { onPress: () => void }) {
+  const focus = whenFocusGoes();
+  return (
+    <View
+      class="pointer-events-box-none absolute inset-x-0 bottom-3 items-center"
+      {...focus}
+    >
+      <Button
+        label={t("session.toEnd")}
+        icon={ArrowDown}
+        iconOnly
+        variant="outline"
+        onPress={props.onPress}
+      />
     </View>
   );
 }

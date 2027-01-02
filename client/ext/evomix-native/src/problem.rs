@@ -2,9 +2,10 @@ use std::io;
 use std::path::Path;
 
 use evomix_host::{
-    AttachError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError,
-    TrustError, Uncleaned, Unsendable,
+    AnswerError, AttachError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError,
+    StoreError, TrustError, Uncleaned, Unsendable,
 };
+use evomix_protocol::{Misfit, What};
 use nsh_core::prelude::*;
 
 /// macOS answers like this for a folder that a person has to allow in System Settings.
@@ -81,6 +82,10 @@ pub enum ProblemCode {
     Environment,
     /// An agent has not told its models.
     Models,
+    /// The request is not open any more.
+    Settled,
+    /// The answer does not fit the request.
+    Unfit,
 }
 
 impl Problem {
@@ -239,6 +244,26 @@ impl From<ModelsError> for Problem {
     }
 }
 
+impl From<AnswerError> for Problem {
+    fn from(error: AnswerError) -> Self {
+        match error {
+            AnswerError::Settled => Self::new(ProblemCode::Settled, None, None),
+            AnswerError::Unfit(ref misfits) => {
+                // A part that is too long names its question, and a reason has none.
+                let is_reason =
+                    |part: &Misfit| part.question.is_none() && part.what == What::TooLong;
+                let code = if misfits.iter().any(is_reason) {
+                    ProblemCode::TooLong
+                } else {
+                    ProblemCode::Unfit
+                };
+                Self::new(code, None, Some(error.to_string()))
+            }
+            AnswerError::Store(failure) => failure.into(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +293,18 @@ mod tests {
 
         let code = ProblemCode::Unsaved;
         assert_eq!(unsaved, Problem { code, ..read });
+    }
+
+    #[test]
+    fn only_a_reason_that_is_too_long_makes_the_whole_answer_too_long() {
+        let unfit = |question, what| {
+            let misfit = Misfit { question, what };
+            Problem::from(AnswerError::Unfit(vec![misfit])).code
+        };
+
+        assert_eq!(unfit(None, What::TooLong), ProblemCode::TooLong);
+        assert_eq!(unfit(Some(0), What::TooLong), ProblemCode::Unfit);
+        assert_eq!(unfit(None, What::NotOffered), ProblemCode::Unfit);
     }
 
     #[test]

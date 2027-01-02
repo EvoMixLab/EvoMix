@@ -1,7 +1,7 @@
 //! Sessions of a real Codex 0.179.0, recorded with a separate configuration in an empty folder.
 //! Identifiers, paths, names and account details were replaced, and noise was removed. The numbers of
-//! the messages in `clientUserMessageId` and `clientId` were added later, because EvoMix did not send
-//! them yet.
+//! the messages in `clientUserMessageId` and `clientId`, and the `capabilities`, were added later,
+//! because EvoMix did not send them yet.
 
 use evomix_host::{ApprovalMode, Codex, CodexSettings, Event};
 
@@ -11,17 +11,24 @@ use crate::replay::Talk;
 /// The identifier of the session in `recordings/task.txt`.
 const TASK: &str = "00000000-0000-7000-8000-000000000001";
 
-const MODEL: Option<&str> = Some("example-model");
+pub const MODEL: Option<&str> = Some("example-model");
 
 /// The settings of the recordings that chose some.
-fn codex(approval: ApprovalMode) -> Codex {
+pub fn codex(approval: ApprovalMode) -> Codex {
     Codex::new(CodexSettings {
         effort: Some("low".to_owned()),
         approval: Some(approval),
     })
 }
 
-fn ready(session: &str) -> Event {
+pub fn with_approval(approval: ApprovalMode) -> Codex {
+    Codex::new(CodexSettings {
+        effort: None,
+        approval: Some(approval),
+    })
+}
+
+pub fn ready(session: &str) -> Event {
     Event::Ready {
         session: session.to_owned(),
     }
@@ -32,7 +39,7 @@ fn texts(pieces: &[&str]) -> Vec<Event> {
     pieces.iter().map(text).collect()
 }
 
-fn started(id: &str, tool: &str, input: &str) -> Event {
+pub fn started(id: &str, tool: &str, input: &str) -> Event {
     Event::ToolStarted {
         id: id.to_owned(),
         tool: tool.to_owned(),
@@ -40,7 +47,7 @@ fn started(id: &str, tool: &str, input: &str) -> Event {
     }
 }
 
-fn finished(id: &str, output: &str, failed: bool) -> Event {
+pub fn finished(id: &str, output: &str, failed: bool) -> Event {
     Event::ToolFinished {
         id: id.to_owned(),
         output: output.to_owned(),
@@ -48,11 +55,11 @@ fn finished(id: &str, output: &str, failed: bool) -> Event {
     }
 }
 
-fn changed(path: &str) -> Event {
+pub fn changed(path: &str) -> Event {
     Event::FileChanged { path: path.into() }
 }
 
-fn usage(input_tokens: u64, output_tokens: u64) -> Event {
+pub fn usage(input_tokens: u64, output_tokens: u64) -> Event {
     Event::Usage {
         input_tokens,
         output_tokens,
@@ -109,34 +116,6 @@ fn a_session_resumes_in_another_process() -> TestResult {
         vec![ready(TASK)],
         texts(&["hell", "o.txt"]),
         vec![usage(8680, 3), Event::Waiting],
-    ];
-    assert_eq!(events, expected.concat());
-    assert_eq!((talk.taken, talk.start_again), (1, false));
-    Ok(())
-}
-
-#[test]
-fn requests_for_approval_are_declined() -> TestResult {
-    let mut talk = Talk::start(codex(ApprovalMode::ReadOnly), None, MODEL);
-
-    let events = talk.replay(include_str!("recordings/approval.txt"))?;
-
-    #[rustfmt::skip]
-    let expected = [
-        vec![
-            ready("00000000-0000-7000-8000-000000000007"),
-            started("call-5", "apply_patch", "add /work/notes.txt\nhi\n"),
-            failed("Codex asked to change files, which needs your approval. EvoMix cannot ask you yet, so it declined."),
-            finished("call-5", "", true),
-            usage(6998, 108),
-            started("call-6", "shell", "/bin/zsh -lc 'touch other.txt'"),
-            failed("Codex asked to run `/bin/zsh -lc 'touch other.txt'`, which needs your approval. EvoMix cannot ask you yet, so it declined."),
-            finished("call-6", "", true),
-            usage(7122, 128),
-        ],
-        texts(&["Both actio", "ns were declined, so neithe", "r `", "notes.txt` nor `othe", "r.tx", "t`",
-            " wa", "s create", "d."]),
-        vec![usage(7284, 20), Event::Waiting],
     ];
     assert_eq!(events, expected.concat());
     assert_eq!((talk.taken, talk.start_again), (1, false));

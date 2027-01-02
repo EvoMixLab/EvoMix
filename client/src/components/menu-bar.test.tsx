@@ -1,6 +1,7 @@
 import { expect, test } from "nsh/test";
 import type { SessionSummary } from "evomix-native";
 import { openScreens, session } from "../open-screens";
+import { allowed, calm, command, openPanel, sameCommand } from "../requests-for-tests";
 
 interface Item {
   label: string;
@@ -26,7 +27,13 @@ test("the menus tell the keys", async () => {
 
   expect(items).toEqual([
     ["File", "New Session mod+n"],
-    ["Session", "Attach Files… mod+shift+a", "Stop Agent mod+."],
+    [
+      "Session",
+      "Attach Files… mod+shift+a",
+      "Stop Agent mod+.",
+      "Allow Once mod+alt+enter",
+      "Refuse mod+alt+backspace",
+    ],
   ]);
 });
 
@@ -56,4 +63,41 @@ test("New Session opens the window again after somebody has closed it", async ()
 
   await app.waitUntil(() => app.windowIds().length === 1);
   expect(app.texts()).toContain("What should the agent do?");
+});
+
+test("the menu Session says what the buttons of the open request say", async () => {
+  let shown: Item[] = [];
+  const show = (items: Item[]) => void (shown = items);
+  const modules = { "nsh/desktop": { "Menu.setApplicationMenu": show } };
+  const { app, given, wait } = await openPanel(
+    { 2: command({ offers: [sameCommand] }) },
+    { modules },
+  );
+  // Attach Files… and Stop Agent come first in the Session menu; the two buttons follow them.
+  const items = () =>
+    shown[1]!.submenu!.slice(2).map(({ label, disabled }) => [label, Boolean(disabled)]);
+
+  await app.waitUntil(() => !items()[0]![1]);
+  expect(items()).toEqual([["Allow Once", false], ["Refuse", false]]);
+  // The window is minimized, and so nobody sees the request.
+  await app.setLifecycle("background");
+  expect(items()).toEqual([["Allow Once", true], ["Refuse", true]]);
+  await app.setLifecycle("active");
+  await calm(app);
+  await app.press("role:checkbox[Allow exactly this command for this session]");
+  expect(items()).toEqual([["Allow for This Session", false], ["Refuse", false]]);
+  await app.press("role:button[More Ways to Refuse]");
+  await app.press("role:menuitem[Refuse with a Reason…]");
+  await app.waitFor("label:What should Codex do instead?");
+  expect(items()).toEqual([["Refuse and Go On", false], ["Back", false]]);
+  // Nothing of the menus but their texts reaches a test. The keys call the same functions.
+  await app.keyboard.press("mod+alt+backspace");
+  expect(items()).toEqual([["Allow for This Session", false], ["Refuse", false]]);
+  await calm(app);
+  await app.keyboard.press("mod+alt+enter");
+  await app.waitUntil(() => given.length > 0);
+  await wait([]);
+
+  expect(given).toEqual([[2, allowed(0)]]);
+  expect(items()).toEqual([["Allow Once", true], ["Refuse", true]]);
 });

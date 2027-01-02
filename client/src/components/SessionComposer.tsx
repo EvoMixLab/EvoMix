@@ -1,5 +1,6 @@
 import { LoaderCircle } from "lucide";
 import { Text, View } from "nsh";
+import type { InputRef } from "nsh";
 import { t } from "nsh/i18n";
 import type { AgentKind, SessionState } from "evomix-native";
 import { pasteInto } from "../attachment-input";
@@ -16,9 +17,15 @@ export interface SessionComposerProps {
   agent: AgentKind;
   state: SessionState;
   isStopping: boolean;
+  /** The person has refused something, and the agent waits for what to do instead. */
+  isToldToWait: boolean;
+  /** The agent waits for an answer, and gets the text after it. */
+  hasRequest: boolean;
   autoFocus?: boolean;
   /** Shown while files are dragged over the page. */
   dropHint?: string;
+  /** Gets the text field, which can have the keyboard focus. */
+  inputRef: (input: InputRef) => void;
   onSend: () => void;
   onStop: () => void;
   /** Page Up or Page Down was pressed in the text field. */
@@ -27,7 +34,10 @@ export interface SessionComposerProps {
 
 /** Where a person goes on with a session, or stops its agent. */
 export function SessionComposer(props: SessionComposerProps) {
-  const label = () => t("session.message", { agent: t(`agents.${props.agent}`) });
+  const agent = () => t(`agents.${props.agent}`);
+  const label = () => t("session.message", { agent: agent() });
+  const placeholder = () =>
+    props.isToldToWait ? t("panel.tellInstead", { agent: agent() }) : label();
   return (
     <Column>
       <View class="gap-2 pb-5 pt-1">
@@ -41,12 +51,18 @@ export function SessionComposer(props: SessionComposerProps) {
           </View>
         </If>
         <DraftNotices box={props.box} agent={props.agent} />
+        <If when={props.hasRequest && (props.box.draft()?.text || props.box.draft()?.attachments.length)}>
+          <Text class="text-xs text-muted-foreground">
+            {t("panel.afterAnswer", { agent: agent() })}
+          </Text>
+        </If>
         <If when={props.box.draft()}>
           {(draft) => (
             <Composer
               label={label()}
-              placeholder={label()}
+              placeholder={placeholder()}
               autoFocus={props.autoFocus}
+              inputRef={props.inputRef}
               value={draft().text}
               onChange={(text) => props.box.change({ text })}
               onSend={props.onSend}

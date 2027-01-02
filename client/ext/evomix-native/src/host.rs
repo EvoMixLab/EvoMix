@@ -1,11 +1,14 @@
+use std::panic::resume_unwind;
 use std::path::PathBuf;
 use std::{env, io};
 
 use evomix_host::{MessageId, SessionId, StoreError};
 use nsh_core::prelude::*;
+use tokio::task::spawn_blocking;
 
 use crate::attach::{self, Attached};
 use crate::background::{attempt, in_background, until_stopped};
+use crate::open_request::{Answer, OpenRequest, ReadRequest};
 use crate::problem::{Problem, ProblemCode};
 use crate::types::{AgentKind, AgentsAnswer, ModelsAnswer, NewSession, SessionSummary};
 
@@ -123,6 +126,26 @@ impl Host {
     /// Removes the copies of the attachments of sessions that have been deleted.
     pub async fn clean_attachments() -> Vec<Problem> {
         attach::clean().await
+    }
+
+    /// One request of a session, open or not. Without `whole`, a long text has a gap.
+    pub async fn request(session: String, number: f64, whole: bool) -> ReadRequest {
+        let session = SessionId(session);
+        let read = ask(move |host| async move {
+            let request = host.request(&session, number as u64).await?;
+            // It can have 32 MiB, and everything in there that nobody would see has to be found.
+            let read = spawn_blocking(move || OpenRequest::read(request, whole)).await;
+            read.unwrap_or_else(|mistake| resume_unwind(mistake.into_panic()))
+        });
+        read.await.into()
+    }
+
+    /// Gives the answer of the person to a request. Returns once it is stored.
+    pub async fn answer(session: String, request: f64, answer: Answer) -> Option<Problem> {
+        let session = SessionId(session);
+        ask(move |host| async move { host.answer(&session, request as u64, answer.into()).await })
+            .await
+            .err()
     }
 
     /// Stops the agent of a session, and returns when it is gone.

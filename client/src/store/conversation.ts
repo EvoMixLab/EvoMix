@@ -103,6 +103,12 @@ export class OpenConversation {
     this.large.set({ pictures: attachments.filter(isPicture), shown });
   }
 
+  /** Whether a large picture stands in front of the conversation. */
+  hasLarge(): boolean {
+    const { pictures, shown } = this.large();
+    return pictures.some(({ id }) => id === shown);
+  }
+
   /** Shows another of those pictures large, or none. */
   showLarge(shown: string | null) {
     this.large.update((state) => ({ ...state, shown }));
