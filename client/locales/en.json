@@ -33,11 +33,18 @@
     "newSession": "New Session",
     "opening": "Opening your sessions…",
     "empty": "No sessions yet. Write what an agent should do to start the first one.",
+    "waiting": {
+      "one": "1 session needs an answer",
+      "many": "%{count} sessions need an answer",
+      "oneMore": "1 more session needs an answer",
+      "manyMore": "%{count} more sessions need an answer"
+    },
     "server": "Server"
   },
   "session": {
     "more": "More",
     "stopAgent": "Stop Agent",
+    "nextRequest": "Go to Next Request",
     "stopHint": "Stop the agent and everything it started",
     "notStopped": "EvoMix could not stop the agent.",
     "you": "You",

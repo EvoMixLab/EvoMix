@@ -1,13 +1,13 @@
 import { ChevronDown } from "lucide";
-import { Scroll, signal, View } from "nsh";
+import { Scroll, signal, untracked, View } from "nsh";
 import type { JSX, ScrollRef } from "nsh";
 import { t } from "nsh/i18n";
 import { Button } from "./button";
 import { whenFocusGoes } from "./focus";
 import { PAGE } from "./scroll";
 
-/** Moves what is scrolled by a page. */
-export type TurnPage = (to: "up" | "down") => void;
+/** Moves what is scrolled by a page, or back to its start. */
+export type TurnPage = (to: "start" | "up" | "down") => void;
 
 export interface ScrolledProps {
   children: JSX.Element;
@@ -37,10 +37,11 @@ export function Scrolled(props: ScrolledProps) {
   const turn: TurnPage = (to) => {
     const way = to === "down" ? PAGE : -PAGE;
     const end = Math.max(0, content() - size());
-    const top = Math.min(end, Math.max(0, offset() + way * size()));
+    const top = to === "start" ? 0 : Math.min(end, Math.max(0, offset() + way * size()));
     view?.scrollTo({ y: top, animated: false });
   };
-  props.turnRef?.(turn);
+  // An effect that turns a page must not run again when somebody scrolls.
+  props.turnRef?.((to) => untracked(() => turn(to)));
   return (
     <View
       class={`overflow-hidden ${props.class ?? ""}`}

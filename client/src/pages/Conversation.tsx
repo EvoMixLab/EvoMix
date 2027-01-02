@@ -89,6 +89,7 @@ export function Conversation(props: ConversationProps) {
             box={box}
             room={room()}
             isBehindPicture={conversation.hasLarge()}
+            onUncover={() => conversation.showLarge(null)}
           />
         </View>
         <If when={isSlow()}>

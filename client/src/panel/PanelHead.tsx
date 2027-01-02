@@ -91,27 +91,45 @@ type PlacesProps = Pick<PanelHeadProps, "place" | "count" | "onGo">;
 function Places(props: PlacesProps) {
   const position = () =>
     t("panel.position", { number: formatCount(props.place), count: formatCount(props.count) });
-  const focus = whenFocusGoes();
   return (
-    <View class="flex-row items-center gap-1" {...focus}>
-      <Button
+    <View class="flex-row items-center gap-1">
+      <Step
         label={t("panel.previous")}
         icon={ChevronLeft}
-        iconOnly
-        variant="ghost"
-        size="small"
-        disabled={props.place <= 1}
+        isOff={props.place <= 1}
         onPress={() => props.onGo(-1)}
       />
       <Text class="text-xs text-muted-foreground">{position()}</Text>
-      <Button
+      <Step
         label={t("panel.next")}
         icon={ChevronRight}
+        isOff={props.place >= props.count}
+        onPress={() => props.onGo(1)}
+      />
+    </View>
+  );
+}
+
+interface StepProps {
+  label: string;
+  icon: IconNode;
+  /** There is no request that way. */
+  isOff: boolean;
+  onPress: () => void;
+}
+
+function Step(props: StepProps) {
+  const focus = whenFocusGoes({ isOff: () => props.isOff });
+  return (
+    <View {...focus}>
+      <Button
+        label={props.label}
+        icon={props.icon}
         iconOnly
         variant="ghost"
         size="small"
-        disabled={props.place >= props.count}
-        onPress={() => props.onGo(1)}
+        disabled={props.isOff}
+        onPress={props.onPress}
       />
     </View>
   );

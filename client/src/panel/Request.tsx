@@ -10,19 +10,18 @@ import { Scrolled } from "../ui/scrolled";
 import type { TurnPage } from "../ui/scrolled";
 import { question } from "../components/request-text";
 import { useAnswers } from "./answering";
+import type { PanelFocus } from "./panel-focus";
 import { PanelHead } from "./PanelHead";
 import { announcement, title } from "./panel-text";
 import { RequestContent } from "./RequestContent";
 import { RequestFoot } from "./RequestFoot";
+import { RequestProblems } from "./RequestProblems";
 
 /** Between the panel and the composer. */
 const GAP = 8;
 /** The panel can always be this high, if there is so much room. */
 const LEAST = 280;
-/**
- * So much of what is asked stays in view, or a third of the room if that is less, except while
- * somebody writes a reason.
- */
+/** So much of what is asked stays in view, or a third of the room if that is less. */
 const LEAST_CONTENT = 96;
 /** The check boxes give away room only when the content has no more to give. */
 const FIRST = 10_000;
@@ -40,30 +39,21 @@ export interface RequestProps {
   room: number;
   /** Whether a large picture stands in front of it. */
   isBehindPicture: boolean;
-  /** Gets the title, which can have the keyboard focus. */
-  titleRef: (title: ViewRef) => void;
-  /** Gives the focus to the next request, or to the composer if there is none. */
-  passFocus: () => void;
+  /** Where the keyboard focus goes from here. */
+  focus: PanelFocus;
 }
 
 /** One request of an agent, and what a person can do about it. */
 export function Request(props: RequestProps) {
-  const { asked, requests, passFocus } = props;
+  const { asked, requests, focus } = props;
   const agent = () => t(`agents.${props.session.agent}`);
   const isLarge = signal(false);
   let heading: ViewRef | undefined;
   let turn: TurnPage | undefined;
+  const titleRef = focus.titleOf(asked.number);
   const session = () => props.session;
-  const focusComposer = FocusHome();
   const isBehindPicture = () => props.isBehindPicture;
-  const answers = useAnswers({
-    asked,
-    requests,
-    session,
-    isBehindPicture,
-    passFocus,
-    focusComposer,
-  });
+  const answers = useAnswers({ asked, requests, session, isBehindPicture, focus });
   const name = () => {
     const content = asked.content();
     if (content) return title(content, agent());
@@ -74,16 +64,25 @@ export function Request(props: RequestProps) {
     const most = Math.min(all, Math.max(LEAST, (props.room * 2) / 3));
     return isLarge() ? { height: all } : { maxHeight: most };
   };
-  const focus = whenFocusGoes(passFocus);
+  // Somebody who writes a reason knows what is asked, and the field needs the room.
+  const least = () => {
+    const hasToShow = asked.reason() === null || asked.failure() !== null;
+    return hasToShow ? Math.min(LEAST_CONTENT, props.room / 3) : 0;
+  };
+  const held = whenFocusGoes({ onLost: focus.passOn, isLent: isBehindPicture });
   const keys = keysWithin({ pageup: () => turn?.("up"), pagedown: () => turn?.("down") });
 
   if (!untracked(asked.content)) void asked.read();
   // It shows once, however often its texts are read again.
   const isReadable = () => asked.content() !== undefined;
   tellOnce(isReadable, () => announcement(asked.content()!, agent(), props.session.folder));
+  // A problem shows above what is asked, and somebody can have scrolled down.
+  effect(() => {
+    if (asked.gap() ?? asked.failure()) turn?.("start");
+  });
   return (
     <FocusHome.Provider value={() => heading?.focus()}>
-      <View {...focus} style={{ paddingBottom: GAP }}>
+      <View {...held} style={{ paddingBottom: GAP }}>
         <View
           class="rounded-xl border border-warning/40 bg-card shadow-lg"
           style={height()}
@@ -97,7 +96,7 @@ export function Request(props: RequestProps) {
             title={name()}
             titleRef={(node) => {
               heading = node;
-              props.titleRef(node);
+              titleRef(node);
             }}
             place={requests.numbers().indexOf(asked.number) + 1}
             count={requests.numbers().length}
@@ -107,10 +106,11 @@ export function Request(props: RequestProps) {
           />
           <Scrolled
             shrink={FIRST}
-            least={asked.reason() === null ? Math.min(LEAST_CONTENT, props.room / 3) : 0}
+            least={least()}
             contentClass="px-4 pb-3"
             turnRef={(way) => (turn = way)}
           >
+            <RequestProblems asked={asked} agent={props.session.agent} />
             <If when={asked.content()} else={<Pending asked={asked} />}>
               {(content) => (
                 <View onLayout={answers.laidOut}>

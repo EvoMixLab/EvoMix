@@ -1,4 +1,4 @@
-import { cleanup, context, keymap } from "nsh";
+import { cleanup, context, effect, keymap, untracked } from "nsh";
 
 const CARET_KEYS = [
   "left",
@@ -70,21 +70,35 @@ export function bindFocusKeys(
 /** Gives the keyboard focus to the view that gets it when something in here goes away with it. */
 export const FocusHome = context<() => void>(() => {});
 
+export interface FocusGoes {
+  /** Without it, the nearest `FocusHome` gets the focus. */
+  onLost?: () => void;
+  /** Whether the view cannot have the focus any more, as a button that is off. */
+  isOff?: () => boolean;
+  /** Whether something in front, such as a dialog, has the focus and gives it back later. */
+  isLent?: () => boolean;
+}
+
 /**
- * For a view that can go away with the keyboard focus, because nsh 0.11.1 tells nobody then that it
- * is lost. Without `onLost`, the nearest `FocusHome` gets it.
+ * For a view that can go away with the keyboard focus, or be turned off with it, because nsh 0.11.1
+ * tells nobody then that it is lost.
  */
-export function whenFocusGoes(onLost: () => void = FocusHome()) {
+export function whenFocusGoes({ onLost = FocusHome(), isOff, isLent }: FocusGoes = {}) {
   let hasFocus = false;
-  cleanup(() => {
+  const lose = () => {
     if (hasFocus) onLost();
+    hasFocus = false;
+  };
+  cleanup(lose);
+  effect(() => {
+    if (isOff?.()) untracked(lose);
   });
   return {
     onFocusIn: () => {
       hasFocus = true;
     },
     onFocusOut: () => {
-      hasFocus = false;
+      if (!isLent?.()) hasFocus = false;
     },
   };
 }

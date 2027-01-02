@@ -62,6 +62,8 @@ export class OpenRequests {
   readonly isSending = signal(false);
   /** The agent waits for a message since the person has refused something. */
   readonly isToldToWait = signal(false);
+  /** Somebody comes from elsewhere for the request on the screen, so that one gets the focus. */
+  readonly isSought = signal(false);
   readonly #session: string;
   readonly #known = new Map<number, Asked>();
   /** The one that the person has gone to, which can be over by now. */
@@ -113,7 +115,18 @@ export class OpenRequests {
     });
   }
 
-  /** Gives the answer to the agent. Returns false if the request is still open. */
+  /** Leads somebody here from elsewhere: to this request, or to the one that they left. */
+  seek(number?: number) {
+    batch(() => {
+      if (number !== undefined) this.#chosen.set(number);
+      this.isSought.set(true);
+    });
+  }
+
+  /**
+   * Gives the answer to the agent. Returns whether the request is over and the person has not gone to
+   * another one meanwhile.
+   */
   async answer(asked: Asked, answer: Answer): Promise<boolean> {
     if (untracked(this.isSending)) return false;
     this.isSending.set(true);
@@ -122,6 +135,7 @@ export class OpenRequests {
     const chosen = untracked(this.#chosen);
     const problem = await Host.answer(this.#session, number, answer).catch(mistake);
     const isOver = problem === null || problem.code === "settled";
+    const hasStayed = untracked(this.#chosen) === chosen;
     batch(() => {
       this.isSending.set(false);
       if (!isOver) return asked.failure.set(problem);
@@ -129,11 +143,10 @@ export class OpenRequests {
         asked.reason.set(null);
         if (answer.kind === "refuse" && !answer.goesOn) this.isToldToWait.set(true);
       }
-      // Somebody who has gone to another one meanwhile stays there.
-      if (untracked(this.#chosen) === chosen) this.#chosen.set(number);
+      if (hasStayed) this.#chosen.set(number);
       this.#over.update((numbers) => [...numbers, number]);
     });
-    return isOver;
+    return isOver && hasStayed;
   }
 
   /** What the person was writing for requests that have ended without it. Gives it once. */
