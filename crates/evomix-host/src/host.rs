@@ -16,12 +16,13 @@ use tokio::sync::Mutex;
 
 use crate::attachments::{Attachments, Uncleaned};
 use crate::{
-    AttachError, Attachment, SessionEvent, SessionId, SessionSummary, Source, Store, StoreError,
+    AttachError, Attachment, Event, SessionEvent, SessionId, SessionSummary, Source, Store,
+    StoreError,
 };
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
-pub use error::{NotTrusted, SendError, StartError, TrustError};
+pub use error::{AnswerError, NotTrusted, SendError, StartError, TrustError};
 pub use models::{Model, ModelsError};
 use runs::Runs;
 
@@ -94,6 +95,21 @@ impl Host {
         number: u64,
     ) -> Result<Option<SessionEvent>, StoreError> {
         self.store.event(session, number).await
+    }
+
+    /// The request that the event with this number asks. Fails if that event asks nothing.
+    pub async fn request(
+        &self,
+        session: &SessionId,
+        number: u64,
+    ) -> Result<evomix_protocol::Request, StoreError> {
+        match self.event(session, number).await? {
+            Some(SessionEvent {
+                event: Event::Asked { request, .. },
+                ..
+            }) => Ok(*request),
+            _ => Err(StoreError::NoRequest { number }),
+        }
     }
 
     /// Keeps something that a person adds to a message, until that is sent. A picture, and whatever has

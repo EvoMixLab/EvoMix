@@ -32,6 +32,7 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     const LOWEST_VERSION: Version = Version::new(1, 0, 0);
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = 40;
+    const TAKES_REASONS: bool = false;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -48,6 +49,12 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
 
     fn receive(&mut self, _line: &str) -> Step {
         self.steps.try_recv().unwrap_or_default()
+    }
+
+    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+        says([Event::Failed(
+            "the made-up agent takes no answers".to_owned(),
+        )])
     }
 }
 

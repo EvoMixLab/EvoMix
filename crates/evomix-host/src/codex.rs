@@ -17,6 +17,7 @@ use serde_json::{Value, json};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
+use crate::agent::answers_unsupported;
 use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
 
 /// Codex, with the settings of one session.
@@ -165,6 +166,7 @@ impl Agent for Codex {
     const TAKES_MESSAGES_WHILE_WORKING: bool = true;
     /// `MAX_USER_INPUT_TEXT_CHARS` in the source of Codex.
     const LONGEST_TEXT: usize = 1 << 20;
+    const TAKES_REASONS: bool = false;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         vec!["app-server".to_owned()]
@@ -200,6 +202,10 @@ impl Agent for Codex {
             lines: vec![message::request(self.last_id, "turn/start", &params)],
             ..Step::default()
         }
+    }
+
+    fn answer(&mut self, _request: &str, _answer: &evomix_protocol::Answer) -> Step {
+        answers_unsupported(Self::KIND)
     }
 
     fn receive(&mut self, line: &str) -> Step {

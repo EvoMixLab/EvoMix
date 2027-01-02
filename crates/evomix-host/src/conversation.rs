@@ -1,3 +1,4 @@
+mod answers;
 mod delivery;
 
 use std::collections::VecDeque;
@@ -9,6 +10,7 @@ use std::pin::{Pin, pin};
 use std::task::Poll;
 use std::time::Duration;
 
+use evomix_protocol::Answer;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Split};
 use tokio::net::unix::{OwnedWriteHalf, pipe};
 use tokio::sync::{mpsc, oneshot};
@@ -23,7 +25,7 @@ use crate::running::{Over, Running};
 use crate::server::Server;
 use crate::session::{Unread, number_of};
 use crate::store::Journal;
-use crate::{Agent, AgentKind, Event, Part, SendError, Setup, Start};
+use crate::{Agent, AgentKind, AnswerError, Event, Part, SendError, Setup, Start};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.
@@ -41,6 +43,12 @@ pub enum Request {
     Send {
         message: Message,
         answer: oneshot::Sender<Result<u64, SendError>>,
+    },
+    /// An answer to the open request with this number. The reply says whether it is stored.
+    Answer {
+        number: u64,
+        answer: Answer,
+        reply: oneshot::Sender<Result<(), AnswerError>>,
     },
     Stop,
 }
@@ -111,6 +119,11 @@ impl<A: Agent> Conversation<A> {
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { message, answer }) => self.send(message, answer).await,
+                    Some(Request::Answer {
+                        number,
+                        answer,
+                        reply,
+                    }) => self.answer(number, answer, reply).await,
                     Some(Request::Stop) | None => return Err(vec![Event::Stopped]),
                 },
             }
@@ -197,6 +210,11 @@ impl<A: Agent> Conversation<A> {
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { message, answer }) => self.send(message, answer).await,
+                    Some(Request::Answer {
+                        number,
+                        answer,
+                        reply,
+                    }) => self.answer(number, answer, reply).await,
                     Some(Request::Stop) | None => {
                         // The agent still gets what it has not read, but nothing waits for that.
                         let mut unsent = take(&mut self.unsent);

@@ -86,6 +86,9 @@ impl From<StoreError> for Problem {
             StoreError::Newer { path } => (ProblemCode::Newer, path, None),
             StoreError::Damaged { path, reason } => (ProblemCode::Damaged, path, Some(reason)),
             StoreError::Failed { path, reason } => (ProblemCode::Database, path, Some(reason)),
+            StoreError::NoRequest { .. } => {
+                return Self::new(ProblemCode::Database, None, Some(error.to_string()));
+            }
             StoreError::Unsaved(reason) => {
                 let code = ProblemCode::Unsaved;
                 return Self {
@@ -177,6 +180,18 @@ impl From<ModelsError> for Problem {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_is_not_open_says_which_number_it_was() {
+        let problem = Problem::from(StoreError::NoRequest { number: 3 });
+
+        assert_eq!(problem.code, ProblemCode::Database);
+        assert_eq!(problem.path, None);
+        assert_eq!(
+            problem.reason.as_deref(),
+            Some("there is no request with number 3")
+        );
+    }
 
     #[test]
     fn what_could_not_be_saved_has_a_code_of_its_own() {

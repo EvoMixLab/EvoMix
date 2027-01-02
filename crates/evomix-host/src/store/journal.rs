@@ -1,7 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use evomix_protocol::SessionState;
+use evomix_protocol::{Request, SessionState};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
@@ -160,6 +160,43 @@ impl Journal {
             self.events.pop();
         }
         number
+    }
+
+    /// The open request with this number, and its identifier.
+    pub fn request(&self, number: u64) -> Option<(String, Request)> {
+        self.standing.open_request(number)
+    }
+
+    /// Stores an answer and the reason that comes with it, in that order, before the agent gets either.
+    /// Returns the number of the reason, if there is one.
+    pub async fn answer(
+        &mut self,
+        reason: Option<Message>,
+        answered: Event,
+    ) -> Result<Option<u64>, StoreError> {
+        if let Some(failure) = &self.failure {
+            return Err(failure.clone());
+        }
+        let has_reason = reason.is_some();
+        self.add(
+            reason
+                .map(Event::from)
+                .into_iter()
+                .chain([answered])
+                .collect(),
+        );
+        match self.commit(true).await {
+            // The reason, if there is one, is the event right before the answer.
+            Ok(last) => Ok(has_reason.then_some(last - 1)),
+            Err(error) => {
+                // The caller is told of the failure, so none of the answer may be stored later.
+                self.events.clear();
+                match error {
+                    SendError::Store(failure) => Err(failure),
+                    other => Err(StoreError::failed(self.store.path(), other)),
+                }
+            }
+        }
     }
 
     /// Stores the last events, and records that the session is over.
