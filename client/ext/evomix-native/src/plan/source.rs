@@ -68,10 +68,7 @@ impl Source<'_> {
         self.pass_blanks();
         let has_sign = self.pass(&['#']) > 0;
         let is_shown = self.inlines(content);
-        if has_sign {
-            self.pass(&[' ', '\t']);
-            self.pass(&['#']);
-        } else {
+        if !has_sign {
             self.pass_blanks();
             self.pass(&['=', '-']);
         }
@@ -89,10 +86,13 @@ impl Source<'_> {
                 Some(first) => {
                     self.take(&(first + place).to_string()) && self.pass(&['.', ')']) == 1
                 }
-                None => self.pass(&['-', '*', '+']) == 1,
+                // "+" can stand for something new, and would be the same dot as "-".
+                None => self.pass(&['-', '*']) == 1,
             };
             self.is_line_new = true;
-            has_sign && self.check_box(item.checked) && self.blocks(&item.children, inset)
+            // A check box shows in the place of a number.
+            let is_clear = has_sign && (first.is_none() || item.checked.is_none());
+            is_clear && self.check_box(item.checked) && self.blocks(&item.children, inset)
         })
     }
 
@@ -108,7 +108,7 @@ impl Source<'_> {
 
     fn code_block(&mut self, code: &CodeBlock) -> bool {
         self.pass_blanks();
-        let fence = self.rest.chars().next().unwrap_or_default();
+        let fence = self.next().unwrap_or_default();
         if !matches!(fence, '`' | '~') {
             return self.text(&code.code);
         }
@@ -184,18 +184,14 @@ impl Source<'_> {
     /// "__init__.py". So stars count only around whole words, and underscores never.
     fn stressed(&mut self, stars: &str, content: &[Inline]) -> bool {
         self.pass_blanks();
-        let is_begin = self
-            .last
-            .is_none_or(|last| is_apart(last, "([\"'|*~>", stars));
-        is_begin
+        // Of a single star, people see slanted letters, and macOS has no Chinese ones.
+        let has_effect = stars.len() > 1 || plain_text(content).contains(is_slanted);
+        has_effect
+            && is_apart(self.last, "([\"'|*~>", stars)
             && self.take(stars)
-            && self
-                .rest
-                .starts_with(|first| is_edge(first, "([\"'`*$#@", stars))
+            && is_edge(self.next(), "([\"'`*$#@", stars)
             && self.inlines(content)
-            && self
-                .last
-                .is_some_and(|last| is_edge(last, ")]\"'`*.,:;!?%", stars))
+            && is_edge(self.last, ")]\"'`*.,:;!?%", stars)
             && self.take(stars)
             && self.is_word_over(stars)
     }
@@ -203,8 +199,7 @@ impl Source<'_> {
     fn is_word_over(&self, stars: &str) -> bool {
         // A dot can end a sentence, and it can begin the next part of a name.
         let rest = self.rest.trim_start_matches(['.', ',', ':', ';', '!', '?']);
-        let next = rest.chars().next();
-        next.is_none_or(|next| is_apart(next, ")]\"'|*~", stars))
+        is_apart(rest.chars().next(), ")]\"'|*~", stars)
     }
 
     fn link(&mut self, address: &str, content: &[Inline]) -> bool {
@@ -215,7 +210,7 @@ impl Source<'_> {
         if !self.take("[") {
             return self.inlines(content);
         }
-        let words: String = content.iter().map(Inline::plain_text).collect();
+        let words = plain_text(content);
         // Nobody sees a link without words, and words that are an address say where it leads.
         let is_clear =
             words.contains(char::is_alphanumeric) && (!words.contains("://") || words == address);
@@ -244,6 +239,10 @@ impl Source<'_> {
         while self.is_blank() {
             self.step();
         }
+    }
+
+    fn next(&self) -> Option<char> {
+        self.rest.chars().next()
     }
 
     /// Returns how many of these signs have passed.
@@ -278,16 +277,29 @@ impl Source<'_> {
     }
 }
 
-/// Whether stressed words can stand beside this letter.
-fn is_apart(letter: char, signs: &str, stars: &str) -> bool {
-    // Chinese and Japanese have no blanks between words, and a single star is rare there.
-    let is_other = !letter.is_ascii() && (stars.len() > 1 || !letter.is_alphanumeric());
-    BLANKS.contains(&letter) || is_other || signs.contains(letter)
+fn plain_text(content: &[Inline]) -> String {
+    content.iter().map(Inline::plain_text).collect()
+}
+
+/// Whether macOS has a slanted one, which is so for Latin, Greek and Cyrillic.
+fn is_slanted(letter: char) -> bool {
+    letter.is_alphanumeric() && letter < '\u{530}'
+}
+
+/// Whether stressed words can stand beside this letter, or at an end of the plan.
+fn is_apart(letter: Option<char>, signs: &str, stars: &str) -> bool {
+    letter.is_none_or(|letter| {
+        // Chinese and Japanese have no blanks between words, and a single star is rare there.
+        let is_other = !letter.is_ascii() && (stars.len() > 1 || !letter.is_alphanumeric());
+        BLANKS.contains(&letter) || is_other || signs.contains(letter)
+    })
 }
 
 /// Whether stressed words can begin or end with this letter.
-fn is_edge(letter: char, signs: &str, stars: &str) -> bool {
-    // In paths, two stars always stand beside a "/".
-    let is_word = stars.len() > 1 && letter != '/';
-    is_word || letter.is_alphanumeric() || !letter.is_ascii() || signs.contains(letter)
+fn is_edge(letter: Option<char>, signs: &str, stars: &str) -> bool {
+    letter.is_some_and(|letter| {
+        // In paths, two stars always stand beside a "/".
+        let is_word = stars.len() > 1 && letter != '/';
+        is_word || letter.is_alphanumeric() || !letter.is_ascii() || signs.contains(letter)
+    })
 }
