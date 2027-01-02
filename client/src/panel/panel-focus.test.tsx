@@ -181,7 +181,7 @@ describe("the focus", () => {
     expect(app.value(COMPOSER)).toBe("All");
   });
 
-  test("stays in a large picture that somebody opens before the host has the answer", async () => {
+  test("waits while somebody looks at a large picture before the host has the answer", async () => {
     let arrive = () => {};
     const takes = () => new Promise<null>((resolve) => (arrive = () => resolve(null)));
     const { app } = await openPanel({ 2: command() }, { rows: [withPicture(1)], takes });
@@ -193,8 +193,12 @@ describe("the focus", () => {
     arrive();
     await app.waitFor(PANEL, { state: "gone" });
     await app.keyboard.press("x");
-
     expect(app.value(COMPOSER) ?? "").toBe("");
+    await app.press(`${LARGE} >> role:button[Close]`);
+    await app.waitFor(LARGE, { state: "gone" });
+
+    // Codex waits for a message after a refusal.
+    expect(await isInComposer(app)).toBe(true);
   });
 
   test("goes to the title when there is nothing more to show", async () => {

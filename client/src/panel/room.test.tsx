@@ -140,6 +140,27 @@ describe("the panel", () => {
 
     expect(isInPanel(app, NOT_SENT)).toBe(true);
     expect(bottom(app, NOT_SENT)).toBeLessThan(top(app, REFUSE));
+    // It stays at the start of what is asked, and so does not get in the way.
+    await app.press(MORE_BELOW);
+    expect(bottom(app, NOT_SENT)).toBeLessThan(top(app, PANEL));
+  });
+
+  test("shows that a reason was not sent in the smallest window", async () => {
+    const takes = () => problem("database", null, "disk is full");
+    const { app } = await openPanel({ 2: long }, { width: 720, takes });
+    await app.setViewport(720, 480);
+    await calm(app);
+    await app.press("role:button[More Ways to Refuse]");
+    await app.press("role:menuitem[Refuse with a Reason…]");
+    await app.type("label:What should Codex do instead?", "We use pnpm");
+
+    await calm(app);
+    await app.press("role:button[Refuse and Go On]");
+    await app.waitFor(NOT_SENT);
+
+    for (const part of [NOT_SENT, "role:button[Back]", "role:button[Refuse and Go On]"]) {
+      expect(isInPanel(app, part)).toBe(true);
+    }
   });
 
   test("says that there is more below until somebody has seen it", async () => {

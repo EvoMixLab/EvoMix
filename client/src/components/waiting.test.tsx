@@ -63,6 +63,17 @@ describe("the line above the list", () => {
     await app.waitUntil(() => shows(app, "echo s3 7"));
   });
 
+  test("gives the focus to the list when it goes away with it", async () => {
+    const { app, tell } = await openWaiting([waits("s1", 10, 2)]);
+    await app.keyboard.press("shift+tab");
+
+    await tell([session({ id: "s1", title: "Session s1" })]);
+    await app.waitFor(LINE, { state: "gone" });
+    await app.keyboard.press("down");
+
+    await app.waitFor(COMPOSER);
+  });
+
   test("is read aloud when one more session begins to need an answer", async () => {
     const said: string[] = [];
     const announce = (text: string) => said.push(text);
