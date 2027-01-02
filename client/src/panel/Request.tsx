@@ -69,7 +69,7 @@ export function Request(props: RequestProps) {
     const hasToShow = asked.reason() === null || asked.failure() !== null;
     return hasToShow ? Math.min(LEAST_CONTENT, props.room / 3) : 0;
   };
-  const held = whenFocusGoes({ onLost: focus.passOn, isLent: isBehindPicture });
+  const held = whenFocusGoes({ onLost: focus.passOn, isLent: focus.isLent });
   const keys = keysWithin({ pageup: () => turn?.("up"), pagedown: () => turn?.("down") });
 
   if (!untracked(asked.content)) void asked.read();
