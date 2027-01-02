@@ -23,8 +23,9 @@ describe("the composer gets the focus of a button that goes away", () => {
     const { app } = await openSession(part(rows));
     await app.scroll("id:conversation", -10_000);
 
-    // New Session stands before the list, the text field at the end, and the button before it.
-    await stepBack(app, 3);
+    // New Session stands before the list, the paperclip at the end, the text field before it, and
+    // the button before that.
+    await stepBack(app, 4);
     await app.keyboard.press("enter");
 
     await app.waitFor("role:button[Go to the End]", { state: "gone" });
