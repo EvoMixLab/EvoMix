@@ -81,12 +81,11 @@ fn assert_hook_reply_has_documented_bytes() -> TestResult {
 
 #[test]
 fn all_five_decisions_map_to_exact_hook_json_and_reason_comes_only_from_outer_meta() -> TestResult {
-    let input = json!({"command": "ls -la"});
-    let context = context_for("Bash", input.clone(), vec![allow_rule()]);
+    let context = context_for("Bash", json!({"command": "ls -la"}), vec![allow_rule()]);
 
     assert_eq!(
         decision_for_option(ALLOW_ONCE, None, &context),
-        json!({"behavior": "allow", "updatedInput": input})
+        json!({"behavior": "allow"})
     );
 
     let session_decision = decision_for_option(ALLOW_SESSION, None, &context);
@@ -97,6 +96,17 @@ fn all_five_decisions_map_to_exact_hook_json_and_reason_comes_only_from_outer_me
         .ok_or("updatedPermissions expected")?;
     assert_eq!(updates.len(), 1);
     assert_eq!(updates[0].get("destination"), Some(&json!("session")));
+    for option in &context.options {
+        let meta = option.meta.as_ref();
+        let suggestion = meta.and_then(|meta| meta.get("evomix/suggestion"));
+        let is_lasting = option.option_id.0.as_ref() == ALLOW_SESSION;
+        let expected = session_decision.get("updatedPermissions");
+        assert_eq!(
+            suggestion,
+            expected.filter(|_| is_lasting),
+            "the client sees what Claude Code gets"
+        );
+    }
 
     let advice = "Use the non-destructive listing flag instead.";
     for (option_id, reason, message, interrupt) in [
@@ -126,7 +136,7 @@ fn allow_session_matches_measured_golden_json_byte_for_byte() -> TestResult {
         "behavior": "allow",
         "destination": "localSettings"
     });
-    let context = context_for("Bash", tool_input.clone(), vec![suggestion]);
+    let context = context_for("Bash", tool_input, vec![suggestion]);
     assert!(context.has_option(ALLOW_SESSION));
 
     let reply = permission_hook_reply(decision_for_option(ALLOW_SESSION, None, &context));
@@ -135,7 +145,6 @@ fn allow_session_matches_measured_golden_json_byte_for_byte() -> TestResult {
             "hookEventName": "PermissionRequest",
             "decision": {
                 "behavior": "allow",
-                "updatedInput": tool_input,
                 "updatedPermissions": [
                     {"type": "addRules", "rules": rules, "behavior": "allow", "destination": "session"}
                 ]
@@ -151,38 +160,40 @@ fn allow_session_matches_measured_golden_json_byte_for_byte() -> TestResult {
     Ok(())
 }
 
-fn assert_allows_with_input(option_id: &str, decision: &Value) {
-    assert_eq!(decision["behavior"], json!("allow"), "{option_id} allows");
-    assert!(
-        decision
-            .get("updatedInput")
-            .is_some_and(|input| !input.is_null()),
-        "{option_id} allow MUST carry non-null updatedInput: {decision}"
-    );
-}
-
+/// Claude Code takes a yes to a plan or a question only with an input. With the input of any other tool it
+/// goes through its rules again, and can ask once more where nobody sees it.
 #[test]
-fn every_allow_decision_includes_non_null_updated_input() {
+fn only_a_yes_to_a_plan_or_a_question_has_an_input() {
     let question = json!({
         "questions": [{"question": "Full question text?", "header": "Hdr", "options": [{"label": "One"}, {"label": "Two"}], "multiSelect": false}]
     });
-    for context in [
-        context_for(
-            "Bash",
-            json!({"command": "python3 -c \"print(1)\""}),
-            vec![allow_rule()],
+    let command = json!({"command": "python3 -c \"print(1)\""});
+    for (context, has_input) in [
+        (context_for("Bash", command, vec![allow_rule()]), false),
+        (
+            context_for("mcp__a__b", json!({}), vec![allow_rule()]),
+            false,
         ),
-        context_for("ExitPlanMode", json!({}), vec![]),
-        context_for("AskUserQuestion", question, vec![]),
+        (context_for("ExitPlanMode", json!({}), vec![]), true),
+        (context_for("AskUserQuestion", question, vec![]), true),
     ] {
         for option_id in option_ids(&context.options) {
             if option_id.starts_with("reject") {
                 continue;
             }
-            assert_allows_with_input(option_id, &decision_for_option(option_id, None, &context));
-            assert!(context.has_option(option_id));
             let response = selected_response(option_id);
-            assert_allows_with_input(option_id, &decision_from_response(&response, &context));
+            for decision in [
+                decision_for_option(option_id, None, &context),
+                decision_from_response(&response, &context),
+            ] {
+                assert_eq!(decision["behavior"], json!("allow"), "{option_id}");
+                let input = decision.get("updatedInput");
+                assert_eq!(input.is_some(), has_input, "{option_id}: {decision}");
+                assert!(
+                    input.is_none_or(Value::is_object),
+                    "{option_id}: {decision}"
+                );
+            }
         }
     }
 }

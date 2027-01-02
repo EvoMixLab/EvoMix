@@ -42,6 +42,11 @@ async fn permission_ordering_and_reject_with_reason_wire_meta_exact() -> TestRes
 
     let permission = session.client.next_permission_request().await?;
     assert_eq!(permission["params"]["sessionId"], json!(session.id));
+    assert_eq!(
+        permission["params"]["_meta"],
+        json!({"evomix/tool": "Bash", "evomix/cwd": "/tmp/client"}),
+        "Claude Code can work in another folder than the session"
+    );
     let tool_call_id = permission["params"]["toolCall"]["toolCallId"].clone();
     assert!(tool_call_id.is_string());
     assert_tool_call_precedes_permission(&written_frames(&session.client)?, &tool_call_id)?;

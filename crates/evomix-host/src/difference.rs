@@ -22,3 +22,11 @@ pub fn whole(text: &str, sign: char) -> String {
     }
     difference
 }
+
+/// The same lines without the one that says where in the file they are.
+pub fn without_place(difference: &str) -> &str {
+    match difference.split_once('\n') {
+        Some((place, lines)) if place.starts_with("@@") => lines,
+        _ => difference,
+    }
+}

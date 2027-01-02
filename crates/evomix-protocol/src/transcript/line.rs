@@ -147,7 +147,7 @@ fn of_files(edits: &[FileEdit]) -> Topic {
     match edits {
         [edit] => match edit.kind {
             EditKind::Create => Topic::Create,
-            EditKind::Change => Topic::Change,
+            EditKind::Change | EditKind::Replace => Topic::Change,
             EditKind::Delete => Topic::Delete,
             EditKind::Move { .. } => Topic::Move,
         },

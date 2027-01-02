@@ -1,4 +1,5 @@
 mod agent;
+mod hooks;
 mod integration;
 mod link;
 mod notices;

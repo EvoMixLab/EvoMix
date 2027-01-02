@@ -24,6 +24,7 @@ pub fn fast_config() -> AcpServerConfig {
         update_queue_capacity: 256,
         hook_queue_capacity: 1024,
         session_ready_timeout: Duration::from_secs(2),
+        home: None,
     }
 }
 

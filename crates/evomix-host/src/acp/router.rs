@@ -1,3 +1,4 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -28,6 +29,8 @@ pub struct AcpServerConfig {
     pub hook_queue_capacity: usize,
     /// Backstop for a start that never answers; longer than the driver's own limits together, so their accurate errors arrive first.
     pub session_ready_timeout: Duration,
+    /// The home folder of Claude Code. Without it, nobody can say where a path with `~` leads.
+    pub home: Option<PathBuf>,
 }
 
 impl Default for AcpServerConfig {
@@ -40,6 +43,7 @@ impl Default for AcpServerConfig {
             update_queue_capacity: 1024,
             hook_queue_capacity: 1024,
             session_ready_timeout: Duration::from_secs(60),
+            home: None,
         }
     }
 }

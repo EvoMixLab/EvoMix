@@ -89,6 +89,7 @@ impl WireSession {
         let url = self.record.hook_url("PermissionRequest")?;
         let body = json!({
             "session_id": "s-perm-wire",
+            "cwd": "/tmp/client",
             "tool_name": tool,
             "tool_input": input,
             "permission_suggestions": suggestions

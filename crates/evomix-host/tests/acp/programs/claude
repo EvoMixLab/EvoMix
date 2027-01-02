@@ -215,6 +215,7 @@ my $late_row;
 my $pending_done = 0;
 our $input = "";
 require "$Bin/claude_keys.pl";
+require "$Bin/claude_asks.pl";
 while (1) {
     my $read = sysread(STDIN, my $chunk, 4096);
     last unless $read;
@@ -456,6 +457,13 @@ sub answer {
         print "fake stopped\n";
         record({ event => "exited" });
         exit 3;
+    }
+    if ($text =~ /^ask to (run|search): (.+)$/) {
+        my @call = $1 eq "run" ? ("Bash", { command => $2 }) : ("Grep", { pattern => "x", path => $2 });
+        ask_for(@call, $settings->{hooks}{PermissionRequest}[0]{hooks}[0]{url}, {
+            session_id => $session, transcript_path => $transcript, cwd => $cwd, prompt_id => $prompt_id,
+        });
+        return;
     }
     print "\x1b]7501;?\x07" if $text eq "ask status again";
     FakeClaude::scenario($text, {

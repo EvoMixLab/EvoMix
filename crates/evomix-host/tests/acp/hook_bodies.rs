@@ -48,7 +48,6 @@ fn assert_mcp_tool_can_be_allowed_for_session() -> TestResult {
     assert!(context.has_option(ALLOW_SESSION));
     let decision = decision_for_option(ALLOW_SESSION, None, &context);
     assert_eq!(decision["behavior"], json!("allow"));
-    assert_eq!(decision["updatedInput"], json!({"text": "hello"}));
     assert_eq!(
         decision["updatedPermissions"],
         json!([{
