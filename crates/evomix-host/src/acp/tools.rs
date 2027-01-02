@@ -6,6 +6,7 @@ use std::time::Duration;
 use agent_client_protocol::v1::schema::{
     SessionId, SessionUpdate, ToolCall, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
 };
+use evomix_protocol::Why;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -26,13 +27,14 @@ mod tests;
 mod waits;
 
 use self::server_calls::ServerCall;
+use self::waits::why_over;
 
 struct TrackedTool {
     status: ToolCallStatus,
     /// The prompt id of the hook or transcript row that announced the call; `None` until one names it.
     prompt_id: Option<String>,
     /// Ends the question that waits on this call: sending on it, or dropping it, ends the wait.
-    ended: Option<oneshot::Sender<()>>,
+    ended: Option<oneshot::Sender<Why>>,
 }
 
 #[derive(Default)]
@@ -45,7 +47,7 @@ struct ToolStates {
     /// Set when the client cancels, so the calls a turn end closes say `Cancelled`.
     cancel_requested: bool,
     /// Questions that wait on a subagent's call: the agent id, the tool use id, and the sender that ends the wait.
-    subagent_waits: Vec<(String, String, oneshot::Sender<()>)>,
+    subagent_waits: Vec<(String, String, oneshot::Sender<Why>)>,
     server_calls: Vec<ServerCall>,
 }
 
@@ -293,8 +295,10 @@ impl ToolHandle {
                 return false;
             }
             tool.status = new_status;
-            // Dropping the sender ends the question that waits on this call.
-            drop(tool.ended.take());
+            if let Some(ended) = tool.ended.take() {
+                // Nobody reads this if the question has been answered.
+                let _ = ended.send(why_over(raw_output.as_ref()));
+            }
             self.inner.pool.mark_ended(raw_id);
             id
         };

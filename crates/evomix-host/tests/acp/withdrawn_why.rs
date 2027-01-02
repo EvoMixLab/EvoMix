@@ -177,17 +177,21 @@ async fn the_end_of_a_session_ends_all_its_questions() -> TestResult {
     Ok(())
 }
 
+/// Claude Code goes on without an answer if the person has set a time limit in its settings.
 #[tokio::test]
 async fn a_question_ends_with_its_call() -> TestResult {
-    let session = WireSession::with_forms(fast_config()).await?;
-    let (hook, form) = ask(&session, "AskUserQuestion").await?;
-    let body = json!({"session_id": "s", "tool_name": "AskUserQuestion", "tool_input": {},
-        "tool_use_id": form["params"]["toolCallId"], "tool_response": "ok"});
-    let url = session.record.hook_url("PostToolUse")?;
-    assert_eq!(post_url(&url, &body).await?.status, 200);
-    assert_eq!(hook.reply().await?.json()?, json!({}));
-    assert_eq!(why(&session, &form).await?, json!("over"));
-    session.client.shutdown_and_join().await??;
+    let too_late = json!({"questions": [], "answers": {}, "afkTimeoutMs": 60000});
+    for (response, expected) in [(json!("ok"), "over"), (too_late, "expired")] {
+        let session = WireSession::with_forms(fast_config()).await?;
+        let (hook, form) = ask(&session, "AskUserQuestion").await?;
+        let body = json!({"session_id": "s", "tool_name": "AskUserQuestion", "tool_input": {},
+            "tool_use_id": form["params"]["toolCallId"], "tool_response": response});
+        let url = session.record.hook_url("PostToolUse")?;
+        assert_eq!(post_url(&url, &body).await?.status, 200);
+        assert_eq!(hook.reply().await?.json()?, json!({}));
+        assert_eq!(why(&session, &form).await?, json!(expected));
+        session.client.shutdown_and_join().await??;
+    }
     Ok(())
 }
 

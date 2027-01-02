@@ -216,12 +216,12 @@ impl PermissionTicket {
     }
 
     /// The call of the question ended first: the hook gets an empty reply and the question is cancelled at the client.
-    pub fn withdraw(&mut self) -> Option<TicketOutcome> {
+    pub fn withdraw(&mut self, why: Why) -> Option<TicketOutcome> {
         self.transition(
             TicketState::Withdrawn,
             TicketOutcome {
                 http_body: Some(withdrawn_reply()),
-                withdraws: Some(Why::Over),
+                withdraws: Some(why),
                 tool_allowed: false,
                 tool_message: String::new(),
                 call_ended: true,

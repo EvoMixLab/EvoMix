@@ -298,7 +298,7 @@ struct Wait<'hook> {
     cancel_rx: &'hook mut watch::Receiver<u64>,
     guard: &'hook TicketGuard,
     /// The call that waits has ended.
-    ended: oneshot::Receiver<()>,
+    ended: oneshot::Receiver<Why>,
 }
 
 impl Wait<'_> {
@@ -322,7 +322,7 @@ impl Wait<'_> {
             RaceResult::Response(result) => answer(&mut ticket, result),
             RaceResult::Cancelled => ticket.cancel(),
             RaceResult::Expired => ticket.expire(),
-            RaceResult::Ended => ticket.withdraw(),
+            RaceResult::Ended(why) => ticket.withdraw(why),
         }
         .unwrap_or_else(fallback_cancel_outcome)
     }

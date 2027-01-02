@@ -74,7 +74,7 @@ async fn ask(
     flow: &FlowInner,
     params: Value,
     guard: &TicketGuard,
-    calls_end: Option<oneshot::Receiver<()>>,
+    calls_end: Option<oneshot::Receiver<Why>>,
 ) -> Option<FormAnswer> {
     let (_never, never_ends) = oneshot::channel();
     let mut ended = calls_end.unwrap_or(never_ends);
@@ -96,7 +96,8 @@ async fn ask(
     {
         RaceResult::Response(result) => return read_answer(result).ok(),
         RaceResult::Expired => Why::Expired,
-        RaceResult::Cancelled | RaceResult::Ended => Why::Over,
+        RaceResult::Ended(why) => why,
+        RaceResult::Cancelled => Why::Over,
     };
     guard.shared.cancel_outstanding(&*flow.channel, why);
     None

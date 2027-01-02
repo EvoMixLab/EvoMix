@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use evomix_protocol::Why;
 use serde_json::Value;
 use tokio::sync::oneshot;
 
@@ -10,12 +11,39 @@ use super::{ToolHandle, lock_states};
 
 pub(super) struct ServerCall {
     server: String,
-    tool_use_id: String,
-    /// Empty for Claude itself.
-    agent_id: String,
-    prompt_id: String,
+    waits: Waits,
     /// What the server has asked since then. Dropping the last copy of a sender ends the form.
-    forms: Vec<Arc<oneshot::Sender<()>>>,
+    forms: Vec<Arc<oneshot::Sender<Why>>>,
+}
+
+/// Who waits for the result of the call.
+#[derive(PartialEq)]
+enum Waits {
+    /// Claude itself has no `agent_id`.
+    Agent {
+        agent_id: String,
+        tool_use_id: String,
+    },
+    /// Nobody, because the call goes on in the background. Claude Code then only names its server.
+    Nobody,
+}
+
+impl ServerCall {
+    fn new(server: &str, waits: Waits) -> Self {
+        Self {
+            server: server.to_owned(),
+            waits,
+            forms: Vec::new(),
+        }
+    }
+
+    fn is(&self, call: &str) -> bool {
+        matches!(&self.waits, Waits::Agent { tool_use_id, .. } if tool_use_id == call)
+    }
+
+    fn is_of(&self, agent: &str) -> bool {
+        matches!(&self.waits, Waits::Agent { agent_id, .. } if agent_id == agent)
+    }
 }
 
 impl ToolHandle {
@@ -23,47 +51,45 @@ impl ToolHandle {
     pub(crate) fn follow_server_calls(&self, event: &str, hook: &Value) {
         let text = |place: &str| {
             let found = hook.pointer(place).and_then(Value::as_str);
-            found.unwrap_or_default().to_owned()
+            found.unwrap_or_default()
         };
-        let (agent_id, prompt_id) = (text("/agent_id"), text("/prompt_id"));
+        let (agent_id, tool_use_id) = (text("/agent_id"), text("/tool_use_id"));
+        let server = text("/mcp_server/name");
+        let calls = &mut lock_states(&self.inner).server_calls;
         match event {
-            "PreToolUse" => {
-                let server = text("/mcp_server/name");
-                if !server.is_empty() {
-                    lock_states(&self.inner).server_calls.push(ServerCall {
-                        server,
-                        tool_use_id: text("/tool_use_id"),
-                        agent_id,
-                        prompt_id,
-                        forms: Vec::new(),
-                    });
+            "PreToolUse" if !server.is_empty() => {
+                let waits = Waits::Agent {
+                    agent_id: agent_id.to_owned(),
+                    tool_use_id: tool_use_id.to_owned(),
+                };
+                calls.push(ServerCall::new(server, waits));
+            }
+            "PostToolUse" if goes_on(hook) => {
+                for call in calls.iter_mut().filter(|call| call.is(tool_use_id)) {
+                    call.waits = Waits::Nobody;
                 }
             }
             "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-                self.end_server_call(&text("/tool_use_id"));
+                calls.retain(|call| !call.is(tool_use_id));
             }
-            "SubagentStop" => self.end_server_calls(|call| call.agent_id == agent_id),
-            "Stop" | "StopFailure" | "Interrupt" => {
-                let is_own = |call: &ServerCall| call.agent_id.is_empty();
-                self.end_server_calls(|call| is_own(call) && call.prompt_id == prompt_id);
+            "Stop" | "StopFailure" | "Interrupt" | "SubagentStop" => {
+                calls.retain(|call| !call.is_of(agent_id));
             }
             _ => {}
         }
+        if let Some(tasks) = hook["background_tasks"].as_array() {
+            keep_in_background(calls, tasks);
+        }
     }
 
-    /// Also for a call that was refused, of which no hook tells the end.
+    /// For a call that was refused, of which no hook tells the end.
     pub(crate) fn end_server_call(&self, tool_use_id: &str) {
-        self.end_server_calls(|call| call.tool_use_id == tool_use_id);
-    }
-
-    fn end_server_calls(&self, has_ended: impl Fn(&ServerCall) -> bool) {
         let calls = &mut lock_states(&self.inner).server_calls;
-        calls.retain(|call| !has_ended(call));
+        calls.retain(|call| !call.is(tool_use_id));
     }
 
-    /// The wait that ends with the last call of this server that runs now. `None` if there is none: the server then
-    /// asks for a call that goes on in the background, and no hook says when that ends.
-    pub(crate) fn watch_server_calls(&self, server: &str) -> Option<oneshot::Receiver<()>> {
+    /// The wait that ends with the last call of this server that runs now. `None` if EvoMix knows of none.
+    pub(crate) fn watch_server_calls(&self, server: &str) -> Option<oneshot::Receiver<Why>> {
         let (ended, receiver) = oneshot::channel();
         let ended = Arc::new(ended);
         let calls = &mut lock_states(&self.inner).server_calls;
@@ -71,5 +97,24 @@ impl ToolHandle {
             call.forms.push(ended.clone());
         }
         (Arc::strong_count(&ended) > 1).then_some(receiver)
+    }
+}
+
+/// Whether Claude has only read that the call goes on in the background. If some other result has this word too, the
+/// call counts as running until the end of the turn.
+fn goes_on(hook: &Value) -> bool {
+    hook["tool_response"].to_string().contains("background")
+}
+
+/// Takes over what Claude Code says at the end of a turn about all that goes on.
+fn keep_in_background(calls: &mut Vec<ServerCall>, tasks: &[Value]) {
+    let servers = tasks.iter().filter_map(|task| task["server"].as_str());
+    let servers: Vec<_> = servers.collect();
+    calls.retain(|call| call.waits != Waits::Nobody || servers.contains(&call.server.as_str()));
+    for server in servers {
+        let is_known = |call: &ServerCall| call.waits == Waits::Nobody && call.server == server;
+        if !calls.iter().any(is_known) {
+            calls.push(ServerCall::new(server, Waits::Nobody));
+        }
     }
 }
