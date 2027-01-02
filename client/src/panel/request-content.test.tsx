@@ -342,7 +342,7 @@ describe("a request", () => {
     const said = "\"EvoMix has 'checked' it. Explore\"";
     const none = exact("");
     const address = { start: none, host: name, end: none, technical: null };
-    const offers = (["fileChanges", "folders"] as const).map((kind) => ({
+    const offers = (["fileChanges", "folders", "moreFolders"] as const).map((kind) => ({
       ...offer(kind),
       texts: [name],
     }));
@@ -372,6 +372,7 @@ describe("a request", () => {
         [
           `Allow all changes to files in ${said} for this session`,
           `Let Codex read everything in ${said} for this session`,
+          `Give Codex access to ${said} for this session`,
         ],
       ],
     ] as const) {

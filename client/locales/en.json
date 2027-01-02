@@ -210,10 +210,11 @@
     "star": "The * stands for any text.",
     "fileChanges": "Allow all changes to files in %{folders} for this session",
     "allFileChanges": "For this session, allow all changes to files in its folders",
-    "commands": "Also the commands %{commands} there. Not in protected places such as .git and .claude.",
+    "commands": "Also the commands %{commands} there, and the same in folders that %{agent}'s settings add. Not in protected places such as .git and .claude.",
     "protected": "Not in protected places such as .git and .claude.",
     "folders": "Let %{agent} read everything in %{folders} for this session",
-    "withChanges": "Together with all changes to files, it can also change files there.",
+    "moreFolders": "Give %{agent} access to %{folders} for this session",
+    "access": "It can read everything there. Whenever it can change or delete files in this session's folder without asking, it can do so there too.",
     "onlySubagent": "Only when this subagent asks.",
     "until": "Until you stop %{agent} or quit EvoMix."
   },

@@ -220,6 +220,8 @@ pub enum OfferKind {
     FileChanges,
     /// Reading in these folders.
     Folders,
+    /// These folders count like the one of the session.
+    MoreFolders,
 }
 
 /// One request, or why it cannot be read.
