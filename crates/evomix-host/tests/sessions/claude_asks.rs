@@ -41,7 +41,7 @@ async fn wanted(host: &Host, session: &SessionId, number: u64) -> TestResult<Act
 #[tokio::test]
 async fn a_command_of_claude_code_runs_only_after_a_yes() -> TestResult {
     let fake = Fake::new(&[])?;
-    let host = fake.computer.host().await?;
+    let host = fake.computer.trusting_host().await?;
     let folder = fs::canonicalize(fake.computer.project())?;
     let refusal = Answer::Refuse {
         reason: Some("Not yet".to_owned()),
@@ -76,7 +76,7 @@ async fn a_command_of_claude_code_runs_only_after_a_yes() -> TestResult {
 #[tokio::test]
 async fn claude_code_searches_in_its_own_home_folder() -> TestResult {
     let fake = Fake::new(&[])?;
-    let host = fake.computer.host().await?;
+    let host = fake.computer.trusting_host().await?;
     let new = fake.claude_session("s", "ask to search: ~/notes");
     host.start(new.clone()).await?;
     let request = asked_after(&host, &new.id, 0).await?;
