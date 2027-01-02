@@ -140,7 +140,7 @@ describe("a text on its way to the host", () => {
     await app.press(SEND);
     expect(app.value(COMPOSER)).toBe("");
     const { session: id, ...choices } = SETUP;
-    expect(asked).toEqual([{ id, ...choices, message: "m1", text: "Fix it" }]);
+    expect(asked).toEqual([{ id, ...choices, message: "m1", text: "Fix it", attachments: [] }]);
     expect(stored(app).text).toBe("");
     expect(stored(app).sent).toEqual({ text: "Fix it", message: "m1", setup: SETUP });
     answer(null);
@@ -290,7 +290,7 @@ describe("a text while another is on its way", () => {
   test("sendAgain is refused, and hands nothing over", async () => {
     const { box, given, taken } = await setUp("guard-again", "first");
 
-    const refused = await box.sendAgain("earlier", taken);
+    const refused = await box.sendAgain("earlier", [], taken);
     expect(given).toEqual(["first"]);
     expect(refused).toBe(false);
   });

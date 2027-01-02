@@ -11,13 +11,14 @@ const SCREENSHOT = new URL("./screenshot.png", import.meta.url).href;
 const TOO_LARGE = "The pictures of a message can have at most 100 MB together.";
 const UNREADABLE_DRAFT = "EvoMix cannot read your unsent message.";
 
+// A picture has a copy that the host made, and the tile shows the copy.
 const picture: Attachment = {
   id: "a1",
   kind: "picture",
   name: "Pasted picture.png",
   path: null,
   size: 70,
-  copy: null,
+  copy: SCREENSHOT,
 };
 const spec: Attachment = {
   id: "a1",
@@ -55,14 +56,22 @@ describe("pictures and files in a new session", () => {
   });
 
   test("a picture that is still being prepared keeps Start off", async () => {
+    const finishing: ((answer: unknown) => void)[] = [];
     const { app } = await openWith("Fix it", {
-      answers: { "Host.attachData": () => new Promise(() => {}) },
+      answers: {
+        // The host answers when the test says so. Until then the picture is being prepared.
+        "Host.attachData": () => new Promise((finish) => finishing.push(finish)),
+      },
     });
 
-    await app.paste(COMPOSER, { files: [SCREENSHOT] });
-    await waitUntil(() => app.texts().includes("Preparing…"));
+    try {
+      await app.paste(COMPOSER, { files: [SCREENSHOT] });
+      await waitUntil(() => finishing.length === 1 && app.texts().includes("Preparing…"));
 
-    expect(app.enabled(SEND)).toBe(false);
+      expect(app.enabled(SEND)).toBe(false);
+    } finally {
+      for (const finish of finishing) finish({ attachment: picture, problem: null });
+    }
   });
 
   test("a message of only a picture can start a session", async () => {

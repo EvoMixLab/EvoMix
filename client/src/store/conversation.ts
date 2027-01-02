@@ -120,7 +120,9 @@ export class OpenConversation {
     const last = entries.at(-1);
     if (!last || !isTrouble(last.kind)) return undefined;
     const before = entries.findLast(({ kind }) => kind === "message" || WORK.includes(kind));
-    return before?.kind === "message" ? { row: last.number, text: before.row().text } : undefined;
+    if (before?.kind !== "message") return undefined;
+    const { text, attachments } = before.row();
+    return { row: last.number, text, attachments };
   });
 
   #take(news: News) {

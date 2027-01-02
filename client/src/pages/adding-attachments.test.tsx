@@ -93,9 +93,11 @@ describe("files added to a message in a session", () => {
 
   test("Return does nothing while a file is still being prepared", async () => {
     const sent: unknown[][] = [];
+    const finishing: ((answer: unknown) => void)[] = [];
     const { app } = await openSession(NO_ROWS, {
       answers: {
-        "Host.attachFile": () => new Promise(() => {}),
+        // The host answers when the test says so. Until then the file is being prepared.
+        "Host.attachFile": () => new Promise((finish) => finishing.push(finish)),
         "Host.send": (...given: unknown[]) => {
           sent.push(given);
           return null;
@@ -103,13 +105,17 @@ describe("files added to a message in a session", () => {
       },
     });
 
-    await app.dropFiles(COMPOSER, [SPEC_FILE]);
-    await waitUntil(() => app.texts().includes("Preparing…"));
-    await app.type(COMPOSER, "Read it");
-    await app.submit(COMPOSER);
+    try {
+      await app.dropFiles(COMPOSER, [SPEC_FILE]);
+      await waitUntil(() => finishing.length === 1 && app.texts().includes("Preparing…"));
+      await app.type(COMPOSER, "Read it");
+      await app.submit(COMPOSER);
 
-    expect(app.enabled(SEND)).toBe(false);
-    expect(sent).toEqual([]);
+      expect(app.enabled(SEND)).toBe(false);
+      expect(sent).toEqual([]);
+    } finally {
+      for (const finish of finishing) finish({ attachment: spec, problem: null });
+    }
   });
 
   test("Remove takes an attachment out and tells the host that it is gone", async () => {

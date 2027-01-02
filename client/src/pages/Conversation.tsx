@@ -1,8 +1,9 @@
-import { announce, cleanup, effect, Text, View } from "nsh";
+import { announce, cleanup, effect, signal, Text, View } from "nsh";
 import type { ListRef } from "nsh";
 import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { SessionSummary } from "evomix-native";
+import { dropInto } from "../attachment-input";
 import { ConversationList } from "../components/ConversationList";
 import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
@@ -34,12 +35,19 @@ export function Conversation(props: ConversationProps) {
   const box = draftOf(id);
   const isSlow = takesLong(() => conversation.isRead() || conversation.gap() !== null);
   let list: ListRef | undefined;
-  const deliver = ({ message, text }: Draft) => Host.send(id, message, text);
+  const deliver = ({ message, text, attachments }: Draft) =>
+    Host.send(
+      id,
+      message,
+      text,
+      attachments.map((attachment) => attachment.id),
+    );
   const send = async (sending: Promise<boolean>) => {
     goToEnd(list);
     if (await sending) void conversation.follow();
   };
 
+  const dragging = signal(false);
   void conversation.earlier();
   // EvoMix can end after the host has stored a message, and before it has answered.
   effect(() => {
@@ -53,14 +61,24 @@ export function Conversation(props: ConversationProps) {
     void storeDrafts();
   });
   return (
-    <View class="flex-1">
+    <View
+      class="flex-1"
+      onFileDragEnter={() => dragging.set(true)}
+      onFileDragLeave={() => dragging.set(false)}
+      onFileDrop={(dropped) => {
+        dragging.set(false);
+        dropInto(box, dropped);
+      }}
+    >
       <SessionHeader session={props.session} />
       <ConversationList
         conversation={conversation}
         agent={agent()}
         isBusy={isAtWork(props.session.state) || isStopping(id)}
         isSending={box.isSending()}
-        onSendAgain={(text) => void send(box.sendAgain(text, deliver))}
+        onSendAgain={(text, attachments) =>
+          void send(box.sendAgain(text, attachments, deliver))
+        }
         listRef={(node) => (list = node)}
       />
       <If when={isSlow()}>
@@ -74,6 +92,7 @@ export function Conversation(props: ConversationProps) {
         state={props.session.state}
         isStopping={isStopping(id)}
         autoFocus={props.hasJustBegun}
+        dropHint={dragging() ? t("attachment.drop") : undefined}
         onSend={() => void send(box.send(deliver))}
         onStop={() => void stopAgent(id)}
         onPage={(to) => void turnPage(list, to)}

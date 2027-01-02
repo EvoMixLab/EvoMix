@@ -1,7 +1,13 @@
-import { cleanup, effect, Text, View } from "nsh";
+import { cleanup, effect, signal, Text, View } from "nsh";
 import { TitleBar } from "nsh/base";
 import { t } from "nsh/i18n";
+import { dropInto, pasteInto } from "../attachment-input";
 import { AgentMenu } from "../components/AgentMenu";
+import {
+  AttachButton,
+  ComposerAttachments,
+  hasFiles,
+} from "../components/ComposerAttachments";
 import { DraftNotices } from "../components/DraftNotices";
 import { FolderMenu } from "../components/FolderMenu";
 import { ModelMenu } from "../components/ModelMenu";
@@ -20,8 +26,17 @@ export function NewSession() {
     queueMicrotask(() => box.settle(hasArrived));
   });
   cleanup(() => void storeDrafts());
+  const dragging = signal(false);
   return (
-    <View class="flex-1">
+    <View
+      class="flex-1"
+      onFileDragEnter={() => dragging.set(true)}
+      onFileDragLeave={() => dragging.set(false)}
+      onFileDrop={(dropped) => {
+        dragging.set(false);
+        dropInto(box, dropped);
+      }}
+    >
       <TitleBar class="h-12" />
       <View class="flex-1 items-center justify-center px-10 pb-12">
         <View class="w-full max-w-2xl gap-4">
@@ -40,8 +55,13 @@ export function NewSession() {
                 onChange={(text) => box.change({ text })}
                 onSend={() => void start()}
                 canSend={canStart()}
+                hasMore={hasFiles(box)}
+                above={hasFiles(box) ? <ComposerAttachments box={box} /> : undefined}
+                onPaste={(pasted) => pasteInto(box, pasted)}
+                dropHint={dragging() ? t("attachment.drop") : undefined}
                 leading={
                   <View class="shrink flex-row flex-wrap items-center">
+                    <AttachButton box={box} />
                     <FolderMenu />
                     <AgentMenu />
                     <ModelMenu />

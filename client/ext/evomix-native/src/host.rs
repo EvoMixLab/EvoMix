@@ -4,6 +4,7 @@ use std::{env, io};
 use evomix_host::{MessageId, SessionId, StoreError};
 use nsh_core::prelude::*;
 
+use crate::attach::{self, Attached};
 use crate::background::{attempt, in_background, until_stopped};
 use crate::problem::{Problem, ProblemCode};
 use crate::types::{AgentKind, AgentsAnswer, ModelsAnswer, NewSession, SessionSummary};
@@ -84,12 +85,44 @@ impl Host {
 
     /// Stores a message, and starts the agent if it is not running. Called again with the same
     /// message, it does nothing.
-    pub async fn send(session: String, message: String, text: String) -> Option<Problem> {
+    pub async fn send(
+        session: String,
+        message: String,
+        text: String,
+        attachments: Vec<String>,
+    ) -> Option<Problem> {
         let session = SessionId(session);
         let message = MessageId(message);
-        ask(|host| async move { host.send(&session, message, &text, &[]).await })
+        ask(|host| async move { host.send(&session, message, &text, &attachments).await })
             .await
             .err()
+    }
+
+    /// Adds a file or a folder that the person has chosen, dropped or pasted. It is named by its
+    /// path, or by a `file:` address.
+    pub async fn attach_file(file: String) -> Attached {
+        attach::from_file(file).await
+    }
+
+    /// Adds a picture or other data that has no file of its own, such as one from the clipboard.
+    pub async fn attach_data(name: String, data: Vec<u8>) -> Attached {
+        attach::from_data(name, data).await
+    }
+
+    /// Takes an attachment out of its message, which has not been sent, and removes its copy.
+    pub async fn detach(attachment: String) -> Option<Problem> {
+        attach::detach(attachment).await
+    }
+
+    /// Removes what earlier runs have left, except the attachments that the ids name, which drafts
+    /// still have.
+    pub async fn keep_attachments(ids: Vec<String>) -> Vec<Problem> {
+        attach::keep(ids).await
+    }
+
+    /// Removes the copies of the attachments of sessions that have been deleted.
+    pub async fn clean_attachments() -> Vec<Problem> {
+        attach::clean().await
     }
 
     /// Stops the agent of a session, and returns when it is gone.

@@ -148,7 +148,11 @@
   },
   "draft": {
     "full": "EvoMix cannot keep this text until you send it.",
-    "fullText": "The space for unsent text is full. Send it, or make it shorter."
+    "fullText": "The space for unsent text is full. Send it, or make it shorter.",
+    "unreadable": "EvoMix cannot read your unsent message.",
+    "unreadableText": "A newer version of EvoMix may have written it, or the file is damaged.",
+    "attachmentsUnreadable": "EvoMix cannot read the attachments of this message.",
+    "attachmentsUnreadableText": "The text is kept. The attachments will not be sent."
   },
   "refusal": {
     "database": "EvoMix could not save your message, so the agent did not get it.",
@@ -439,6 +443,20 @@
     "folder": "Folder",
     "file": "File",
     "megabytes": "%{number} MB",
-    "gigabytes": "%{number} GB"
+    "gigabytes": "%{number} GB",
+    "attach": "Attach Files",
+    "menu": "Attach Files…",
+    "drop": "Drop to add to your message",
+    "pastedPicture": "Pasted picture",
+    "pastedText": "Pasted text.txt",
+    "notAdded": "Some attachments were not added.",
+    "notTidied": "EvoMix could not tidy up the attachments.",
+    "missing": "%{name} is not there.",
+    "large": "%{name} is too large to add.",
+    "count": "A message can have at most 50 attachments.",
+    "total": "The pictures of a message can have at most 100 MB together.",
+    "removeFailed": "EvoMix could not remove %{name}.",
+    "leftovers": "EvoMix cannot look for old attachments, so none were removed.",
+    "generic": "%{name}: %{reason}"
   }
 }

@@ -2,8 +2,8 @@ use std::io;
 use std::path::Path;
 
 use evomix_host::{
-    EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError, TrustError,
-    Unsendable,
+    AttachError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError,
+    TrustError, Uncleaned, Unsendable,
 };
 use nsh_core::prelude::*;
 
@@ -25,6 +25,9 @@ pub struct Problem {
     /// With `notTrusted`: the root of the Git repository around the folder, if it is another folder.
     #[prop(nullable)]
     pub repository: Option<String>,
+    /// With a message: the attachment that the problem is about, if it is one.
+    #[prop(nullable)]
+    pub attachment: Option<String>,
 }
 
 /// What can go wrong between the screens and the host.
@@ -44,6 +47,28 @@ pub enum ProblemCode {
     AttachmentRemove,
     /// What earlier runs left in the attachments cannot be looked for, so nothing is removed.
     AttachmentLeftovers,
+    /// Nothing is at the path of the file that is to be added.
+    AttachmentMissing,
+    /// The file cannot be opened or read.
+    AttachmentAccess,
+    /// The disk does not answer in time, so EvoMix stopped waiting for the file.
+    AttachmentSlow,
+    /// It is neither a file nor a folder that can be attached, such as a whole disk.
+    AttachmentKind,
+    /// Its path has characters that cannot be passed on to an agent.
+    AttachmentName,
+    /// A picture or a file is too large to be added.
+    AttachmentLarge,
+    /// A picture cannot be read, so it is damaged.
+    AttachmentDamaged,
+    /// A message has more attachments than it can have.
+    AttachmentCount,
+    /// The pictures of a message are too large together.
+    AttachmentTotal,
+    /// A copy of the attachment cannot be written, or its record cannot be saved.
+    AttachmentStore,
+    /// The folder of the copies is a symbolic link, which EvoMix does not follow.
+    AttachmentLink,
     /// The folder for a session cannot be opened.
     Folder,
     /// Nobody has said yes to the folder.
@@ -69,6 +94,7 @@ impl Problem {
             path,
             reason,
             repository: None,
+            attachment: None,
         }
     }
 
@@ -76,6 +102,26 @@ impl Problem {
         let is_private = reason.raw_os_error() == Some(NOT_PERMITTED);
         let reason = (!is_private).then(|| reason.to_string());
         Self::new(ProblemCode::Folder, Some(path), reason)
+    }
+
+    /// A file that could not be added to a message. `name` is what the screens show of it.
+    pub fn adding(name: &str, error: AttachError) -> Self {
+        let code = code_of(&error);
+        Self::new(code, Some(Path::new(name)), Some(error.to_string()))
+    }
+}
+
+fn code_of(error: &AttachError) -> ProblemCode {
+    match error {
+        AttachError::Missing => ProblemCode::AttachmentMissing,
+        AttachError::Access(_) => ProblemCode::AttachmentAccess,
+        AttachError::Slow => ProblemCode::AttachmentSlow,
+        AttachError::Kind => ProblemCode::AttachmentKind,
+        AttachError::Name => ProblemCode::AttachmentName,
+        AttachError::LargePicture | AttachError::LargeData => ProblemCode::AttachmentLarge,
+        AttachError::Damaged => ProblemCode::AttachmentDamaged,
+        AttachError::Copy(_) | AttachError::Store(_) => ProblemCode::AttachmentStore,
+        AttachError::Link => ProblemCode::AttachmentLink,
     }
 }
 
@@ -149,9 +195,25 @@ impl From<SendError> for Problem {
 }
 
 impl From<Unsendable> for Problem {
-    /// The screens attach nothing yet.
-    fn from(reason: Unsendable) -> Self {
-        Self::new(ProblemCode::Database, None, Some(reason.to_string()))
+    fn from(unsendable: Unsendable) -> Self {
+        let text = unsendable.to_string();
+        match unsendable {
+            Unsendable::TooMany => Self::new(ProblemCode::AttachmentCount, None, Some(text)),
+            Unsendable::TooLarge => Self::new(ProblemCode::AttachmentTotal, None, Some(text)),
+            Unsendable::One { id, reason } => Self {
+                attachment: Some(id),
+                ..Self::new(code_of(&reason), None, Some(text))
+            },
+        }
+    }
+}
+
+impl From<Uncleaned> for Problem {
+    fn from(uncleaned: Uncleaned) -> Self {
+        Self {
+            attachment: uncleaned.attachment,
+            ..Self::from(uncleaned.reason)
+        }
     }
 }
 

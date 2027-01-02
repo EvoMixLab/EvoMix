@@ -38,6 +38,11 @@ export const NO_HOST = {
   "Host.send": null,
   "Host.stop": null,
   "Host.close": async () => null,
+  "Host.attachFile": { attachment: null, problem: null },
+  "Host.attachData": { attachment: null, problem: null },
+  "Host.detach": null,
+  "Host.keepAttachments": [],
+  "Host.cleanAttachments": [],
 };
 
 const NO_ROWS: Part = { rows: [], more: false, problem: null };
@@ -64,7 +69,7 @@ export async function openServerPage(options: OpenOptions = {}) {
 
 /** What the host answers when something does not work. */
 export function problem(code: ProblemCode, path: string | null, reason?: string): Problem {
-  return { code, path, reason: reason ?? null, repository: null };
+  return { code, path, reason: reason ?? null, repository: null, attachment: null };
 }
 
 /** Fails rather than waits forever, so a host that never answers shows as a failed test. */

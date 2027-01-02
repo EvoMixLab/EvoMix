@@ -158,10 +158,14 @@ fn what_the_host_refuses_comes_back() -> TestResult {
     let world = World::new(&[])?;
     let mut app = world.start()?;
     choose_folder(&mut app, &world)?;
-    let long = "x\n".repeat(600_000);
-    let mut content = PasteEvent::default();
-    content.text.clone_from(&long);
-    app.paste(COMPOSER, &content)?;
+    // A paste of more than a million characters becomes a file, so the text comes in two parts.
+    let part = "x\n".repeat(300_000);
+    let long = part.repeat(2);
+    for _ in 0..2 {
+        let mut content = PasteEvent::default();
+        content.text.clone_from(&part);
+        app.paste(COMPOSER, &content)?;
+    }
     app.press(SEND)?;
     app.expect("text:This message is too long for Codex.")?;
     assert!(written(&app)? == Some(long.as_str()));

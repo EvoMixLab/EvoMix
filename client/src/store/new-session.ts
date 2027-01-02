@@ -45,7 +45,11 @@ export function choose(change: Partial<Choices>) {
 
 /** Whether the session could start, apart from its text. */
 export const canStart = () =>
-  areKnown() && !box.isSending() && folder() !== null && agent() !== null;
+  areKnown() &&
+  !box.isSending() &&
+  box.files.preparing().length === 0 &&
+  folder() !== null &&
+  agent() !== null;
 
 /** Starts the session and shows it. */
 export async function start() {
@@ -55,8 +59,13 @@ export async function start() {
   if (!chosen?.agent || chosen.folder === null) return;
   const { session: id, model: choice } = chosen;
   const begun = { id, agent: chosen.agent, folder: chosen.folder, model: choice?.id ?? null };
-  const hasBegun = await box.send(({ text, message }) =>
-    Host.start({ ...begun, message, text }),
+  const hasBegun = await box.send(({ text, message, attachments }) =>
+    Host.start({
+      ...begun,
+      message,
+      text,
+      attachments: attachments.map((attachment) => attachment.id),
+    }),
   );
   if (hasBegun && untracked(page).name === "new") {
     show({ name: "session", id, hasJustBegun: true });
