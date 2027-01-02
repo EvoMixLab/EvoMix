@@ -1,5 +1,5 @@
 // Copyright © 2025 and 2026 Unicode®, Inc.
-// For terms of use and license, see https://www.unicode.org/terms_of_use.html (SPDX: Unicode-3.0).
+// For terms of use and license, see LICENSE-unicode in this directory (SPDX: Unicode-3.0).
 // Modified: transcribed into these tables from Unicode's emoji-sequences, emoji-zwj-sequences,
 // emoji-variation-sequences and emoji-test files, versions 17.0 and 18.0. JOINED also has 511
 // sequences that none of these files lists, because both macOS versions draw each as one picture.
