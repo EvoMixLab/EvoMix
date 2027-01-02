@@ -6,9 +6,11 @@ import { size, tenths } from "./format";
 /** A picture that has a copy to show, in a frame or large. */
 export type PictureAttachment = Attachment & { copy: string };
 
-const ENDING = /\.([A-Za-z0-9]{1,5})$/;
+const ENDING = /\.([\p{L}\p{N}]{1,5})$/u;
 const MEGABYTE = 1_000_000;
 const GIGABYTE = 1_000_000_000;
+// From here on, tenths of a megabyte would round up to 1,000.0 MB, so the gigabyte is shown.
+const GIGABYTE_FROM = 999_950_000;
 
 /** "PNG, 1.5 MB", "PDF, 119 KB", "File, 2 KB" or "Folder": what a tile says under its name. */
 export function about(attachment: Attachment): string {
@@ -25,7 +27,7 @@ function kindOf(name: string): string {
 }
 
 function sizeOf(bytes: number): string {
-  if (bytes >= GIGABYTE) return t("attachment.gigabytes", { number: tenths(bytes / GIGABYTE) });
+  if (bytes >= GIGABYTE_FROM) return t("attachment.gigabytes", { number: tenths(bytes / GIGABYTE) });
   if (bytes >= MEGABYTE) return t("attachment.megabytes", { number: tenths(bytes / MEGABYTE) });
   return size(bytes);
 }

@@ -3,6 +3,7 @@ import { cleanup, Image, keymap, signal, Text, View } from "nsh";
 import type { ViewRef } from "nsh";
 import { Button as BaseButton } from "nsh/base";
 import { t } from "nsh/i18n";
+import { visibleName } from "../file-name";
 import { Icon } from "./icon";
 import { quick } from "./motion";
 
@@ -151,14 +152,11 @@ export function useBroken(picture: () => string | undefined) {
   };
 }
 
-/** With these, `exe.jpg` could be the end of a name that people read as `gpj.exe`. */
-const TRICKS = /[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu;
-
 /** A name on one line. If it is too long, its ending stays, because that says what the file is. */
 export function FileName(props: { name: string; class: string }) {
   return (
     <Text class={`truncate ${props.class}`} style={{ textOverflow: "ellipsis-middle" }}>
-      {props.name.replace(TRICKS, "")}
+      {visibleName(props.name)}
     </Text>
   );
 }

@@ -113,6 +113,8 @@ pub struct NewSession {
     pub message: String,
     /// What the agent should do.
     pub text: String,
+    /// The identifiers of the attachments of the message, in order.
+    pub attachments: Vec<String>,
 }
 
 /// Whether a person can use an agent.
@@ -186,7 +188,7 @@ impl From<NewSession> for host::NewSession {
             model: new.model,
             message: MessageId(new.message),
             text: new.text,
-            attachments: Vec::new(),
+            attachments: new.attachments,
         }
     }
 }

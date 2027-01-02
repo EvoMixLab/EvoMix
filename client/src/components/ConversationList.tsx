@@ -2,6 +2,7 @@ import { ArrowDown } from "lucide";
 import { computed, effect, List, signal, untracked, View } from "nsh";
 import type { ListRef, ScrollEvent, Size } from "nsh";
 import { t } from "nsh/i18n";
+import type { Attachment } from "evomix-native";
 import type { OpenConversation } from "../store/conversation";
 import { isBelow } from "../store/rows";
 import type { Rows } from "../store/rows";
@@ -19,7 +20,7 @@ export interface ConversationListProps {
   isBusy: boolean;
   /** Whether a text is on its way to the host. */
   isSending: boolean;
-  onSendAgain: (text: string) => void;
+  onSendAgain: (text: string, attachments: readonly Attachment[]) => void;
   listRef: (list: ListRef) => void;
 }
 
@@ -47,7 +48,9 @@ export function ConversationList(props: ConversationListProps) {
   });
   const sendAgain = (number: number) => {
     const last = props.isBusy ? undefined : unanswered();
-    return last?.row === number ? () => props.onSendAgain(last.text) : undefined;
+    return last?.row === number
+      ? () => props.onSendAgain(last.text, last.attachments)
+      : undefined;
   };
   return (
     <View class="flex-1">

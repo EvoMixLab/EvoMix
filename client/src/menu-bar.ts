@@ -1,6 +1,8 @@
 import { cleanup, computed, effect, keymap, lifecycle, untracked } from "nsh";
 import { Menu } from "nsh/desktop";
 import { t } from "nsh/i18n";
+import { chooseFiles } from "./attachment-input";
+import { draftOf } from "./store/drafts";
 import { reopenWindow } from "./store/quitting";
 import { decision, isCovered } from "./store/requests";
 import { canStop, page, session, show, stopAgent } from "./store/sessions";
@@ -17,6 +19,14 @@ export function showMenus() {
     const open = current.name === "session" ? session(current.id) : undefined;
     return open && canStop(open) ? open.id : null;
   });
+  /** The message that the chosen files go to. Nothing goes while its storage is still read. */
+  const target = computed(() => {
+    const current = page();
+    const sessionId =
+      current.name === "new" ? null : current.name === "session" ? current.id : undefined;
+    if (sessionId === undefined) return undefined;
+    return draftOf(sessionId).draft() === undefined ? undefined : { session: sessionId };
+  });
   const isInView = () => lifecycle() !== "background" && !isCovered();
   /** What the person can decide. */
   const decidable = computed(() => (isInView() ? decision() : null));
@@ -27,6 +37,7 @@ export function showMenus() {
   cleanup(keymap.bind(keys, { when: "always" }));
   effect(() => {
     const id = stoppable();
+    const attach = target();
     const buttons = decidable();
     Menu.setApplicationMenu([
       {
@@ -45,6 +56,14 @@ export function showMenus() {
       {
         label: t("menuBar.session"),
         submenu: [
+          {
+            label: t("attachment.menu"),
+            shortcut: "mod+shift+a",
+            disabled: attach === undefined,
+            onSelect: () => {
+              if (attach !== undefined) void chooseFiles(draftOf(attach.session).files);
+            },
+          },
           {
             label: t("session.stopAgent"),
             shortcut: "mod+.",

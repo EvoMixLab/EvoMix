@@ -236,7 +236,11 @@
   },
   "draft": {
     "full": "EvoMix cannot keep this text until you send it.",
-    "fullText": "The space for unsent text is full. Send it, or make it shorter."
+    "fullText": "The space for unsent text is full. Send it, or make it shorter.",
+    "unreadable": "EvoMix cannot read your unsent message.",
+    "unreadableText": "A newer version of EvoMix may have written it, or the file is damaged. If you write or choose something here, it is lost.",
+    "attachmentsUnreadable": "EvoMix cannot read the attachments of this message.",
+    "attachmentsUnreadableText": "The text is kept. A newer version of EvoMix may have written them. If you change, choose or send something here, they are lost."
   },
   "refusal": {
     "database": "EvoMix could not save your message, so the agent did not get it.",
@@ -528,6 +532,31 @@
     "folder": "Folder",
     "file": "File",
     "megabytes": "%{number} MB",
-    "gigabytes": "%{number} GB"
+    "gigabytes": "%{number} GB",
+    "attach": "Attach Files",
+    "menu": "Attach Files…",
+    "drop": "Drop to add to your message",
+    "added": "%{name} added to your message.",
+    "removed": "%{name} removed from your message.",
+    "pastedPicture": "Pasted picture",
+    "pastedText": "Pasted text.txt",
+    "notAddedMany": "%{count} attachments were not added.",
+    "missing": "\"%{name}\" is no longer there. Put it back, or take it out of your message.",
+    "cannotOpen": "EvoMix cannot open \"%{name}\".",
+    "cannotChoose": "EvoMix cannot open the files you chose.",
+    "slow": "EvoMix cannot open \"%{name}\" yet. It is still being downloaded, or its disk does not answer. Try again in a moment.",
+    "kind": "EvoMix cannot attach \"%{name}\". Files and folders can be attached, but not the whole disk.",
+    "name": "An agent cannot open \"%{name}\" by its name. Its name, or that of a folder around it, has a line break or another character that cannot be passed on. Rename it, and then add it again.",
+    "largePicture": "\"%{name}\" is too large. EvoMix takes pictures of up to 50 MB and 120 megapixels.",
+    "notSaved": "\"%{name}\" is too large. Save it as a file first, and then add the file.",
+    "damaged": "EvoMix cannot read the picture \"%{name}\". It may be damaged.",
+    "count": "A message can have 50 attachments. Send the rest in another message, or attach their folder.",
+    "total": "These pictures are too large for one message. Together they can have 100 MB. Send them in several messages.",
+    "notKept": "EvoMix could not keep \"%{name}\".",
+    "link": "EvoMix could not keep \"%{name}\". The folder of the copies is a link, and EvoMix does not change what a link points to. Put the folder itself in the place of the link, and add the picture again.",
+    "removeTaken": "EvoMix could not remove its copy of \"%{name}\". It is no longer in your message.",
+    "oldOne": "EvoMix could not remove 1 old copy.",
+    "oldMany": "EvoMix could not remove %{count} old copies.",
+    "leftovers": "EvoMix could not look for old copies."
   }
 }

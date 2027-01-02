@@ -1,32 +1,16 @@
 import { signal, Storage, untracked } from "nsh";
 import type { Accessor } from "nsh";
-import { randomUUID } from "crypto";
-import type { AgentKind, Model, Problem } from "evomix-native";
+import type { Attachment, Problem } from "evomix-native";
+import { openFiles } from "./draft-files";
+import type { Files } from "./draft-files";
+import { named, readStored, together } from "./draft-read";
+import type { Draft, Entry, Unreadable } from "./draft-read";
 import { mistake } from "./mistake";
 import { withTrust } from "./trust";
 
+export type { Choices, Draft, Setup } from "./draft-read";
+
 const PAUSE = 300;
-
-/** What a person writes for an agent, before the host has it. */
-export interface Draft {
-  text: string;
-  /** Names the message. Any other text gets another name, so that no message is ever sent twice. */
-  message: string;
-  /** Only for a session that has not begun. */
-  setup?: Setup;
-}
-
-export interface Setup extends Choices {
-  /** Names the session. Changes together with the name of the message. */
-  session: string;
-}
-
-export interface Choices {
-  folder: string | null;
-  agent: AgentKind | null;
-  /** Without one, the agent's own configuration decides. */
-  model: Model | null;
-}
 
 /** Asks the host to take a draft. */
 type Attempt = (draft: Draft) => Promise<Problem | null>;
@@ -38,12 +22,12 @@ export interface DraftBox {
   /** Stored 300 ms after the last change. */
   change: (change: Partial<Omit<Draft, "message">>) => void;
   /**
-   * Empties the composer and hands its text to the host. After a refusal the text comes back, above
-   * what was typed since, and this returns false.
+   * Empties the composer and hands its text and files to the host. After a refusal they come back,
+   * above what was typed since, and this returns false.
    */
   send: (attempt: Attempt) => Promise<boolean>;
-  /** Hands over a text from the conversation, and leaves the composer as it is. */
-  sendAgain: (text: string, attempt: Attempt) => Promise<boolean>;
+  /** Hands over a text from the conversation with its files, and leaves the composer as it is. */
+  sendAgain: (text: string, attachments: readonly Attachment[], attempt: Attempt) => Promise<boolean>;
   /** A text is on its way to the host, and the next one waits. */
   isSending: Accessor<boolean>;
   /** Why the host has refused the last text. */
@@ -56,6 +40,10 @@ export interface DraftBox {
   store: () => Promise<void>;
   /** Whether the storage has no room for the draft. */
   isFull: Accessor<boolean>;
+  /** What of the stored draft could not be read. Nothing is written over it until the text changes. */
+  unreadable: Accessor<Unreadable | null>;
+  /** The files of the message: added, removed and being prepared. */
+  files: Files;
 }
 
 const boxes = new Map<string, DraftBox>();
@@ -75,23 +63,18 @@ export async function storeDrafts() {
   return all.every((box) => !untracked(box.isFull));
 }
 
-/** What is stored for one composer. */
-interface Entry {
-  /** What it holds. */
-  typed: Draft;
-  /** What it held before. The host has been asked to take it, and has not answered. */
-  sent?: Draft;
-  /** The answer never comes, because EvoMix has ended since. */
-  isInDoubt?: boolean;
-}
-
 function openBox(key: string, isNew: boolean): DraftBox {
   const entry = signal<Entry | undefined>(undefined);
   const problem = signal<Problem | null>(null);
   const isSending = signal(false);
   const slot = openSlot(key, () => untracked(entry));
+  const draft = () => (entry()?.isInDoubt ? undefined : entry()?.typed);
+  const files = openFiles({
+    draft,
+    change: (change) => box.change(change),
+  });
 
-  void Storage.getItem(key).then((stored) => entry.set(read(stored, isNew)));
+  void Storage.getItem(key).then((stored) => entry.set(readStored(stored, isNew)));
   const handOver = async (sent: Draft, attempt: Attempt) => {
     isSending.set(true);
     problem.set(null);
@@ -102,18 +85,21 @@ function openBox(key: string, isNew: boolean): DraftBox {
     problem.set(refusal?.code === "notTrusted" ? null : refusal);
     return refusal;
   };
-  return {
-    draft: () => (entry()?.isInDoubt ? undefined : entry()?.typed),
+  const box: DraftBox = {
+    draft,
     doubtful: () => (entry()?.isInDoubt ? entry()?.sent : undefined),
     problem,
     isSending,
     isFull: slot.isFull,
+    unreadable: () => entry()?.unreadable ?? null,
+    files,
     store: slot.flush,
     async send(attempt) {
       const now = untracked(entry);
-      if (!now || untracked(isSending)) return false;
+      if (!now || untracked(isSending) || untracked(files.preparing).length > 0) return false;
       const sent = now.typed;
-      const emptied = named({ ...sent, text: "" });
+      const emptied = named({ ...sent, text: "", attachments: [] });
+      files.clear();
       entry.set({ typed: emptied, sent });
       const refusal = await handOver(sent, attempt);
       const typed = untracked(entry)?.typed ?? emptied;
@@ -124,9 +110,9 @@ function openBox(key: string, isNew: boolean): DraftBox {
       void slot.store();
       return refusal === null;
     },
-    async sendAgain(text, attempt) {
+    async sendAgain(text, attachments, attempt) {
       if (untracked(isSending)) return false;
-      return (await handOver(named({ text }), attempt)) === null;
+      return (await handOver(named({ text, attachments: [...attachments] }), attempt)) === null;
     },
     settle(hasArrived) {
       const now = untracked(entry);
@@ -138,22 +124,16 @@ function openBox(key: string, isNew: boolean): DraftBox {
       const now = untracked(entry);
       if (!now) return;
       if (change.setup) problem.set(null);
-      entry.set({ ...now, typed: named({ ...now.typed, ...change }) });
+      entry.set({ ...now, typed: named({ ...now.typed, ...change }), unreadable: undefined });
       slot.storeSoon();
     },
   };
+  return box;
 }
 
-/** The text that was sent stands above what was typed since. */
-function together(sent: Draft, typed: Draft): Draft {
-  return named({ ...typed, text: [sent.text, typed.text].filter(Boolean).join("\n") });
-}
-
-/** Gives a text, and the session that it begins, names of their own. */
-function named({ text, setup }: { text: string; setup?: Choices }): Draft {
-  const draft = { text, message: randomUUID() };
-  return setup ? { ...draft, setup: { ...setup, session: randomUUID() } } : draft;
-}
+/** A draft without files is stored as it was before files could be added: without a list of them. */
+const toStorage = (draft: Draft) =>
+  draft.attachments.length > 0 ? draft : { ...draft, attachments: undefined };
 
 /** One entry of the app's storage. */
 function openSlot(key: string, current: () => Entry | undefined) {
@@ -164,11 +144,12 @@ function openSlot(key: string, current: () => Entry | undefined) {
     clearTimeout(timer);
     timer = undefined;
     const now = current();
-    if (!now) return;
+    // A draft that this version cannot read stays as it is until its text changes.
+    if (!now || now.unreadable) return;
     const { typed, sent } = now;
     try {
-      const isEmpty = typed.text === "" && !typed.setup && !sent;
-      const content = JSON.stringify({ ...typed, sent });
+      const isEmpty = typed.text === "" && !typed.setup && !sent && typed.attachments.length === 0;
+      const content = JSON.stringify({ ...toStorage(typed), sent: sent && toStorage(sent) });
       await (isEmpty ? Storage.removeItem(key) : Storage.setItem(key, content));
       isFull.set(false);
     } catch {
@@ -188,46 +169,3 @@ function openSlot(key: string, current: () => Entry | undefined) {
     flush: () => (timer === undefined && !untracked(isFull) ? newest : store()),
   };
 }
-
-/** Another version of the app can have written it. Nobody loses a text because of that. */
-function read(stored: string | null, isNew: boolean): Entry {
-  const all = entries(parsed(stored));
-  const typed = readDraft(all, isNew);
-  const sent = entries(all.sent);
-  return isText(sent.text) ? { typed, sent: readDraft(sent, isNew), isInDoubt: true } : { typed };
-}
-
-function readDraft(stored: Record<string, unknown>, isNew: boolean): Draft {
-  const { text: written, message, setup } = stored;
-  const text = isText(written) ? written : "";
-  if (!isNew) return isText(message) ? { text, message } : named({ text });
-  const [choices, { session }] = [readChoices(setup), entries(setup)];
-  return isText(message) && isText(session)
-    ? { text, message, setup: { session, ...choices } }
-    : named({ text, setup: choices });
-}
-
-function readChoices(stored: unknown): Choices {
-  const { folder, agent, model } = entries(stored);
-  const known = agent === "codex" || agent === "claudeCode" ? agent : null;
-  // The models of an agent that this version does not know are of no use.
-  const { id, name } = entries(known && model);
-  return {
-    folder: isText(folder) ? folder : null,
-    agent: known,
-    model: isText(id) && isText(name) ? { id, name } : null,
-  };
-}
-
-function parsed(stored: string | null): unknown {
-  try {
-    return JSON.parse(stored ?? "null");
-  } catch {
-    return null;
-  }
-}
-
-const isText = (value: unknown): value is string => typeof value === "string";
-
-/** Whatever it is, reading one of its entries does not fail. */
-const entries = (value: unknown): Record<string, unknown> => Object(value ?? {});

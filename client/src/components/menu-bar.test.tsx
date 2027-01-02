@@ -27,14 +27,21 @@ test("the menus tell the keys", async () => {
 
   expect(items).toEqual([
     ["File", "New Session mod+n"],
-    ["Session", "Stop Agent mod+.", "Allow Once mod+alt+enter", "Refuse mod+alt+backspace"],
+    [
+      "Session",
+      "Attach Files… mod+shift+a",
+      "Stop Agent mod+.",
+      "Allow Once mod+alt+enter",
+      "Refuse mod+alt+backspace",
+    ],
   ]);
 });
 
 test("Stop Agent is on only while the agent of the open session can be stopped", async () => {
   const sessions = [session({ running: true }), session({ id: "s2", title: "Rename the page" })];
   const { app, tell, menus } = await openWithMenus(sessions);
-  const isOff = () => menus()[1]?.submenu?.[0]?.disabled;
+  // Found by its label: Attach Files… is the first item of the Session menu now.
+  const isOff = () => menus()[1]?.submenu?.find((item) => item.label === "Stop Agent")?.disabled;
   expect(isOff()).toBe(true);
 
   await app.press("role:treeitem[/^Rename the page/]");
@@ -66,8 +73,9 @@ test("the menu Session says what the buttons of the open request say", async () 
     { 2: command({ offers: [sameCommand] }) },
     { modules },
   );
+  // Attach Files… and Stop Agent come first in the Session menu; the two buttons follow them.
   const items = () =>
-    shown[1]!.submenu!.slice(1).map(({ label, disabled }) => [label, Boolean(disabled)]);
+    shown[1]!.submenu!.slice(2).map(({ label, disabled }) => [label, Boolean(disabled)]);
 
   await app.waitUntil(() => !items()[0]![1]);
   expect(items()).toEqual([["Allow Once", false], ["Refuse", false]]);

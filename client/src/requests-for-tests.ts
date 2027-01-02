@@ -84,11 +84,14 @@ export async function stepBack(app: App, stops: number) {
   for (let stop = 0; stop < stops; stop++) await app.keyboard.press("shift+tab");
 }
 
-/** New Session stands before the list, Stop at the end of the window, and the text field before it. */
-export const reachComposer = (app: App) => stepBack(app, 3);
+/**
+ * New Session stands before the list, Stop at the end of the window, the paperclip before it, and
+ * the text field before that.
+ */
+export const reachComposer = (app: App) => stepBack(app, 4);
 
 /** The button that allows stands right before the text field. */
-export const reachAllow = (app: App) => stepBack(app, 4);
+export const reachAllow = (app: App) => stepBack(app, 5);
 
 interface PanelOptions extends ScreenOptions {
   /** The requests that are open at first. Without it, all of them. */
