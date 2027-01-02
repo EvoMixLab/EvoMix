@@ -1,7 +1,6 @@
 //! Finds what nobody can see in a text, so that it cannot look different from what it is.
 
 mod emoji;
-mod flags;
 #[cfg(test)]
 mod tests;
 
