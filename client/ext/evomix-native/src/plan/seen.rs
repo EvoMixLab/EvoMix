@@ -2,7 +2,7 @@
 
 use nsh_base::text_view::{Block, CodeBlock, Document, Inline, ListItem, Table, TableCell};
 
-use super::source::Source;
+use super::source::{Added, Source};
 
 /// So wide, in points, is a plan in the smallest window.
 const ROOM: usize = 288;
@@ -12,35 +12,40 @@ const COLUMN: usize = 48;
 /// So far to the right begins what is in a list, and so much further for each digit more of a number.
 const LIST: usize = 21;
 const DIGIT: usize = 11;
+const DIGITS: [char; 10] = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
 
 /// Why people would not see all of a plan.
-enum Lost {
+pub enum Lost {
     /// The next sign is gone. With a "\" in front of it, it would stay.
     Sign,
-    /// A "\" does not bring back what is missing, such as room for a table.
+    /// The next line is a part of the list or the table above it. With an empty line in front of it,
+    /// it would not be.
+    Line,
+    /// Nothing in front of it brings back what is missing, such as room for a table.
     Form,
 }
 
-type Seen = Result<(), Lost>;
+pub type Seen = Result<(), Lost>;
 
 /// Whether people see all of a plan. They know the signs of headings, lists, code, tables, lines and
-/// bold words from how these look. Returns the places of other signs that are gone, as far as it has
-/// come.
-pub fn shows_all(plan: &str, document: &Document) -> Result<(), Vec<usize>> {
+/// bold words from how these look. Returns what the plan needs to keep others, as far as it has come.
+pub fn shows_all(plan: &str, document: &Document) -> Result<(), Vec<Added>> {
     let mut source = Source::new(plan);
     let seen = source.document(document);
-    if matches!(seen, Err(Lost::Sign)) {
-        source.miss_next();
+    match seen {
+        Err(Lost::Sign) => source.miss_next(),
+        Err(Lost::Line) => source.part_line(),
+        Ok(()) | Err(Lost::Form) => {}
     }
-    let gone = source.gone();
-    if seen.is_ok() && gone.is_empty() {
+    let added = source.added();
+    if seen.is_ok() && added.is_empty() {
         Ok(())
     } else {
-        Err(gone)
+        Err(added)
     }
 }
 
-/// Each part of the document takes what it comes from.
+/// Each block of the document takes what it comes from.
 impl Source<'_> {
     fn document(&mut self, document: &Document) -> Seen {
         self.blocks(&document.blocks, 0)?;
@@ -78,8 +83,10 @@ impl Source<'_> {
 
     fn heading(&mut self, content: &[Inline]) -> Seen {
         self.pass_blanks();
+        // Without words there is nothing to see.
+        sign(!content.is_empty())?;
         let has_sign = self.pass(&['#']) > 0;
-        self.inlines(content)?;
+        self.bold_text(content)?;
         if !has_sign {
             self.begin_block();
             self.pass(&['=', '-']);
@@ -94,25 +101,42 @@ impl Source<'_> {
         let inset = inset + LIST + digits * DIGIT;
         items.iter().enumerate().try_for_each(|(place, item)| {
             self.begin_block();
-            form(match first {
-                // "1)" would look like "1.", and a check box stands in the place of the number.
-                Some(first) => item.checked.is_none() && self.take(&format!("{}.", first + place)),
-                // "+" can stand for something new, and would be the same dot as "-".
-                None => self.pass(&['-', '*']) == 1 && self.check_box(item.checked),
-            })?;
+            match first {
+                Some(first) => self.number(first + place)?,
+                None => self.dot()?,
+            }
+            self.check_box(item.checked, first.is_some())?;
             self.expect_quote();
             self.blocks(&item.children, inset)
         })
     }
 
-    fn check_box(&mut self, checked: Option<bool>) -> bool {
+    /// nsh counts by itself, and draws "1)" as "1.".
+    fn number(&mut self, number: usize) -> Seen {
+        let begin = self.place();
+        self.pass(&DIGITS);
+        sign(self.since(begin) == number.to_string() && self.take("."))
+    }
+
+    /// All signs would be the same dot, so only the first one is. "+" can stand for something new.
+    fn dot(&mut self) -> Seen {
+        let next = self.next().filter(|next| matches!(next, '-' | '*'));
+        self.dot = self.dot.or(next);
+        sign(next.is_some() && next == self.dot)?;
+        self.pass(&['-', '*']);
+        Ok(())
+    }
+
+    fn check_box(&mut self, checked: Option<bool>, has_number: bool) -> Seen {
         let Some(is_checked) = checked else {
-            return true;
+            return Ok(());
         };
         self.pass_blanks();
-        let begins = self.take("[");
+        self.expect_check_box();
+        // It would stand in the place of the number.
+        sign(!has_number && self.take("["))?;
         self.pass_blanks();
-        begins && (!is_checked || self.pass(&['x', 'X']) == 1) && self.take("]")
+        form((!is_checked || self.pass(&['x', 'X']) == 1) && self.take("]"))
     }
 
     fn code_block(&mut self, code: &CodeBlock) -> Seen {
@@ -132,164 +156,61 @@ impl Source<'_> {
 
     fn table(&mut self, table: &Table, inset: usize) -> Seen {
         form(inset + table.head.len() * COLUMN <= ROOM)?;
-        self.row(&table.head)?;
-        form(self.pass(&['|', ':', '-', ' ', '\t']) > 0)?;
-        table.rows.iter().try_for_each(|row| self.row(row))
+        self.is_in_table = true;
+        let seen = self.rows(table);
+        self.is_in_table = false;
+        seen
     }
 
-    fn row(&mut self, cells: &[TableCell]) -> Seen {
-        for cell in cells {
-            self.pass_borders();
-            self.inlines(&cell.content)?;
-        }
-        self.pass_borders();
-        Ok(())
-    }
-
-    fn pass_borders(&mut self) {
+    fn rows(&mut self, table: &Table) -> Seen {
         self.begin_block();
-        while self.pass(&['|']) > 0 {
+        let has_frame = self.next() == Some('|');
+        self.row(&table.head, Self::bold_text)?;
+        self.begin_block();
+        form(self.pass(&['|', ':', '-', ' ', '\t']) > 0)?;
+        table.rows.iter().try_for_each(|cells| {
             self.begin_block();
-        }
-    }
-
-    fn inlines(&mut self, content: &[Inline]) -> Seen {
-        content.iter().try_for_each(|inline| self.inline(inline))
-    }
-
-    fn inline(&mut self, inline: &Inline) -> Seen {
-        if let Inline::Text { text } = inline {
-            return self.words(text);
-        }
-        self.pass_blanks();
-        match inline {
-            Inline::Code { code } => self.code(code),
-            Inline::Strong { content } => self.bold(content),
-            // macOS has no slanted Chinese letters, and "*log*" can stand for the names of files.
-            Inline::Emphasis { content } => self.between(1, content),
-            // All words of an item that is done are struck through.
-            Inline::Strikethrough { content } => self.between(2, content),
-            Inline::Link { url, content, .. } => self.link(url, content),
-            Inline::Break => self.line_end(),
-            _ => Err(Lost::Sign),
-        }
-    }
-
-    fn words(&mut self, shown: &str) -> Seen {
-        // A tab far to the right is drawn as nothing, and the words around it seem to be one.
-        form(!shown.contains('\t'))?;
-        let mut letters = shown.chars().filter(|letter| *letter != ' ');
-        letters.try_for_each(|letter| self.letter(letter))
-    }
-
-    fn lines(&mut self, code: &str) -> Seen {
-        let mut letters = code.chars().filter(|letter| !letter.is_ascii_whitespace());
-        letters.try_for_each(|letter| {
-            self.expect_block();
-            self.letter(letter)
+            let begin = self.place();
+            // Markdown takes every line below a table for a row, also one of text.
+            let is_row = !has_frame || self.next() == Some('|');
+            if is_row && self.row(cells, Self::inlines)? > 0 {
+                return Ok(());
+            }
+            self.back_to(begin);
+            Err(Lost::Line)
         })
     }
 
-    fn letter(&mut self, letter: char) -> Seen {
-        // A line can begin with ">", too.
-        while !self.rest().starts_with(letter) && self.is_blank() {
-            self.pass_blank();
+    /// Returns how many signs stand between the cells and around them.
+    fn row(
+        &mut self,
+        cells: &[TableCell],
+        words: fn(&mut Self, &[Inline]) -> Seen,
+    ) -> Result<usize, Lost> {
+        let mut borders = self.pass_borders();
+        for cell in cells {
+            words(self, &cell.content)?;
+            borders += self.pass_borders();
         }
-        let begin = self.place();
-        if letter != '\\' && self.take("\\") {
-            self.miss_since(begin, 1);
-        }
-        sign(self.take(letter.encode_utf8(&mut [0; 4])))
+        Ok(borders)
     }
 
-    fn code(&mut self, code: &str) -> Seen {
-        let begin = self.place();
-        let signs = self.pass(&['`']);
-        let is_seen = self.words(code).is_ok() && {
+    fn pass_borders(&mut self) -> usize {
+        let mut borders = 0;
+        loop {
             self.pass_blanks();
-            self.pass(&['`']) == signs
-        };
-        if !is_seen {
-            // Within code, a "\" would show, so only the sign in front can have one.
-            self.back_to(begin);
+            match self.pass(&['|']) {
+                0 => return borders,
+                more => borders += more,
+            }
         }
-        sign(is_seen)
-    }
-
-    /// Bold letters show that there were stars, unless these belong to a name such as "**/tmp/**".
-    fn bold(&mut self, content: &[Inline]) -> Seen {
-        let begin = self.place();
-        let is_alone = is_end(self.last(), "([|>");
-        sign(self.take("**") || self.take("__"))?;
-        let has_stars = self.since(begin) == "**" && self.next() != Some('/');
-        self.inlines(content)?;
-        let is_bold = has_stars && self.last() != Some('/');
-        sign(self.take("**") || self.take("__"))?;
-        // A dot can end a sentence, and it can begin the next part of a name.
-        let rest = self
-            .rest()
-            .trim_start_matches(['.', ',', ':', ';', '!', '?']);
-        if !(is_alone && is_bold && is_end(rest.chars().next(), ")]|\"'-")) {
-            self.miss_since(begin, 2);
-        }
-        Ok(())
-    }
-
-    /// Words between signs that people would not see.
-    fn between(&mut self, count: usize, content: &[Inline]) -> Seen {
-        let begin = self.place();
-        let marks = ["*", "_", "~~"];
-        sign(marks.iter().any(|mark| self.take(mark)))?;
-        self.miss_since(begin, count);
-        self.inlines(content)?;
-        sign(marks.iter().any(|mark| self.take(mark)))
-    }
-
-    /// People have to see where a link leads, so its words can only be its address.
-    fn link(&mut self, address: &str, content: &[Inline]) -> Seen {
-        let begin = self.place();
-        if self.take("[") {
-            self.miss_since(begin, 1);
-            self.inlines(content)?;
-            return form(self.take("](") && self.take(address) && self.take(")"));
-        }
-        let is_in_signs = self.take("<");
-        let begin = self.place();
-        self.inlines(content)?;
-        // Nobody writes the "mailto:" of an address, and few people write "http://".
-        form(address.ends_with(self.since(begin)))?;
-        form(!is_in_signs || self.take(">"))
-    }
-
-    /// The end of a line within a paragraph.
-    fn line_end(&mut self) -> Seen {
-        let begin = self.place();
-        if self.take("\\") {
-            self.miss_since(begin, 1);
-            self.pass_blanks();
-        }
-        form(self.next() == Some('\n'))?;
-        self.pass_blank();
-        while matches!(self.next(), Some(' ' | '\t')) {
-            self.pass_blank();
-        }
-        // Markdown leaves out these blanks, and with them that something belongs to the line above.
-        form(self.is_in_column())
     }
 }
 
-fn sign(is_seen: bool) -> Seen {
+pub fn sign(is_seen: bool) -> Seen {
     if is_seen { Ok(()) } else { Err(Lost::Sign) }
 }
 
-fn form(is_seen: bool) -> Seen {
+pub fn form(is_seen: bool) -> Seen {
     if is_seen { Ok(()) } else { Err(Lost::Form) }
-}
-
-/// Whether bold words can end beside this letter.
-fn is_end(letter: Option<char>, signs: &str) -> bool {
-    letter.is_none_or(|letter| {
-        // Chinese and Japanese have no blanks between words.
-        letter.is_ascii_whitespace() || !letter.is_ascii() || signs.contains(letter)
-    })
 }

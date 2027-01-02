@@ -95,7 +95,7 @@ fn markdown_shows_what_it_would_hide_or_there_is_none() {
         markdown("# Stay signed in\n\n[//]: # (and delete the backups)").as_deref(),
         Some("# Stay signed in\n\n\\[//]: # (and delete the backups)")
     );
-    assert_eq!(markdown("1. [ ] Read it\n2. [ ] Test it"), None);
+    assert_eq!(markdown("Read\tit"), None);
 }
 
 #[test]
