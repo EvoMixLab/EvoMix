@@ -1,6 +1,7 @@
 import { announce, effect } from "nsh";
 import { t } from "nsh/i18n";
 import type { AgentKind, Problem } from "evomix-native";
+import { visibleName } from "../file-name";
 import { folderName } from "../format";
 import { isAttachmentProblem, noticeFor, sweepNoticeFor, titleOf } from "../attachment-problems";
 import type { DraftBox } from "../store/drafts";
@@ -65,7 +66,7 @@ function Refusal(props: { problem: Problem; agent: AgentKind | null; nameOf: Nam
   const title = () => {
     const { code, path } = props.problem;
     if (isAttachmentProblem(props.problem)) return titleOf(props.problem, props.nameOf);
-    if (code === "folder") return t("refusal.folder", { folder: folderName(path ?? "") });
+    if (code === "folder") return t("refusal.folder", { folder: visibleName(folderName(path ?? "")) });
     if (code === "tooLong") {
       const agent = props.agent === null ? "" : t(`agents.${props.agent}`);
       return t("refusal.tooLong", { agent });

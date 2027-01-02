@@ -1,10 +1,12 @@
 import { randomUUID } from "crypto";
 import { basename } from "path";
 import { fileURLToPath } from "url";
-import { signal, untracked } from "nsh";
+import { announce, signal, untracked } from "nsh";
 import type { Accessor } from "nsh";
+import { t } from "nsh/i18n";
 import { Host } from "evomix-native";
 import type { Attachment, Problem } from "evomix-native";
+import { visibleName } from "../file-name";
 import { failure } from "../attachment-problems";
 import type { Draft } from "./draft-read";
 
@@ -121,6 +123,7 @@ export function openFiles(owner: FilesOwner): Files {
       orders.set(answer.attachment.id, order);
       const attachments = insertInOrder(now.attachments, answer.attachment, order, orders);
       owner.change({ attachments });
+      announce(t("attachment.added", { name: visibleName(answer.attachment.name) }));
     } else if (answer.attachment) {
       release(answer.attachment.id, report);
     }
@@ -157,7 +160,10 @@ export function openFiles(owner: FilesOwner): Files {
       const now = untracked(owner.draft);
       if (!now) return;
       const taken = now.attachments.find((attachment) => attachment.id === id);
-      if (taken) takenOut.set(id, taken.name);
+      if (taken) {
+        takenOut.set(id, taken.name);
+        announce(t("attachment.removed", { name: visibleName(taken.name) }));
+      }
       const attachments: Attachment[] = now.attachments.filter((attachment) => attachment.id !== id);
       owner.change({ attachments });
       release(id, report);

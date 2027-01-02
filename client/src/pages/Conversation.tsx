@@ -56,6 +56,9 @@ export function Conversation(props: ConversationProps) {
   };
 
   const dragging = signal(false);
+  effect(() => {
+    if (dragging()) announce(t("attachment.drop"));
+  });
   void conversation.earlier();
   // EvoMix can end after the host has stored a message, and before it has answered.
   effect(() => {
@@ -81,7 +84,8 @@ export function Conversation(props: ConversationProps) {
         onFileDragLeave={() => dragging.set(false)}
         onFileDrop={(dropped) => {
           dragging.set(false);
-          dropInto(box, dropped);
+          const links = dropInto(box, dropped);
+          if (links !== "") field?.insertText(links);
         }}
       >
         <SessionHeader session={props.session} />

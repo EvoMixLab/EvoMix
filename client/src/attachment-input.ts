@@ -67,15 +67,16 @@ export function canTakeFiles(box: DraftBox): boolean {
   return untracked(box.draft) !== undefined;
 }
 
-/** Adds what a drop brings. Links are added to the end of the text. A message in doubt takes nothing. */
-export function dropInto(box: DraftBox, dropped: Dropped) {
-  if (!canTakeFiles(box)) return;
+/**
+ * Adds what a drop brings, and returns the links for the page to put in the text where the cursor is. A
+ * message in doubt takes nothing, and returns nothing.
+ */
+export function dropInto(box: DraftBox, dropped: Dropped): string {
+  if (!canTakeFiles(box)) return "";
   const taken = takenFromDrop(dropped);
   box.files.add(taken.sources);
   box.files.report(taken.problems);
-  if (taken.text === "") return;
-  const text = untracked(box.draft)?.text ?? "";
-  box.change({ text: [text, taken.text].filter((part) => part !== "").join("\n") });
+  return taken.text;
 }
 
 /** The paperclip and the menu: the files that are chosen are added to the message. */

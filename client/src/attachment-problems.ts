@@ -1,6 +1,7 @@
 import { basename } from "path";
 import { t } from "nsh/i18n";
 import type { Problem } from "evomix-native";
+import { visibleName } from "./file-name";
 
 /** Finds the name of an attachment of the message, for a problem that names one. */
 type NameOf = (id: string) => string | undefined;
@@ -29,9 +30,9 @@ export function failure(code: Problem["code"], fields: Partial<Problem>, error: 
 
 /** The name of the file that a problem is about: its own name, or the name of the attachment it names. */
 function nameOf(problem: Problem, attachmentName: NameOf): string {
-  if (problem.path !== null) return basename(problem.path);
+  if (problem.path !== null) return visibleName(basename(problem.path));
   if (problem.attachment === null) return "";
-  return attachmentName(problem.attachment) ?? problem.attachment;
+  return visibleName(attachmentName(problem.attachment) ?? problem.attachment);
 }
 
 /** A sentence, with the reason of the system after it. */
@@ -58,9 +59,10 @@ export function titleOf(problem: Problem, attachmentName: NameOf): string {
     case "attachmentLeftovers":
       return withReason(t("attachment.leftovers"), problem.reason);
     case "attachmentAccess":
+      // A file that macOS refuses has no reason of its own, so the sentence says where to allow EvoMix.
       return withReason(
         name === "" ? t("attachment.cannotChoose") : t("attachment.cannotOpen", { name }),
-        problem.reason,
+        problem.reason ?? t("refusal.allow"),
       );
     case "attachmentSlow":
       return t("attachment.slow", { name });

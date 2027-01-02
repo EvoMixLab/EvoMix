@@ -104,6 +104,20 @@ describe("the sentence of a problem with a file", () => {
     const found = problem("attachmentAccess", { reason: "no dialog" });
     expect(titleOf(found, NO_NAME)).toBe("EvoMix cannot open the files you chose. no dialog");
   });
+
+  test("a file that macOS refuses says where to allow EvoMix to use it", () => {
+    const found = problem("attachmentAccess", { path: "/code/spec.pdf" });
+    expect(titleOf(found, NO_NAME)).toBe(
+      'EvoMix cannot open "spec.pdf". Allow EvoMix to use it in System Settings > Privacy & Security > Files and Folders.',
+    );
+  });
+
+  test("hidden and reversing characters are left out of a name", () => {
+    const found = problem("attachmentMissing", { path: "/code/spe\u202Ec.pdf\n" });
+    expect(titleOf(found, NO_NAME)).toBe(
+      '"spec.pdf" is no longer there. Put it back, or take it out of your message.',
+    );
+  });
 });
 
 describe("the notice of several problems with files", () => {

@@ -19,7 +19,11 @@ const MISSING = '"spec.pdf" is no longer there. Put it back, or take it out of y
 const REMOVE_FAILED = 'EvoMix could not remove its copy of "spec.pdf". It is no longer in your message. disk is full';
 const OLD_COPIES = "EvoMix could not remove 3 old copies.";
 const UNREADABLE_DRAFT = "EvoMix cannot read your unsent message.";
+const UNREADABLE_DRAFT_TEXT =
+  "A newer version of EvoMix may have written it, or the file is damaged. If you write or choose something here, it is lost.";
 const UNREADABLE_LIST = "EvoMix cannot read the attachments of this message.";
+const UNREADABLE_LIST_TEXT =
+  "The text is kept. A newer version of EvoMix may have written them. If you change, choose or send something here, they are lost.";
 
 const spec: Attachment = {
   id: "a1",
@@ -172,6 +176,7 @@ describe("files added to a message in a session", () => {
     expect(kept).toEqual([]);
     expect(app.value(COMPOSER)).toBe("");
     expect(app.texts()).toContain(UNREADABLE_DRAFT);
+    expect(app.texts()).toContain(UNREADABLE_DRAFT_TEXT);
   });
 
   test("an unreadable draft of a session that is gone does not make EvoMix clean", async () => {
@@ -213,6 +218,7 @@ describe("files added to a message in a session", () => {
     await waitUntil(() => cleaned.length === 1);
     expect(app.value(COMPOSER)).toBe("Read both");
     expect(app.texts()).toContain(UNREADABLE_LIST);
+    expect(app.texts()).toContain(UNREADABLE_LIST_TEXT);
   });
 
   test("on start, the attachments of every draft are kept", async () => {
@@ -348,5 +354,44 @@ describe("files added to a message in a session", () => {
     await app.press("role:button[Close]");
 
     await waitUntil(() => !app.texts().includes(OLD_COPIES));
+  });
+
+  test("a file that is added is said aloud", async () => {
+    const said: string[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      answers: { "Host.attachFile": keeping([]) },
+      modules: { nsh: { announce: (text: string) => said.push(text) } },
+    });
+
+    await app.dropFiles(COMPOSER, [SPEC_FILE]);
+    await waitUntil(() => app.layout(SPEC) !== null);
+
+    expect(said).toContain("spec.pdf added to your message.");
+  });
+
+  test("a file that is taken out is said aloud", async () => {
+    const said: string[] = [];
+    const { app } = await openSession(NO_ROWS, {
+      storage: { "draft.s1": message("Read both", [spec, brief]) },
+      answers: { "Host.detach": () => null },
+      modules: { nsh: { announce: (text: string) => said.push(text) } },
+    });
+
+    await app.press("role:button[Remove spec.pdf]");
+    await waitUntil(() => app.layout(SPEC) === null);
+
+    expect(said).toContain("spec.pdf removed from your message.");
+  });
+
+  test("a dropped link goes in where the cursor is, not at the end", async () => {
+    const { app } = await openSession(NO_ROWS, {});
+
+    // The link goes between the two spaces, where the cursor is after three steps back from the end.
+    await app.type(COMPOSER, "Read  it");
+    for (let step = 0; step < 3; step++) await app.keyboard.press("left");
+    await app.dropFiles(COMPOSER, ["https://example.com/page"]);
+    await app.waitUntil(() => app.value(COMPOSER) !== "Read  it");
+
+    expect(app.value(COMPOSER)).toBe("Read https://example.com/page it");
   });
 });

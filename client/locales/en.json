@@ -237,9 +237,9 @@
     "full": "EvoMix cannot keep this text until you send it.",
     "fullText": "The space for unsent text is full. Send it, or make it shorter.",
     "unreadable": "EvoMix cannot read your unsent message.",
-    "unreadableText": "A newer version of EvoMix may have written it, or the file is damaged.",
+    "unreadableText": "A newer version of EvoMix may have written it, or the file is damaged. If you write or choose something here, it is lost.",
     "attachmentsUnreadable": "EvoMix cannot read the attachments of this message.",
-    "attachmentsUnreadableText": "The text is kept. The attachments will not be sent."
+    "attachmentsUnreadableText": "The text is kept. A newer version of EvoMix may have written them. If you change, choose or send something here, they are lost."
   },
   "refusal": {
     "database": "EvoMix could not save your message, so the agent did not get it.",
@@ -535,6 +535,8 @@
     "attach": "Attach Files",
     "menu": "Attach Files…",
     "drop": "Drop to add to your message",
+    "added": "%{name} added to your message.",
+    "removed": "%{name} removed from your message.",
     "pastedPicture": "Pasted picture",
     "pastedText": "Pasted text.txt",
     "notAddedMany": "%{count} attachments were not added.",

@@ -8,7 +8,7 @@ use evomix_host::{
 use evomix_protocol::{Misfit, What};
 use nsh_core::prelude::*;
 
-/// macOS answers like this for a folder that a person has to allow in System Settings.
+/// macOS answers like this for a file or folder that a person has to allow in System Settings.
 const NOT_PERMITTED: i32 = 1;
 
 /// Something that a person has to know about, and can often do something about.
@@ -19,8 +19,8 @@ pub struct Problem {
     /// The file or folder that it is about.
     #[prop(nullable)]
     pub path: Option<String>,
-    /// What the system or the agent said, in English. A folder without a reason has to be allowed in
-    /// System Settings.
+    /// What the system or the agent said, in English. A file or folder without a reason has to be
+    /// allowed in System Settings.
     #[prop(nullable)]
     pub reason: Option<String>,
     /// With `notTrusted`: the root of the Git repository around the folder, if it is another folder.
@@ -104,16 +104,24 @@ impl Problem {
     }
 
     fn folder(path: &Path, reason: &io::Error) -> Self {
-        let is_private = reason.raw_os_error() == Some(NOT_PERMITTED);
-        let reason = (!is_private).then(|| reason.to_string());
+        let reason = (!is_private(reason)).then(|| reason.to_string());
         Self::new(ProblemCode::Folder, Some(path), reason)
     }
 
     /// A file that could not be added to a message. `name` is what the screens show of it.
     pub fn adding(name: &str, error: AttachError) -> Self {
         let code = code_of(&error);
-        Self::new(code, Some(Path::new(name)), Some(error.to_string()))
+        // macOS gives a refused file no useful reason, so the sentence about System Settings shows.
+        let reason = match &error {
+            AttachError::Access(cause) if is_private(cause) => None,
+            _ => Some(error.to_string()),
+        };
+        Self::new(code, Some(Path::new(name)), reason)
     }
+}
+
+fn is_private(cause: &io::Error) -> bool {
+    cause.raw_os_error() == Some(NOT_PERMITTED)
 }
 
 fn code_of(error: &AttachError) -> ProblemCode {
@@ -404,5 +412,25 @@ mod tests {
 
         assert_eq!(problem.code, ProblemCode::AttachmentDamaged);
         assert_eq!(problem.attachment.as_deref(), Some("0123"));
+    }
+
+    #[test]
+    fn a_file_that_macos_refuses_has_no_reason_so_the_sentence_about_settings_shows() {
+        let refused = io::Error::from_raw_os_error(NOT_PERMITTED);
+        let problem = Problem::adding("spec.pdf", AttachError::Access(refused));
+
+        assert_eq!(problem.code, ProblemCode::AttachmentAccess);
+        assert_eq!(problem.reason, None);
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_opened_for_another_reason_says_why() {
+        let denied = io::Error::other("denied");
+        let problem = Problem::adding("spec.pdf", AttachError::Access(denied));
+
+        assert_eq!(
+            problem.reason.as_deref(),
+            Some("it cannot be opened: denied")
+        );
     }
 }

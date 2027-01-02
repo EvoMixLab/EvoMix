@@ -1,4 +1,5 @@
-import { cleanup, effect, signal, Text, View } from "nsh";
+import { announce, cleanup, effect, signal, Text, View } from "nsh";
+import type { InputRef } from "nsh";
 import { TitleBar } from "nsh/base";
 import { t } from "nsh/i18n";
 import { canTakeFiles, dropInto, pasteInto } from "../attachment-input";
@@ -27,6 +28,10 @@ export function NewSession() {
   });
   cleanup(() => void storeDrafts());
   const dragging = signal(false);
+  effect(() => {
+    if (dragging()) announce(t("attachment.drop"));
+  });
+  let field: InputRef | undefined;
   return (
     <View
       class="flex-1"
@@ -34,7 +39,8 @@ export function NewSession() {
       onFileDragLeave={() => dragging.set(false)}
       onFileDrop={(dropped) => {
         dragging.set(false);
-        dropInto(box, dropped);
+        const links = dropInto(box, dropped);
+        if (links !== "") field?.insertText(links);
       }}
     >
       <TitleBar class="h-12" />
@@ -58,6 +64,7 @@ export function NewSession() {
                 hasMore={hasFiles(box)}
                 above={hasFiles(box) ? <ComposerAttachments box={box} /> : undefined}
                 onPaste={(pasted) => pasteInto(box, pasted)}
+                inputRef={(node) => (field = node)}
                 dropHint={dragging() ? t("attachment.drop") : undefined}
                 leading={
                   <View class="shrink flex-row flex-wrap items-center">
