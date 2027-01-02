@@ -139,9 +139,10 @@ describe("the panel", () => {
     await calm(app);
     await app.press("role:button[More Ways to Refuse]");
     await app.press("role:menuitem[Refuse with a Reason…]");
-    await app.waitFor("label:What should Codex do instead?");
-    await app.type("label:What should Codex do instead?", "one\ntwo\nthree");
-    for (const part of ["role:button[Back]", "role:button[Refuse and Go On]"]) {
+    const field = "label:What should Codex do instead?";
+    await app.waitFor(field);
+    await app.type(field, "one\ntwo\nthree");
+    for (const part of [field, "role:button[Back]", "role:button[Refuse and Go On]"]) {
       expect(isInPanel(app, part)).toBe(true);
     }
   });
