@@ -27,6 +27,7 @@ pub mod outgoing;
 mod permission_channel;
 mod permission_decisions;
 mod permission_flow;
+mod permission_options;
 mod permission_race;
 mod prompt;
 pub(crate) mod prompt_rules;

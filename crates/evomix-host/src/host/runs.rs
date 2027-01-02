@@ -68,6 +68,7 @@ impl Host {
             agent: new.agent,
             folder: Ok(real),
             model: new.model,
+            edits_were_allowed: false,
             journal,
             waiting: vec![(1, first)],
         }));
@@ -114,12 +115,14 @@ impl Host {
         let stored = self.store.session(session).await?;
         let folder = self.folder_of(&stored.folder).await?;
         let model = stored.model.clone();
+        let edits_were_allowed = self.store.has_allowed_edits(session).await?;
         let (journal, waiting) = Journal::go_on(&self.store, stored, failure, message).await?;
         let number = journal.number();
         *run = Some(self.launch(Launch {
             agent,
             folder,
             model,
+            edits_were_allowed,
             journal,
             waiting,
         }));

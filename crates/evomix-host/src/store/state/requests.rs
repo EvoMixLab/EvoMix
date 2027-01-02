@@ -1,4 +1,6 @@
-use evomix_protocol::{Answer, Event, Request, Why};
+use std::collections::HashMap;
+
+use evomix_protocol::{About, Answer, Event, Grant, Request, SessionEvent, Why};
 
 use super::Standing;
 
@@ -83,6 +85,34 @@ impl OpenRequests {
     }
 }
 
+/// Whether a person has allowed all changes to files for the session. Claude Code remembers that longer
+/// than it runs.
+pub(crate) fn has_allowed_edits(events: impl IntoIterator<Item = SessionEvent>) -> bool {
+    let mut asked = HashMap::new();
+    events
+        .into_iter()
+        .any(|SessionEvent { event, .. }| match event {
+            Event::Asked { id, request } => {
+                asked.insert(id, request);
+                false
+            }
+            Event::Answered {
+                id,
+                answer: Answer::Allow { grants },
+            } => {
+                let about = asked.remove(&id).map(|request| request.about);
+                let Some(About::Approval(approval)) = about else {
+                    return false;
+                };
+                let mut allowed = grants
+                    .iter()
+                    .filter_map(|place| approval.grants.get(*place));
+                allowed.any(|grant| matches!(grant, Grant::FileChanges { .. }))
+            }
+            _ => false,
+        })
+}
+
 impl Standing {
     /// The open request with this number, and its identifier.
     pub fn open_request(&self, number: u64) -> Option<(String, Request)> {
@@ -93,7 +123,7 @@ impl Standing {
 #[cfg(test)]
 pub(super) mod tests {
     use evomix_protocol::SessionState::{Failed, Finished, NeedsAnswer, Stopped, Working};
-    use evomix_protocol::{About, Answer, Refusals, Request};
+    use evomix_protocol::{About, Action, Answer, Approval, Refusals, Request};
 
     use super::*;
     use crate::store::state::Standing;
@@ -146,6 +176,51 @@ pub(super) mod tests {
         Event::Withdrawn {
             id: id.to_owned(),
             why: Why::Elsewhere,
+        }
+    }
+
+    #[test]
+    fn a_yes_to_all_changes_of_files_is_remembered() {
+        let changes = Grant::FileChanges {
+            folders: Vec::new(),
+            commands: Vec::new(),
+        };
+        let approval = Approval {
+            action: Action::Read("a".to_owned()),
+            details: Vec::new(),
+            grants: vec![Grant::SameTool, changes],
+            only_subagent: false,
+        };
+        let wants = |id: &str| Event::Asked {
+            id: id.to_owned(),
+            request: Box::new(Request {
+                about: About::Approval(approval.clone()),
+                ..terminal()
+            }),
+        };
+        let allows = |id: &str, places: &[usize]| {
+            let grants = places.to_vec();
+            answered(id, Answer::Allow { grants })
+        };
+        for (events, expected) in [
+            (vec![wants("a"), allows("a", &[1])], true),
+            (
+                vec![wants("a"), asked("b"), allows("a", &[0, 1]), Event::Stopped],
+                true,
+            ),
+            (vec![wants("a"), allows("a", &[0])], false),
+            (vec![wants("a"), allows("a", &[])], false),
+            (vec![wants("a"), refused("a", true)], false),
+            (vec![wants("a"), withdrawn("a")], false),
+            // The next agent can use the same identifier for another request.
+            (
+                vec![wants("a"), Event::Stopped, asked("a"), allows("a", &[1])],
+                false,
+            ),
+        ] {
+            let numbered = (1..).zip(events.clone());
+            let numbered = numbered.map(|(number, event)| SessionEvent { number, event });
+            assert_eq!(has_allowed_edits(numbered), expected, "{events:?}");
         }
     }
 

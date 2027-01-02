@@ -183,12 +183,7 @@ fn permission_context_of(hook: &PermissionRequestHook) -> PermissionContext {
         mcp_server: hook.extra.get("mcp_server").cloned(),
         tool_name: hook.tool_name.clone(),
         tool_input: hook.tool_input.clone(),
-        suggestions: hook.permission_suggestions.clone(),
-        options: permission_options(
-            &hook.tool_name,
-            &hook.tool_input,
-            &hook.permission_suggestions,
-        ),
+        options: permission_options(hook),
     }
 }
 

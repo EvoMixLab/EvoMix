@@ -1,6 +1,6 @@
 //! Opening a session: what Claude Code is asked, and what EvoMix learns from its answers.
 
-use evomix_host::Event;
+use evomix_host::{ClaudeCode, Event};
 use serde_json::json;
 
 use crate::TestResult;
@@ -78,6 +78,22 @@ fn a_session_that_resumes_goes_on_with_its_identifier_and_the_model() -> TestRes
     assert_eq!(lines[0]["params"], params);
     talk.answer(2, json!({}));
     assert_eq!(talk.take_events(), [opened("earlier")]);
+    Ok(())
+}
+
+/// Claude Code would go on in the mode in which it has ended. A new session has none to go on in.
+#[test]
+fn a_session_goes_on_in_the_manual_mode_if_it_has_to() -> TestResult {
+    let manual = json!({"evomix/model": MODEL, "evomix/permissionMode": "manual"});
+    for (resume, meta) in [
+        (Some("earlier"), manual),
+        (None, json!({"evomix/model": MODEL})),
+    ] {
+        let mut talk = Talk::start_with(ClaudeCode::new().in_manual_mode(), resume, Some(MODEL));
+        talk.take_lines()?;
+        talk.answer(1, json!({"protocolVersion": 1}));
+        assert_eq!(talk.take_lines()?[0]["params"]["_meta"], meta);
+    }
     Ok(())
 }
 

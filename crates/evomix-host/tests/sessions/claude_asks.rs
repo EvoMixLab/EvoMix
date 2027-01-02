@@ -3,7 +3,8 @@
 use std::fs;
 
 use evomix_host::{Event, Host, SessionId, SessionState};
-use evomix_protocol::{About, Action, Answer};
+use evomix_protocol::{About, Action, Answer, Approval, Grant};
+use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::claude::Fake;
@@ -24,12 +25,16 @@ async fn asked_after(host: &Host, session: &SessionId, mut last: u64) -> TestRes
     in_time(search).await?
 }
 
-/// What the request with this number is about.
-async fn wanted(host: &Host, session: &SessionId, number: u64) -> TestResult<Action> {
+async fn approval(host: &Host, session: &SessionId, number: u64) -> TestResult<Approval> {
     match host.request(session, number).await?.about {
-        About::Approval(approval) => Ok(approval.action),
+        About::Approval(approval) => Ok(approval),
         about => Err(format!("an approval, not {about:?}").into()),
     }
+}
+
+/// What the request with this number is about.
+async fn wanted(host: &Host, session: &SessionId, number: u64) -> TestResult<Action> {
+    Ok(approval(host, session, number).await?.action)
 }
 
 /// The command is the one that the person has seen, in the folder where Claude Code works.
@@ -82,5 +87,46 @@ async fn claude_code_searches_in_its_own_home_folder() -> TestResult {
     let yes = Answer::Allow { grants: Vec::new() };
     in_time(host.answer(&new.id, request, yes)).await??;
     until(&host, &new.id, SessionState::Finished, true).await?;
+    Ok(())
+}
+
+/// By itself, Claude Code would go on in the mode that allows all changes, also after a new start.
+#[tokio::test]
+async fn what_is_allowed_for_the_session_ends_with_claude_code() -> TestResult {
+    let fake = Fake::new(&[])?;
+    let host = fake.computer.trusting_host().await?;
+    let new = fake.claude_session("s", "ask to run: mkdir made");
+    host.start(new.clone()).await?;
+    let request = asked_after(&host, &new.id, 0).await?;
+    let grants = approval(&host, &new.id, request).await?.grants;
+    let folder = fs::canonicalize(fake.computer.project())?;
+    let is_offered = matches!(grants.as_slice(), [Grant::FileChanges { folders, .. }, Grant::Folders(added)]
+        if *folders == [folder.display().to_string()] && *added == ["/added"]);
+    assert!(is_offered, "{grants:?}");
+
+    let all = Answer::Allow { grants: vec![0, 1] };
+    in_time(host.answer(&new.id, request, all)).await??;
+    until(&host, &new.id, SessionState::Finished, true).await?;
+    let updates = json!([
+        {"type": "setMode", "mode": "acceptEdits", "destination": "session"},
+        {"type": "addDirectories", "directories": ["/added"], "destination": "session"},
+    ]);
+    let decision = json!({"behavior": "allow", "updatedPermissions": updates});
+    // Claude Code waits for 23 days.
+    let decided = json!({"event": "decided", "limit": 2_000_000, "decision": decision});
+    assert_eq!(fake.recorded("decided"), [decided]);
+
+    for _ in 0..2 {
+        host.stop(&new.id).await;
+        say(&host, &new.id, "say hi").await?;
+        until(&host, &new.id, SessionState::Finished, true).await?;
+    }
+    let starts = fake.starts();
+    let modes = starts
+        .iter()
+        .map(|start| &start["options"]["permission-mode"]);
+    let modes: Vec<_> = modes.collect();
+    assert_eq!(modes, [&Value::Null, &json!("manual"), &json!("manual")]);
+    host.close().await;
     Ok(())
 }

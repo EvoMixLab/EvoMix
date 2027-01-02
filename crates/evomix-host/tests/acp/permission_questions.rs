@@ -2,7 +2,7 @@
 
 use evomix_host::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, MULTI_QUESTION_GUIDANCE, REJECT_AND_STOP, REJECT_WITH_REASON,
-    decision_for_option, is_unsupported_ask_user, multi_question_deny_reply, permission_options,
+    decision_for_option, is_unsupported_ask_user, multi_question_deny_reply,
 };
 use serde_json::{Value, json};
 
@@ -10,7 +10,7 @@ use crate::permission_context::{allow_rule, context_for, option_ids};
 use crate::permission_hook::denied;
 
 fn assert_choices_replace_allow_options(question: &Value) {
-    let options = permission_options("AskUserQuestion", question, &[allow_rule()]);
+    let options = context_for("AskUserQuestion", question.clone(), vec![allow_rule()]).options;
     let ids = option_ids(&options);
     assert_eq!(
         ids,

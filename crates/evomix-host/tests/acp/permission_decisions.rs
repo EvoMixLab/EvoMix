@@ -3,32 +3,17 @@
 use agent_client_protocol::v1::schema::PermissionOptionKind;
 use evomix_host::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, DEFAULT_DENY_MESSAGE, REJECT_AND_STOP, REJECT_ONCE,
-    REJECT_WITH_REASON, allow_session_updates, decision_for_option, decision_from_response,
-    deny_decision, permission_hook_reply, permission_options,
+    REJECT_WITH_REASON, decision_for_option, decision_from_response, deny_decision,
+    permission_hook_reply,
 };
 use serde_json::{Value, json};
 
 use crate::TestResult;
 use crate::permission_context::{allow_rule, context_for, option_ids, selected_response};
 
-/// Checks that of all `suggestions` only `allow_rule` is kept, and only until the session ends.
-fn assert_only_allow_rule_is_kept(suggestions: &[Value]) {
-    let updates = allow_session_updates(suggestions).unwrap_or_default();
-    assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].get("destination"), Some(&json!("session")));
-    assert_eq!(updates[0].get("type"), Some(&json!("addRules")));
-    assert_eq!(updates[0].get("rules"), Some(&allow_rule()["rules"]));
-    assert!(
-        !serde_json::to_string(&updates)
-            .unwrap_or_default()
-            .contains("localSettings")
-    );
-}
-
 #[test]
-fn options_have_only_valid_kinds_and_session_only_with_allow_addrules() {
-    let input = json!({"command": "ls"});
-    let plain = permission_options("Bash", &input, &[]);
+fn without_suggestions_nothing_counts_longer_than_once() {
+    let plain = context_for("Bash", json!({"command": "ls"}), vec![]).options;
     assert_eq!(
         option_ids(&plain),
         [ALLOW_ONCE, REJECT_ONCE, REJECT_WITH_REASON, REJECT_AND_STOP]
@@ -39,28 +24,6 @@ fn options_have_only_valid_kinds_and_session_only_with_allow_addrules() {
             PermissionOptionKind::AllowOnce | PermissionOptionKind::RejectOnce
         ));
     }
-
-    let suggestions = [
-        json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"}),
-        json!({"type": "addRules", "behavior": "deny", "destination": "localSettings", "rules": [{"toolName": "Bash"}]}),
-        allow_rule(),
-    ];
-    let with_session = permission_options("Bash", &input, &suggestions);
-    assert_eq!(with_session[0].option_id.0.as_ref(), ALLOW_ONCE);
-    assert_eq!(with_session[1].option_id.0.as_ref(), ALLOW_SESSION);
-    assert_eq!(with_session[1].kind, PermissionOptionKind::AllowAlways);
-    assert_only_allow_rule_is_kept(&suggestions);
-
-    assert_eq!(allow_session_updates(&[]), None);
-    let suggestions_without_rules = [
-        json!({"type": "addDirectories", "directories": ["/tmp"], "destination": "session"}),
-        json!({"type": "setMode", "mode": "acceptEdits", "destination": "session"}),
-    ];
-    let without_rules = permission_options("Bash", &input, &suggestions_without_rules);
-    assert!(
-        !option_ids(&without_rules).contains(&ALLOW_SESSION),
-        "addDirectories/setMode must never produce allow-session"
-    );
 }
 
 fn assert_hook_reply_has_documented_bytes() -> TestResult {

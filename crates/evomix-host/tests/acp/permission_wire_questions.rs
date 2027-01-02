@@ -122,6 +122,7 @@ async fn exit_plan_mode_plan_text_is_sent_whole_on_permission_tool_call() -> Tes
         offered_option_ids(&permission)?,
         vec![
             "allow-once",
+            "allow-edits",
             "reject-once",
             "reject-with-reason",
             "reject-and-stop"

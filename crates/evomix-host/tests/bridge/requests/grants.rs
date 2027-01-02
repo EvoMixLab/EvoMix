@@ -1,10 +1,11 @@
 //! What a person can allow for the session: the permission that Claude Code suggests.
 
-use evomix_protocol::Grant;
+use evomix_protocol::{About, Answer, Grant};
 use serde_json::{Value, json};
 
-use super::{permission, shown_approval};
+use super::{ID, bash, edits, folders, offering, only_request, permission, shown_approval};
 use crate::TestResult;
+use crate::talk::ready;
 
 /// The same request with these rules for the session.
 fn with_rules(request: Value, rules: Value) -> Value {
@@ -14,13 +15,8 @@ fn with_rules(request: Value, rules: Value) -> Value {
     )
 }
 
-fn with_suggestion(mut request: Value, suggestion: Value) -> Value {
-    let option = json!({"optionId": "allow-session", "name": "Allow for this session",
-        "kind": "allow_always", "_meta": {"evomix/suggestion": suggestion}});
-    if let Some(options) = request["params"]["options"].as_array_mut() {
-        options.insert(1, option);
-    }
-    request
+fn with_suggestion(request: Value, suggestion: Value) -> Value {
+    offering(request, "allow-session", suggestion)
 }
 
 fn rule(tool: &str, content: &str) -> Value {
@@ -207,5 +203,83 @@ fn a_suggestion_that_cannot_be_read_is_not_offered() -> TestResult {
     let request = permission("Bash", json!({"command": "ls"}));
     let request = with_suggestion(request, Value::Null);
     assert_eq!(shown_approval(request)?.grants, []);
+    Ok(())
+}
+
+/// All changes to files in these folders.
+fn changes(folders: &[&str]) -> Grant {
+    let commands = ["mkdir", "touch", "rm", "rmdir", "mv", "cp", "sed"];
+    Grant::FileChanges {
+        folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        commands: commands.map(str::to_owned).to_vec(),
+    }
+}
+
+#[test]
+fn all_changes_and_a_folder_are_offered_besides_the_rules() -> TestResult {
+    let request = with_rules(
+        bash("mkdir /home/a && npm test"),
+        json!([rule("Bash", "npm test")]),
+    );
+    let request = offering(request, "allow-edits", edits());
+    let request = offering(request, "allow-folder", folders(&["/home", "/home/a"]));
+    let expected = [
+        Grant::Rules(vec!["Bash(npm test)".to_owned()]),
+        changes(&["/work/client"]),
+        Grant::Folders(vec!["/home".to_owned(), "/home/a".to_owned()]),
+    ];
+    assert_eq!(shown_approval(request)?.grants, expected);
+
+    let plan = permission("ExitPlanMode", json!({"plan": "a"}));
+    let seen = shown_approval(offering(plan, "allow-edits", edits()))?.grants;
+    assert_eq!(seen, [changes(&["/work/client"])]);
+    Ok(())
+}
+
+/// In the mode that allows all changes, Claude Code also changes files in the folders that were added.
+#[test]
+fn all_changes_to_files_name_every_folder_that_was_added() -> TestResult {
+    let mut talk = ready()?;
+    let write = || permission("Write", json!({"file_path": "/home/a", "content": "a"}));
+    let first = offering(write(), "allow-edits", edits());
+    talk.receive(offering(first, "allow-folder", folders(&["/home"])));
+    only_request(&mut talk)?;
+    talk.decide(ID, &Answer::Allow { grants: vec![1] });
+    talk.take_lines()?;
+
+    talk.receive(offering(write(), "allow-edits", edits()));
+    let About::Approval(approval) = only_request(&mut talk)?.about else {
+        return Err("something to allow".into());
+    };
+    assert_eq!(approval.grants, [changes(&["/work/client", "/home"])]);
+    Ok(())
+}
+
+/// EvoMix would say something else than what Claude Code gets.
+#[test]
+fn another_mode_or_place_is_not_offered() -> TestResult {
+    let all =
+        |mode: &str, place: &str| json!([{"type": "setMode", "mode": mode, "destination": place}]);
+    let add = |place: &str, paths: Value| json!([{"type": "addDirectories", "directories": paths, "destination": place}]);
+    let cases = [
+        ("allow-edits", all("bypassPermissions", "session")),
+        ("allow-edits", all("acceptEdits", "userSettings")),
+        ("allow-edits", json!([edits()[0], folders(&["/"])[0]])),
+        ("allow-edits", json!([])),
+        ("allow-folder", add("localSettings", json!(["/home"]))),
+        ("allow-folder", add("session", json!([]))),
+        ("allow-folder", add("session", json!(["/home", 7]))),
+        ("allow-folder", json!([folders(&["/home"])[0], edits()[0]])),
+        ("allow-folder", json!([])),
+        ("allow-all", edits()),
+    ];
+    for (option, suggestion) in cases {
+        let request = offering(bash("mkdir a"), option, suggestion.clone());
+        assert_eq!(
+            shown_approval(request)?.grants,
+            [],
+            "{option}: {suggestion}"
+        );
+    }
     Ok(())
 }

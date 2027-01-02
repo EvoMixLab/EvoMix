@@ -45,6 +45,7 @@ mod pairing;
 mod permission_context;
 mod permission_decisions;
 mod permission_hook;
+mod permission_lasting;
 mod permission_pairing;
 mod permission_questions;
 mod permission_reads;

@@ -78,18 +78,17 @@ impl Fake {
         }
     }
 
-    fn recorded(&self) -> Vec<Value> {
+    /// What the program has recorded about this.
+    pub fn recorded(&self, event: &str) -> Vec<Value> {
         let text = fs::read_to_string(&self.record).unwrap_or_default();
         text.lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .filter(|entry| entry["event"] == event)
             .collect()
     }
 
-    fn starts(&self) -> Vec<Value> {
-        self.recorded()
-            .into_iter()
-            .filter(|entry| entry["event"] == "start")
-            .collect()
+    pub fn starts(&self) -> Vec<Value> {
+        self.recorded("start")
     }
 
     fn trust(&self) -> TestResult<Value> {
@@ -215,10 +214,11 @@ async fn claude_code_that_was_stopped_goes_on_with_the_same_conversation() -> Te
     );
     let starts = fake.starts();
     assert_eq!(starts.len(), 2, "the second Claude Code resumes it");
+    let arguments = argv_of(&starts[1])?;
+    assert!(arguments.contains(&"--resume"), "{arguments:?}");
     assert!(
-        argv_of(&starts[1])?.contains(&"--resume"),
-        "{:?}",
-        starts[1]
+        !arguments.contains(&"--permission-mode"),
+        "the settings of the person decide: {arguments:?}"
     );
     host.close().await;
     Ok(())

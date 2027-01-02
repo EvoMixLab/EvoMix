@@ -1,15 +1,25 @@
-//! What a person can allow for the session: the rules that Claude Code suggests.
+//! What a person can allow for the session: everything that Claude Code suggests.
 
 use std::path::Path;
 
 use agent_client_protocol::v1::schema::PermissionOption;
 use evomix_protocol::{Action, Grant};
 use serde::Deserialize;
+use serde_json::{Value, json};
 
-use crate::acp::permissions::SUGGESTION_META_KEY;
+use crate::acp::permissions::{ALLOW_EDITS, ALLOW_FOLDER, ALLOW_SESSION, SUGGESTION_META_KEY};
 
 /// Claude Code reads paths in a rule like the lines of `.gitignore`, where these have a meaning.
 const SIGNS: [char; 5] = ['*', '?', '[', ']', '\\'];
+
+/// What Claude Code also runs without asking, once all changes to files are allowed.
+const COMMANDS: [&str; 7] = ["mkdir", "touch", "rm", "rmdir", "mv", "cp", "sed"];
+
+/// A grant, and the option of the server that gives it.
+pub struct Offer {
+    pub grant: Grant,
+    pub option: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -28,9 +38,60 @@ struct Rule {
     rule_content: Option<String>,
 }
 
-/// `None` if there is anything that EvoMix cannot show. `tool` is the one that Claude Code wants to use.
-pub fn read(option: &PermissionOption, tool: &str, action: &Action) -> Option<Grant> {
-    let suggestion = option.meta.as_ref()?.get(SUGGESTION_META_KEY)?;
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Addition {
+    #[serde(rename = "type")]
+    kind: String,
+    destination: String,
+    directories: Vec<String>,
+}
+
+/// Leaves out whatever EvoMix cannot show. `tool` is the one that Claude Code wants to use, and `folders`
+/// are those of the session.
+pub fn read(
+    options: &[PermissionOption],
+    tool: &str,
+    action: &Action,
+    folders: &[String],
+) -> Vec<Offer> {
+    let offers = options.iter().filter_map(|option| {
+        let suggestion = option.meta.as_ref()?.get(SUGGESTION_META_KEY)?;
+        let option = option.option_id.0.as_ref();
+        let grant = match option {
+            ALLOW_SESSION => rules(suggestion, tool, action),
+            ALLOW_EDITS => all_edits(suggestion, folders),
+            ALLOW_FOLDER => more_folders(suggestion),
+            _ => None,
+        };
+        Some(Offer {
+            grant: grant?,
+            option: option.to_owned(),
+        })
+    });
+    offers.collect()
+}
+
+fn all_edits(suggestion: &Value, folders: &[String]) -> Option<Grant> {
+    let expected = json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}]);
+    (*suggestion == expected).then(|| Grant::FileChanges {
+        folders: folders.to_vec(),
+        commands: COMMANDS.map(str::to_owned).to_vec(),
+    })
+}
+
+fn more_folders(suggestion: &Value) -> Option<Grant> {
+    let additions = Vec::<Addition>::deserialize(suggestion).ok()?;
+    let is_readable = |one: &Addition| one.kind == "addDirectories" && one.destination == "session";
+    let is_all_readable = additions.iter().all(is_readable);
+    let folders: Vec<_> = additions
+        .into_iter()
+        .flat_map(|one| one.directories)
+        .collect();
+    (is_all_readable && !folders.is_empty()).then_some(Grant::Folders(folders))
+}
+
+fn rules(suggestion: &Value, tool: &str, action: &Action) -> Option<Grant> {
     let updates = Vec::<Update>::deserialize(suggestion).ok()?;
     if !updates.iter().all(Update::allows_for_the_session) {
         return None;

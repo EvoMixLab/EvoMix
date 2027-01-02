@@ -38,6 +38,26 @@ fn permission(tool: &str, input: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": params})
 }
 
+/// The same request with one more option, which gives Claude Code this until the session ends.
+fn offering(mut request: Value, option: &str, suggestion: Value) -> Value {
+    let option = json!({"optionId": option, "name": "x", "kind": "allow_always",
+        "_meta": {"evomix/suggestion": suggestion}});
+    if let Some(options) = request["params"]["options"].as_array_mut() {
+        options.insert(options.len() - 3, option);
+    }
+    request
+}
+
+/// The suggestion for all changes to files.
+fn edits() -> Value {
+    json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}])
+}
+
+/// The suggestion for these folders.
+fn folders(paths: &[&str]) -> Value {
+    json!([{"type": "addDirectories", "directories": paths, "destination": "session"}])
+}
+
 /// The same request from a subagent, which cannot end the turn.
 fn from_subagent(mut request: Value) -> Value {
     let params = &mut request["params"];

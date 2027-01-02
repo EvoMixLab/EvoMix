@@ -3,6 +3,7 @@ mod requests;
 use evomix_protocol::{Event, SessionEvent, SessionState};
 
 use self::requests::OpenRequests;
+pub(crate) use self::requests::has_allowed_edits;
 
 use crate::message::Message;
 

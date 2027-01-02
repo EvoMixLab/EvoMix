@@ -27,6 +27,7 @@ pub struct ClaudeCode {
     folder: PathBuf,
     resume: Option<String>,
     model: Option<String>,
+    is_manual: bool,
     stage: Stage,
     /// The number of the last request that EvoMix has sent.
     last_id: u64,
@@ -48,6 +49,15 @@ impl ClaudeCode {
     /// The host calls `start` before anything else.
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Goes on with a session in the manual mode, whatever the mode was before. Otherwise Claude Code
+    /// would still allow all changes to files if a person has done that once.
+    pub fn in_manual_mode(self) -> Self {
+        Self {
+            is_manual: true,
+            ..self
+        }
     }
 
     fn read(&mut self, line: &str) -> Step {

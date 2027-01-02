@@ -7,19 +7,27 @@ use serde_json::{Value, json};
 use crate::acp::driver::BoxFuture;
 
 pub use crate::acp::permission_decisions::{
-    allow_decision, allow_session_updates, decision_for_option, decision_from_response,
-    deny_decision, extract_refusal_reason, is_unsupported_ask_user, multi_question_deny_reply,
-    permission_hook_reply, permission_options,
+    allow_decision, decision_for_option, decision_from_response, deny_decision,
+    extract_refusal_reason, is_unsupported_ask_user, multi_question_deny_reply,
+    permission_hook_reply,
 };
+pub use crate::acp::permission_options::permission_options;
 
 pub const ALLOW_ONCE: &str = "allow-once";
+/// The rules that Claude Code suggests.
 pub const ALLOW_SESSION: &str = "allow-session";
+/// All changes to files in the folders of the session.
+pub const ALLOW_EDITS: &str = "allow-edits";
+/// One more folder for the session.
+pub const ALLOW_FOLDER: &str = "allow-folder";
 pub const REJECT_ONCE: &str = "reject-once";
 pub const REJECT_WITH_REASON: &str = "reject-with-reason";
 pub const REJECT_AND_STOP: &str = "reject-and-stop";
 pub const CHOICE_PREFIX: &str = "choice:";
 
 pub const REASON_META_KEY: &str = "evomix/reason";
+/// In an answer: more options of the kind `allow_always` that count besides the selected one.
+pub const ALSO_ALLOW_META_KEY: &str = "evomix/alsoAllow";
 /// What Claude Code gets for an option of the kind `allow_always`.
 pub const SUGGESTION_META_KEY: &str = "evomix/suggestion";
 pub const DEFAULT_DENY_MESSAGE: &str = "The user declined this tool use.";
@@ -55,7 +63,6 @@ pub struct PermissionContext {
     pub mcp_server: Option<Value>,
     pub tool_name: String,
     pub tool_input: Value,
-    pub suggestions: Vec<Value>,
     pub options: Vec<PermissionOption>,
 }
 
@@ -74,9 +81,18 @@ impl PermissionContext {
     }
 
     pub fn has_option(&self, option_id: &str) -> bool {
-        self.options
-            .iter()
-            .any(|option| option.option_id.0.as_ref() == option_id)
+        self.option(option_id).is_some()
+    }
+
+    /// What Claude Code gets for this option, if it counts until the session ends.
+    pub fn lasting_updates(&self, option_id: &str) -> Option<&Vec<Value>> {
+        let meta = self.option(option_id)?.meta.as_ref()?;
+        meta.get(SUGGESTION_META_KEY)?.as_array()
+    }
+
+    fn option(&self, option_id: &str) -> Option<&PermissionOption> {
+        let mut options = self.options.iter();
+        options.find(|option| option.option_id.0.as_ref() == option_id)
     }
 }
 
