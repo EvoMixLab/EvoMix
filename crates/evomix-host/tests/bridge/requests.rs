@@ -238,10 +238,20 @@ fn a_command_without_its_folder_is_declined() -> TestResult {
     Ok(())
 }
 
-/// Otherwise the person would not know that it is a link, or where it leads.
+/// Otherwise the person would not know that it is a link, or where it leads. Claude Code always names the
+/// whole path of a file that it wants to change.
 #[test]
-fn a_read_from_an_unknown_place_is_declined() -> TestResult {
+fn a_request_for_an_unknown_place_is_declined() -> TestResult {
+    let write = |path: &str| json!({"file_path": path, "content": "a"});
     let cases = [
+        ("Write", write("notes.txt"), "notes.txt"),
+        ("Write", write(" /etc/hosts"), " /etc/hosts"),
+        ("Write", write("/work/a\u{feff}"), "/work/a\u{feff}"),
+        (
+            "Edit",
+            json!({"file_path": "/work/b/../a", "old_string": "a", "new_string": "b"}),
+            "/work/b/../a",
+        ),
         ("Read", json!({"file_path": "/work/lost"}), "/work/lost"),
         ("Grep", json!({"pattern": "a", "path": "lost"}), "lost"),
         ("Glob", json!({"pattern": "*.txt"}), "/work/client"),

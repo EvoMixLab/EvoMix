@@ -73,7 +73,10 @@ pub fn read(
 
 /// The host looks at the disk for the rest, also whether a new file is there already.
 fn file(tool: &str, input: &mut Fields) -> Result<FileEdit, Unclear> {
-    let path = input.need("file_path")?;
+    let path: String = input.need("file_path")?;
+    if !is_whole(&path) {
+        return Err(leads_nowhere(&path));
+    }
     let (kind, difference) = if tool == "Write" {
         let text: String = input.need("content")?;
         (EditKind::Create, whole(&text, '+'))
@@ -100,6 +103,17 @@ fn file(tool: &str, input: &mut Fields) -> Result<FileEdit, Unclear> {
     })
 }
 
+/// Claude Code always asks with such a path. Nobody has tried where it would write with another one, and the
+/// host would look for that in the folder of the session.
+fn is_whole(path: &str) -> bool {
+    let is_blank = |letter: char| letter.is_whitespace() || letter == '\u{feff}';
+    path.starts_with('/') && !path.ends_with(is_blank) && path.split('/').all(|part| part != "..")
+}
+
+fn leads_nowhere(path: &str) -> Unclear {
+    Unclear::Unknown(format!("It is not clear where {path} leads."))
+}
+
 /// The person sees the `real` place. What Claude Code calls it stays as a detail if that is another path,
 /// such as the one of a link. Without this `field` it means `folder`.
 fn reading(
@@ -110,10 +124,7 @@ fn reading(
 ) -> Result<Action, Unclear> {
     let named = input.get(field).as_str().or(folder);
     let named = named.ok_or_else(|| Unclear::missing(field))?;
-    let Some(real) = real else {
-        let problem = format!("It is not clear where {named} leads.");
-        return Err(Unclear::Unknown(problem));
-    };
+    let real = real.ok_or_else(|| leads_nowhere(named))?;
     if *input.get(field) == *real {
         input.leave_out(&[field]);
     }
