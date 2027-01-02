@@ -116,9 +116,9 @@ async fn what_is_allowed_for_the_session_ends_with_claude_code() -> TestResult {
     let decided = json!({"event": "decided", "limit": 2_000_000, "decision": decision});
     assert_eq!(fake.recorded("decided"), [decided]);
 
-    for _ in 0..2 {
+    for words in ["say hi", "think"] {
         host.stop(&new.id).await;
-        say(&host, &new.id, "say hi").await?;
+        say(&host, &new.id, words).await?;
         until(&host, &new.id, SessionState::Finished, true).await?;
     }
     let starts = fake.starts();
