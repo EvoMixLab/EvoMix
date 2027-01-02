@@ -91,6 +91,17 @@ pub struct SessionSummary {
     pub revision: u64,
 }
 
+/// What has changed in the list of sessions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionNews {
+    /// New ones and changed ones.
+    pub sessions: Vec<SessionSummary>,
+    /// Deleted ones. Whoever asks from 0 gets none, and forgets every session that is not in `sessions`.
+    pub gone: Vec<SessionId>,
+    /// For the next question.
+    pub revision: u64,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

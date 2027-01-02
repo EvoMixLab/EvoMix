@@ -16,7 +16,7 @@ pub use request::{
     About, Action, Answer, Approval, Choice, Detail, EditKind, FileEdit, Grant, Input, Limits,
     Misfit, NotCompared, Place, Question, Refusals, Request, Right, Value, What, Why,
 };
-pub use session::{AgentKind, SessionState, SessionSummary};
+pub use session::{AgentKind, SessionNews, SessionState, SessionSummary};
 pub use transcript::{
     Content, Mark, News, Outcome, Reply, RequestLine, Row, ToolStatus, Topic, Transcript,
     ends_answer,

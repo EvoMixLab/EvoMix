@@ -1,6 +1,6 @@
 use std::fmt;
 
-use evomix_protocol::{AgentKind, SessionState, SessionSummary};
+use evomix_protocol::{AgentKind, SessionNews, SessionState, SessionSummary};
 use sqlx::SqlitePool;
 use tokio::sync::watch;
 
@@ -14,7 +14,9 @@ pub(super) struct List(watch::Sender<Sessions>);
 struct Sessions {
     /// In the order in which they began.
     listed: Vec<Listed>,
-    /// The highest one of a session.
+    /// The deleted ones, each with the revision of its deletion.
+    gone: Vec<(SessionId, u64)>,
+    /// The one of the last change.
     revision: u64,
 }
 
@@ -44,13 +46,14 @@ impl List {
         let listed: sqlx::Result<_> = rows.into_iter().map(listed).collect();
         let sessions = Sessions {
             listed: listed?,
+            gone: Vec::new(),
             revision: 1,
         };
         Ok(Self(watch::Sender::new(sessions)))
     }
 
-    /// Waits for sessions with a higher revision than this.
-    pub async fn after(&self, revision: u64) -> Vec<SessionSummary> {
+    /// Waits for changes with a higher revision than this.
+    pub async fn after(&self, revision: u64) -> SessionNews {
         let mut sessions = self.0.subscribe();
         // It cannot fail, because this list can still send.
         let _ = sessions
@@ -59,7 +62,20 @@ impl List {
         let has_changed = |summary: &&SessionSummary| summary.revision > revision;
         let sessions = sessions.borrow();
         let summaries = sessions.listed.iter().map(|listed| &listed.summary);
-        summaries.filter(has_changed).cloned().collect()
+        // Whoever asks for everything has never heard of them.
+        let gone = sessions.gone.iter().filter(|_| revision > 0);
+        let gone = gone.filter(|(_, deleted)| *deleted > revision);
+        SessionNews {
+            sessions: summaries.filter(has_changed).cloned().collect(),
+            gone: gone.map(|(session, _)| session.clone()).collect(),
+            revision: sessions.revision,
+        }
+    }
+
+    /// Whether this session was deleted since the database was opened.
+    pub fn is_gone(&self, session: &SessionId) -> bool {
+        let sessions = self.0.borrow();
+        sessions.gone.iter().any(|(gone, _)| gone == session)
     }
 
     /// Adds a session that has just begun.
@@ -84,6 +100,17 @@ impl List {
                 summary,
                 given_title: None,
             });
+        });
+    }
+
+    /// Takes a session out that has just been deleted.
+    pub fn remove(&self, session: &SessionId) {
+        self.0.send_modify(|sessions| {
+            sessions
+                .listed
+                .retain(|listed| listed.summary.id != *session);
+            sessions.revision += 1;
+            sessions.gone.push((session.clone(), sessions.revision));
         });
     }
 

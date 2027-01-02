@@ -58,7 +58,7 @@ async fn a_session_that_was_cut_off_is_marked_once() -> TestResult {
 
     for _ in 0..2 {
         let store = Store::open(&path).await?;
-        let session = store.sessions_after(0).await.remove(0).id;
+        let session = store.sessions_after(0).await.sessions.remove(0).id;
         let events = store.events_after(&session, 0).await?;
         let expected = [(1, Event::Waiting), (2, Event::Interrupted)];
         let found: Vec<_> = events
@@ -91,7 +91,7 @@ async fn the_last_event_is_stored_together_with_the_end_of_its_session() -> Test
         run_sql(&path, "DROP TRIGGER full;").await?;
 
         let store = Store::open(&path).await?;
-        let session = store.sessions_after(0).await.remove(0).id;
+        let session = store.sessions_after(0).await.sessions.remove(0).id;
         let events = store.events_after(&session, 0).await?;
 
         let stopped = events.iter().any(|entry| entry.event == Event::Stopped);
@@ -242,7 +242,7 @@ async fn a_long_history_comes_in_pages() -> TestResult {
     a_database_with_events(&path).await?;
 
     let store = Store::open(&path).await?;
-    let session = store.sessions_after(0).await.remove(0).id;
+    let session = store.sessions_after(0).await.sessions.remove(0).id;
     for (after, expected) in [(0, 1..=1000), (1000, 1001..=2000), (1500, 1501..=2000)] {
         let events = store.events_after(&session, after).await?;
         let numbers = events.iter().map(|entry| entry.number);
@@ -260,7 +260,7 @@ async fn an_event_that_cannot_be_read_is_not_skipped() -> TestResult {
     run_sql(&path, unknown).await?;
 
     let store = Store::open(&path).await?;
-    let session = store.sessions_after(0).await.remove(0).id;
+    let session = store.sessions_after(0).await.sessions.remove(0).id;
     let Err(error) = store.events_after(&session, 0).await else {
         panic!("an unknown event was skipped");
     };

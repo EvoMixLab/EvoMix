@@ -91,7 +91,7 @@ impl From<StoreError> for Problem {
             StoreError::Newer { path } => (ProblemCode::Newer, path, None),
             StoreError::Damaged { path, reason } => (ProblemCode::Damaged, path, Some(reason)),
             StoreError::Failed { path, reason } => (ProblemCode::Database, path, Some(reason)),
-            StoreError::NoRequest { .. } => {
+            StoreError::NoRequest { .. } | StoreError::Gone => {
                 return Self::new(ProblemCode::Database, None, Some(error.to_string()));
             }
             StoreError::Unsaved(reason) => {

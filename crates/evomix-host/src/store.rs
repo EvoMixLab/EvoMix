@@ -1,4 +1,5 @@
 mod attachments;
+mod delete;
 mod error;
 mod journal;
 mod list;
@@ -7,12 +8,13 @@ mod open;
 pub(crate) mod state;
 mod stored;
 mod titles;
+mod traces;
 
 use std::future::Future;
 use std::path::Path;
 use std::sync::Arc;
 
-use evomix_protocol::SessionSummary;
+use evomix_protocol::SessionNews;
 use sqlx::query::QueryAs;
 use sqlx::sqlite::{Sqlite, SqliteArguments};
 use sqlx::{SqlitePool, query_as};
@@ -20,7 +22,7 @@ use tokio::task::{AbortHandle, JoinError};
 
 use crate::{Event, MessageId, SessionEvent, SessionId};
 
-pub use error::StoreError;
+pub use error::{StoreError, TracesError};
 pub(crate) use journal::{Journal, Progress};
 use list::List;
 use news::News;
@@ -78,12 +80,12 @@ impl Store {
         &self.path
     }
 
-    /// Waits for sessions with a higher revision than this, and returns them.
+    /// Waits for changes with a higher revision than this, and returns them.
     ///
     /// The sessions that are there at the start have the revision 1, and each change gets the next
     /// number. So 0 returns all of them at once, also when there are none, and 1 then waits for the
     /// first change.
-    pub async fn sessions_after(&self, revision: u64) -> Vec<SessionSummary> {
+    pub async fn sessions_after(&self, revision: u64) -> SessionNews {
         self.list.after(revision).await
     }
 
@@ -169,6 +171,10 @@ impl Store {
         let pool = self.pool.clone();
         let rows = self.read(async move { query.fetch_all(&pool).await });
         let rows = rows.await?.into_iter();
+        // Only now, because it can have been deleted while this waited for the connection.
+        if self.list.is_gone(session) {
+            return Err(StoreError::Gone);
+        }
         rows.map(|row| self.entry(session, row)).collect()
     }
 

@@ -232,8 +232,9 @@ pub async fn until(
     let search = async {
         let mut revision = 0;
         loop {
-            for summary in host.sessions_after(revision).await {
-                revision = revision.max(summary.revision);
+            let news = host.sessions_after(revision).await;
+            revision = news.revision;
+            for summary in news.sessions {
                 if summary.id == *session && (summary.state, summary.running) == (state, running) {
                     return;
                 }

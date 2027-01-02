@@ -34,7 +34,7 @@ async fn nothing_starts_before_somebody_has_said_yes() -> TestResult {
 
     let asked = question(&computer, &host, &project).await?;
     assert_eq!(asked, (project.canonicalize()?, None));
-    assert_eq!(host.sessions_after(0).await, []);
+    assert_eq!(host.sessions_after(0).await.sessions, []);
     assert_eq!(computer.starts()?, []);
 
     host.trust(&asked.0).await?;
@@ -90,7 +90,7 @@ async fn a_folder_is_stored_with_its_whole_path() -> TestResult {
 
     host.start(new).await?;
 
-    let stored = &host.sessions_after(0).await[0].folder;
+    let stored = &host.sessions_after(0).await.sessions[0].folder;
     assert_eq!(Path::new(stored), std::env::current_dir()?.join(folder));
     Ok(())
 }
@@ -261,6 +261,6 @@ async fn a_folder_that_cannot_be_opened_is_refused() -> TestResult {
             (Some(folder), expected.to_owned())
         );
     }
-    assert_eq!(host.sessions_after(0).await, []);
+    assert_eq!(host.sessions_after(0).await.sessions, []);
     Ok(())
 }
