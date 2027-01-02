@@ -237,13 +237,13 @@ impl SessionEntry {
         let Ok(runtime) = tokio::runtime::Handle::try_current() else {
             return;
         };
-        self.hooks.cancel_own_work();
-        let (session, hooks) = (self.driver_session.clone(), self.hooks.clone());
+        let stopping = self.hooks.cancel_own_work();
+        let session = self.driver_session.clone();
         let handle = runtime.spawn(async move {
+            let _stopping = stopping;
             if let Err(error) = session.cancel().await {
                 tracing::warn!(%error, "driver did not accept cancel of its own work");
             }
-            hooks.own_work_has_stopped();
         });
         lock(&self.own_work_cancels).push(handle);
     }

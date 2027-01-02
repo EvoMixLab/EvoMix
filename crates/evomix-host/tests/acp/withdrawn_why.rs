@@ -3,7 +3,7 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use evomix_host::acp::AcpServerConfig;
+use evomix_host::acp::{AcpServerConfig, TerminalAnswer};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -149,6 +149,9 @@ async fn a_cancel_of_its_own_work_ends_the_questions_of_claude_code() -> TestRes
         assert!(is_refused(&hook.reply().await?.json()?), "{what}");
         let late = session.post_permission("Bash", json!({"command": "pwd"}), json!([]))?;
         assert_eq!(late.decision().await?, denied("Cancelled by user"));
+        let mut in_terminal = session.record.terminal_questions.ask().await?;
+        let answer = tokio::time::timeout(Duration::from_millis(500), in_terminal.answer());
+        assert_eq!(answer.await?, TerminalAnswer::Cancelled);
         let has_stopped = session.record.cancel_finished.load(Ordering::SeqCst) > 0;
         assert!(!has_stopped, "too slow to be sure of anything");
 

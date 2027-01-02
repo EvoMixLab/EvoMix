@@ -16,7 +16,7 @@ use crate::acp::hook_ingress::{QueuedAction, ToolAction, spawn_tool_worker};
 use crate::acp::hook_replies::{RouteState, hook_endpoint, not_found};
 use crate::acp::hook_types::HookEventSender;
 use crate::acp::outgoing::UpdateSender;
-use crate::acp::permission_flow::{FlowInner, lock};
+use crate::acp::permission_flow::{FlowInner, Stopping, lock};
 use crate::acp::permissions::PermissionChannel;
 use crate::acp::settings::{DEFAULT_APPROVAL_EXPIRY_SECS, TempSettings};
 use crate::acp::token;
@@ -204,13 +204,8 @@ impl HookReceiver {
         self.inner.flow.cancel_all_pending();
     }
 
-    /// Denies what Claude Code asks until `own_work_has_stopped`.
-    pub(crate) fn cancel_own_work(&self) {
-        self.inner.flow.cancel_own_work();
-    }
-
-    pub(crate) fn own_work_has_stopped(&self) {
-        self.inner.flow.own_work_has_stopped();
+    pub(crate) fn cancel_own_work(&self) -> Stopping {
+        self.inner.flow.cancel_own_work()
     }
 
     /// Clears the turn's cancel state, so the permission hooks of the next turn are asked again.

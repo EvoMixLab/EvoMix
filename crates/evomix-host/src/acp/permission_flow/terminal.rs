@@ -66,7 +66,7 @@ impl TerminalQuestions {
         self.check_open()?;
         self.updates.flush().await?;
         self.check_open()?;
-        if self.flow.turn_cancelled.load(Ordering::SeqCst) {
+        if self.flow.is_over() {
             return Ok(TerminalQuestion {
                 sent: None,
                 settled: None,
