@@ -268,20 +268,34 @@ fn all_changes_to_files_name_every_folder_that_was_added() -> TestResult {
     Ok(())
 }
 
+/// The same request from Claude Code that works in the folder `work`, and has gone to `current` with `cd`.
+fn in_worktree(mut request: Value, work: &str, current: &str) -> Value {
+    request["params"]["_meta"]["evomix/workFolder"] = json!(work);
+    request["params"]["_meta"]["evomix/cwd"] = json!(current);
+    request
+}
+
 /// In a worktree, the permission counts there. Claude Code goes back to the folder of the session later.
 #[test]
 fn all_changes_to_files_name_the_worktree_in_which_claude_code_works() -> TestResult {
-    for (place, named) in [
-        ("/work/.claude/worktrees/a", &["/work"][..]),
-        ("/worktree", &["/work", "/worktree"]),
+    let own = "/work/.claude/worktrees/a";
+    for (work, current, named) in [
+        ("/work", "/work/client", &["/work"][..]),
+        ("/work", "/work/.claude", &["/work"]),
+        ("/worktree", "/worktree/client", &["/work", "/worktree"]),
+        // `.claude` is protected, but not this.
+        (own, "/work/.claude/worktrees/a/client", &["/work", own]),
+        // A subagent with a worktree of its own.
+        ("/work", own, &["/work", own]),
+        ("/worktree", own, &["/work", "/worktree", own]),
     ] {
         let write = permission("Write", json!({"file_path": "/a", "content": "a"}));
-        let mut request = offering(write, "allow-edits", edits());
-        request["params"]["_meta"]["evomix/cwd"] = json!(place);
-        assert_eq!(shown_approval(request)?.grants, [changes(named)], "{place}");
+        let request = offering(write, "allow-edits", edits());
+        let grants = shown_approval(in_worktree(request, work, current))?.grants;
+        assert_eq!(grants, [changes(named)], "{work} {current}");
     }
-    let mut request = offering(bash("touch a"), "allow-folder", folders(&["/worktree"]));
-    request["params"]["_meta"]["evomix/cwd"] = json!("/worktree");
+    let request = offering(bash("touch ../a"), "allow-folder", folders(&["/worktree"]));
+    let request = in_worktree(request, "/worktree", "/worktree/client");
     assert_eq!(shown_approval(request)?.grants, []);
     Ok(())
 }

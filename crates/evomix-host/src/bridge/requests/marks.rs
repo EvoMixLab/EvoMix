@@ -12,9 +12,12 @@ use crate::fields::{Fields, Unclear};
 pub struct Marks {
     #[serde(rename = "evomix/tool")]
     pub tool: Option<String>,
-    /// Where Claude Code works at the moment.
+    /// Where Claude Code runs the next command.
     #[serde(rename = "evomix/cwd")]
     pub folder: Option<String>,
+    /// That of the session, or a worktree.
+    #[serde(rename = "evomix/workFolder")]
+    pub work_folder: Option<String>,
     /// The real file or folder that it wants to read.
     #[serde(rename = "evomix/reads")]
     pub reads: Option<String>,

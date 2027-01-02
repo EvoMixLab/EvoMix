@@ -150,6 +150,7 @@ fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Respons
         tracing::debug!(hook = %event, "subagent hook kept out of the session stream");
         return (StatusCode::OK, Json(json!({}))).into_response();
     }
+    state.flow.work_folder.follow(event, &value);
     // Only the event name is logged: the body can hold conversation text.
     let Some(hook_event) = parse_non_permission_event(event, body) else {
         return refuse_hook_body(

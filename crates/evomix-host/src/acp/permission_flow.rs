@@ -15,6 +15,7 @@ use crate::acp::permissions::{
     multi_question_deny_reply, permission_hook_reply, permission_options, withdrawn_reply,
 };
 use crate::acp::tools::ToolHandle;
+use crate::acp::work_folder::{WORK_FOLDER_META_KEY, WorkFolder};
 
 mod changes;
 mod reads;
@@ -64,6 +65,7 @@ pub(crate) struct FlowInner {
     active_count: AtomicUsize,
     /// Set by a turn cancel and cleared when that turn ends, so its late hooks are denied and later ones are asked.
     turn_cancelled: AtomicBool,
+    pub(crate) work_folder: WorkFolder,
     pub closed: AtomicBool,
 }
 
@@ -85,6 +87,7 @@ impl FlowInner {
             cancel_epoch,
             active_count: AtomicUsize::new(0),
             turn_cancelled: AtomicBool::new(false),
+            work_folder: WorkFolder::default(),
             closed: AtomicBool::new(false),
         })
     }
@@ -195,12 +198,16 @@ fn permission_request(
     context: &PermissionContext,
     tool_update: ToolCallUpdate,
 ) -> RequestPermissionRequest {
+    let mut meta = context.meta();
+    if let Some(folder) = flow.work_folder.get() {
+        meta.insert(WORK_FOLDER_META_KEY.to_owned(), json!(folder));
+    }
     RequestPermissionRequest::new(
         flow.session_id.clone(),
         tool_update,
         context.options.clone(),
     )
-    .meta(context.meta())
+    .meta(meta)
 }
 
 fn fallback_cancel_outcome() -> TicketOutcome {
