@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex;
 
+use crate::attachments::disks::Disks;
 use crate::attachments::{Attachments, Uncleaned};
 use crate::{
     AttachError, Attachment, Event, SessionEvent, SessionId, SessionSummary, Source, Store,
@@ -31,6 +32,8 @@ use runs::Runs;
 pub struct Host {
     store: Store,
     attachments: Attachments,
+    /// The threads that wait for the disks of the runs. Runs share them, apart from attachments.
+    checks: Disks,
     /// Gives agents their variables.
     shell: Arc<Path>,
     /// Empty before the shell is read, after that has failed, and after an agent was not found.
@@ -45,6 +48,7 @@ impl Host {
         let store = Store::open(database).await?;
         Ok(Self {
             attachments: Attachments::open(&store).await?,
+            checks: Disks::new(),
             store,
             shell: shell.into(),
             found: Arc::default(),

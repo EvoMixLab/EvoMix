@@ -15,6 +15,7 @@ use self::fields::{Fields, Unclear};
 use self::names::Names;
 use super::calls::Calls;
 use super::message::{self, Message};
+use crate::agent::{LARGEST_REQUEST, stored_len};
 use crate::{Event, Step};
 
 const COMMAND: &str = "item/commandExecution/requestApproval";
@@ -29,9 +30,6 @@ pub fn can_be_shown(method: &str, params: &Value) -> bool {
     let is_other = params["kind"] == "writeStdin" || !params["networkApprovalContext"].is_null();
     method == FILES || method == COMMAND && !is_other
 }
-
-/// The most bytes that a request can have in its stored form.
-const LARGEST: usize = 32 << 20;
 
 #[derive(Default)]
 pub struct Asks {
@@ -127,8 +125,7 @@ impl Asks {
             },
             about: About::Approval(approval),
         };
-        let form = serde_json::to_string(&request).unwrap_or_default();
-        if form.len() > LARGEST {
+        if stored_len(&request) > LARGEST_REQUEST {
             return Err(Unclear::TooBig);
         }
         Ok((thread, turn, request))
