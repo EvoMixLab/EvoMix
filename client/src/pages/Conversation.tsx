@@ -102,7 +102,7 @@ export function Conversation(props: ConversationProps) {
           state={props.session.state}
           isStopping={isStopping(id)}
           isToldToWait={requests.isToldToWait()}
-          hasRequest={requests.numbers().length > 0}
+          isAgentWaiting={requests.isAgentWaiting(conversation.rows)}
           autoFocus={props.hasJustBegun}
           inputRef={(node) => (field = node)}
           onSend={() => void send(box.send(deliver))}

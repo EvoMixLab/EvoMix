@@ -3,10 +3,11 @@ import { t } from "nsh/i18n";
 import type { AgentKind, Problem } from "evomix-native";
 import { Unreadable } from "../components/Unreadable";
 import type { Asked } from "../store/requests";
+import { Button } from "../ui/button";
 import { Notice } from "../ui/notice";
 import { Scrolled } from "../ui/scrolled";
 import type { Answers } from "./answering";
-import { Decisions } from "./Decisions";
+import { Decisions, ROW } from "./Decisions";
 import { Offers } from "./Offers";
 import { asker, refusalHint } from "./panel-text";
 import { ReasonField } from "./ReasonField";
@@ -15,13 +16,17 @@ export interface RequestFootProps {
   asked: Asked;
   answers: Answers;
   agent: AgentKind;
+  /** The folder of the session. */
+  folder: string;
   /** Whether a message of the person waits for the agent. */
   hasMessage: boolean;
+  isStopping: boolean;
+  onStop: () => void;
 }
 
 /** The answer of the person: what to allow and the buttons, or the field for a reason. */
 export function RequestFoot(props: RequestFootProps) {
-  const { asked } = props;
+  const { asked, answers } = props;
   // Once a part of it is there, only the whole can be missing.
   const readAgain = () => void asked.read(asked.content() !== undefined);
   const why = ({ code, reason }: Problem) =>
@@ -40,7 +45,18 @@ export function RequestFoot(props: RequestFootProps) {
       <If when={asked.failure()}>
         {(problem) => <NotSent why={why(problem())} />}
       </If>
-      <Answer {...props} />
+      <If when={asked.content()?.topic === "terminal"} else={<Answer {...props} />}>
+        <View class={`${ROW} border-t border-border`}>
+          <Button
+            label={t("ui.stop")}
+            variant="outline"
+            tooltip={t("session.stopHint")}
+            paused={!answers.isOn()}
+            loading={props.isStopping}
+            onPress={props.onStop}
+          />
+        </View>
+      </If>
     </>
   );
 }
@@ -52,7 +68,7 @@ function Answer(props: RequestFootProps) {
   let hasJustOpened = false;
   const writeReason = () => {
     hasJustOpened = true;
-    asked.reason.set("");
+    asked.writeReason();
   };
   return (
     <If
@@ -90,13 +106,20 @@ function Buttons(props: RequestFootProps & { onWriteReason: () => void }) {
       <If when={asked.content()?.offers.length ? asked.content() : null}>
         {(content) => (
           <Scrolled shrink={1} class="border-t border-border" contentClass="px-4 pt-3">
-            <Offers asked={asked} request={content()} agent={agent()} isOn={answers.isOn()} />
+            <Offers
+              asked={asked}
+              request={content()}
+              agent={agent()}
+              folder={props.folder}
+              isOn={answers.isOn()}
+            />
           </Scrolled>
         )}
       </If>
       <Decisions
         class={asked.content()?.offers.length ? "" : "border-t border-border"}
         refusals={asked.content()?.refusals}
+        isPlan={asked.content()?.topic === "plan"}
         agent={agent()}
         allow={answers.allowLabel()}
         hint={hint()}
@@ -126,10 +149,13 @@ function Reason(props: ReasonProps) {
     props.agent === "codex"
       ? t("panel.asMessage", { agent: agent() })
       : t("panel.asReason", { who: who() });
+  const label = () =>
+    asked.content()?.topic === "plan" ? t("panel.change") : t("panel.instead", { who: who() });
   return (
     <ReasonField
-      label={t("panel.instead", { who: who() })}
+      label={label()}
       help={help()}
+      send={answers.sendLabel()}
       value={asked.reason() ?? ""}
       isOn={answers.isOn()}
       takesFocus={props.takesFocus}

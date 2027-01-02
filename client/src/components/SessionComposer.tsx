@@ -17,8 +17,8 @@ export interface SessionComposerProps {
   isStopping: boolean;
   /** The person has refused something, and the agent waits for what to do instead. */
   isToldToWait: boolean;
-  /** The agent waits for an answer, and gets the text after it. */
-  hasRequest: boolean;
+  /** The agent itself waits for an answer, and gets the text after it. */
+  isAgentWaiting: boolean;
   autoFocus?: boolean;
   /** Gets the text field, which can have the keyboard focus. */
   inputRef: (input: InputRef) => void;
@@ -47,7 +47,7 @@ export function SessionComposer(props: SessionComposerProps) {
           </View>
         </If>
         <DraftNotices box={props.box} agent={props.agent} />
-        <If when={props.hasRequest && props.box.draft()?.text}>
+        <If when={props.isAgentWaiting && props.box.draft()?.text}>
           <Text class="text-xs text-muted-foreground">
             {t("panel.afterAnswer", { agent: agent() })}
           </Text>
