@@ -106,6 +106,15 @@ describe("a request", () => {
     expect(color("/docs")).not.toEqual(color("a.com"));
   });
 
+  test("to read a web page also warns of what hides in the part that is missing", async () => {
+    const [pieces, rest] = [[typed("/one")], [typed("two")]];
+    const end = exact("", { pieces, end: rest, missing: 118_500, hasMarks: true, original: null });
+    const address = { start: exact("https://"), host: exact("a.com"), end, technical: null };
+    const { has } = await openOne(asks("fetch", { address }));
+
+    expect(has(MARKS)).toBe(true);
+  });
+
   test("to connect names the host and the protocol", async () => {
     const none = exact("");
     const host = exact("registry.npmjs.org");
@@ -284,6 +293,7 @@ test("VoiceOver hears what each kind of request is about", async () => {
     asks("rights", { rights: [{ kind: "network", place: null, name: null }] }),
     asks("plan", { text: exact("## Stay signed in\n\nFirst") }),
     asks("terminal"),
+    asks("command", { text: exact("# npm test\nrm -rf ~/Documents") }),
   ];
   const { app, wait } = await openPanel(
     Object.fromEntries(asked.map((request, place) => [place + 2, request])),
@@ -304,5 +314,6 @@ test("VoiceOver hears what each kind of request is about", async () => {
     "Codex asks for more rights: Use the network",
     "Codex has a plan: Stay signed in",
     "Codex asks something in its terminal",
+    "Codex wants to run a command: # npm test",
   ]);
 });

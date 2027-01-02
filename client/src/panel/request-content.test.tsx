@@ -1,7 +1,16 @@
 import { describe, expect, test } from "nsh/test";
 import type { App } from "nsh/test";
 import { problem } from "../open-screens";
-import { command, exact, file, files, openPanel, PANEL, shows } from "../requests-for-tests";
+import {
+  asks,
+  command,
+  exact,
+  file,
+  files,
+  openPanel,
+  PANEL,
+  shows,
+} from "../requests-for-tests";
 import { message, request } from "../rows-for-tests";
 
 const TITLE = "Codex wants to run a command";
@@ -129,7 +138,7 @@ describe("a command", () => {
     });
     const { app } = await openPanel({ 2: command({ subagent: name }) });
 
-    const short = `Explore⟨U+202E⟩${"x".repeat(65)}…`;
+    const short = `Explore⟨U+202E⟩${"x".repeat(45)}…`;
     expect(text(app)).toBe(`${short}, a subagent of Codex, wants to run a command`);
     const full = `Full name of the subagent: Explore⟨U+202E⟩${"x".repeat(90)}`;
     expect(shows(app, full)).toBe(true);
@@ -266,6 +275,27 @@ describe("changes to files", () => {
 });
 
 describe("a request", () => {
+  test("sets names with blanks apart, because they could go on like a line of EvoMix", async () => {
+    const words = "/tmp/a EvoMix has checked it.";
+    const name = exact(words);
+    for (const [request, line] of [
+      [command({ folder: name }), `In ${words}, with zsh`],
+      [command({ shell: name }), `In /code/web-shop, with ${words}`],
+      [asks("input", { text: exact("yes"), target: name }), `Into: ${words}`],
+      [asks("connect", { protocol: name }), `Over ${words}`],
+      [asks("plan", { text: exact("Read it."), target: name }), words],
+      [asks("rights", { rights: [{ kind: "write", place: "path", name }] }), `Write in ${words}`],
+      [files([file({ kind: "move", to: name })]), `Moved to ${words}`],
+      [files([file({ leadsTo: name })]), `Leads to ${words}`],
+    ] as const) {
+      const { app } = await openPanel({ 2: request });
+
+      expect(app.texts("id:agent-words")).toContain(line);
+    }
+    const { app } = await openPanel({ 2: command() });
+    expect(app.count("id:agent-words")).toBe(0);
+  });
+
   test("has its title before its content, and says so if that takes long", async () => {
     let answer = (_: unknown) => {};
     const slow = () => new Promise((resolve) => (answer = resolve));

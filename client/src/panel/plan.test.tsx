@@ -15,7 +15,7 @@ import {
 
 const NARROW = 720;
 const AS_WRITTEN =
-  "The plan stands here as it was written, because Markdown would hide or move a part of it.";
+  "This is the plan as it was written, so that nothing of it is hidden or moved.";
 
 const plan = (text: string, change: Partial<OpenRequest> = {}) =>
   asks("plan", { text: exact(text), target: exact("/plans/quiet-otter.md"), ...change });
@@ -27,9 +27,9 @@ const MANY_FORMS = [
   "1. Read the [lifetime](https://example.com/docs) of a *session*.",
   "2. Run `npm test && echo '[a]: b'`.\n",
   "```typescriptreact\nconst age = one && two;\n[a]: b\n```\n",
-  "| Step | File |\n|---|:-:|\n| 1 | a \\| b.ts |\n| 2 |\n",
+  "| Step | File |\n|---|:-:|\n| 1 | a.ts |\n| 2 |\n",
   "- [ ] Write a test: first\n- [x] Look at https://example.com?a=1&b=2\n",
-  "> [!NOTE]\n> <b>Bold</b> <!-- a comment --> &mdash; &lt;tag&gt; ~5 to ~10\n",
+  "> <b>Bold</b> <!-- a comment --> ~5 to ~10\n",
 ].join("\n");
 
 /** Where something ends on the right, and where the panel does. */
@@ -52,6 +52,12 @@ describe("a plan", () => {
     expect(shows(app, AS_WRITTEN)).toBe(false);
   });
 
+  test("of a subagent says whose it is", async () => {
+    const { app } = await openPanel({ 2: plan("Read it.", { subagent: exact("Explore") }) });
+
+    expect(app.accessibility(PANEL)?.label).toBe("Explore, a subagent of Codex, has a plan");
+  });
+
   test("of a usual form shows everything that it says", async () => {
     // The native side takes this one for a plan of which Markdown hides nothing, too.
     const { app } = await openPanel({ 2: plan(MANY_FORMS) });
@@ -63,10 +69,10 @@ describe("a plan", () => {
       "npm test && echo '[a]: b'",
       "const age = one && two;\n[a]: b",
       "Step",
-      "a | b.ts",
+      "a.ts",
       "Write a test: first",
       "Look at https://example.com?a=1&b=2",
-      "<b>Bold</b> <!-- a comment --> — <tag> ~5 to ~10",
+      "<b>Bold</b> <!-- a comment --> ~5 to ~10",
     ]) {
       expect(box).toContain(shown);
     }

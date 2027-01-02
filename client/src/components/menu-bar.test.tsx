@@ -1,7 +1,15 @@
 import { expect, test } from "nsh/test";
-import type { SessionSummary } from "evomix-native";
+import type { OpenRequest, SessionSummary } from "evomix-native";
 import { openScreens, session } from "../open-screens";
-import { allowed, calm, command, openPanel, sameCommand } from "../requests-for-tests";
+import {
+  allowed,
+  asks,
+  calm,
+  command,
+  exact,
+  openPanel,
+  sameCommand,
+} from "../requests-for-tests";
 
 interface Item {
   label: string;
@@ -16,6 +24,16 @@ async function openWithMenus(sessions: SessionSummary[]) {
   const show = (items: Item[]) => void (shown = items);
   const modules = { "nsh/desktop": { "Menu.setApplicationMenu": show } };
   return { ...(await openScreens({ sessions, modules })), menus: () => shown };
+}
+
+/** Opens a request. `items` returns the names of what decides it, and whether each is off. */
+async function openWithRequest(request: OpenRequest) {
+  let shown: Item[] = [];
+  const show = (items: Item[]) => void (shown = items);
+  const modules = { "nsh/desktop": { "Menu.setApplicationMenu": show } };
+  const items = () =>
+    shown[1]!.submenu!.slice(1).map(({ label, disabled }) => [label, Boolean(disabled)]);
+  return { ...(await openPanel({ 2: request }, { modules })), items };
 }
 
 test("the menus tell the keys", async () => {
@@ -59,15 +77,9 @@ test("New Session opens the window again after somebody has closed it", async ()
 });
 
 test("the menu Session says what the buttons of the open request say", async () => {
-  let shown: Item[] = [];
-  const show = (items: Item[]) => void (shown = items);
-  const modules = { "nsh/desktop": { "Menu.setApplicationMenu": show } };
-  const { app, given, wait } = await openPanel(
-    { 2: command({ offers: [sameCommand] }) },
-    { modules },
+  const { app, given, wait, items } = await openWithRequest(
+    command({ offers: [sameCommand] }),
   );
-  const items = () =>
-    shown[1]!.submenu!.slice(1).map(({ label, disabled }) => [label, Boolean(disabled)]);
 
   await app.waitUntil(() => !items()[0]![1]);
   expect(items()).toEqual([["Allow Once", false], ["Refuse", false]]);
@@ -92,4 +104,21 @@ test("the menu Session says what the buttons of the open request say", async () 
 
   expect(given).toEqual([[2, allowed(0)]]);
   expect(items()).toEqual([["Allow Once", true], ["Refuse", true]]);
+});
+
+test("the keys of a request are off while a message of EvoMix stands in front of it", async () => {
+  const text = exact("Read the [notes](file:///etc/hosts) first.");
+  const { app, items } = await openWithRequest(asks("plan", { text }));
+  const seen: unknown[] = [];
+  app.onDialog(({ title }) => {
+    seen.push([title, ...items()]);
+    return null;
+  });
+  await app.waitUntil(() => !items()[0]![1]);
+
+  await app.press("text:notes");
+
+  const off = [["Approve Plan", true], ["Refuse", true]];
+  expect(seen).toEqual([["This link was not opened", ...off]]);
+  expect(items()).toEqual([["Approve Plan", false], ["Refuse", false]]);
 });
