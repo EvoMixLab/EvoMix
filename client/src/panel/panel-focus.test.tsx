@@ -247,12 +247,14 @@ describe("VoiceOver", () => {
       listening(said),
     );
 
-    await app.waitUntil(() => said.length > 0);
-    await app.press("role:button[Next Request]");
     await app.waitUntil(() => said.length > 1);
+    await app.press("role:button[Next Request]");
+    await app.waitUntil(() => said.length > 2);
     await calm(app);
 
     expect(said).toEqual([
+      // The line above the list says this before somebody opens the session.
+      "1 session needs an answer",
       "Codex wants to run a command: npm test",
       "Codex wants to change 2 files: src/cookie.ts, b.ts",
     ]);

@@ -11,6 +11,7 @@ import {
   PANEL,
   reachComposer,
   shows,
+  stepBack,
 } from "../requests-for-tests";
 import { LARGE, part, PICTURE, withPicture } from "../rows-for-tests";
 
@@ -32,6 +33,9 @@ function openWaiting(sessions: SessionSummary[], options: ScreenOptions = {}) {
 }
 
 const line = (app: App) => app.accessibility(LINE)?.name;
+
+/** The text field of a new session has the focus at first. Server and the list stand before it. */
+const reachLine = (app: App) => stepBack(app, 3);
 
 describe("the line above the list", () => {
   test("counts the sessions that need an answer and do not show it", async () => {
@@ -67,7 +71,7 @@ describe("the line above the list", () => {
   test("passes the focus on to the request, also when it goes away itself", async () => {
     const { app } = await openWaiting([waits("s1", 10, 2)]);
 
-    await app.keyboard.press("shift+tab");
+    await reachLine(app);
     await app.keyboard.press("enter");
     await app.waitUntil(() => shows(app, "echo s1 2"));
 
@@ -77,7 +81,7 @@ describe("the line above the list", () => {
 
   test("gives the focus to the list when nobody has to answer any more", async () => {
     const { app, tell } = await openWaiting([waits("s1", 10, 2)]);
-    await app.keyboard.press("shift+tab");
+    await reachLine(app);
 
     await tell([session({ id: "s1", title: "Session s1" })]);
     await app.waitFor(LINE, { state: "gone" });
@@ -89,10 +93,9 @@ describe("the line above the list", () => {
   test("is read aloud when one more session begins to need an answer", async () => {
     const said: string[] = [];
     const announce = (text: string) => said.push(text);
-    const { app, tell } = await openWaiting([session({ id: "s1" }), session({ id: "s2" })], {
-      modules: { nsh: { announce } },
-    });
-    await app.press("id:s1-icon");
+    const sessions = [session({ id: "s1", title: "Session s1" }), session({ id: "s2" })];
+    const { app, tell } = await openWaiting(sessions, { modules: { nsh: { announce } } });
+    await app.press("role:treeitem[/^Session s1/]");
 
     await tell([waits("s2", 10, 2)]);
     expect(said).toEqual(["1 session needs an answer"]);
