@@ -217,8 +217,18 @@ fn everything_is_told_again_after_a_choice() -> TestResult {
     assert_eq!(talk.choose(&chosen), Counts::WithNextText);
     talk.send("one");
     accept(&mut talk, 3, "turn-1");
-
     assert_eq!(talk.uses, [told]);
+    talk.uses.clear();
+
+    let params = json!({"threadId": "mine", "fromModel": "other", "toModel": "small"});
+    notify(&mut talk, "model/rerouted", params);
+    talk.uses.clear();
+    let chosen = choices(Mode::Auto, "large", "low");
+    assert_eq!(talk.choose(&chosen), Counts::WithNextText);
+    talk.send("two");
+    accept(&mut talk, 4, "turn-2");
+
+    assert_eq!(talk.uses, [uses(Mode::Auto, "large", Some("low"))]);
     Ok(())
 }
 

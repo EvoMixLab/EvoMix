@@ -68,10 +68,11 @@ impl Settings {
         }
     }
 
-    /// A text goes out with the chosen model and effort.
+    /// A text goes out with the chosen model and effort. After another choice, it begins an answer of its own.
     pub fn sent(&mut self) {
         if mem::take(&mut self.is_forgotten) {
             self.told = Uses::default();
+            self.other_model = None;
         }
     }
 

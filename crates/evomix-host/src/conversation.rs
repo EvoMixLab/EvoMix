@@ -308,6 +308,9 @@ impl<A: Agent> Conversation<A> {
             self.unsent.extend(line.as_bytes());
             self.unsent.push_back(b'\n');
         }
+        if reaction.choice_counts {
+            self.journal.show_that_choice_counts();
+        }
         if let Some(uses) = reaction.uses {
             self.journal.show_uses(*uses);
         }

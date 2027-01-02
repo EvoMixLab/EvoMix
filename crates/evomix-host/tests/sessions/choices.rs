@@ -7,6 +7,7 @@ use evomix_host::{
     AgentKind, Choices, ChooseError, Event, Host, Mode, NewSession, SendError, SessionId,
     SessionState, SessionSummary, StartError, UsedMode, Uses,
 };
+use evomix_protocol::Answer;
 use serde_json::json;
 use tokio::time::sleep;
 
@@ -243,6 +244,60 @@ async fn an_agent_that_goes_on_by_itself_gets_no_message_after_a_choice() -> Tes
         send(&host, &id, "two", "say two").await??;
         until(&host, &id, SessionState::Finished, true).await?;
         assert_eq!(computer.values()?.last(), Some(&value(1, model, "low")));
+    }
+    Ok(())
+}
+
+/// Waits until the agent has asked so many questions, and returns their numbers.
+async fn until_asked(host: &Host, count: usize) -> TestResult<Vec<u64>> {
+    in_time(async {
+        let mut revision = 0;
+        loop {
+            for summary in host.sessions_after(revision).await {
+                revision = revision.max(summary.revision);
+                if summary.requests.len() == count {
+                    return summary.requests;
+                }
+            }
+        }
+    })
+    .await
+}
+
+/// The reason is a message that waits, too, and Codex works on with the old values until it gets that.
+#[tokio::test]
+async fn a_choice_waits_as_long_as_the_reason_for_a_refusal() -> TestResult {
+    let before = uses(Mode::Auto, "gpt-small", "low");
+    for (mode, model, then) in [
+        (Mode::Auto, "gpt-large", (SessionState::Finished, true)),
+        (Mode::ReadOnly, "gpt-small", (SessionState::Failed, false)),
+    ] {
+        let first = choices(Mode::Auto, "gpt-small", "low");
+        let (computer, host, id) = answered("wonder when told", first).await?;
+        choose(&host, &id, &choices(mode, model, "low")).await??;
+        fs::write(computer.codex_home().join("go-on"), "")?;
+        let asked = until_asked(&host, 2).await?;
+        let refusal = |reason: Option<&str>| Answer::Refuse {
+            reason: reason.map(ToOwned::to_owned),
+            goes_on: true,
+        };
+
+        in_time(host.answer(&id, asked[0], refusal(Some("say two")))).await??;
+
+        let listed = summary(&host).await?;
+        assert_eq!((&listed.uses, listed.choice_waits), (&before, true));
+        in_time(host.answer(&id, asked[1], refusal(None))).await??;
+        until(&host, &id, then.0, then.1).await?;
+        if mode == Mode::ReadOnly {
+            let listed = summary(&host).await?;
+            assert_eq!((&listed.uses, listed.choice_waits), (&before, true));
+            ask(&host, &id, "say three").await?;
+        }
+        let listed = summary(&host).await?;
+        assert_eq!(listed.uses, uses(mode, model, "low"));
+        assert!(!listed.choice_waits);
+        let known = computer.known(&computer.first_thread()?)?;
+        assert!(known.last().is_some_and(|text| text.starts_with("say two")));
     }
     Ok(())
 }

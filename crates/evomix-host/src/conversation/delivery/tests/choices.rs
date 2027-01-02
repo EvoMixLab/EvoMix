@@ -1,8 +1,13 @@
 //! What a person chooses counts for the next message, and for all of it.
 
+use evomix_protocol::Answer;
+
 use super::files::{found, looks};
 use super::*;
 use crate::Choices;
+
+/// What the agent gets for [`refused`].
+const REFUSAL: &str = "answer q Refuse { reason: None, goes_on: true }";
 
 /// The agent takes `next` with the next text, and `later` only after a new start.
 fn model(name: &str) -> Choices {
@@ -17,6 +22,31 @@ fn answered() -> Delivery<Small<true>> {
     let mut delivery = asked("a");
     delivery.receive("taken, x, waiting");
     delivery
+}
+
+/// A person refuses what the agent asks with `q`, and the reason is message 2.
+fn refused(delivery: &mut Delivery<Small<true>>) -> Reaction {
+    let refusal = Answer::Refuse {
+        reason: None,
+        goes_on: true,
+    };
+    delivery.answer("q", &refusal, Some((2, message("b"))), false)
+}
+
+/// The agent gets this text, and what was chosen counts for it.
+fn counts(text: &str) -> Reaction {
+    Reaction {
+        choice_counts: true,
+        ..reaction([text], [])
+    }
+}
+
+/// The agent has to go, and has not got every message.
+fn goes<const LINES: usize>(lines: [&str; LINES]) -> Reaction {
+    Reaction {
+        stop: true,
+        ..reaction(lines, [missed(), Event::Waiting])
+    }
 }
 
 #[test]
@@ -44,7 +74,7 @@ fn a_choice_waits_until_the_agent_gets_a_message() {
     assert!(delivery.choose(&model("next")));
     assert!(matches!(delivery.takes_next(), Ok(true)));
 
-    assert_eq!(delivery.message(2, message("b")), reaction(["b"], []));
+    assert_eq!(delivery.message(2, message("b")), counts("b"));
     assert_eq!(delivery.message(3, message("c")), reaction(["c"], []));
 
     let mut delivery = answered();
@@ -92,8 +122,49 @@ fn a_text_with_other_values_begins_an_answer_of_its_own() {
         assert_eq!(given, Reaction::default(), "{begins}");
         assert_eq!(delivery.receive("waiting"), looks(&[&["f"]], []));
         let given = delivery.found(found(&[&["f"]]));
-        assert_eq!(given, reaction(["file /f", "b"], []));
+        let expected = Reaction {
+            choice_counts: true,
+            ..reaction(["file /f", "b"], [])
+        };
+        assert_eq!(given, expected);
     }
+}
+
+/// The agent asks after it has begun something by itself. The reason for a refusal is a message, too.
+#[test]
+fn a_reason_with_other_values_waits_for_the_end_of_the_turn() {
+    let mut delivery = answered();
+    delivery.choose(&model("next"));
+    delivery.receive("y, ask q");
+    assert_eq!(refused(&mut delivery), reaction([REFUSAL], []));
+    assert_eq!(delivery.receive("waiting"), counts("b"));
+
+    let mut delivery = answered();
+    delivery.choose(&model("later"));
+    delivery.receive("y, ask q");
+    assert_eq!(refused(&mut delivery), reaction([REFUSAL], []));
+    assert_eq!(delivery.receive("waiting"), goes([]));
+}
+
+/// Something that the agent has left behind can ask after its turn. Then no turn will end.
+#[test]
+fn an_agent_without_a_turn_goes_at_once_if_it_cannot_get_the_reason() {
+    let mut delivery = answered();
+    delivery.receive("ask q");
+    delivery.choose(&model("later"));
+
+    assert_eq!(refused(&mut delivery), goes([REFUSAL]));
+}
+
+/// Otherwise the session would be finished.
+#[test]
+fn a_reason_that_reaches_nobody_is_told_also_after_an_error() {
+    let mut delivery = asked::<true>("a");
+    delivery.receive("ask q, failed");
+
+    assert_eq!(refused(&mut delivery), reaction([REFUSAL], []));
+
+    assert_eq!(delivery.receive("waiting"), goes([]));
 }
 
 /// Only a choice makes a message wait for that.

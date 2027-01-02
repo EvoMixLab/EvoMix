@@ -1,7 +1,7 @@
 use std::os::unix::ffi::OsStrExt;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use evomix_protocol::{Mode, Request, SessionState, Uses};
+use evomix_protocol::{Mode, Request, SessionState, SessionSummary, Uses};
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool};
 use tokio::sync::watch;
 
@@ -126,6 +126,11 @@ impl Journal {
     /// The number of the last stored event.
     pub fn number(&self) -> u64 {
         self.progress.borrow().number
+    }
+
+    /// Shows in the list that the agent has got what was chosen. It tells again what it works with.
+    pub fn show_that_choice_counts(&self) {
+        self.store.list.change(&self.session, choice_counts);
     }
 
     /// Shows in the list what the agent works with.
@@ -255,8 +260,6 @@ impl Journal {
             }
         }
         let begins = running && !self.running;
-        let has_message = |event: &Event| matches!(event, Event::Message { .. });
-        let has_message = events.iter().any(has_message);
         let has_changed = standing != self.standing || running != self.running;
         let changed = has_changed.then_some((&standing, running));
         let pool = &self.store.pool;
@@ -278,18 +281,21 @@ impl Journal {
             summary.requests = standing.requests();
             summary.waits_since = standing.waits_since();
             summary.running = running;
-            if begins || (has_message && summary.choice_waits) {
-                // The agent tells it again as soon as it works with what was chosen.
-                summary.uses = Uses::default();
+            if begins {
+                choice_counts(summary);
             }
-            // What was chosen counts for it.
-            summary.choice_waits &= !has_message;
         });
         store.news.add(&self.session, Ok(number));
         self.progress
             .send_modify(|progress| progress.number = number);
         Ok(number)
     }
+}
+
+/// Otherwise the list would show old values as the ones that the agent works with.
+fn choice_counts(summary: &mut SessionSummary) {
+    summary.choice_waits = false;
+    summary.uses = Uses::default();
 }
 
 /// Why events cannot be stored. Nothing of them is stored then.

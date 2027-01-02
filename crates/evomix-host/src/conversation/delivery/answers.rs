@@ -3,8 +3,8 @@
 use evomix_protocol::Answer;
 
 use super::{Delivery, Reaction};
-use crate::Agent;
 use crate::message::Message;
+use crate::{Agent, Counts};
 
 impl<A: Agent> Delivery<A> {
     /// Passes on the answer. A refusal's reason is a message of the person, so it waits its turn like
@@ -20,7 +20,10 @@ impl<A: Agent> Delivery<A> {
         if let Some(reason) = reason {
             // The reason is a message like any other, so it waits its turn and keeps its order.
             self.waiting.push_back(reason);
+            self.error_is_last = false;
             self.give(&mut reaction);
+            // Only the next agent can take it then, and without a turn nothing else would end this one.
+            self.is_over |= self.choice == Counts::AfterNewStart && !self.works();
         }
         self.refused |= ends_turn;
         let step = self.agent.answer(id, answer);

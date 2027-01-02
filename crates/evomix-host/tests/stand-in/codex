@@ -167,18 +167,21 @@ sub read_text {
         exit 3;
     }
     end_turn(status => 'completed') if $text ne 'wait' && !%asked;
-    go_on_when_told($1 eq 'think') if $text =~ /^(go on|think) when told\z/;
+    go_on_when_told($1) if $text =~ /^(go on|think|wonder) when told\z/;
 }
 
-# Begins a turn by itself as soon as a test has made this file, and does not end it. It can say nothing in it.
+# Begins a turn by itself as soon as a test has made this file, and does not end it. It can say nothing in it, or
+# ask two questions.
 sub go_on_when_told {
-    my ($is_silent) = @_;
+    my ($way) = @_;
     for (1 .. 3000) {
         last if -e "$home/go-on";
         select undef, undef, undef, 0.01;
     }
     begin_turn();
-    say_text('one more thing') if !$is_silent;
+    say_text('one more thing') if $way eq 'go on';
+    return if $way ne 'wonder';
+    ask("to run: $_") for qw(true false);
 }
 
 # Such as "to run: npm test" or "to change: notes.txt". It asks as Codex does, and does it only after a yes.

@@ -11,7 +11,7 @@ mod made_up;
 mod tests;
 
 use std::collections::{HashSet, VecDeque};
-use std::mem::take;
+use std::mem::{replace, take};
 use std::ops::RangeInclusive;
 
 use crate::attachments::Files;
@@ -60,6 +60,8 @@ pub struct Reaction {
     pub wanted: Vec<Vec<Attachment>>,
     /// What the agent works with, if that is news.
     pub uses: Option<Box<Uses>>,
+    /// What a person has chosen counts from now on, and the agent has not told yet what it works with.
+    pub choice_counts: bool,
     /// The agent has to go. The next message starts it again.
     pub stop: bool,
 }
@@ -274,7 +276,10 @@ impl<A: Agent> Delivery<A> {
         messages.dedup_by(|next, last| next.says_the_same(last));
         self.given.push(*first..=*last);
         self.is_working = true;
-        self.choice = Counts::Already;
+        if replace(&mut self.choice, Counts::Already) != Counts::Already {
+            reaction.choice_counts = true;
+            reaction.uses = None;
+        }
         let step = self.agent.send(*first..=*last, &input(messages, files));
         self.take_in(step, reaction);
     }
