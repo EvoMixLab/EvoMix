@@ -159,7 +159,7 @@ async fn check(
     report: &Report,
     earlier: &mut Vec<(SessionId, Vec<SessionEvent>)>,
 ) -> TestResult {
-    let sessions = store.sessions_after(0).await;
+    let sessions = store.sessions_after(0).await.sessions;
     let reported = report.session.as_ref();
     let is_there = |id: &SessionId| sessions.iter().any(|session| session.id == *id);
     assert!(

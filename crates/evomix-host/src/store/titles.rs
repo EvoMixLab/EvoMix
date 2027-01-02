@@ -13,7 +13,7 @@ impl Store {
         let (store, id) = (self.clone(), session.clone());
         let renaming = self.on_own_task(async move { store.rename_now(&id, title).await });
         let is_known = renaming.await?.map_err(|error| self.broken(error))?;
-        is_known.then_some(()).ok_or_else(|| self.unknown(session))
+        is_known.then_some(()).ok_or(StoreError::Gone)
     }
 
     /// Returns whether there is such a session.

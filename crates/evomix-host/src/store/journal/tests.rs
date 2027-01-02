@@ -76,10 +76,14 @@ async fn requests_keep_the_numbers_of_their_events_when_a_session_goes_on()
     let id = journal.session().clone();
     journal.add(vec![Event::Text("piece".to_owned()), asked("a")]);
     assert!(journal.record().await);
-    assert_eq!(store.sessions_after(0).await[0].requests, [3]);
+    assert_eq!(store.sessions_after(0).await.sessions[0].requests, [3]);
 
     journal.end(vec![Event::Stopped]).await;
-    assert!(store.sessions_after(0).await[0].requests.is_empty());
+    assert!(
+        store.sessions_after(0).await.sessions[0]
+            .requests
+            .is_empty()
+    );
     let stored = store.session(&id).await?;
     let message = Message {
         id: MessageId("n".to_owned()),
@@ -90,7 +94,7 @@ async fn requests_keep_the_numbers_of_their_events_when_a_session_goes_on()
     journal.add(vec![asked("b")]);
     assert!(journal.record().await);
 
-    assert_eq!(store.sessions_after(0).await[0].requests, [6]);
+    assert_eq!(store.sessions_after(0).await.sessions[0].requests, [6]);
     let last = store.events_after(&id, 5).await?;
     assert!(
         matches!(&last[..], [entry] if entry.event == asked("b")),
@@ -123,7 +127,7 @@ async fn a_request_with_the_identifier_of_an_open_one_ends_that_first()
         let last = store.events_after(journal.session(), before).await?;
         let last: Vec<Event> = last.into_iter().map(|entry| entry.event).collect();
         assert_eq!(last, stored);
-        assert_eq!(store.sessions_after(0).await[0].requests, open);
+        assert_eq!(store.sessions_after(0).await.sessions[0].requests, open);
     }
     Ok(())
 }
@@ -142,12 +146,12 @@ async fn the_list_tells_only_what_it_shows() -> Result<(), Box<dyn std::error::E
         let case = format!("{event:?}");
         journal.add(vec![event]);
         assert!(journal.record().await);
-        let list = store.sessions_after(0).await;
+        let list = store.sessions_after(0).await.sessions;
         assert_eq!(list[0].revision, revision, "{case}");
     }
 
     journal.end(vec![Event::Stopped]).await;
-    let list = store.sessions_after(0).await;
+    let list = store.sessions_after(0).await.sessions;
     assert_eq!(list[0].revision, 5, "its state and its end are one change");
     Ok(())
 }

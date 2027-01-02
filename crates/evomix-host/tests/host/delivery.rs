@@ -72,7 +72,7 @@ async fn an_agent_gets_a_message_when_it_has_dealt_with_the_one_before() -> Test
 
 /// The state of the only session, whose agent is gone.
 async fn state(store: &Store) -> SessionState {
-    let summary = store.sessions_after(0).await.remove(0);
+    let summary = store.sessions_after(0).await.sessions.remove(0);
     assert!(!summary.running);
     summary.state
 }
