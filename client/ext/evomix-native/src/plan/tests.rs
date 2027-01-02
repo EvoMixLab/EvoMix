@@ -65,7 +65,9 @@ fn stars_and_underscores_of_names_do_not_get_lost() {
     ] {
         assert!(hides(plan), "{plan}");
     }
-    assert!(!hides("Delete *.log, and run npm test -- *.ts, or 2 * 3 * 4."));
+    assert!(!hides(
+        "Delete *.log, and run npm test -- *.ts, or 2 * 3 * 4."
+    ));
 }
 
 #[test]
