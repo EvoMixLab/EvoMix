@@ -20,9 +20,12 @@ pub use crate::acp::tool_format::{tool_kind_and_title, tool_response_text};
 mod binding;
 mod refusal;
 mod retirement;
+mod server_calls;
 #[cfg(test)]
 mod tests;
 mod waits;
+
+use self::server_calls::ServerCall;
 
 struct TrackedTool {
     status: ToolCallStatus,
@@ -43,6 +46,7 @@ struct ToolStates {
     cancel_requested: bool,
     /// Questions that wait on a subagent's call: the agent id, the tool use id, and the sender that ends the wait.
     subagent_waits: Vec<(String, String, oneshot::Sender<()>)>,
+    server_calls: Vec<ServerCall>,
 }
 
 struct TrackerInner {

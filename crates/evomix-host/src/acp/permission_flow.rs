@@ -380,6 +380,7 @@ async fn apply_outcome(
             return permission_hook_reply(deny_decision(FORWARD_FAILURE_MESSAGE, false));
         }
     } else {
+        flow.tools.end_server_call(tool_id);
         flow.tools
             .complete_tool(tool_id, true, &outcome.tool_message, None)
             .await;

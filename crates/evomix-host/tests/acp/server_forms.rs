@@ -13,7 +13,7 @@ use crate::wire_frames::{has_method, written_frames};
 use crate::wire_harness::fast_config;
 use crate::wire_session::WireSession;
 
-const FORM: &str = "elicitation/create";
+pub(crate) const FORM: &str = "elicitation/create";
 
 /// Its fields are not in the order of the alphabet, and no float has its number.
 const FIELDS: &str = r#"{"type":"object","properties":{"width":{"type":"integer","maximum":9007199254740993},"height":{"type":"integer"}},"required":["width"]}"#;
@@ -35,7 +35,7 @@ fn post(session: &WireSession, body: Value) -> TestResult<PostedHook> {
 }
 
 /// What Claude Code gets.
-fn replied(action: &str) -> Value {
+pub(crate) fn replied(action: &str) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": "Elicitation", "action": action}})
 }
 

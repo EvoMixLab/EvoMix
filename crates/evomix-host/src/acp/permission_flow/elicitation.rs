@@ -27,13 +27,14 @@ pub(crate) struct ElicitationHook {
 /// An empty reply leaves the question to the terminal.
 pub(crate) async fn run_elicitation(flow: &Arc<FlowInner>, hook: ElicitationHook) -> Value {
     let is_page = hook.mode.as_deref() == Some("url");
+    let calls_end = flow.tools.watch_server_calls(&hook.mcp_server_name);
     let Some(params) = params_of(flow, hook) else {
         return json!({});
     };
     let mut guard = TicketGuard::new(flow, Arc::new(SharedTicket::new()));
     // Nobody can answer this in the terminal.
     guard.gone = Why::Over;
-    let answer = ask(flow, params, &guard).await;
+    let answer = ask(flow, params, &guard, calls_end).await;
     guard.finished = true;
     let (action, content) = match answer {
         Some(FormAnswer::Accept(_)) if is_page => ("accept", None),
@@ -69,7 +70,14 @@ fn params_of(flow: &FlowInner, hook: ElicitationHook) -> Option<Value> {
 }
 
 /// `None` if nobody has answered.
-async fn ask(flow: &FlowInner, params: Value, guard: &TicketGuard) -> Option<FormAnswer> {
+async fn ask(
+    flow: &FlowInner,
+    params: Value,
+    guard: &TicketGuard,
+    calls_end: Option<oneshot::Receiver<()>>,
+) -> Option<FormAnswer> {
+    let (_never, never_ends) = oneshot::channel();
+    let mut ended = calls_end.unwrap_or(never_ends);
     let mut cancel_rx = flow.cancel_epoch.subscribe();
     // What was sent before the form has to arrive before it. A cancelled turn can end meanwhile.
     flow.tools.flush().await.ok()?;
@@ -78,8 +86,6 @@ async fn ask(flow: &FlowInner, params: Value, guard: &TicketGuard) -> Option<For
     }
     let mut handle = flow.channel.send_form(params);
     *lock(&guard.shared.acp_request_id) = Some(handle.request_id.clone());
-    // The hook does not say which call it belongs to, so none ends the wait.
-    let (_call, mut ended) = oneshot::channel();
     let why = match race_request(
         flow.config.approval_expiry,
         &mut handle.response,

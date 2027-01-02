@@ -163,6 +163,7 @@ fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Respons
         );
     }
     track_subagent_calls(&state.tools, event, &value);
+    state.tools.follow_server_calls(event, &value);
     if is_subagent_content(event, &value) {
         // Subagent calls are never shown; only their ids are kept, so their permission requests can pair with them.
         tracing::debug!(hook = %event, "subagent hook kept out of the session stream");

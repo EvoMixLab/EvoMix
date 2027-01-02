@@ -91,8 +91,11 @@ pub(crate) async fn run_subagent_permission(
         cancel_rx: &mut cancel_rx,
         guard: &guard,
     };
-    let request = subagent_request(&flow, &context, &hook, &subagent, tool_use_id);
+    let request = subagent_request(&flow, &context, &hook, &subagent, tool_use_id.clone());
     let outcome = run_standard_permission(&flow, &context, request, wait).await;
+    if !outcome.tool_allowed {
+        flow.tools.end_server_call(&tool_use_id);
+    }
     let shared = guard.shared.clone();
     let reply = apply_subagent_outcome(&flow, &shared, outcome).await;
     guard.finished = true;
