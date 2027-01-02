@@ -1,5 +1,6 @@
 mod answers;
 mod calls;
+mod choices;
 mod file_requests;
 mod files;
 mod support;
@@ -13,7 +14,7 @@ fn messages_wait_until_the_agent_is_ready() {
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
     assert_eq!(delivery.start(&setup), reaction(["hello"], []));
     assert_eq!(delivery.message(2, message("b")), Reaction::default());

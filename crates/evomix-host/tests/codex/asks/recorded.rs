@@ -1,7 +1,7 @@
 //! Sessions of a real Codex 0.179.0 whose model was a stand-in, so that it asks for what a test
 //! needs. Otherwise they were made like the other recordings.
 
-use evomix_host::{ApprovalMode, Event};
+use evomix_host::{Event, Mode};
 use evomix_protocol::{
     About, Action, Approval, EditKind, FileEdit, Grant, Place, Refusals, Request, Right,
 };
@@ -9,7 +9,7 @@ use evomix_protocol::{
 use super::withdrawn::withdrawn;
 use super::{approval, asked, request};
 use crate::TestResult;
-use crate::recorded::{changed, finished, ready, started, with_approval};
+use crate::recorded::{changed, finished, in_mode, ready, started};
 use crate::replay::Talk;
 
 const OUTSIDE: &str = "May I run this outside of the sandbox?";
@@ -62,7 +62,7 @@ fn run(id: u64, call: &str, command_line: &str) -> [Event; 2] {
 
 #[test]
 fn commands_are_allowed_and_refused() -> TestResult {
-    let mut talk = Talk::start(with_approval(ApprovalMode::Auto), None, None);
+    let mut talk = Talk::start(None, in_mode(Mode::Auto));
 
     let events = talk.replay(include_str!("../recordings/commands.txt"))?;
 
@@ -104,7 +104,7 @@ fn commands_are_allowed_and_refused() -> TestResult {
 
 #[test]
 fn changes_to_files_are_allowed_and_refused() -> TestResult {
-    let mut talk = Talk::start(with_approval(ApprovalMode::ReadOnly), None, None);
+    let mut talk = Talk::start(None, in_mode(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("../recordings/files.txt"))?;
 
@@ -176,7 +176,7 @@ fn changes_to_files_are_allowed_and_refused() -> TestResult {
 
 #[test]
 fn a_subagent_asks_and_goes_on_after_a_refusal() -> TestResult {
-    let mut talk = Talk::start(with_approval(ApprovalMode::ReadOnly), None, None);
+    let mut talk = Talk::start(None, in_mode(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("../recordings/subagent.txt"))?;
 
@@ -213,7 +213,7 @@ fn a_subagent_asks_and_goes_on_after_a_refusal() -> TestResult {
 /// and the refusal has to end the one that runs.
 #[test]
 fn a_script_asks_in_a_later_turn() -> TestResult {
-    let mut talk = Talk::start(with_approval(ApprovalMode::ReadOnly), None, None);
+    let mut talk = Talk::start(None, in_mode(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("../recordings/late.txt"))?;
 
@@ -237,8 +237,7 @@ fn a_script_asks_in_a_later_turn() -> TestResult {
 /// The model of this session was a real one.
 #[test]
 fn a_model_reads_that_both_were_refused() -> TestResult {
-    let codex = crate::recorded::codex(ApprovalMode::ReadOnly);
-    let mut talk = Talk::start(codex, None, crate::recorded::MODEL);
+    let mut talk = Talk::start(None, crate::recorded::chosen(Mode::ReadOnly));
 
     let events = talk.replay(include_str!("../recordings/approval.txt"))?;
 

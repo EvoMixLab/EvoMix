@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use evomix_host::{AgentKind, Event, Host, NewSession, SessionState};
+use evomix_host::{AgentKind, Choices, Event, Host, NewSession, SessionState};
 use serde_json::Value;
 
 use crate::TestResult;
@@ -68,7 +68,7 @@ impl Fake {
     fn claude_session(&self, id: &str, words: &str) -> NewSession {
         NewSession {
             agent: AgentKind::ClaudeCode,
-            model: None,
+            choices: Choices::default(),
             ..self.computer.session(id, words)
         }
     }

@@ -1,6 +1,6 @@
 //! A thread of Codex that is already open, for cases that no recording contains.
 
-use evomix_host::{Codex, CodexSettings, Event};
+use evomix_host::{Choices, Event};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -18,7 +18,7 @@ pub fn open(talk: &mut Talk) -> TestResult<Vec<Value>> {
 
 /// A session that is ready, with nothing left to read.
 pub fn ready() -> TestResult<Talk> {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
+    let mut talk = Talk::start(None, Choices::default());
     open(&mut talk)?;
     talk.take_events();
     Ok(talk)

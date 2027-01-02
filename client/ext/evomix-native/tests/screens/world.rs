@@ -3,7 +3,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use evomix_host::{
-    AgentKind, Host, MessageId, NewSession, SessionId, SessionState, SessionSummary,
+    AgentKind, Choices, Host, MessageId, NewSession, SessionId, SessionState, SessionSummary,
 };
 use evomix_native::LoginShell;
 use nsh_core::platform::Os;
@@ -121,7 +121,7 @@ impl World {
                 id: SessionId(text.to_owned()),
                 agent: AgentKind::Codex,
                 folder: self.project(),
-                model: None,
+                choices: Choices::default(),
                 message: MessageId(text.to_owned()),
                 text: text.to_owned(),
                 attachments: Vec::new(),

@@ -4,6 +4,7 @@
 #   starts          its process and its folder, a line for each start
 #   opened          the parameters with which each conversation was opened, a line of JSON for each
 #   inputs          what it got for each text, a line of JSON for each
+#   values          its process, the model and the effort for each text, a line of JSON for each
 #   answers         what it asked and what it heard, a line for each
 #   threads/<name>  the texts that this conversation has, a line of JSON for each
 use strict;
@@ -19,7 +20,7 @@ if (@ARGV && $ARGV[0] eq '--version') {
 # Codex would take `~/.codex`, which belongs to a person.
 my $home = $ENV{CODEX_HOME} or die "CODEX_HOME is not set\n";
 
-my ($is_initialized, $thread, $turn, $is_signed_out, $lingers, $goes_on);
+my ($is_initialized, $thread, $turn, $is_signed_out, $lingers, $goes_on, %settings);
 my ($turns, $items, $requests) = (0, 0, 0);
 # What it has asked and not done yet, by the number of the request, and the texts that came meanwhile.
 my (%asked, @unread, %is_allowed);
@@ -30,6 +31,7 @@ my %methods = (
     'turn/start' => \&take_text,
 );
 my %words = (
+    become => \&become,
     ask => sub { ask($_) for split /\n(?:ask )?/, $_[0] },
     use => sub { run_tool($_[0], "ran $_[0]\n") },
     print => sub { run_tool("print $_[0]", substr("0123456789\n" x (1 + $_[0] / 11), 0, $_[0])) },
@@ -87,7 +89,24 @@ sub open_thread {
     $thread = $params->{threadId} // "thread-$$";
     return refuse($id, "no rollout found for $thread") if $params->{threadId} && !-e "$home/threads/$thread";
     note("threads/$thread");
-    answer($id, {thread => {id => $thread}});
+    my %sandboxes = ('workspace-write' => 'workspaceWrite', 'danger-full-access' => 'dangerFullAccess');
+    %settings = (
+        model => $params->{model} // 'gpt-default',
+        approvalPolicy => $params->{approvalPolicy} // 'on-request',
+        approvalsReviewer => $params->{approvalsReviewer} // 'user',
+        effort => $params->{threadId} ? undef : 'medium',
+    );
+    my $sandbox = {type => $sandboxes{$params->{sandbox} // ''} // 'readOnly'};
+    my %answer = (%settings, thread => {id => $thread}, sandbox => $sandbox);
+    $answer{reasoningEffort} = delete $answer{effort};
+    answer($id, \%answer);
+}
+
+# Another mode, as if somebody else had chosen it.
+sub become {
+    (my $policy, my $sandbox) = split / /, $_[0];
+    my %now = (%settings, approvalPolicy => $policy, sandboxPolicy => {type => $sandbox});
+    notify('thread/settings/updated', threadSettings => \%now);
 }
 
 # A text joins the turn that runs, as in Codex.
@@ -95,6 +114,8 @@ sub take_text {
     my ($id, $params) = @_;
     my ($input, $name) = @$params{qw(input clientUserMessageId)};
     note('inputs', JSON::PP->new->utf8->canonical->encode($input));
+    $settings{$_} = $params->{$_} // $settings{$_} for qw(model effort);
+    note('values', encode_json({process => $$, map { $_ => $params->{$_} } qw(model effort)}));
     my $whole = join "\n\n", map { $_->{text} } grep { $_->{type} eq 'text' } @$input;
     # The paths of files stand above what the person has written.
     (my $text = $whole) =~ s{\A(?:/.*\n?)+}{};
@@ -146,6 +167,21 @@ sub read_text {
         exit 3;
     }
     end_turn(status => 'completed') if $text ne 'wait' && !%asked;
+    go_on_when_told($1) if $text =~ /^(go on|think|wonder) when told\z/;
+}
+
+# Begins a turn by itself as soon as a test has made this file, and does not end it. It can say nothing in it, or
+# ask two questions.
+sub go_on_when_told {
+    my ($way) = @_;
+    for (1 .. 3000) {
+        last if -e "$home/go-on";
+        select undef, undef, undef, 0.01;
+    }
+    begin_turn();
+    say_text('one more thing') if $way eq 'go on';
+    return if $way ne 'wonder';
+    ask("to run: $_") for qw(true false);
 }
 
 # Such as "to run: npm test" or "to change: notes.txt". It asks as Codex does, and does it only after a yes.

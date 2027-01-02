@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::ops::RangeInclusive;
 
-use evomix_host::{Agent, AgentKind, Event, Part, Setup, Step, Version};
+use evomix_host::{Agent, AgentKind, Choices, Counts, Event, Mode, Part, Setup, Step, Version};
 use evomix_protocol::{About, Answer, Refusals, Request};
 
 /// The agent in `programs/scripted-agent`, which gets messages also while it works.
@@ -53,6 +53,8 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = usize::MAX;
     const TAKES_REASONS: bool = false;
+    const MODES: &'static [Mode] = &[];
+    const EFFORTS: Option<&'static [&'static str]> = None;
 
     fn arguments(&self, setup: &Setup) -> Vec<String> {
         setup.resume.iter().cloned().collect()
@@ -88,6 +90,14 @@ impl<const WHILE_WORKING: bool> Agent for Adapter<WHILE_WORKING> {
             step.lines.push(rest.unwrap_or(message).to_owned());
         }
         step
+    }
+
+    fn choose(&mut self, _choices: &Choices) -> Counts {
+        Counts::Already
+    }
+
+    fn is_at_work(&self) -> bool {
+        !self.open.is_empty()
     }
 
     fn receive(&mut self, output: &str) -> Step {

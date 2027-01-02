@@ -3,7 +3,7 @@ use std::time::Duration;
 use std::{fs, io};
 
 use evomix_host::{
-    AgentKind, Event, Host, MessageId, NewSession, SendError, SessionId, SessionState,
+    AgentKind, Choices, Event, Host, MessageId, NewSession, SendError, SessionId, SessionState,
 };
 use serde_json::Value;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -90,7 +90,10 @@ impl Computer {
             id: SessionId(id.to_owned()),
             agent: AgentKind::Codex,
             folder: self.project(),
-            model: Some("gpt-small".to_owned()),
+            choices: Choices {
+                model: Some("gpt-small".to_owned()),
+                ..Choices::default()
+            },
             message: MessageId(id.to_owned()),
             text: text.to_owned(),
             attachments: Vec::new(),
@@ -109,25 +112,50 @@ impl Computer {
         }
     }
 
+    /// Each line of a file as JSON.
+    fn values_in(&self, name: &str) -> TestResult<Vec<Value>> {
+        let value = |line: &String| Ok(serde_json::from_str(line)?);
+        self.lines(name)?.iter().map(value).collect()
+    }
+
     /// How each conversation of the stand-in was opened: the method, its name if it was there
     /// already, and the model.
     pub fn opened(&self) -> TestResult<Vec<(String, Option<String>, String)>> {
         let text = |value: &Value| value.as_str().map(ToOwned::to_owned);
-        let opened = |line: &String| -> TestResult<_> {
-            let opened: Value = serde_json::from_str(line)?;
-            let folder = self.project().canonicalize()?;
-            assert_eq!(opened["cwd"].as_str(), folder.to_str());
+        let folder = self.project().canonicalize()?;
+        let opened = self.values_in("opened")?.into_iter().map(|opened| {
             let method = text(&opened["method"]).unwrap_or_default();
+            // With a folder, Codex would note for a new one that the person trusts it.
+            let named = (method == "thread/resume").then_some(&*folder);
+            assert_eq!(opened["cwd"].as_str(), named.and_then(Path::to_str));
             let model = text(&opened["model"]).unwrap_or_default();
-            Ok((method, text(&opened["threadId"]), model))
-        };
-        self.lines("opened")?.iter().map(opened).collect()
+            (method, text(&opened["threadId"]), model)
+        });
+        Ok(opened.collect())
+    }
+
+    /// For each opened conversation: when Codex has to ask, what its sandbox allows, and whom it asks.
+    pub fn modes(&self) -> TestResult<Vec<Value>> {
+        let names = ["approvalPolicy", "sandbox", "approvalsReviewer"];
+        let mode = |opened: Value| names.iter().map(|name| opened[name].clone()).collect();
+        Ok(self.values_in("opened")?.into_iter().map(mode).collect())
     }
 
     /// What the stand-in got for each text.
     pub fn inputs(&self) -> TestResult<Vec<Value>> {
-        let input = |line: &String| Ok(serde_json::from_str(line)?);
-        self.lines("inputs")?.iter().map(input).collect()
+        self.values_in("inputs")
+    }
+
+    /// What each text came with.
+    pub fn values(&self) -> TestResult<Vec<Values>> {
+        let starts = self.starts()?;
+        let value = |value: Value| -> TestResult<_> {
+            let mut started = starts.iter().map(|(process, _)| *process);
+            let start = started.position(|process| value["process"] == process);
+            let text = |name: &str| value[name].as_str().map(ToOwned::to_owned);
+            Ok((start.ok_or("no start")?, text("model"), text("effort")))
+        };
+        self.values_in("values")?.into_iter().map(value).collect()
     }
 
     /// The texts that a conversation of the stand-in has.
@@ -168,6 +196,9 @@ impl Computer {
         Ok(())
     }
 }
+
+/// Which start of the stand-in got a text, the model, and the effort.
+pub type Values = (usize, Option<String>, Option<String>);
 
 /// Runs statements in the database behind the back of the host.
 pub async fn run_sql(computer: &Computer, statements: &'static str) -> TestResult {

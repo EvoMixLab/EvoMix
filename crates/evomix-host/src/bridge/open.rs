@@ -30,7 +30,7 @@ impl ClaudeCode {
     pub(super) fn begin(&mut self, setup: &Setup) -> Step {
         self.folder.clone_from(&setup.folder);
         self.resume.clone_from(&setup.resume);
-        self.model.clone_from(&setup.model);
+        self.choices.clone_from(&setup.choices);
         self.last_id = OPEN;
         let request = InitializeRequest::new(ProtocolVersion::V1)
             .client_capabilities(ClientCapabilities::new().meta(extensions()))
@@ -72,7 +72,7 @@ impl ClaudeCode {
     }
 
     fn open_session(&mut self) -> Step {
-        let meta = self.model.as_deref().map(model_meta);
+        let meta = self.choices.model.as_deref().map(model_meta);
         let folder = self.folder.clone();
         let (method, params) = match self.resume.clone() {
             Some(session) => (

@@ -1,28 +1,21 @@
 //! Cases that the recorded sessions do not contain, written after the protocol of Codex 0.179.0.
 
-use evomix_host::{Agent, ApprovalMode, Codex, CodexSettings, Event, Setup, Version};
+use evomix_host::{Agent, Choices, Codex, Event, Mode, Setup, Version};
 use serde_json::{Value, json};
 
 use crate::TestResult;
+use crate::recorded::in_mode;
 use crate::replay::Talk;
 use crate::thread::{delta, failed, item, notify, open, ready, refuse, start_turn, text};
-
-fn chosen(approval: Option<ApprovalMode>) -> CodexSettings {
-    CodexSettings {
-        effort: Some("high".to_owned()),
-        approval,
-    }
-}
 
 #[test]
 fn codex_runs_as_an_app_server() {
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
-    let codex = Codex::new(CodexSettings::default());
-    assert_eq!(codex.arguments(&setup), ["app-server"]);
+    assert_eq!(Codex::new().arguments(&setup), ["app-server"]);
     // Release 0.150.0 cannot resume a session without its whole history.
     assert_eq!(Codex::LOWEST_VERSION, Version::new(0, 160, 0));
     let messages = (Codex::TAKES_MESSAGES_WHILE_WORKING, Codex::LONGEST_TEXT);
@@ -30,17 +23,18 @@ fn codex_runs_as_an_app_server() {
 }
 
 #[test]
-fn each_approval_mode_sets_the_sandbox_and_when_codex_asks() -> TestResult {
+fn each_mode_sets_the_sandbox_and_when_codex_asks_the_person() -> TestResult {
     for (mode, sandbox, approval) in [
-        (ApprovalMode::ReadOnly, "read-only", "on-request"),
-        (ApprovalMode::Auto, "workspace-write", "on-request"),
-        (ApprovalMode::FullAccess, "danger-full-access", "never"),
+        (Mode::ReadOnly, "read-only", "on-request"),
+        (Mode::Auto, "workspace-write", "on-request"),
+        (Mode::FullAccess, "danger-full-access", "never"),
     ] {
-        let mut talk = Talk::start(Codex::new(chosen(Some(mode))), None, None);
+        let mut talk = Talk::start(None, in_mode(mode));
 
         let written = open(&mut talk)?;
 
-        let expected = json!({"cwd": "/work", "approvalPolicy": approval, "sandbox": sandbox});
+        let expected = json!({"approvalPolicy": approval, "approvalsReviewer": "user",
+            "sandbox": sandbox});
         assert_eq!(written[2]["params"], expected);
     }
     Ok(())
@@ -49,8 +43,11 @@ fn each_approval_mode_sets_the_sandbox_and_when_codex_asks() -> TestResult {
 #[test]
 fn the_model_is_passed_when_a_session_starts_and_when_it_goes_on() -> TestResult {
     for (earlier, method) in [(None, "thread/start"), (Some("earlier"), "thread/resume")] {
-        let codex = Codex::new(CodexSettings::default());
-        let mut talk = Talk::start(codex, earlier, Some("example-model"));
+        let choices = Choices {
+            model: Some("example-model".to_owned()),
+            ..Choices::default()
+        };
+        let mut talk = Talk::start(earlier, choices);
 
         let written = open(&mut talk)?;
 
@@ -62,9 +59,9 @@ fn the_model_is_passed_when_a_session_starts_and_when_it_goes_on() -> TestResult
 
 #[test]
 fn without_settings_codex_uses_its_own_configuration() -> TestResult {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
+    let mut talk = Talk::start(None, Choices::default());
     let written = open(&mut talk)?;
-    assert_eq!(written[2]["params"], json!({"cwd": "/work"}));
+    assert_eq!(written[2]["params"], json!({}));
 
     talk.send("hello");
 
@@ -76,15 +73,18 @@ fn without_settings_codex_uses_its_own_configuration() -> TestResult {
 
 #[test]
 fn settings_also_apply_to_a_resumed_session() -> TestResult {
-    let settings = chosen(Some(ApprovalMode::FullAccess));
-    let mut talk = Talk::start(Codex::new(settings), Some("earlier"), None);
+    let choices = Choices {
+        effort: Some("high".to_owned()),
+        ..in_mode(Mode::FullAccess)
+    };
+    let mut talk = Talk::start(Some("earlier"), choices);
 
     let written = open(&mut talk)?;
     talk.send("hello");
 
     assert_eq!(written[2]["method"], "thread/resume");
     let expected = json!({"threadId": "earlier", "cwd": "/work", "excludeTurns": true,
-        "approvalPolicy": "never", "sandbox": "danger-full-access"});
+        "approvalPolicy": "never", "approvalsReviewer": "user", "sandbox": "danger-full-access"});
     assert_eq!(written[2]["params"], expected);
     assert_eq!(talk.take_lines()?[0]["params"]["effort"], "high");
     Ok(())
@@ -93,7 +93,7 @@ fn settings_also_apply_to_a_resumed_session() -> TestResult {
 /// The host waits until Codex is ready, so this message would be a mistake of EvoMix.
 #[test]
 fn a_message_without_a_session_is_reported() -> TestResult {
-    let mut talk = Talk::start(Codex::new(CodexSettings::default()), None, None);
+    let mut talk = Talk::start(None, Choices::default());
 
     talk.send("too early");
 

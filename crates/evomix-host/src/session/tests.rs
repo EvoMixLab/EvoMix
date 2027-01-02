@@ -28,7 +28,8 @@ use crate::attachments::Files;
 use crate::message::Message;
 use crate::store::Journal;
 use crate::{
-    Agent, AgentKind, Event, MessageId, NewSession, Part, SessionId, Setup, Step, Store, Version,
+    Agent, AgentKind, Choices, Counts, Event, MessageId, Mode, NewSession, Part, SessionId, Setup,
+    Step, Store, Version,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
@@ -46,6 +47,8 @@ impl Agent for Lines {
     const TAKES_MESSAGES_WHILE_WORKING: bool = false;
     const LONGEST_TEXT: usize = 2 << 20;
     const TAKES_REASONS: bool = false;
+    const MODES: &'static [Mode] = &[];
+    const EFFORTS: Option<&'static [&'static str]> = None;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -69,6 +72,14 @@ impl Agent for Lines {
             lines: vec![pieces.join("\n")],
             ..Step::default()
         }
+    }
+
+    fn choose(&mut self, _choices: &Choices) -> Counts {
+        Counts::Already
+    }
+
+    fn is_at_work(&self) -> bool {
+        false
     }
 
     fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
@@ -139,7 +150,7 @@ async fn session_with_checks(
         id: SessionId("s".to_owned()),
         agent: AgentKind::Codex,
         folder: folder.path().to_owned(),
-        model: None,
+        choices: Choices::default(),
         message: MessageId("1".to_owned()),
         text: first.to_owned(),
         attachments: Vec::new(),
@@ -148,7 +159,7 @@ async fn session_with_checks(
     let setup = Setup {
         folder: new.folder.clone(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
     let first_message = Message {
         id: MessageId("1".to_owned()),

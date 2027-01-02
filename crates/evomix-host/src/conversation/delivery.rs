@@ -11,14 +11,16 @@ mod made_up;
 mod tests;
 
 use std::collections::{HashSet, VecDeque};
-use std::mem::take;
+use std::mem::{replace, take};
 use std::ops::RangeInclusive;
 
 use crate::attachments::Files;
 use crate::disk::Checked;
 use crate::message::{Load, Message};
 use crate::session::Unread;
-use crate::{Agent, AgentKind, Attachment, Event, Part, Setup, Step};
+use crate::{
+    Agent, AgentKind, Attachment, Choices, Counts, Event, Part, SendError, Setup, Step, Uses,
+};
 
 /// Which messages the agent of one run has got, and which wait. It does no input or output.
 pub struct Delivery<A> {
@@ -43,6 +45,8 @@ pub struct Delivery<A> {
     refused: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
+    /// From when on it works with what a person has chosen.
+    choice: Counts,
     /// The calls of tools that the agent has reported since its start. A request may name only these.
     calls: HashSet<String>,
     /// What the disk has said about the requests of the step that is taken in. A request without an
@@ -58,6 +62,10 @@ pub struct Reaction {
     /// The attachments of each message for the next text. Somebody has to look at their files, and
     /// then to tell [`Delivery::found`] what the agent gets for each message.
     pub wanted: Vec<Vec<Attachment>>,
+    /// What the agent works with, if that is news.
+    pub uses: Option<Box<Uses>>,
+    /// What a person has chosen counts from now on, and the agent has not told yet what it works with.
+    pub choice_counts: bool,
     /// The agent has to go. The next message starts it again.
     pub stop: bool,
 }
@@ -77,6 +85,7 @@ impl<A: Agent> Delivery<A> {
             error_is_last: false,
             refused: false,
             is_over: false,
+            choice: Counts::Already,
             calls: HashSet::new(),
             checked: Checked::new(),
         }
@@ -86,6 +95,33 @@ impl<A: Agent> Delivery<A> {
         self.calls.clear();
         let step = self.agent.start(setup);
         self.react(step)
+    }
+
+    /// Whether the agent has something to do, or will have it in a moment.
+    pub fn is_at_work(&self) -> bool {
+        !self.is_ready || self.works() || !self.waiting.is_empty()
+    }
+
+    /// Whether it works, also on something of its own that it has not said anything about.
+    fn works(&self) -> bool {
+        self.is_working || self.agent.is_at_work()
+    }
+
+    /// Takes what a person has chosen, while the agent waits. Returns whether it has to wait for the next
+    /// message.
+    pub fn choose(&mut self, choices: &Choices) -> bool {
+        self.choice = self.agent.choose(choices);
+        self.choice != Counts::Already
+    }
+
+    /// Whether this agent can take the next message, or only the one that starts after it. Fails if the
+    /// message would join what the agent has begun by itself since a person has chosen something else.
+    pub fn takes_next(&self) -> Result<bool, SendError> {
+        match self.choice {
+            Counts::Already => Ok(true),
+            _ if self.works() => Err(SendError::AtWork),
+            choice => Ok(choice == Counts::WithNextText),
+        }
     }
 
     /// Takes a message that has just been stored under this number.
@@ -140,6 +176,7 @@ impl<A: Agent> Delivery<A> {
 
     fn take_in(&mut self, step: Step, reaction: &mut Reaction) {
         reaction.lines.extend(step.lines);
+        reaction.uses = step.uses.or(reaction.uses.take());
         self.is_over |= step.start_again;
         for event in step.events {
             let event = self.checked(event);
@@ -210,6 +247,8 @@ impl<A: Agent> Delivery<A> {
     fn end_turn(&mut self, reaction: &mut Reaction) {
         // Either it has dropped a message, or it has never worked. A new start can help with both.
         self.is_over |= self.has_failed && !(self.given.is_empty() && self.has_answered);
+        // The reason for a refusal is a message that can come after a choice.
+        self.is_over |= self.choice == Counts::AfterNewStart && !self.waiting.is_empty();
         let misses_messages = !(self.given.is_empty() && self.waiting.is_empty());
         let last = take(&mut self.given).pop();
         if let Some(last) = last
@@ -258,14 +297,24 @@ impl<A: Agent> Delivery<A> {
         messages.dedup_by(|next, last| next.says_the_same(last));
         self.given.push(*first..=*last);
         self.is_working = true;
+        if replace(&mut self.choice, Counts::Already) != Counts::Already {
+            reaction.choice_counts = true;
+            reaction.uses = None;
+        }
         let step = self.agent.send(*first..=*last, &input(messages, files));
         self.take_in(step, reaction);
     }
 
-    /// An agent whose turn fails is about to wait, or to go.
+    /// An agent whose turn fails is about to wait, or to go. What a person has chosen for a text does
+    /// not count in a turn that runs already, even if the agent has not said anything in it.
     fn takes_messages(&self) -> bool {
-        let while_working = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
-        self.is_ready && !self.refused && !self.is_over && (while_working || !self.is_working)
+        let joins = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
+        let is_free = match self.choice {
+            Counts::Already => joins || !self.is_working,
+            Counts::WithNextText => !self.works(),
+            Counts::AfterNewStart => false,
+        };
+        self.is_ready && !self.refused && !self.is_over && is_free
     }
 
     /// How many of the messages that wait fit into one text, and the attachments of each different

@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use evomix_host::{
-    AgentKind, Environment, Event, MessageId, NewSession, Program, Session, SessionEvent,
+    AgentKind, Choices, Environment, Event, MessageId, NewSession, Program, Session, SessionEvent,
     SessionId, Store,
 };
 use tempfile::TempDir;
@@ -45,7 +45,7 @@ pub fn new_session(text: &str) -> NewSession {
         id: SessionId(format!("{id:016x}")),
         agent: AgentKind::Codex,
         folder: programs(),
-        model: None,
+        choices: Choices::default(),
         message: MessageId("start".to_owned()),
         text: text.to_owned(),
         attachments: Vec::new(),

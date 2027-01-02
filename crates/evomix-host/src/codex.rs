@@ -11,6 +11,7 @@ mod message;
 mod models;
 mod notice;
 mod request;
+mod settings;
 
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
@@ -22,42 +23,24 @@ use self::asks::{Asks, INTERRUPT};
 use self::message::Message;
 pub(crate) use self::models::models;
 use self::notice::Turns;
-use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
+use self::settings::Settings;
+use crate::{Agent, AgentKind, Choices, Counts, Event, Mode, Part, Setup, Step, Version};
 
-/// Codex, with the settings of one session.
+/// Codex, for one session.
 ///
-/// Supported: Codex 0.160.0 and later, tested with 0.160.0, 0.170.0, 0.179.0 and 0.180.0. Release
-/// 0.150.0 does not work, because it cannot resume a session without its whole history.
+/// Supported: Codex 0.160.0 and later, tested with 0.160.0, 0.170.0, 0.179.0 and 0.180.0. What people
+/// choose was only tested with 0.179.0. Release 0.150.0 does not work, because it cannot resume a session
+/// without its whole history.
+#[derive(Default)]
 pub struct Codex {
-    settings: CodexSettings,
+    settings: Settings,
     folder: PathBuf,
     resume: Option<String>,
-    model: Option<String>,
     /// What Codex calls a session. None until it is open.
     thread: Option<String>,
     last_id: u64,
     turns: Turns,
     asks: Asks,
-}
-
-/// What a person chose for one session. What is left out, Codex takes from its own configuration.
-#[derive(Debug, Clone, Default)]
-pub struct CodexSettings {
-    /// How hard the model thinks, such as `low` or `high`. Which words work depends on the model.
-    pub effort: Option<String>,
-    pub approval: Option<ApprovalMode>,
-}
-
-/// The three approval modes that Codex offers. EvoMix cannot show every request yet, and declines the
-/// others.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ApprovalMode {
-    /// Codex reads, and asks before it changes anything or leaves its sandbox.
-    ReadOnly,
-    /// Codex works in the folder, and asks before it leaves its sandbox.
-    Auto,
-    /// Codex does anything without asking.
-    FullAccess,
 }
 
 /// The identifiers of the two requests that open a thread. Those of turns follow them.
@@ -68,17 +51,9 @@ const NOT_ENDED: &str =
     "Codex could not end its turn.\nStop the agent, and then send a message to go on.";
 
 impl Codex {
-    pub fn new(settings: CodexSettings) -> Self {
-        Self {
-            settings,
-            folder: PathBuf::new(),
-            resume: None,
-            model: None,
-            thread: None,
-            last_id: OPEN,
-            turns: Turns::default(),
-            asks: Asks::default(),
-        }
+    /// The host calls `start` before anything else.
+    pub fn new() -> Self {
+        Self::default()
     }
 
     fn read(&mut self, line: &str) -> Step {
@@ -91,10 +66,11 @@ impl Codex {
             (Some(method), _) => {
                 let over = self.asks.notice(&method, &message.params);
                 let thread = self.thread.as_deref();
+                let uses = self.settings.notice(&method, &message.params, thread);
                 let mut step = self.turns.notice(&method, message.params, thread);
                 // These come first, because nothing may be open when Codex waits.
                 step.events.splice(0..0, over);
-                step
+                Step { uses, ..step }
             }
             (None, Some(request)) => self.response(request, message),
             (None, None) => {
@@ -132,7 +108,10 @@ impl Codex {
             (INITIALIZE, None) => self.open_thread(),
             (OPEN, None) => self.thread_is_open(&message.result),
             (INITIALIZE | OPEN, Some(error)) => self.lose_thread(&error.message),
-            (_, None) => self.turns.accepted(request, message.result),
+            (_, None) => Step {
+                uses: self.settings.accepted(),
+                ..self.turns.accepted(request, message.result)
+            },
             (_, Some(error)) => self.turns.refused(request, &error.message),
         }
     }
@@ -142,20 +121,26 @@ impl Codex {
         let Some(folder) = self.folder.to_str() else {
             return self.lose_thread("The name of the folder is not valid UTF-8.");
         };
-        let mut params = json!({ "cwd": folder });
-        let mut method = "thread/start";
-        if let Some(thread) = &self.resume {
-            method = "thread/resume";
-            params["threadId"] = json!(thread);
-            params["excludeTurns"] = json!(true);
-        }
-        if let Some(model) = &self.model {
+        // Codex already runs in the folder. If a new thread named it, Codex could note in the person's
+        // settings that they trust it. An old thread would go on where it was recorded.
+        let (method, mut params) = match &self.resume {
+            Some(thread) => (
+                "thread/resume",
+                json!({ "threadId": thread, "cwd": folder, "excludeTurns": true }),
+            ),
+            None => ("thread/start", json!({})),
+        };
+        let Choices { mode, model, .. } = &self.settings.chosen;
+        if let Some(model) = model {
             params["model"] = json!(model);
         }
-        if let Some(mode) = self.settings.approval {
-            let (approval_policy, sandbox) = mode.policies();
-            params["approvalPolicy"] = json!(approval_policy);
-            params["sandbox"] = json!(sandbox);
+        if let Some(mode) = *mode {
+            let Some((asks, allows)) = settings::policies(mode) else {
+                return self.lose_thread(&format!("Codex has no mode {}.", mode.stored()));
+            };
+            params["approvalPolicy"] = json!(asks);
+            params["approvalsReviewer"] = json!(settings::PERSON);
+            params["sandbox"] = json!(allows);
         }
         let initialized = json!({ "method": "initialized" }).to_string();
         Step {
@@ -170,7 +155,10 @@ impl Codex {
         };
         self.thread = Some(thread.to_owned());
         let session = thread.to_owned();
-        message::reported(vec![Event::Ready { session }])
+        Step {
+            uses: self.settings.opened(result),
+            ..message::reported(vec![Event::Ready { session }])
+        }
     }
 
     fn lose_thread(&self, error: &str) -> Step {
@@ -187,17 +175,6 @@ impl Codex {
     }
 }
 
-impl ApprovalMode {
-    /// When Codex asks, and what its sandbox allows.
-    fn policies(self) -> (&'static str, &'static str) {
-        match self {
-            Self::ReadOnly => ("on-request", "read-only"),
-            Self::Auto => ("on-request", "workspace-write"),
-            Self::FullAccess => ("never", "danger-full-access"),
-        }
-    }
-}
-
 impl Agent for Codex {
     const KIND: AgentKind = AgentKind::Codex;
     const PROGRAM: &'static str = "codex";
@@ -206,6 +183,8 @@ impl Agent for Codex {
     /// `MAX_USER_INPUT_TEXT_CHARS` in the source of Codex.
     const LONGEST_TEXT: usize = 1 << 20;
     const TAKES_REASONS: bool = false;
+    const MODES: &'static [Mode] = &[Mode::ReadOnly, Mode::Auto, Mode::FullAccess];
+    const EFFORTS: Option<&'static [&'static str]> = None;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         vec!["app-server".to_owned()]
@@ -214,7 +193,8 @@ impl Agent for Codex {
     fn start(&mut self, setup: &Setup) -> Step {
         self.folder.clone_from(&setup.folder);
         self.resume.clone_from(&setup.resume);
-        self.model.clone_from(&setup.model);
+        self.settings = Settings::new(setup.choices.clone());
+        self.last_id = OPEN;
         let hello = message::request(INITIALIZE, "initialize", &message::introduction());
         Step {
             lines: vec![hello],
@@ -232,15 +212,28 @@ impl Agent for Codex {
         self.last_id += 1;
         let name = messages.end().to_string();
         self.turns.sent(messages, self.last_id);
+        self.settings.sent();
         let input = input::items(input);
         let mut params = json!({ "threadId": thread, "clientUserMessageId": name, "input": input });
-        if let Some(effort) = &self.settings.effort {
-            params["effort"] = json!(effort);
+        let Choices { model, effort, .. } = &self.settings.chosen;
+        for (name, value) in [("model", model), ("effort", effort)] {
+            if let Some(value) = value {
+                params[name] = json!(value);
+            }
         }
         Step {
             lines: vec![message::request(self.last_id, "turn/start", &params)],
             ..Step::default()
         }
+    }
+
+    /// Codex takes the model and the effort with each text, and the mode only with the thread.
+    fn choose(&mut self, choices: &Choices) -> Counts {
+        self.settings.choose(choices)
+    }
+
+    fn is_at_work(&self) -> bool {
+        self.turns.is_at_work()
     }
 
     fn answer(&mut self, request: &str, answer: &Answer) -> Step {

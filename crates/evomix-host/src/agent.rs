@@ -1,7 +1,7 @@
 use std::ops::RangeInclusive;
 use std::path::PathBuf;
 
-use crate::{AgentKind, Event, Version};
+use crate::{AgentKind, Choices, Event, Mode, Uses, Version};
 use evomix_protocol::{Answer, Request};
 
 /// The most bytes that a request of an agent can have in its stored form.
@@ -20,7 +20,7 @@ pub(crate) fn stored_len(request: &Request) -> usize {
 /// What the host relies on:
 ///
 /// - A run begins with [`Event::Ready`], or with [`Event::Failed`] and [`Event::Waiting`] when the
-///   agent cannot open its session. Every run uses the model of its [`Setup`], also when it resumes.
+///   agent cannot open its session. Every run uses the choices of its [`Setup`], also when it resumes.
 /// - `Waiting` comes once, when no turn runs any more and the agent has dealt with every text that it
 ///   got. Only the host itself reports [`Event::Message`] and how a run has ended.
 /// - The first line of `Failed` says what is wrong. Then follows what to do, and then what the agent
@@ -46,6 +46,10 @@ pub trait Agent: Send + 'static {
     const LONGEST_TEXT: usize;
     /// Whether a refusal can have a reason. If not, the host sends the reason as a message.
     const TAKES_REASONS: bool;
+    /// The modes that a person can choose, the most careful one first.
+    const MODES: &'static [Mode];
+    /// The levels of effort, the lowest one first. None if they depend on the model.
+    const EFFORTS: Option<&'static [&'static str]>;
 
     fn arguments(&self, setup: &Setup) -> Vec<String>;
 
@@ -59,12 +63,28 @@ pub trait Agent: Send + 'static {
     /// never follows another one.
     fn send(&mut self, messages: RangeInclusive<u64>, input: &[Part]) -> Step;
 
+    /// Takes what a person has chosen. The host calls it only while the agent waits.
+    fn choose(&mut self, choices: &Choices) -> Counts;
+
+    /// Whether it works on something. It can begin by itself, and think for a long time before its
+    /// first event.
+    fn is_at_work(&self) -> bool;
+
     /// Reads a line that the agent wrote.
     fn receive(&mut self, line: &str) -> Step;
 
     /// Passes on the answer to the open request with this identifier. The host stores the answer
     /// before it calls this.
     fn answer(&mut self, request: &str, answer: &Answer) -> Step;
+}
+
+/// From when on an agent works with what a person has chosen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Counts {
+    Already,
+    WithNextText,
+    /// The agent cannot take it otherwise.
+    AfterNewStart,
 }
 
 /// A hook of the person's settings has blocked the messages with these numbers. What it said is
@@ -115,14 +135,13 @@ pub enum Part {
     File(String),
 }
 
-/// Where an agent works, which earlier session it goes on with, and its model.
+/// Where an agent works, which earlier session it goes on with, and what a person chose for it.
 #[derive(Debug, Clone)]
 pub struct Setup {
     pub folder: PathBuf,
     /// The identifier from [`Event::Ready`].
     pub resume: Option<String>,
-    /// Without one, the agent's own configuration decides.
-    pub model: Option<String>,
+    pub choices: Choices,
 }
 
 /// What follows from a message or a line.
@@ -131,6 +150,8 @@ pub struct Step {
     /// Lines for the agent to read.
     pub lines: Vec<String>,
     pub events: Vec<Event>,
+    /// Everything that the agent has told of its settings, when some of it is new.
+    pub uses: Option<Box<Uses>>,
     /// It has to be started again before it can go on. Saying so once is enough: the host stops it as
     /// soon as it waits.
     pub start_again: bool,

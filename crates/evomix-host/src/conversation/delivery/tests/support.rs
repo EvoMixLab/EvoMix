@@ -5,14 +5,15 @@ use std::path::Path;
 use evomix_protocol::{About, Action, Approval, Refusals, Request};
 
 use super::*;
-use crate::{AttachmentKind, MessageId, Version};
+use crate::{AttachmentKind, MessageId, Mode, Version};
 
 /// An agent whose lines are the texts that it gets. It reads what its adapter should say, such as
-/// `taken, x`.
+/// `taken, x`. With `thinks`, it has begun something by itself and says nothing until `waiting`.
 #[derive(Default)]
 pub struct Small<const WHILE_WORKING: bool, const LONGEST: usize = 10> {
     /// The texts that it has not dealt with.
     open: VecDeque<RangeInclusive<u64>>,
+    thinks: bool,
 }
 
 impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORKING, LONGEST> {
@@ -22,6 +23,8 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
     const TAKES_MESSAGES_WHILE_WORKING: bool = WHILE_WORKING;
     const LONGEST_TEXT: usize = LONGEST;
     const TAKES_REASONS: bool = false;
+    const MODES: &'static [Mode] = &[];
+    const EFFORTS: Option<&'static [&'static str]> = None;
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -44,6 +47,19 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
         }
     }
 
+    /// The name of the model says from when on it counts.
+    fn choose(&mut self, choices: &Choices) -> Counts {
+        match choices.model.as_deref() {
+            Some("next") => Counts::WithNextText,
+            Some("later") => Counts::AfterNewStart,
+            _ => Counts::Already,
+        }
+    }
+
+    fn is_at_work(&self) -> bool {
+        self.thinks || !self.open.is_empty()
+    }
+
     fn answer(&mut self, request: &str, answer: &evomix_protocol::Answer) -> Step {
         // An agent that cannot take answers says so, as the real adapters do.
         if request.starts_with("unanswerable") {
@@ -64,7 +80,14 @@ impl<const WHILE_WORKING: bool, const LONGEST: usize> Agent for Small<WHILE_WORK
                 "blocked" => blocked(next()),
                 "ready" => ready(),
                 "failed" => failed(),
-                "waiting" => Event::Waiting,
+                "thinks" => {
+                    self.thinks = true;
+                    continue;
+                }
+                "waiting" => {
+                    self.thinks = false;
+                    Event::Waiting
+                }
                 "again" => {
                     all.start_again = true;
                     continue;

@@ -31,7 +31,7 @@ fn a_call_from_an_earlier_start_does_not_count() {
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
     assert_eq!(delivery.start(&setup), reaction(["hello"], []));
     assert_eq!(

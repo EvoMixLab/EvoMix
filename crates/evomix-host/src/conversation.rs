@@ -26,7 +26,9 @@ use crate::running::{Over, Running};
 use crate::server::Server;
 use crate::session::{Unread, number_of};
 use crate::store::Journal;
-use crate::{Agent, AgentKind, AnswerError, Event, Part, SendError, Setup, Start};
+use crate::{
+    Agent, AgentKind, AnswerError, Choices, ChooseError, Event, Part, SendError, Setup, Start,
+};
 
 /// For reading what is left in the pipe when the agent is gone. A program that the watcher could not
 /// find may keep the pipe open.
@@ -44,6 +46,10 @@ pub enum Request {
     Send {
         message: Message,
         answer: oneshot::Sender<Result<u64, SendError>>,
+    },
+    Choose {
+        choices: Choices,
+        answer: oneshot::Sender<Result<(), ChooseError>>,
     },
     /// An answer to the open request with this number. The reply says whether it is stored.
     Answer {
@@ -123,6 +129,7 @@ impl<A: Agent> Conversation<A> {
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { message, answer }) => self.send(message, answer).await,
+                    Some(Request::Choose { choices, answer }) => self.choose(choices, answer).await,
                     Some(Request::Answer {
                         number,
                         answer,
@@ -214,6 +221,7 @@ impl<A: Agent> Conversation<A> {
                 }
                 request = requests.recv() => match request {
                     Some(Request::Send { message, answer }) => self.send(message, answer).await,
+                    Some(Request::Choose { choices, answer }) => self.choose(choices, answer).await,
                     Some(Request::Answer {
                         number,
                         answer,
@@ -246,23 +254,50 @@ impl<A: Agent> Conversation<A> {
     async fn send(&mut self, message: Message, answer: oneshot::Sender<Result<u64, SendError>>) {
         let accepted = self.accept(&message).await;
         let new = match &accepted {
-            Ok((number, true)) => Some(*number),
+            Ok(Some((number, true))) => Some(*number),
             _ => None,
         };
-        // The caller may have stopped waiting.
-        let _ = answer.send(accepted.map(|(number, _)| number));
+        // Without an answer, the sender waits for the end of this run and begins another one.
+        self.must_stop |= matches!(accepted, Ok(None));
+        if let Some(accepted) = accepted.transpose() {
+            // The caller may have stopped waiting.
+            let _ = answer.send(accepted.map(|(number, _)| number));
+        }
         if let Some(number) = new {
             let reaction = self.delivery.message(number, message);
             self.apply(reaction);
         }
     }
 
-    /// Stores a message if its identifier is new. Returns its number, and whether it is new.
-    async fn accept(&mut self, message: &Message) -> Result<(u64, bool), SendError> {
+    /// Stores a message if its identifier is new. Returns its number, and whether it is new. Returns
+    /// nothing if the agent has to start again before the message.
+    async fn accept(&mut self, message: &Message) -> Result<Option<(u64, bool)>, SendError> {
         if let Some(stored) = self.journal.known(&message.id).await? {
-            return Ok((number_of(stored, &message.text, &message.names())?, false));
+            let number = number_of(stored, &message.text, &message.names())?;
+            return Ok(Some((number, false)));
         }
-        Ok((self.journal.message(message.clone()).await?, true))
+        if !self.delivery.takes_next()? {
+            return Ok(None);
+        }
+        Ok(Some((self.journal.message(message.clone()).await?, true)))
+    }
+
+    /// Stores what a person has chosen for the next message.
+    async fn choose(&mut self, choices: Choices, answer: oneshot::Sender<Result<(), ChooseError>>) {
+        let chosen = self.keep(choices).await;
+        // The caller may have stopped waiting.
+        let _ = answer.send(chosen);
+    }
+
+    async fn keep(&mut self, choices: Choices) -> Result<(), ChooseError> {
+        if self.delivery.is_at_work() {
+            return Err(ChooseError::AtWork);
+        }
+        let (store, session) = (self.journal.store(), self.journal.session());
+        store.choose(session, &choices).await?;
+        let waits = self.delivery.choose(&choices);
+        store.show_choices(session, choices, waits);
+        Ok(())
     }
 
     /// Takes in what the agent wrote, line by line. The disk is looked at for the requests of each line
@@ -282,6 +317,12 @@ impl<A: Agent> Conversation<A> {
         for line in reaction.lines {
             self.unsent.extend(line.as_bytes());
             self.unsent.push_back(b'\n');
+        }
+        if reaction.choice_counts {
+            self.journal.show_that_choice_counts();
+        }
+        if let Some(uses) = reaction.uses {
+            self.journal.show_uses(*uses);
         }
         self.journal.add(reaction.events);
         if !reaction.wanted.is_empty() {

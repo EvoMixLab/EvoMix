@@ -29,20 +29,20 @@ mod store;
 pub mod terminal;
 mod watcher;
 
-pub use agent::{Agent, Part, Setup, Step};
+pub use agent::{Agent, Counts, Part, Setup, Step};
 pub use attachments::{AttachError, Source, Uncleaned, Unsendable};
 pub use bridge::ClaudeCode;
 pub use claude_code::ClaudeCode as ClaudeCodeDriver;
 pub use claude_trust::{ClaudeTrust, ClaudeTrustError, trust_in_claude_code};
-pub use codex::{ApprovalMode, Codex, CodexSettings};
+pub use codex::Codex;
 pub use environment::{Environment, EnvironmentError};
 pub use evomix_protocol::{
-    AgentKind, Attachment, AttachmentCopy, AttachmentKind, Event, MessageId, SessionEvent,
-    SessionId, SessionState, SessionSummary,
+    AgentKind, Attachment, AttachmentCopy, AttachmentKind, Choices, Event, MessageId, Mode,
+    SessionEvent, SessionId, SessionState, SessionSummary, UsedMode, Uses,
 };
 pub use host::{
-    AgentReport, AgentStatus, AnswerError, Host, Model, ModelsError, NotTrusted, RenameError,
-    SendError, StartError, TrustError,
+    AgentReport, AgentStatus, AnswerError, ChooseError, Host, Model, ModelsError, NotOffered,
+    NotTrusted, RenameError, SendError, StartError, TrustError,
 };
 #[doc(hidden)]
 pub use process::Process;

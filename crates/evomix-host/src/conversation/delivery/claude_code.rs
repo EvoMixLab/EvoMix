@@ -7,7 +7,7 @@ use super::Delivery;
 use crate::attachments::Files;
 use crate::message::Message;
 use crate::session::Unread;
-use crate::{ClaudeCode, Event, MessageId, Setup};
+use crate::{Choices, ClaudeCode, Event, MessageId, Setup};
 
 const REFUSAL: &str = "a slash command runs without a hook and can open a menu nobody sees";
 
@@ -16,7 +16,7 @@ fn a_refused_message_is_blocked_and_the_next_one_goes_alone() -> Result<(), serd
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
     let unread = Unread {
         messages: Vec::new(),

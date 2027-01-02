@@ -2,9 +2,10 @@ use std::ffi::OsString;
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 
+use evomix_protocol::{Choices, Mode};
 use sqlx::{query, query_as, query_scalar};
 
-use super::list::{stored_agent, stored_state};
+use super::list::{stored_agent, stored_choices, stored_state};
 use super::state::Standing;
 use super::{Store, StoreError, integer};
 use crate::{AgentKind, SessionEvent, SessionId};
@@ -14,7 +15,7 @@ pub(crate) struct Stored {
     pub id: SessionId,
     pub agent: AgentKind,
     pub folder: PathBuf,
-    pub model: Option<String>,
+    pub choices: Choices,
     pub standing: Standing,
     /// The one of its last event.
     pub number: u64,
@@ -23,6 +24,8 @@ pub(crate) struct Stored {
 type Row = (
     String,
     Vec<u8>,
+    Option<String>,
+    Option<String>,
     Option<String>,
     String,
     String,
@@ -35,7 +38,8 @@ type Row = (
 impl Store {
     pub(crate) async fn session(&self, id: &SessionId) -> Result<Stored, StoreError> {
         let pool = self.pool.clone();
-        let query = "SELECT agent, folder, model, title, state, resume, taken, last_message, \
+        let query = "SELECT agent, folder, mode, model, effort, title, state, resume, taken, \
+                     last_message, \
                      (SELECT COALESCE(MAX(number), 0) FROM event WHERE session = session.id) \
                      FROM session WHERE id = ?";
         let query = query_as(query).bind(id.0.clone());
@@ -65,6 +69,32 @@ impl Store {
         self.events(session, query).await
     }
 
+    /// Keeps what a person has chosen for a session.
+    pub(crate) async fn choose(
+        &self,
+        session: &SessionId,
+        choices: &Choices,
+    ) -> Result<(), StoreError> {
+        let pool = self.pool.clone();
+        let query = query("UPDATE session SET mode = ?, model = ?, effort = ? WHERE id = ?")
+            .bind(choices.mode.map(Mode::stored))
+            .bind(choices.model.clone())
+            .bind(choices.effort.clone())
+            .bind(session.0.clone());
+        let stored = self.on_own_task(async move { query.execute(&pool).await });
+        let stored = stored.await?.map_err(|error| self.broken(error));
+        stored.map(drop)
+    }
+
+    /// Shows in the list what was chosen, and whether the agent works with it only from the next message
+    /// on.
+    pub(crate) fn show_choices(&self, session: &SessionId, choices: Choices, waits: bool) {
+        self.list.change(session, |summary| {
+            summary.choices = choices;
+            summary.choice_waits = waits;
+        });
+    }
+
     /// Whether a person has said yes to this folder. The path has no symbolic links.
     pub(crate) async fn is_trusted(&self, folder: &Path) -> Result<bool, StoreError> {
         let pool = self.pool.clone();
@@ -84,7 +114,8 @@ impl Store {
 }
 
 fn stored(id: &SessionId, row: Row) -> sqlx::Result<Stored> {
-    let (agent, folder, model, title, state, resume, taken, last_message, number) = row;
+    let (agent, folder, mode, model, effort, title, state, resume, taken, last_message, number) =
+        row;
     let mut standing = Standing::new(stored_state(&id.0, &state)?);
     standing.title = title;
     standing.resume = resume;
@@ -94,7 +125,7 @@ fn stored(id: &SessionId, row: Row) -> sqlx::Result<Stored> {
         id: id.clone(),
         agent: stored_agent(&id.0, &agent)?,
         folder: OsString::from_vec(folder).into(),
-        model,
+        choices: stored_choices(&id.0, mode, model, effort)?,
         standing,
         number,
     })

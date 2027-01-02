@@ -13,7 +13,7 @@ fn part(name: &str) -> Part {
 }
 
 /// Somebody has to look at these files, with a list for each message.
-fn looks<const EVENTS: usize>(names: &[&[&str]], events: [Event; EVENTS]) -> Reaction {
+pub fn looks<const EVENTS: usize>(names: &[&[&str]], events: [Event; EVENTS]) -> Reaction {
     let list = |names: &&[&str]| names.iter().map(|name| attachment(name)).collect();
     Reaction {
         wanted: names.iter().map(list).collect(),
@@ -22,7 +22,7 @@ fn looks<const EVENTS: usize>(names: &[&[&str]], events: [Event; EVENTS]) -> Rea
 }
 
 /// What somebody finds who looks at these files.
-fn found(names: &[&[&str]]) -> Vec<Vec<Part>> {
+pub fn found(names: &[&[&str]]) -> Vec<Vec<Part>> {
     let list = |names: &&[&str]| names.iter().map(|name| part(name)).collect();
     names.iter().map(list).collect()
 }

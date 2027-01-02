@@ -3,7 +3,7 @@
 
 use std::collections::VecDeque;
 
-use evomix_host::{Agent, ClaudeCode, Event, Part, Setup, Step};
+use evomix_host::{Agent, Choices, ClaudeCode, Counts, Event, Part, Setup, Step};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -28,7 +28,10 @@ impl Talk {
         let setup = Setup {
             folder: FOLDER.into(),
             resume: resume.map(str::to_owned),
-            model: model.map(str::to_owned),
+            choices: Choices {
+                model: model.map(str::to_owned),
+                ..Choices::default()
+            },
         };
         let mut talk = Self::default();
         let first = talk.bridge.start(&setup);
@@ -53,6 +56,12 @@ impl Talk {
         self.sent += 1;
         let step = self.bridge.send(self.sent..=self.sent, parts);
         self.apply(step);
+    }
+    pub fn choose(&mut self, choices: &Choices) -> Counts {
+        self.bridge.choose(choices)
+    }
+    pub fn is_at_work(&self) -> bool {
+        self.bridge.is_at_work()
     }
     pub fn receive(&mut self, line: impl ToString) {
         let step = self.bridge.receive(&line.to_string());

@@ -1,6 +1,6 @@
 use std::fmt;
 
-use evomix_protocol::{AgentKind, SessionState, SessionSummary};
+use evomix_protocol::{AgentKind, Choices, Mode, SessionState, SessionSummary, Uses};
 use sqlx::SqlitePool;
 use tokio::sync::watch;
 
@@ -32,14 +32,16 @@ type Row = (
     Option<String>,
     String,
     Option<String>,
+    Option<String>,
+    Option<String>,
     u64,
 );
 
 impl List {
     /// Reads the sessions of a host that is starting.
     pub async fn read(pool: &SqlitePool) -> sqlx::Result<Self> {
-        let query = "SELECT id, agent, folder, title, given_title, state, model, last_message \
-                     FROM session ORDER BY rowid";
+        let query = "SELECT id, agent, folder, title, given_title, state, mode, model, effort, \
+                     last_message FROM session ORDER BY rowid";
         let rows: Vec<Row> = sqlx::query_as(query).fetch_all(pool).await?;
         let listed: sqlx::Result<_> = rows.into_iter().map(listed).collect();
         let sessions = Sessions {
@@ -73,7 +75,9 @@ impl List {
                 state: standing.state(),
                 running: true,
                 agent: new.agent,
-                model: new.model.clone(),
+                choices: new.choices.clone(),
+                uses: Uses::default(),
+                choice_waits: false,
                 folder: new.folder.to_string_lossy().into_owned(),
                 last_message: standing.last_message,
                 requests: standing.requests(),
@@ -125,14 +129,17 @@ impl List {
 
 /// A line of the list from its row in the database.
 fn listed(row: Row) -> sqlx::Result<Listed> {
-    let (id, agent, folder, automatic_title, given_title, state, model, last_message) = row;
+    let (id, agent, folder, automatic_title, given_title, state, mode, model, effort, last_message) =
+        row;
     let summary = SessionSummary {
         title: given_title.as_ref().unwrap_or(&automatic_title).clone(),
         automatic_title,
         state: stored_state(&id, &state)?,
         running: false,
         agent: stored_agent(&id, &agent)?,
-        model,
+        choices: stored_choices(&id, mode, model, effort)?,
+        uses: Uses::default(),
+        choice_waits: false,
         folder: String::from_utf8_lossy(&folder).into_owned(),
         last_message,
         requests: Vec::new(),
@@ -152,6 +159,24 @@ pub(super) fn stored_agent(session: &str, agent: &str) -> sqlx::Result<AgentKind
 
 pub(super) fn stored_state(session: &str, state: &str) -> sqlx::Result<SessionState> {
     SessionState::from_stored(state).ok_or_else(|| unknown(session, "state", state))
+}
+
+/// The mode, the model and the effort, as the columns with these names have them.
+pub(super) fn stored_choices(
+    session: &str,
+    mode: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+) -> sqlx::Result<Choices> {
+    let mode = mode.map(|mode| {
+        let known = Mode::from_stored(&mode);
+        known.ok_or_else(|| unknown(session, "mode", &mode))
+    });
+    Ok(Choices {
+        mode: mode.transpose()?,
+        model,
+        effort,
+    })
 }
 
 fn unknown(session: &str, what: &str, stored: &str) -> sqlx::Error {

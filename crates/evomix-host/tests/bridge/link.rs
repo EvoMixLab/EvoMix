@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use evomix_host::acp::AcpServer;
-use evomix_host::{Agent, ClaudeCode, Event, Part, Setup, Step};
+use evomix_host::{Agent, Choices, ClaudeCode, Event, Part, Setup, Step};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, DuplexStream, Lines};
 
 use crate::TestResult;
@@ -42,7 +42,7 @@ impl Link {
         let setup = Setup {
             folder: FOLDER.into(),
             resume: resume.map(str::to_owned),
-            model: None,
+            choices: Choices::default(),
         };
         let step = link.bridge.start(&setup);
         link.apply(step).await?;

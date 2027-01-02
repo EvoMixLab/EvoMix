@@ -5,8 +5,8 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use evomix_host::{
-    AgentKind, Event, NewSession, Session, SessionId, SessionState, SessionSummary, Store,
-    StoreError,
+    AgentKind, Choices, Event, Mode, NewSession, Session, SessionId, SessionState, SessionSummary,
+    Store, StoreError, Uses,
 };
 use sqlx::migrate::Migrator;
 use sqlx::sqlite::SqliteConnectOptions;
@@ -26,6 +26,14 @@ use crate::{TestResult, programs};
 fn now() -> TestResult<u64> {
     let since = SystemTime::now().duration_since(UNIX_EPOCH)?;
     Ok(since.as_millis().try_into()?)
+}
+
+fn chosen() -> Choices {
+    Choices {
+        mode: Some(Mode::Plan),
+        model: Some("m1".to_owned()),
+        effort: Some("high".to_owned()),
+    }
 }
 
 /// Waits until the list shows this session in this state, with or without its agent.
@@ -56,7 +64,7 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
     assert_eq!(store.sessions_after(0).await, []);
     let new = NewSession {
         agent: AgentKind::ClaudeCode,
-        model: Some("m1".to_owned()),
+        choices: chosen(),
         ..new_session("hang")
     };
     let before = now()?;
@@ -74,7 +82,9 @@ async fn a_new_session_is_in_the_list_with_its_first_message() -> TestResult {
         state: SessionState::Working,
         running: true,
         agent: AgentKind::ClaudeCode,
-        model: Some("m1".to_owned()),
+        choices: chosen(),
+        uses: Uses::default(),
+        choice_waits: false,
         folder: programs().display().to_string(),
         last_message,
         requests: Vec::new(),
@@ -125,7 +135,7 @@ async fn the_list_is_the_same_after_a_restart() -> TestResult {
     until(&store, stopped.id(), SessionState::Stopped, false).await?;
     let new = NewSession {
         agent: AgentKind::ClaudeCode,
-        model: Some("m1".to_owned()),
+        choices: chosen(),
         ..new_session("fail")
     };
     let agent = Scripted::default();
@@ -244,7 +254,9 @@ async fn a_database_from_before_the_list_opens() -> TestResult {
         state: SessionState::Finished,
         running: false,
         agent: AgentKind::Codex,
-        model: None,
+        choices: Choices::default(),
+        uses: Uses::default(),
+        choice_waits: false,
         folder: "/".to_owned(),
         last_message: 0,
         requests: Vec::new(),
@@ -282,23 +294,20 @@ async fn a_session_that_was_cut_off_has_failed_only_if_it_was_working() -> TestR
 }
 
 #[tokio::test]
-async fn an_agent_or_a_state_that_is_not_known_is_an_error() -> TestResult {
-    for (agent, state, running, reason) in [
-        (
-            "later",
-            "finished",
-            0,
-            "session s has the unknown agent later",
-        ),
-        ("codex", "later", 0, "session s has the unknown state later"),
-        ("codex", "later", 1, "session s has the unknown state later"),
+async fn a_name_that_is_not_known_is_an_error() -> TestResult {
+    for (agent, state, mode, running, reason) in [
+        ("later", "finished", "auto", 0, "the unknown agent later"),
+        ("codex", "later", "auto", 0, "the unknown state later"),
+        ("codex", "later", "auto", 1, "the unknown state later"),
+        ("codex", "finished", "later", 0, "the unknown mode later"),
     ] {
+        let reason = format!("session s has {reason}");
         let data = tempfile::tempdir()?;
         let path = data.path().join("sessions.db");
         drop(Store::open(&path).await?);
         let session = format!(
-            "INSERT INTO session (id, agent, folder, running, state) \
-             VALUES ('s', '{agent}', x'2f', {running}, '{state}');"
+            "INSERT INTO session (id, agent, folder, running, state, mode) \
+             VALUES ('s', '{agent}', x'2f', {running}, '{state}', '{mode}');"
         );
         run_sql(&path, &session).await?;
 
@@ -306,7 +315,7 @@ async fn an_agent_or_a_state_that_is_not_known_is_an_error() -> TestResult {
             return Err(format!("opened, though {reason}").into());
         };
         assert!(matches!(error, StoreError::Failed { .. }), "{error:?}");
-        assert!(error.to_string().ends_with(reason), "{error}");
+        assert!(error.to_string().ends_with(&reason), "{error}");
     }
     Ok(())
 }

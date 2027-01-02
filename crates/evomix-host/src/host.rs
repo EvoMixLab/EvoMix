@@ -1,6 +1,7 @@
 //! What the app talks to.
 
 mod agents;
+mod choices;
 mod error;
 mod launch;
 mod models;
@@ -24,7 +25,10 @@ use crate::{
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
-pub use error::{AnswerError, NotTrusted, RenameError, SendError, StartError, TrustError};
+pub use error::{
+    AnswerError, ChooseError, NotOffered, NotTrusted, RenameError, SendError, StartError,
+    TrustError,
+};
 pub use models::{Model, ModelsError};
 use runs::Runs;
 

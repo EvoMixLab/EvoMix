@@ -19,14 +19,14 @@ use self::open::Stage;
 use self::prompts::Prompt;
 use crate::agent::answers_unsupported;
 use crate::answer::Answer;
-use crate::{Agent, AgentKind, Event, Part, Setup, Step, Version};
+use crate::{Agent, AgentKind, Choices, Counts, Event, Mode, Part, Setup, Step, Version};
 
 /// Claude Code, as the client of one session of the ACP server.
 #[derive(Default)]
 pub struct ClaudeCode {
     folder: PathBuf,
     resume: Option<String>,
-    model: Option<String>,
+    choices: Choices,
     stage: Stage,
     /// The number of the last request that EvoMix has sent.
     last_id: u64,
@@ -100,7 +100,7 @@ impl ClaudeCode {
     /// prompt and no work of its own is left, and a dropped text silences the texts after it.
     fn close(&mut self, mut step: Step) -> Step {
         self.dropped |= step.start_again;
-        if self.prompts.is_empty() && !self.own_work {
+        if !self.is_at_work() {
             step.events.push(Event::Waiting);
         }
         step
@@ -133,6 +133,9 @@ impl Agent for ClaudeCode {
     /// Claude Code takes longer texts than this. It is the limit of Codex, so people meet the same one everywhere.
     const LONGEST_TEXT: usize = 1 << 20;
     const TAKES_REASONS: bool = true;
+    /// EvoMix cannot pass on a mode or an effort yet.
+    const MODES: &'static [Mode] = &[];
+    const EFFORTS: Option<&'static [&'static str]> = Some(&[]);
 
     fn arguments(&self, _setup: &Setup) -> Vec<String> {
         Vec::new()
@@ -151,6 +154,19 @@ impl Agent for ClaudeCode {
             Some(session) => self.prompt(session, messages, &prompts::text_of(input)),
             None => self.start_again(failures::NOT_OPEN.to_owned()),
         }
+    }
+
+    /// Claude Code takes everything only when it starts.
+    fn choose(&mut self, choices: &Choices) -> Counts {
+        if *choices == self.choices {
+            Counts::Already
+        } else {
+            Counts::AfterNewStart
+        }
+    }
+
+    fn is_at_work(&self) -> bool {
+        self.own_work || !self.prompts.is_empty()
     }
 
     fn receive(&mut self, line: &str) -> Step {

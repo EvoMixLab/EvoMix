@@ -127,9 +127,9 @@ mod tests {
     use tempfile::TempDir;
 
     use super::*;
-    use crate::NewSession;
     use crate::message::Message;
     use crate::store::Journal;
+    use crate::{Choices, NewSession};
 
     type Tried<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
@@ -171,7 +171,7 @@ mod tests {
             id: SessionId(id.to_owned()),
             agent: AgentKind::Codex,
             folder: "/code".into(),
-            model: None,
+            choices: Choices::default(),
             message: first.id,
             text: first.text,
             attachments: attachments.iter().map(|id| (*id).to_owned()).collect(),

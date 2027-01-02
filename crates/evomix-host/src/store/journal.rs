@@ -10,7 +10,10 @@ use super::list::stored_state;
 use super::state::{Standing, for_the_next_agent};
 use super::{Store, StoreError, Stored, integer};
 use crate::message::Message;
-use crate::{Attachment, Event, MessageId, NewSession, SendError, SessionEvent, SessionId};
+use crate::{
+    Attachment, Event, MessageId, Mode, NewSession, SendError, SessionEvent, SessionId,
+    SessionSummary, Uses,
+};
 
 const ROWS_PER_STATEMENT: usize = 500;
 
@@ -126,6 +129,17 @@ impl Journal {
     /// The number of the last stored event.
     pub fn number(&self) -> u64 {
         self.progress.borrow().number
+    }
+
+    /// Shows in the list that the agent has got what was chosen. It tells again what it works with.
+    pub fn show_that_choice_counts(&self) {
+        self.store.list.change(&self.session, choice_counts);
+    }
+
+    /// Shows in the list what the agent works with.
+    pub fn show_uses(&self, uses: Uses) {
+        let list = &self.store.list;
+        list.change(&self.session, |summary| summary.uses = uses);
     }
 
     pub fn add(&mut self, events: Vec<Event>) {
@@ -248,6 +262,7 @@ impl Journal {
                 events.push(event);
             }
         }
+        let begins = running && !self.running;
         let has_changed = standing != self.standing || running != self.running;
         let changed = has_changed.then_some((&standing, running));
         let pool = &self.store.pool;
@@ -269,12 +284,21 @@ impl Journal {
             summary.requests = standing.requests();
             summary.waits_since = standing.waits_since();
             summary.running = running;
+            if begins {
+                choice_counts(summary);
+            }
         });
         store.news.add(&self.session, Ok(number));
         self.progress
             .send_modify(|progress| progress.number = number);
         Ok(number)
     }
+}
+
+/// Otherwise the list would show old values as the ones that the agent works with.
+fn choice_counts(summary: &mut SessionSummary) {
+    summary.choice_waits = false;
+    summary.uses = Uses::default();
 }
 
 /// Why events cannot be stored. Nothing of them is stored then.
@@ -314,15 +338,17 @@ async fn insert_session(
 ) -> Result<u64, Unstored> {
     let mut transaction = pool.begin().await?;
     let query = "INSERT INTO session \
-                 (id, agent, folder, running, title, state, model, last_message) \
-                 VALUES (?, ?, ?, 1, ?, ?, ?, ?)";
+                 (id, agent, folder, running, title, state, mode, model, effort, last_message) \
+                 VALUES (?, ?, ?, 1, ?, ?, ?, ?, ?, ?)";
     sqlx::query(query)
         .bind(&new.id.0)
         .bind(new.agent.stored())
         .bind(new.folder.as_os_str().as_bytes())
         .bind(&standing.title)
         .bind(standing.below.stored())
-        .bind(&new.model)
+        .bind(new.choices.mode.map(Mode::stored))
+        .bind(&new.choices.model)
+        .bind(&new.choices.effort)
         .bind(integer(standing.last_message))
         .execute(&mut *transaction)
         .await?;

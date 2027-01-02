@@ -131,6 +131,7 @@ impl From<StartError> for Problem {
         match error {
             StartError::Folder { path, reason } => Self::folder(&path, &reason),
             StartError::NotTrusted(asked) => asked.into(),
+            StartError::NotOffered(value) => value.into(),
             StartError::TooLong => Self::new(ProblemCode::TooLong, None, None),
             StartError::Reused => Self::new(ProblemCode::Reused, None, Some(error.to_string())),
             StartError::Attachments(reason) => reason.into(),
@@ -143,6 +144,8 @@ impl From<SendError> for Problem {
     fn from(error: SendError) -> Self {
         match error {
             SendError::NotTrusted(asked) => asked.into(),
+            // Only after a choice in the session, which the screens do not offer yet.
+            SendError::AtWork => Self::new(ProblemCode::Database, None, Some(error.to_string())),
             SendError::TooLong => Self::new(ProblemCode::TooLong, None, None),
             SendError::Attachments(reason) => reason.into(),
             SendError::Reused { .. } => {
@@ -150,6 +153,13 @@ impl From<SendError> for Problem {
             }
             SendError::Store(failure) => failure.into(),
         }
+    }
+}
+
+impl From<evomix_host::NotOffered> for Problem {
+    /// The screens offer only models yet, and the host takes every model.
+    fn from(value: evomix_host::NotOffered) -> Self {
+        Self::new(ProblemCode::Database, None, Some(value.to_string()))
     }
 }
 

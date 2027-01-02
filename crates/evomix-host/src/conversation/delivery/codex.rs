@@ -7,7 +7,7 @@ use super::Delivery;
 use crate::attachments::Files;
 use crate::message::Message;
 use crate::session::Unread;
-use crate::{Codex, CodexSettings, MessageId, Setup};
+use crate::{Choices, Codex, MessageId, Setup};
 
 type Tested = Result<(), serde_json::Error>;
 
@@ -18,13 +18,13 @@ fn asking(line: &Value) -> Delivery<Codex> {
     let setup = Setup {
         folder: "/work".into(),
         resume: None,
-        model: None,
+        choices: Choices::default(),
     };
     let unread = Unread {
         messages: Vec::new(),
         files: Files::new(setup.folder.as_path().into(), [].into()),
     };
-    let mut delivery = Delivery::new(Codex::new(CodexSettings::default()), unread);
+    let mut delivery = Delivery::new(Codex::new(), unread);
     delivery.start(&setup);
     delivery.receive(r#"{"id":1,"result":{}}"#);
     delivery.receive(r#"{"id":2,"result":{"thread":{"id":"mine"}}}"#);

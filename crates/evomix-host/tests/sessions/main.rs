@@ -2,6 +2,7 @@
 
 mod agents;
 mod attachments;
+mod choices;
 mod claude;
 mod failures;
 mod fresh_start;
