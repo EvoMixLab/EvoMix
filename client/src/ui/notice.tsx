@@ -2,6 +2,7 @@ import { CircleAlert, Info, TriangleAlert } from "lucide";
 import type { IconNode } from "lucide";
 import { Text, View } from "nsh";
 import { Button } from "./button";
+import { whenFocusGoes } from "./focus";
 import { Icon } from "./icon";
 
 export type NoticeTone = "neutral" | "warning" | "destructive";
@@ -48,22 +49,29 @@ export function Notice(props: NoticeProps) {
           </If>
         </View>
         <If when={props.actions?.length}>
-          <View class="flex-row flex-wrap gap-2">
-            <Each of={props.actions} key={({ label }) => label}>
-              {(action) => (
-                <Button
-                  label={action().label}
-                  icon={action().icon}
-                  variant="outline"
-                  size="small"
-                  loading={action().loading}
-                  onPress={() => action().onPress()}
-                />
-              )}
-            </Each>
-          </View>
+          <Actions of={props.actions ?? []} />
         </If>
       </View>
+    </View>
+  );
+}
+
+function Actions(props: { of: readonly NoticeAction[] }) {
+  const focus = whenFocusGoes();
+  return (
+    <View class="flex-row flex-wrap gap-2" {...focus}>
+      <Each of={props.of} key={({ label }) => label}>
+        {(action) => (
+          <Button
+            label={action().label}
+            icon={action().icon}
+            variant="outline"
+            size="small"
+            loading={action().loading}
+            onPress={() => action().onPress()}
+          />
+        )}
+      </Each>
     </View>
   );
 }

@@ -2,6 +2,8 @@ mod answers;
 mod calls;
 #[cfg(test)]
 mod claude_code;
+#[cfg(test)]
+mod codex;
 mod disk_answer;
 #[cfg(test)]
 mod made_up;

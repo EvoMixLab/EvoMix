@@ -8,12 +8,18 @@ const COMPLETE: readonly RequestTopic[] = ["connect", "tool", "terminal"];
 /** What a row of its own says, such as "Codex wants to run a command: npm test". */
 export function title(line: RequestLine, agent: string): string {
   const { topic, summary } = line;
-  const asks = sentence(line, asker(line, agent));
+  const asks = question(line, agent);
   const isComplete = summary === "" || COMPLETE.includes(topic);
   return isComplete ? asks : t("request.about", { title: asks, summary });
 }
 
-function sentence({ topic, summary, count, server }: RequestLine, who: string): string {
+/** What the question is about. */
+export type Subject = Pick<RequestLine, "topic" | "summary" | "count" | "subagent" | "server">;
+
+/** What the agent asks, such as "Codex wants to run a command". */
+export function question(subject: Subject, agent: string): string {
+  const { topic, summary, count, server } = subject;
+  const who = asker(subject, agent);
   switch (topic) {
     case "change":
       return count > 1
@@ -35,7 +41,7 @@ function sentence({ topic, summary, count, server }: RequestLine, who: string): 
 }
 
 /** Who asks. A server asks for itself, also in the work of a subagent. */
-function asker({ topic, subagent, server }: RequestLine, agent: string): string {
+function asker({ topic, subagent, server }: Subject, agent: string): string {
   const isOfServer = topic === "questions" || topic === "page";
   if (isOfServer && server !== null) return t("request.server", { server });
   return subagent === null ? agent : t("request.subagent", { subagent, agent });
