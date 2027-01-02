@@ -167,7 +167,11 @@ impl ClaudeCode {
             Answer::Reply(_) => (REJECT_ONCE, None),
         };
         let step = Step {
-            lines: vec![respond(&open.id, selected(option.into()), more)],
+            lines: vec![respond(
+                &open.id,
+                selected(PermissionOptionId::new(option)),
+                more,
+            )],
             ..Step::default()
         };
         if option == REJECT_AND_STOP {

@@ -159,11 +159,10 @@ fn reading(
     Ok(Action::Read(real))
 }
 
-/// Whether the pattern itself says where to search, whatever the path is. With a blank in front, this is
-/// not clear.
+/// Whether the pattern itself says where to search, whatever the path is.
 fn says_where(pattern: &Value) -> bool {
     let pattern = pattern.as_str();
-    pattern.is_some_and(|pattern| pattern.trim_start().starts_with('/'))
+    pattern.is_some_and(|pattern| pattern.starts_with('/'))
 }
 
 /// The tool is called `mcp__<server>__<tool>`, with `_` in place of some letters of the server.

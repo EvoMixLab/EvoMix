@@ -10,6 +10,7 @@ use std::time::Duration;
 use agent_client_protocol::v1::schema::RequestPermissionRequest;
 use serde_json::{Value, json};
 use tokio::time::Instant;
+use unicode_normalization::UnicodeNormalization;
 
 use crate::acp::permissions::PermissionContext;
 use crate::attachments::disks::Disks;
@@ -34,7 +35,8 @@ pub(super) const UNCLEAR: [&str; 6] = [
 /// As many as Linux follows in one path.
 const MOST_LINKS: usize = 40;
 
-/// In a pattern, a name with one of these can stand for several files.
+/// In a pattern, a name with one of these can stand for several files. Claude Code searches in the folder
+/// before the first one, also if a backslash is in front of it.
 const SIGNS: [char; 4] = ['*', '?', '[', '{'];
 
 /// Adds nothing for a tool that reads nothing, and if nobody can tell.
@@ -54,11 +56,8 @@ async fn real_place(context: &PermissionContext, home: Option<&Path>) -> Option<
     let path = match context.tool_name.as_str() {
         "Read" => named("file_path")?,
         "Glob" => {
-            let pattern = named("pattern").unwrap_or_default();
-            if is_strange(pattern) {
-                return None;
-            }
-            folder_of(pattern).or(named("path")).unwrap_or_default()
+            let folder = folder_of(named("pattern").unwrap_or_default());
+            folder.or(named("path")).unwrap_or_default()
         }
         "Grep" => named("path").unwrap_or_default(),
         _ => return None,
@@ -67,11 +66,13 @@ async fn real_place(context: &PermissionContext, home: Option<&Path>) -> Option<
         return None;
     }
     let folder = Path::new(context.cwd.as_deref()?);
+    // Claude Code looks for this form of a name, whatever the model has written.
+    let path: String = path.nfc().collect();
     let path = match path.strip_prefix('~') {
         Some(rest) if rest.is_empty() || rest.starts_with('/') => {
             home?.join(rest.trim_start_matches('/'))
         }
-        _ => folder.join(path),
+        _ => folder.join(&path),
     };
     let path = without_dots(&path);
     let look = move || real(&path, &UNCLEAR);
@@ -88,22 +89,12 @@ fn is_blank(letter: char) -> bool {
     letter.is_whitespace() || letter == '\u{feff}'
 }
 
-/// Where an absolute pattern says to search. Then Claude Code leaves the path aside.
+/// Where an absolute pattern says to search. Then Claude Code leaves the path aside. With a blank in front it
+/// is a relative one.
 fn folder_of(pattern: &str) -> Option<&str> {
-    let end = before_signs(pattern).rfind('/')?;
+    let before_signs = pattern.split(SIGNS).next().unwrap_or_default();
+    let end = before_signs.rfind('/')?;
     pattern.starts_with('/').then(|| &pattern[..=end])
-}
-
-/// Nobody has tried where Claude Code searches for such a pattern.
-fn is_strange(pattern: &str) -> bool {
-    let text = pattern.trim_start_matches(is_blank);
-    let folder = before_signs(text);
-    let is_plain = !folder.contains('\\') && folder.split('/').all(|part| part != "..");
-    text.starts_with('/') && !(text == pattern && is_plain)
-}
-
-fn before_signs(pattern: &str) -> &str {
-    pattern.split(SIGNS).next().unwrap_or_default()
 }
 
 /// Claude Code does that before it follows links, so `..` removes the part before it, even if that is one.
