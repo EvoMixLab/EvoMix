@@ -7,6 +7,7 @@ mod models;
 mod runs;
 #[cfg(test)]
 mod tests;
+mod titles;
 mod trust;
 
 use std::path::Path;
@@ -23,7 +24,7 @@ use crate::{
 
 use agents::Found;
 pub use agents::{AgentReport, AgentStatus};
-pub use error::{AnswerError, NotTrusted, SendError, StartError, TrustError};
+pub use error::{AnswerError, NotTrusted, RenameError, SendError, StartError, TrustError};
 pub use models::{Model, ModelsError};
 use runs::Runs;
 
