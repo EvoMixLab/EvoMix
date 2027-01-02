@@ -29,6 +29,37 @@ const lines = (count: number) =>
   exact(Array.from({ length: count }, (_, index) => `echo line ${index + 1}`).join("\n"));
 const long = command({ text: lines(200), offers: [sameCommand] });
 
+const name = (start: string) => exact(`${start}${"_and_more".repeat(12)}`);
+const none = exact("");
+const connect = {
+  address: { start: none, host: name("d"), end: none, technical: null },
+  protocol: exact("https"),
+  offers: [offer("sameAddress")],
+};
+/** Their titles take several lines in the smallest window. Each has the button that allows it. */
+const longNames = [
+  [tool({ subagent: name("a"), server: name("b"), tool: name("c") }), ALLOW],
+  [asks("connect", { ...connect, subagent: name("a") }), ALLOW],
+  [asks("connect", connect), ALLOW],
+  [asks("plan", { text: exact("Read it."), subagent: name("a") }), "role:button[Approve Plan]"],
+] as const;
+
+/** The composer shows all of it, if there is room. */
+const longText = Array.from({ length: 8 }, (_, line) => `line ${line + 1}`).join("\n");
+
+/** Opens the panel in the smallest window, below a long text in the composer if `hasDraft`. */
+async function openSmallest(
+  asked: Parameters<typeof openPanel>[0],
+  { hasDraft = false, ...options }: Parameters<typeof openPanel>[1] & { hasDraft?: boolean } = {},
+) {
+  const draft = { "draft.s1": JSON.stringify({ text: longText, message: "m9" }) };
+  const storage = hasDraft ? draft : undefined;
+  const opened = await openPanel(asked, { width: 720, storage, ...options });
+  await opened.app.setViewport(720, 480);
+  if (hasDraft) await opened.app.waitUntil(() => opened.app.value(COMPOSER) === longText);
+  return opened;
+}
+
 const top = (app: App, selector: string) => app.layout(selector)!.y;
 const height = (app: App, selector: string) => app.layout(selector)!.height;
 const bottom = (app: App, selector: string) => top(app, selector) + height(app, selector);
@@ -36,6 +67,13 @@ const bottom = (app: App, selector: string) => top(app, selector) + height(app, 
 /** Whether all of it is inside the panel. */
 const isInPanel = (app: App, selector: string) =>
   top(app, selector) >= top(app, PANEL) && bottom(app, selector) <= bottom(app, PANEL);
+
+/** Whether all of it shows in the upper part of the panel, which can scroll. */
+const isInView = (app: App, selector: string) => {
+  // The check boxes below can have such a button, too.
+  const below = app.count(MORE_BELOW) > 0 ? `${MORE_BELOW} >> nth=0` : REFUSE;
+  return isInPanel(app, selector) && bottom(app, selector) <= top(app, below);
+};
 
 describe("the panel", () => {
   test("is as high as it has to be, and the composer stays where it is", async () => {
@@ -65,8 +103,7 @@ describe("the panel", () => {
   });
 
   test("shows its title, the check box and the buttons also in the smallest window", async () => {
-    const { app } = await openPanel({ 2: long }, { width: 720 });
-    await app.setViewport(720, 480);
+    const { app } = await openSmallest({ 2: long });
     await app.waitFor(ALLOW);
 
     for (const part of [BOX, REFUSE, ALLOW, MORE_BELOW]) {
@@ -76,36 +113,26 @@ describe("the panel", () => {
   });
 
   test("shows its buttons also below long names in the smallest window", async () => {
-    const name = (start: string) => exact(`${start}${"_and_more".repeat(12)}`);
-    const none = exact("");
-    const address = { start: none, host: name("d"), end: none, technical: null };
-    const connect = { address, protocol: exact("https"), offers: [offer("sameAddress")] };
-    const plan = { text: exact("Read it."), subagent: name("a") };
-    for (const [asked, allow] of [
-      [tool({ subagent: name("a"), server: name("b"), tool: name("c") }), ALLOW],
-      [asks("connect", { ...connect, subagent: name("a") }), ALLOW],
-      [asks("connect", connect), ALLOW],
-      [asks("plan", plan), "role:button[Approve Plan]"],
-    ] as const) {
+    for (const [asked, allow] of longNames) {
       for (const open of [[2], [2, 3]]) {
-        const { app } = await openPanel({ 2: asked, 3: asked }, { width: 720, open });
-        await app.setViewport(720, 480);
-        await app.waitFor(allow);
+        for (const hasDraft of [false, true]) {
+          const { app } = await openSmallest({ 2: asked, 3: asked }, { open, hasDraft });
+          await app.waitFor(allow);
 
-        for (const part of [REFUSE, allow]) expect(isInPanel(app, part)).toBe(true);
-        expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+          for (const part of [REFUSE, allow]) expect(isInPanel(app, part)).toBe(true);
+          expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+        }
       }
     }
   });
 
-  test("shows its buttons also beside a long message in the smallest window", async () => {
-    const text = Array.from({ length: 8 }, (_, line) => `line ${line + 1}`).join("\n");
-    const storage = { "draft.s1": JSON.stringify({ text, message: "m9" }) };
-    const { app } = await openPanel({ 2: command() }, { width: 720, storage });
-    await app.setViewport(720, 480);
-    await app.waitUntil(() => app.value(COMPOSER) === text);
+  test("shows what is asked also beside a long message in the smallest window", async () => {
+    const asked = { 2: command({ offers: [sameCommand] }) };
+    const { app } = await openSmallest(asked, { hasDraft: true });
     await app.waitFor(ALLOW);
 
+    expect(isInView(app, "text:npm test")).toBe(true);
+    expect(bottom(app, BOX)).toBeLessThan(top(app, REFUSE));
     for (const part of [REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
 
@@ -119,9 +146,24 @@ describe("the panel", () => {
     }
   });
 
+  test("takes room from a long message only while it is missing", async () => {
+    const draft = { "draft.s1": JSON.stringify({ text: longText, message: "m9" }) };
+    const { app, wait } = await openPanel({ 2: command() }, { open: [], storage: draft });
+    await app.waitUntil(() => app.value(COMPOSER) === longText);
+    const before = app.layout(COMPOSER)!;
+
+    await wait([2]);
+    await app.waitFor(ALLOW);
+    expect(app.layout(COMPOSER)).toEqual(before);
+    await app.setViewport(1080, 480);
+    expect(height(app, COMPOSER)).toBeLessThan(before.height);
+    await wait([]);
+
+    expect(height(app, COMPOSER)).toBe(before.height);
+  });
+
   test("has room for a reason in the smallest window", async () => {
-    const { app } = await openPanel({ 2: long }, { width: 720 });
-    await app.setViewport(720, 480);
+    const { app } = await openSmallest({ 2: long });
     await calm(app);
     await app.press("role:button[More Ways to Refuse]");
     await app.press("role:menuitem[Refuse with a Reason…]");
@@ -137,21 +179,24 @@ describe("the panel", () => {
     expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
   });
 
-  test("shows its buttons also if an answer was not sent in the smallest window", async () => {
-    const text = Array.from({ length: 8 }, (_, line) => `line ${line + 1}`).join("\n");
-    const storage = { "draft.s1": JSON.stringify({ text, message: "m9" }) };
+  test("shows in the smallest window that an answer was not sent, and its buttons", async () => {
     const takes = () => problem("database", null, "disk is full");
-    const asked = { 2: command({ offers: [sameCommand] }) };
-    const { app } = await openPanel(asked, { width: 720, storage, takes });
-    await app.setViewport(720, 480);
-    await app.waitUntil(() => app.value(COMPOSER) === text);
+    const short = [command({ offers: [sameCommand] }), ALLOW] as const;
+    for (const [asked, allow] of [short, ...longNames]) {
+      for (const open of [[2], [2, 3]]) {
+        for (const hasDraft of [false, true]) {
+          const { app } = await openSmallest({ 2: asked, 3: asked }, { open, hasDraft, takes });
+          await app.waitFor(allow);
+          await calm(app);
+          await app.press(allow);
+          await app.waitFor(NOT_SENT);
 
-    await calm(app);
-    await app.press(ALLOW);
-    await app.waitFor(NOT_SENT);
-
-    for (const part of [NOT_SENT, REFUSE, ALLOW]) expect(isInPanel(app, part)).toBe(true);
-    expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+          expect(isInView(app, NOT_SENT)).toBe(true);
+          for (const part of [REFUSE, allow]) expect(isInPanel(app, part)).toBe(true);
+          expect(bottom(app, PANEL)).toBeLessThan(top(app, COMPOSER));
+        }
+      }
+    }
   });
 
   test("says that an answer was not sent where somebody who has scrolled down sees it", async () => {
@@ -173,8 +218,7 @@ describe("the panel", () => {
 
   test("shows that a reason was not sent in the smallest window", async () => {
     const takes = () => problem("database", null, "disk is full");
-    const { app } = await openPanel({ 2: long }, { width: 720, takes });
-    await app.setViewport(720, 480);
+    const { app } = await openSmallest({ 2: long }, { takes });
     await calm(app);
     await app.press("role:button[More Ways to Refuse]");
     await app.press("role:menuitem[Refuse with a Reason…]");
@@ -184,7 +228,9 @@ describe("the panel", () => {
     await app.press("role:button[Refuse and Go On]");
     await app.waitFor(NOT_SENT);
 
-    for (const part of [NOT_SENT, "role:button[Back]", "role:button[Refuse and Go On]"]) {
+    expect(isInPanel(app, NOT_SENT)).toBe(true);
+    expect(bottom(app, NOT_SENT)).toBeLessThan(top(app, `${MORE_BELOW} >> nth=0`) + 1);
+    for (const part of ["role:button[Back]", "role:button[Refuse and Go On]"]) {
       expect(isInPanel(app, part)).toBe(true);
     }
   });

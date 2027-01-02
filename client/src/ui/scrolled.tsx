@@ -71,7 +71,7 @@ export function Scrolled(props: ScrolledProps) {
 function MoreBelow(props: { onPress: () => void }) {
   const focus = whenFocusGoes();
   return (
-    <View class="flex-row justify-center border-t border-border py-1" {...focus}>
+    <View class="flex-row justify-center border-t border-border py-0.5" {...focus}>
       <Button
         label={t("ui.moreBelow")}
         icon={ChevronDown}

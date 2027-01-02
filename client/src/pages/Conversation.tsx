@@ -8,6 +8,7 @@ import { LargePicture } from "../components/LargePicture";
 import { SessionComposer } from "../components/SessionComposer";
 import { SessionHeader } from "../components/SessionHeader";
 import { troubleTitle } from "../components/Trouble";
+import { PANEL_ROOM } from "../panel/Request";
 import { RequestPanel } from "../panel/RequestPanel";
 import { takesLong } from "../patience";
 import { OpenConversation } from "../store/conversation";
@@ -107,6 +108,7 @@ export function Conversation(props: ConversationProps) {
           isStopping={isStopping(id)}
           isToldToWait={requests.isToldToWait()}
           isAgentWaiting={requests.isAgentWaiting(conversation.rows)}
+          spare={requests.shown() ? room() - PANEL_ROOM : undefined}
           autoFocus={props.hasJustBegun}
           inputRef={(node) => (field = node)}
           onSend={() => void send(box.send(deliver))}
