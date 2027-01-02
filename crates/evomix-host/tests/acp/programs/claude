@@ -458,9 +458,13 @@ sub answer {
         record({ event => "exited" });
         exit 3;
     }
-    if ($text =~ /^ask to (run|search): (.+)$/) {
-        my @call = $1 eq "run" ? ("Bash", { command => $2 }) : ("Grep", { pattern => "x", path => $2 });
-        ask_for(@call, $settings->{hooks}{PermissionRequest}[0]{hooks}[0], {
+    if ($text =~ /^ask to (run|search|cut): (.+)$/) {
+        my %calls = (
+            run => ["Bash", { command => $2 }],
+            search => ["Grep", { pattern => "x", path => $2 }],
+            cut => ["Edit", { file_path => "$cwd/notes.txt", old_string => $2, new_string => "" }],
+        );
+        ask_for(@{$calls{$1}}, $settings->{hooks}{PermissionRequest}[0]{hooks}[0], {
             session_id => $session, transcript_path => $transcript, cwd => $cwd, prompt_id => $prompt_id,
         });
         return;

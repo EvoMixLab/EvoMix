@@ -154,6 +154,8 @@ pub enum NotCompared {
     NotFound,
     /// The file could not be read.
     NotReadable,
+    /// Nobody knows exactly what the agent makes out of the file.
+    Unclear,
 }
 
 /// Something that the agent passes on with what it wants to do.

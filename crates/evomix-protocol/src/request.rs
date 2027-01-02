@@ -168,6 +168,8 @@ pub enum NotCompared {
     NotText,
     NotFound,
     NotReadable,
+    /// Nobody knows exactly what the agent makes out of this file.
+    Unclear,
 }
 
 /// Reading, writing or the network, beyond what the agent may do anyway.

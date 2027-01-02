@@ -1,6 +1,6 @@
 //! What the person sees of a change to a file.
 
-use evomix_protocol::{Action, Detail, EditKind, FileEdit};
+use evomix_protocol::{Action, Detail, EditKind, FileEdit, NotCompared};
 use serde_json::{Value, json};
 
 use super::{detail, permission, shown_approval};
@@ -8,7 +8,11 @@ use crate::TestResult;
 
 /// The one file that this tool changes, and the details.
 fn change(tool: &str, input: Value) -> TestResult<(FileEdit, Vec<Detail>)> {
-    let approval = shown_approval(permission(tool, input))?;
+    change_of(permission(tool, input))
+}
+
+fn change_of(request: Value) -> TestResult<(FileEdit, Vec<Detail>)> {
+    let approval = shown_approval(request)?;
     match approval.action {
         Action::Files(mut files) if files.len() == 1 => Ok((files.remove(0), approval.details)),
         other => Err(format!("one file, not {other:?}").into()),
@@ -115,6 +119,73 @@ fn an_edit_in_every_place_says_so() -> TestResult {
             "replace_all": flag});
         let expected = (file(EditKind::Change, "-a\n+b\n"), details);
         assert_eq!(change("Edit", input)?, expected);
+    }
+    Ok(())
+}
+
+/// The host compares the new file with the one that is there. What Claude Code does with the texts of an edit
+/// is already in it.
+#[test]
+fn a_change_has_the_whole_new_file_if_the_server_knows_it() -> TestResult {
+    let content =
+        json!([{"type": "diff", "path": "/work/a.txt", "oldText": "a b\n", "newText": "a\n"}]);
+    for (tool, input) in [
+        (
+            "Write",
+            json!({"file_path": "/work/a.txt", "content": "a\n"}),
+        ),
+        (
+            "Edit",
+            json!({"file_path": "/work/a.txt", "old_string": " b", "new_string": ""}),
+        ),
+    ] {
+        let mut request = permission(tool, input);
+        request["params"]["toolCall"]["content"] = content.clone();
+        let expected = (file(EditKind::Create, "@@ -0,0 +1 @@\n+a\n"), Vec::new());
+        assert_eq!(change_of(request)?, expected, "{tool}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_the_server_cannot_work_out_has_its_texts_and_the_reason() -> TestResult {
+    for (reason, not_compared) in [
+        ("too_big", NotCompared::TooBig),
+        ("not_text", NotCompared::NotText),
+        ("not_found", NotCompared::NotFound),
+        ("not_readable", NotCompared::NotReadable),
+        ("unclear", NotCompared::Unclear),
+    ] {
+        let input = json!({"file_path": "/work/a.txt", "old_string": "a", "new_string": "b"});
+        let mut request = permission("Edit", input);
+        request["params"]["_meta"]["evomix/noDiff"] = json!(reason);
+        let expected = FileEdit {
+            not_compared: Some(not_compared),
+            ..file(EditKind::Change, "-a\n+b\n")
+        };
+        assert_eq!(change_of(request)?, (expected, Vec::new()), "{reason}");
+    }
+    Ok(())
+}
+
+/// Nobody works out its whole file.
+#[test]
+fn a_notebook_has_the_new_text_of_its_cell() -> TestResult {
+    for (more, difference, mode) in [
+        (json!({"new_source": "one\ntwo"}), "+one\n+two\n", None),
+        (json!({"edit_mode": "delete"}), "", Some("delete")),
+    ] {
+        let mut input = json!({"notebook_path": "/work/a.txt", "cell_id": "c1"});
+        for (name, value) in more.as_object().into_iter().flatten() {
+            input[name] = value.clone();
+        }
+        let expected = FileEdit {
+            not_compared: Some(NotCompared::Unclear),
+            ..file(EditKind::Change, difference)
+        };
+        let mode = mode.map(|mode| detail("edit_mode", mode));
+        let details = [detail("cell_id", "c1")].into_iter().chain(mode).collect();
+        assert_eq!(change("NotebookEdit", input)?, (expected, details));
     }
     Ok(())
 }

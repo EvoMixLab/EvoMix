@@ -42,6 +42,7 @@ mod mock_session;
 mod notices;
 mod own_work;
 mod pairing;
+mod permission_changes;
 mod permission_context;
 mod permission_decisions;
 mod permission_hook;

@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use agent_client_protocol::v1::schema::{RequestPermissionRequest, SessionId, ToolCallUpdate};
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::sync::{oneshot, watch};
 
 use crate::acp::hook_types::PermissionRequestHook;
@@ -16,6 +16,7 @@ use crate::acp::permissions::{
 };
 use crate::acp::tools::ToolHandle;
 
+mod changes;
 mod reads;
 mod subagent;
 pub(crate) mod terminal;
@@ -242,15 +243,15 @@ async fn run_standard_permission(
     if flow.closed.load(Ordering::SeqCst) || flow.turn_cancelled.load(Ordering::SeqCst) {
         return fallback_cancel_outcome();
     }
+    let look_at_disk = async {
+        reads::add_place(&mut request, context, flow.home.as_deref()).await;
+        changes::add_difference(&mut request, context).await;
+    };
     // Asked after that, because a cancelled turn can end while the disk is slow.
-    let place = tokio::select! {
+    tokio::select! {
         biased;
         _ = cancel_rx.changed() => return fallback_cancel_outcome(),
-        place = reads::real_place(context, flow.home.as_deref()) => place,
-    };
-    if let Some(place) = place {
-        let meta = request.meta.get_or_insert_default();
-        meta.insert("evomix/reads".to_owned(), json!(place));
+        () = look_at_disk => {}
     }
     let mut handle = flow.channel.send_permission_request(request);
     *lock(&guard.shared.acp_request_id) = Some(handle.request_id.clone());

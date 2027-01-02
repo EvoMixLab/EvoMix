@@ -3,7 +3,7 @@
 use std::fs;
 
 use evomix_host::{Event, Host, SessionId, SessionState};
-use evomix_protocol::{About, Action, Answer, Approval, Grant};
+use evomix_protocol::{About, Action, Answer, Approval, EditKind, FileEdit, Grant};
 use serde_json::{Value, json};
 
 use crate::TestResult;
@@ -86,6 +86,36 @@ async fn claude_code_searches_in_its_own_home_folder() -> TestResult {
 
     let yes = Answer::Allow { grants: Vec::new() };
     in_time(host.answer(&new.id, request, yes)).await??;
+    until(&host, &new.id, SessionState::Finished, true).await?;
+    Ok(())
+}
+
+/// It asks to take one word away. What the person sees is what it would do: the line break goes too.
+#[tokio::test]
+async fn an_edit_shows_where_it_is_and_all_that_goes() -> TestResult {
+    let fake = Fake::new(&[])?;
+    let host = fake.computer.host().await?;
+    let place = fs::canonicalize(fake.computer.project())?.join("notes.txt");
+    fs::write(&place, "1\n2\n3\n4\n5 five\n6\n7\n8\n9\n")?;
+    let new = fake.claude_session("s", "ask to cut: five");
+    host.start(new.clone()).await?;
+    let request = asked_after(&host, &new.id, 0).await?;
+    let edit = FileEdit {
+        path: place.display().to_string(),
+        leads_to: None,
+        is_outside: false,
+        kind: EditKind::Change,
+        difference: "@@ -2,8 +2,7 @@\n 2\n 3\n 4\n-5 five\n-6\n+5 6\n 7\n 8\n 9\n".to_owned(),
+        not_compared: None,
+    };
+    let expected = Action::Files(vec![edit]);
+    assert_eq!(wanted(&host, &new.id, request).await?, expected);
+
+    let refusal = Answer::Refuse {
+        reason: None,
+        goes_on: true,
+    };
+    in_time(host.answer(&new.id, request, refusal)).await??;
     until(&host, &new.id, SessionState::Finished, true).await?;
     Ok(())
 }

@@ -3,23 +3,24 @@
 mod action;
 mod change;
 mod grant;
+mod marks;
 
 use agent_client_protocol::v1::schema::{
     Meta, PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
 };
 use evomix_protocol::{About, Answer, Approval, Grant, Refusals, Request, Why};
-use serde::Deserialize;
 use serde_json::{Value, json};
 
 use self::grant::Offer;
+use self::marks::Marks;
 use super::{ClaudeCode, failures, message};
 use crate::acp::permissions::{
     ALLOW_FOLDER, ALLOW_ONCE, ALSO_ALLOW_META_KEY, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
     REJECT_WITH_REASON,
 };
 use crate::agent::NOT_SHOWN;
-use crate::fields::{Fields, Unclear};
+use crate::fields::Unclear;
 use crate::{AgentKind, Event, Step};
 
 const NOT_YET: &str = "EvoMix cannot ask the person yet, so it declined this.";
@@ -41,30 +42,6 @@ struct Open {
     is_subagent: bool,
     /// What the person can allow for the session.
     offers: Vec<Offer>,
-}
-
-/// What the server says about a request besides ACP.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Marks {
-    #[serde(rename = "evomix/tool")]
-    tool: Option<String>,
-    #[serde(rename = "evomix/cwd")]
-    folder: Option<String>,
-    #[serde(rename = "evomix/reads")]
-    reads: Option<String>,
-    #[serde(rename = "evomix/mcpServer")]
-    server: Option<Fields>,
-    #[serde(rename = "evomix/subagent")]
-    subagent: Option<Subagent>,
-    #[serde(rename = "evomix/terminalQuestion")]
-    is_in_terminal: bool,
-}
-
-#[derive(Deserialize)]
-struct Subagent {
-    #[serde(rename = "type")]
-    name: String,
 }
 
 impl ClaudeCode {
@@ -119,10 +96,7 @@ impl ClaudeCode {
         &self,
         asked: &RequestPermissionRequest,
     ) -> Result<(Request, Vec<Offer>), Unclear> {
-        let marks = Value::Object(asked.meta.clone().unwrap_or_default());
-        let marks: Marks = serde_json::from_value(marks).map_err(|error| {
-            Unclear::Incomplete(format!("EvoMix cannot read its `_meta`: {error}"))
-        })?;
+        let marks = Marks::of(asked)?;
         if marks.is_in_terminal {
             let request = Request {
                 subagent: None,
@@ -137,11 +111,13 @@ impl ClaudeCode {
         let call = &asked.tool_call;
         let input = call.fields.raw_input.clone().unwrap_or_default();
         let input = serde_json::from_value(input).map_err(|_| Unclear::unreadable("rawInput"))?;
-        let place = action::Place {
+        let found = action::Found {
             folder: marks.folder.as_deref(),
             reads: marks.reads,
+            file_after: marks::file_after(asked),
+            not_compared: marks.not_compared,
         };
-        let (action, details) = action::read(&tool, input, place, marks.server)?;
+        let (action, details) = action::read(&tool, input, found, marks.server)?;
         let mut folders = vec![self.folder.display().to_string()];
         folders.extend_from_slice(&self.requests.folders);
         let offers = grant::read(&asked.options, &tool, &action, &folders);

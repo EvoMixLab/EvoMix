@@ -146,6 +146,7 @@
     "notText": "This file is not text.",
     "notFound": "The old text is not in this file.",
     "notReadable": "This file could not be read.",
+    "unclear": "EvoMix cannot tell exactly what this does to the file.",
     "grantRoot": "Wants to write everywhere in %{value}",
     "environmentId": "Runs in another environment: %{value}",
     "detail": "%{name}: %{value}",
