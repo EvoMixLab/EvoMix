@@ -19,6 +19,9 @@ use crate::acp::permissions::PermissionContext;
 /// The most bytes of a file before the change, and after it.
 const LARGEST: usize = 4 << 20;
 
+/// If a file begins with this, it stays there.
+const BYTE_ORDER_MARK: char = '\u{feff}';
+
 /// Why nobody can tell what a change makes out of its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -78,7 +81,8 @@ impl Input {
         let (path, before, after) = match self {
             Self::Write { file_path, content } => {
                 let before = read(Path::new(&file_path))?;
-                (file_path, before, content)
+                let after = written(before.as_deref().unwrap_or_default(), content);
+                (file_path, before, after)
             }
             Self::Edit {
                 file_path,
@@ -131,6 +135,14 @@ fn read(path: &Path) -> Result<Option<String>, NoDiff> {
         Ok(text) if !text.contains('\0') => Ok(Some(text)),
         _ => Err(NoDiff::NotText),
     }
+}
+
+/// What `Write` puts in place of the text of a file.
+fn written(file: &str, mut text: String) -> String {
+    if file.starts_with(BYTE_ORDER_MARK) && !text.starts_with(BYTE_ORDER_MARK) {
+        text.insert(0, BYTE_ORDER_MARK);
+    }
+    text
 }
 
 /// What `Edit` makes out of the text of a file.
