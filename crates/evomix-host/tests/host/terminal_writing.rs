@@ -111,9 +111,14 @@ async fn a_message_that_was_given_up_is_written_whole() -> TestResult {
     let (file, folder) = (NamedTempFile::new()?, tempfile::tempdir()?);
     let begins = folder.path().join("begins");
     // A program that reads could have read everything before the message is given up.
-    let waits = format!("until [ -e '{}' ]; do sleep 0.01; done", begins.display());
+    let waits = format!(
+        "printf ready; until [ -e '{}' ]; do sleep 0.01; done",
+        begins.display()
+    );
     let terminal = Terminal::new(OPTIONS);
     let _program = run(&terminal, &format!("{waits}; {}", reader("", &file))).await?;
+    // Until the terminal is in raw mode, it throws away what is too long for a line.
+    Window::open(&terminal).await.shows("ready").await?;
     let writing = in_time(terminal.take()).await?;
     let message = "x".repeat(200_000);
     let whole = writing.bytes(message.clone().into_bytes());
