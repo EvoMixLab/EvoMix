@@ -6,6 +6,8 @@ mod agent;
 mod answer;
 mod attachments;
 mod bridge;
+#[doc(hidden)]
+pub mod changes;
 mod claude_code;
 #[doc(hidden)]
 pub mod claude_pty;
