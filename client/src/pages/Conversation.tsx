@@ -14,7 +14,7 @@ import { OpenConversation } from "../store/conversation";
 import type { Source } from "../store/conversation";
 import { draftOf, storeDrafts } from "../store/drafts";
 import type { Draft } from "../store/drafts";
-import { requestsOf } from "../store/requests";
+import { isCovered, requestsOf } from "../store/requests";
 import { isAtWork, isStopping, stopAgent } from "../store/sessions";
 import { FocusHome } from "../ui/focus";
 import { goToEnd, turnPage } from "../ui/scroll";
@@ -66,7 +66,7 @@ export function Conversation(props: ConversationProps) {
     void storeDrafts();
   });
   return (
-    <FocusHome.Provider value={() => field?.focus()}>
+    <FocusHome.Provider value={{ passOn: () => field?.focus(), isLent: isCovered }}>
       <View class="flex-1">
         <SessionHeader session={props.session} />
         <View

@@ -3,6 +3,7 @@ import { announce, effect, Text, View } from "nsh";
 import { Button } from "nsh/base";
 import { t } from "nsh/i18n";
 import { formatCount } from "../format";
+import { hasLasted } from "../patience";
 import { openLongest, waiting, waitingElsewhere } from "../store/waiting";
 import { whenFocusGoes } from "../ui/focus";
 import { Icon } from "../ui/icon";
@@ -37,9 +38,11 @@ export function WaitingLine() {
 
 function Line() {
   const focus = whenFocusGoes();
+  // The second click of a double click would lead to the next session.
+  const isMeant = hasLasted(() => waitingElsewhere()[0]?.id);
   return (
     <View class="px-2 pb-2" {...focus}>
-      <Button class={BOX} accessibilityLabel={words()} onPress={openLongest}>
+      <Button class={BOX} accessibilityLabel={words()} onPress={() => isMeant() && openLongest()}>
         <Icon icon={MessageCircleQuestionMark} class="size-4 tint-warning" />
         <Text class="flex-1 text-sm text-foreground">{words()}</Text>
         <Icon icon={ArrowRight} class="size-4 tint-muted-foreground" />

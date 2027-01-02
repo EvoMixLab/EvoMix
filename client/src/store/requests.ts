@@ -65,10 +65,14 @@ export class OpenRequests {
   readonly isToldToWait = signal(false);
   /** Somebody comes from elsewhere for the request on the screen, so that one gets the focus. */
   readonly isSought = signal(false);
+  /** Whether nothing stands in front of the one that shows. */
+  isInView = false;
   readonly #session: string;
   readonly #known = new Map<number, Asked>();
-  /** The one that the person has gone to, which can be over by now. */
-  readonly #chosen = signal(0);
+  /** The one that was on the screen last, which can be over by now. */
+  readonly #place = signal(0);
+  /** How often the person has gone to another one. */
+  #moves = 0;
   /** These are over, and the list of sessions does not know it yet. */
   readonly #over = signal<readonly number[]>([]);
 
@@ -85,8 +89,14 @@ export class OpenRequests {
   /** The one on the screen: the oldest, until the person goes to another one or answers it. */
   shown(): Asked | undefined {
     const numbers = this.numbers();
-    const number = numbers.find((open) => open >= this.#chosen()) ?? numbers[0];
+    const number = numbers.find((open) => open >= this.#place()) ?? numbers[0];
     return number === undefined ? undefined : this.#asked(number);
+  }
+
+  /** Keeps the one that shows now, so that a newer one never takes its place. */
+  stay() {
+    const shown = untracked(() => this.shown());
+    if (shown) this.#place.set(shown.number);
   }
 
   /**
@@ -112,14 +122,19 @@ export class OpenRequests {
       const numbers = this.numbers();
       const place = numbers.indexOf(this.shown()?.number ?? 0);
       const next = numbers[place + step];
-      if (next !== undefined) this.#chosen.set(next);
+      if (next !== undefined) this.#goTo(next);
     });
+  }
+
+  #goTo(number: number) {
+    this.#moves += 1;
+    this.#place.set(number);
   }
 
   /** Leads somebody here from elsewhere: to this request, or to the one that they left. */
   seek(number?: number) {
     batch(() => {
-      if (number !== undefined) this.#chosen.set(number);
+      if (number !== undefined) this.#goTo(number);
       this.isSought.set(true);
     });
   }
@@ -133,10 +148,10 @@ export class OpenRequests {
     this.isSending.set(true);
     asked.failure.set(null);
     const { number } = asked;
-    const chosen = untracked(this.#chosen);
+    const moves = this.#moves;
     const problem = await Host.answer(this.#session, number, answer).catch(mistake);
     const isOver = problem === null || problem.code === "settled";
-    const hasStayed = untracked(this.#chosen) === chosen;
+    const hasStayed = this.#moves === moves;
     batch(() => {
       this.isSending.set(false);
       if (!isOver) return asked.failure.set(problem);
@@ -144,7 +159,6 @@ export class OpenRequests {
         asked.reason.set(null);
         if (answer.kind === "refuse" && !answer.goesOn) this.isToldToWait.set(true);
       }
-      if (hasStayed) this.#chosen.set(number);
       this.#over.update((numbers) => [...numbers, number]);
     });
     return isOver && hasStayed;

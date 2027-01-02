@@ -1,4 +1,4 @@
-import { cleanup, context, effect, keymap, untracked } from "nsh";
+import { cleanup, context, effect, keymap, signal, untracked } from "nsh";
 
 const CARET_KEYS = [
   "left",
@@ -67,26 +67,31 @@ export function bindFocusKeys(
   return { focused, blurred };
 }
 
-/** Gives the keyboard focus to the view that gets it when something in here goes away with it. */
-export const FocusHome = context<() => void>(() => {});
+/** What happens with the keyboard focus when something that has it goes away. */
+export interface Home {
+  /** Gives it to the view that gets it then. */
+  passOn: () => void;
+  /** Whether something in front, such as a dialog, has the focus and gives it back later. */
+  isLent: () => boolean;
+}
 
-export interface FocusGoes {
-  /** Without it, the nearest `FocusHome` gets the focus. */
-  onLost?: () => void;
+export const FocusHome = context<Home>({ passOn: () => {}, isLent: () => false });
+
+/** Without a home of its own, a view has the nearest `FocusHome`. */
+export interface FocusGoes extends Partial<Home> {
   /** Whether the view cannot have the focus any more, as a button that is off. */
   isOff?: () => boolean;
-  /** Whether something in front, such as a dialog, has the focus and gives it back later. */
-  isLent?: () => boolean;
 }
 
 /**
- * For a view that can go away with the keyboard focus, or be turned off with it, because nsh 0.11.1
- * tells nobody then that it is lost.
+ * For a view that can go away with the keyboard focus, which nsh 0.11.1 tells nobody, or be turned
+ * off with it, when nsh says only that the focus has left.
  */
-export function whenFocusGoes({ onLost = FocusHome(), isOff, isLent }: FocusGoes = {}) {
+export function whenFocusGoes({ isOff, ...own }: FocusGoes = {}) {
+  const home = { ...FocusHome(), ...own };
   let hasFocus = false;
   const lose = () => {
-    if (hasFocus) onLost();
+    if (hasFocus) home.passOn();
     hasFocus = false;
   };
   cleanup(lose);
@@ -98,9 +103,29 @@ export function whenFocusGoes({ onLost = FocusHome(), isOff, isLent }: FocusGoes
       hasFocus = true;
     },
     onFocusOut: () => {
-      if (!isLent?.()) hasFocus = false;
+      if (!home.isLent()) hasFocus = false;
     },
   };
+}
+
+/**
+ * Nothing behind a dialog gets the focus, so this runs something once none stands in front any more.
+ * Of several, only the last one runs.
+ */
+export function onceUncovered(isCovered: () => boolean) {
+  const next = signal<{ run: () => void } | null>(null);
+  effect(() => {
+    const goal = next();
+    if (!goal || isCovered()) return;
+    queueMicrotask(() => {
+      // A newer one comes in a moment.
+      if (untracked(next) !== goal) return;
+      next.set(null);
+      goal.run();
+    });
+  });
+  // What should get the focus can show after what had it has gone.
+  return (run: () => void) => queueMicrotask(() => next.set({ run }));
 }
 
 /**

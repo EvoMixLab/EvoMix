@@ -5,9 +5,10 @@ import type { TreeRef } from "nsh/base";
 import { t } from "nsh/i18n";
 import { today } from "../format";
 import { takesLong } from "../patience";
+import { isCovered } from "../store/requests";
 import { areKnown, page, show } from "../store/sessions";
 import { Button } from "../ui/button";
-import { FocusHome } from "../ui/focus";
+import { FocusHome, onceUncovered } from "../ui/focus";
 import { List } from "../ui/list";
 import { sessionLines } from "./session-lines";
 import { WaitingLine } from "./WaitingLine";
@@ -17,6 +18,7 @@ export function Sidebar() {
   const lines = sessionLines(today());
   const isSlow = takesLong(areKnown);
   let list: TreeRef | undefined;
+  const soon = onceUncovered(isCovered);
   const empty = () => {
     if (areKnown()) return t("sidebar.empty");
     return isSlow() ? t("sidebar.opening") : "";
@@ -39,7 +41,9 @@ export function Sidebar() {
           />
         </View>
       </TitleBar>
-      <FocusHome.Provider value={() => list?.focus()}>
+      <FocusHome.Provider
+        value={{ passOn: () => soon(() => list?.focus()), isLent: isCovered }}
+      >
         <WaitingLine />
       </FocusHome.Provider>
       <List

@@ -16,8 +16,11 @@ export function takesLong(isDone: () => boolean) {
 /** Longer than a double click at its usual speed. */
 const CALM = 700;
 
-/** Whether this has been true for so long that a press is meant for what the person sees now. */
-export function hasLasted(holds: () => boolean) {
+/**
+ * Whether this has been there, and the same, for so long that a press is meant for what the person
+ * sees now.
+ */
+export function hasLasted(holds: () => unknown) {
   const isHeld = computed(holds);
   // It waits again each time.
   const isCalm = linkedSignal(() => {
@@ -29,5 +32,5 @@ export function hasLasted(holds: () => boolean) {
     const timer = setTimeout(() => isCalm.set(true), CALM);
     cleanup(() => clearTimeout(timer));
   });
-  return () => isHeld() && isCalm();
+  return () => Boolean(isHeld()) && isCalm();
 }

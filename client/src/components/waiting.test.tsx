@@ -4,6 +4,7 @@ import type { SessionSummary } from "evomix-native";
 import { openScreens, session } from "../open-screens";
 import type { ScreenOptions } from "../open-screens";
 import {
+  calm,
   command,
   COMPOSER,
   exact,
@@ -18,6 +19,7 @@ import { LARGE, part, PICTURE, withPicture } from "../rows-for-tests";
 const NEXT_KEYS = "mod+shift+j";
 const LINE = "role:button[/sessions? needs? an answer$/]";
 const SERVER = "role:button[Server]";
+const ONE_WORKS = "role:dialog[/still working/]";
 
 /** A session that waits for answers to these requests since then. */
 const waits = (id: string, waitsSince: number, ...requests: number[]) =>
@@ -59,10 +61,12 @@ describe("the line above the list", () => {
     const sessions = [waits("s1", 30, 2), waits("s2", 10, 5), waits("s3", 20, 7)];
     const { app } = await openWaiting(sessions);
 
+    await calm(app);
     await app.press(LINE);
     await app.waitUntil(() => shows(app, "echo s2 5"));
     expect(line(app)).toBe("2 more sessions need an answer");
     expect(await isOnTitle(app)).toBe(true);
+    await calm(app);
     await app.press(LINE);
 
     await app.waitUntil(() => shows(app, "echo s3 7"));
@@ -72,6 +76,7 @@ describe("the line above the list", () => {
     const { app } = await openWaiting([waits("s1", 10, 2)]);
 
     await reachLine(app);
+    await calm(app);
     await app.keyboard.press("enter");
     await app.waitUntil(() => shows(app, "echo s1 2"));
 
@@ -88,6 +93,32 @@ describe("the line above the list", () => {
     await app.keyboard.press("down");
 
     await app.waitFor(COMPOSER);
+  });
+
+  test("gives the focus to the list once the question is gone behind which it has gone", async () => {
+    const working = session({ id: "s2", title: "Session s2", state: "working" });
+    const { app, tell } = await openWaiting([waits("s1", 10, 2), working]);
+    await reachLine(app);
+    await app.quitRequest();
+    await app.waitFor(ONE_WORKS);
+
+    await tell([session({ id: "s1", title: "Session s1" })]);
+    await app.press(`${ONE_WORKS} >> role:button[Cancel]`);
+    await app.waitFor(ONE_WORKS, { state: "gone" });
+    await app.keyboard.press("down");
+
+    await app.waitFor(COMPOSER);
+  });
+
+  test("leads to one session, also after a double click", async () => {
+    const { app } = await openWaiting([waits("s1", 10, 2), waits("s2", 20, 7)]);
+
+    await calm(app);
+    await app.press(LINE);
+    await app.press(LINE);
+    await app.waitUntil(() => app.count(PANEL) === 1);
+
+    expect(shows(app, "echo s1 2")).toBe(true);
   });
 
   test("is read aloud when one more session begins to need an answer", async () => {
@@ -161,5 +192,24 @@ describe("Go to Next Request", () => {
     await app.waitUntil(() => app.windowIds().length === 1);
 
     await app.waitUntil(() => shows(app, "echo s1 2"));
+  });
+
+  test("passes over no request that nobody can see", async () => {
+    const earlier = () => part([withPicture(1)]);
+    const { app } = await openWaiting([waits("s1", 10, 2, 5)], { earlier });
+    await app.press("role:treeitem[/^Session s1/]");
+    await app.waitUntil(() => shows(app, "echo s1 2"));
+    await app.press(PICTURE);
+    await app.waitFor(LARGE);
+
+    await app.keyboard.press(NEXT_KEYS);
+    await app.waitFor(LARGE, { state: "gone" });
+    expect(shows(app, "echo s1 2")).toBe(true);
+    await app.window("main").pressClose();
+    await app.keyboard.press(NEXT_KEYS);
+    await app.waitUntil(() => app.windowIds().length === 1);
+
+    await app.waitUntil(() => app.count(PANEL) === 1);
+    expect(shows(app, "echo s1 2")).toBe(true);
   });
 });

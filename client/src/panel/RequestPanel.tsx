@@ -1,4 +1,4 @@
-import { effect, View } from "nsh";
+import { cleanup, effect, View } from "nsh";
 import type { SessionSummary } from "evomix-native";
 import type { DraftBox } from "../store/drafts";
 import type { OpenRequests } from "../store/requests";
@@ -29,6 +29,14 @@ export function RequestPanel(props: RequestPanelProps) {
     const asked = requests.shown();
     return asked ? [asked] : [];
   };
+  effect(() => {
+    requests.shown();
+    queueMicrotask(() => requests.stay());
+  });
+  effect(() => {
+    requests.isInView = !props.isBehindPicture;
+  });
+  cleanup(() => (requests.isInView = false));
   effect(() => {
     if (!requests.isSought()) return;
     queueMicrotask(() => {

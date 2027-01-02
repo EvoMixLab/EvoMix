@@ -48,7 +48,6 @@ export function Request(props: RequestProps) {
   const { asked, requests, focus } = props;
   const agent = () => t(`agents.${props.session.agent}`);
   const isLarge = signal(false);
-  let heading: ViewRef | undefined;
   let turn: TurnPage | undefined;
   const titleRef = focus.titleOf(asked.number);
   const session = () => props.session;
@@ -69,7 +68,7 @@ export function Request(props: RequestProps) {
     const hasToShow = asked.reason() === null || asked.failure() !== null;
     return hasToShow ? Math.min(LEAST_CONTENT, props.room / 3) : 0;
   };
-  const held = whenFocusGoes({ onLost: focus.passOn, isLent: focus.isLent });
+  const held = whenFocusGoes(focus);
   const keys = keysWithin({ pageup: () => turn?.("up"), pagedown: () => turn?.("down") });
 
   if (!untracked(asked.content)) void asked.read();
@@ -81,7 +80,7 @@ export function Request(props: RequestProps) {
     if (asked.gap() ?? asked.failure()) turn?.("start");
   });
   return (
-    <FocusHome.Provider value={() => heading?.focus()}>
+    <FocusHome.Provider value={focus}>
       <View {...held} style={{ paddingBottom: GAP }}>
         <View
           class="rounded-xl border border-warning/40 bg-card shadow-lg"
@@ -94,10 +93,7 @@ export function Request(props: RequestProps) {
           <PanelHead
             topic={asked.content()?.topic}
             title={name()}
-            titleRef={(node) => {
-              heading = node;
-              titleRef(node);
-            }}
+            titleRef={titleRef}
             place={requests.numbers().indexOf(asked.number) + 1}
             count={requests.numbers().length}
             isLarge={isLarge()}

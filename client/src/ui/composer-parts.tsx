@@ -7,7 +7,7 @@ import { whenFocusGoes } from "./focus";
  * there are more. The padding is the room for a focus ring at the edge.
  */
 export function Above(props: { children: JSX.Element; onFocusLost: () => void }) {
-  const focus = whenFocusGoes({ onLost: () => props.onFocusLost() });
+  const focus = whenFocusGoes({ passOn: () => props.onFocusLost() });
   return (
     <Scroll
       class="mx-2.5 mt-2.5 max-h-39.5"

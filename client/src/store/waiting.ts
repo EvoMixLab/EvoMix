@@ -26,7 +26,10 @@ export function openLongest() {
   show({ name: "session", id: longest.id });
 }
 
-/** Goes to the open request after the one on the screen, and from the last one to the first. */
+/**
+ * Goes to the open request after the one that the person sees, and from the last one to the first. If
+ * they see none, it begins with the first.
+ */
 export function goToNext() {
   const next = untracked(() => {
     const all = waiting().flatMap(({ id }) =>
@@ -35,8 +38,9 @@ export function goToNext() {
         .map((number) => ({ id, number })),
     );
     const open = openSession();
-    const shown = open === null ? undefined : requestsOf(open).shown()?.number;
-    const place = all.findIndex(({ id, number }) => id === open && number === shown);
+    const requests = open === null ? undefined : requestsOf(open);
+    const seen = requests?.isInView ? requests.shown()?.number : undefined;
+    const place = all.findIndex(({ id, number }) => id === open && number === seen);
     return all[(place + 1) % all.length];
   });
   if (!next) return;
