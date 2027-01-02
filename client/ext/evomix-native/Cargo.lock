@@ -1433,6 +1433,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_path_to_error",
+ "shlex 2.0.1",
  "sqlx",
  "tempfile",
  "tokio",
@@ -1449,6 +1450,8 @@ version = "0.1.0"
 dependencies = [
  "evomix-host",
  "evomix-protocol",
+ "icu_normalizer",
+ "icu_properties",
  "log",
  "nsh-base",
  "nsh-core",

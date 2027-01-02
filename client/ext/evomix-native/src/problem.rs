@@ -2,9 +2,10 @@ use std::io;
 use std::path::Path;
 
 use evomix_host::{
-    EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError, TrustError,
-    Unsendable,
+    AnswerError, EnvironmentError, ModelsError, NotTrusted, SendError, StartError, StoreError,
+    TrustError, Unsendable,
 };
+use evomix_protocol::{Misfit, What};
 use nsh_core::prelude::*;
 
 /// macOS answers like this for a folder that a person has to allow in System Settings.
@@ -56,6 +57,10 @@ pub enum ProblemCode {
     Environment,
     /// An agent has not told its models.
     Models,
+    /// The request is not open any more.
+    Settled,
+    /// The answer does not fit the request.
+    Unfit,
 }
 
 impl Problem {
@@ -86,6 +91,9 @@ impl From<StoreError> for Problem {
             StoreError::Newer { path } => (ProblemCode::Newer, path, None),
             StoreError::Damaged { path, reason } => (ProblemCode::Damaged, path, Some(reason)),
             StoreError::Failed { path, reason } => (ProblemCode::Database, path, Some(reason)),
+            StoreError::NoRequest { .. } => {
+                return Self::new(ProblemCode::Database, None, Some(error.to_string()));
+            }
             StoreError::Unsaved(reason) => {
                 let code = ProblemCode::Unsaved;
                 return Self {
@@ -174,9 +182,41 @@ impl From<ModelsError> for Problem {
     }
 }
 
+impl From<AnswerError> for Problem {
+    fn from(error: AnswerError) -> Self {
+        match error {
+            AnswerError::Settled => Self::new(ProblemCode::Settled, None, None),
+            AnswerError::Unfit(ref misfits) => {
+                // A part that is too long names its question, and a reason has none.
+                let is_reason =
+                    |part: &Misfit| part.question.is_none() && part.what == What::TooLong;
+                let code = if misfits.iter().any(is_reason) {
+                    ProblemCode::TooLong
+                } else {
+                    ProblemCode::Unfit
+                };
+                Self::new(code, None, Some(error.to_string()))
+            }
+            AnswerError::Store(failure) => failure.into(),
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_is_not_open_says_which_number_it_was() {
+        let problem = Problem::from(StoreError::NoRequest { number: 3 });
+
+        assert_eq!(problem.code, ProblemCode::Database);
+        assert_eq!(problem.path, None);
+        assert_eq!(
+            problem.reason.as_deref(),
+            Some("there is no request with number 3")
+        );
+    }
 
     #[test]
     fn what_could_not_be_saved_has_a_code_of_its_own() {
@@ -191,6 +231,18 @@ mod tests {
 
         let code = ProblemCode::Unsaved;
         assert_eq!(unsaved, Problem { code, ..read });
+    }
+
+    #[test]
+    fn only_a_reason_that_is_too_long_makes_the_whole_answer_too_long() {
+        let unfit = |question, what| {
+            let misfit = Misfit { question, what };
+            Problem::from(AnswerError::Unfit(vec![misfit])).code
+        };
+
+        assert_eq!(unfit(None, What::TooLong), ProblemCode::TooLong);
+        assert_eq!(unfit(Some(0), What::TooLong), ProblemCode::Unfit);
+        assert_eq!(unfit(None, What::NotOffered), ProblemCode::Unfit);
     }
 
     #[test]

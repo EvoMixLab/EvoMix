@@ -1,11 +1,20 @@
 import { batch, computed, signal, untracked } from "nsh";
-import type { Conversation, News, Part, Problem, Row, RowKind } from "evomix-native";
+import type { Attachment, Conversation, News, Part, Problem, Row, RowKind } from "evomix-native";
+import { isPicture } from "../attachments";
+import type { PictureAttachment } from "../attachments";
 import { mistake } from "./mistake";
 import { Rows } from "./rows";
 import { ToolCalls } from "./tool-calls";
 
 /** What reads one session: the class of the module, or what a test has in its place. */
 export type Source = Pick<Conversation, "earlier" | "follow" | "toolText">;
+
+/** The pictures of one message, and the one of them that is shown large. */
+export interface LargePictures {
+  pictures: readonly PictureAttachment[];
+  /** The identifier of the picture that shows. Null closes the large view. */
+  shown: string | null;
+}
 
 /** After this time, a person may wonder why the agent does not react. */
 const PATIENCE = 1_000;
@@ -27,6 +36,8 @@ export class OpenConversation {
   readonly gap = signal<Problem | null>(null);
   /** Why nothing new comes any more. `follow` tries again. */
   readonly loss = signal<Problem | null>(null);
+  /** The picture that is shown large, with the others of its message. */
+  readonly large = signal<LargePictures>({ pictures: [], shown: null });
   readonly #source: Source;
   readonly #lastMessage: number;
   readonly #onTrouble: (row: Row) => void;
@@ -85,6 +96,22 @@ export class OpenConversation {
   close() {
     this.#isClosed = true;
     this.#stop?.();
+  }
+
+  /** Shows a picture of a message large, with the other pictures of that message. */
+  openLarge(attachments: readonly Attachment[], shown: string) {
+    this.large.set({ pictures: attachments.filter(isPicture), shown });
+  }
+
+  /** Whether a large picture stands in front of the conversation. */
+  hasLarge(): boolean {
+    const { pictures, shown } = this.large();
+    return pictures.some(({ id }) => id === shown);
+  }
+
+  /** Shows another of those pictures large, or none. */
+  showLarge(shown: string | null) {
+    this.large.update((state) => ({ ...state, shown }));
   }
 
   /** The mark of a message. Until it is late, nobody wonders whether the agent has taken it. */

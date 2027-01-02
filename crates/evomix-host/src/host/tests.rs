@@ -1,5 +1,9 @@
-use std::future::Future;
+mod answers;
+mod titles;
+
+use std::future::{Future, poll_fn};
 use std::pin::{Pin, pin};
+use std::task::Poll;
 use std::time::Duration;
 
 use sqlx::sqlite::SqliteConnectOptions;
@@ -23,13 +27,17 @@ fn session() -> SessionId {
 
 /// Stores a session with one message. No agent runs in it.
 async fn journal(host: &Host) -> Result<Journal, SendError> {
+    journal_with(host, "Fix the login").await
+}
+
+async fn journal_with(host: &Host, text: &str) -> Result<Journal, SendError> {
     let new = NewSession {
         id: session(),
         agent: AgentKind::Codex,
         folder: "/code".into(),
         model: None,
         message: MessageId("m".to_owned()),
-        text: "Fix the login".to_owned(),
+        text: text.to_owned(),
         attachments: Vec::new(),
     };
     Journal::create(&host.store, &new, Vec::new()).await

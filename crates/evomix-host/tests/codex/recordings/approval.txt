@@ -1,4 +1,4 @@
-> {"id":1,"method":"initialize","params":{"clientInfo":{"name":"evomix","title":"EvoMix","version":"{version}"}}}
+> {"id":1,"method":"initialize","params":{"clientInfo":{"name":"evomix","title":"EvoMix","version":"{version}"},"capabilities":{"experimentalApi":true,"requiredHumanApproval":true}}}
 < {"id":1,"result":{"userAgent":"evomix/0.179.0","codexHome":"/codex-home","platformFamily":"unix","platformOs":"macos"}}
 > {"method":"initialized"}
 > {"id":2,"method":"thread/start","params":{"cwd":"/work","model":"example-model","approvalPolicy":"on-request","sandbox":"read-only"}}
@@ -17,6 +17,7 @@
 < {"method":"item/started","params":{"item":{"type":"fileChange","id":"call-5","changes":[{"path":"/work/notes.txt","kind":{"type":"add"},"diff":"hi\n"}],"status":"inProgress","startedAtMs":0,"completedAtMs":null},"threadId":"00000000-0000-7000-8000-000000000007","turnId":"00000000-0000-7000-8000-000000000008","startedAtMs":0}}
 < {"method":"thread/status/changed","params":{"threadId":"00000000-0000-7000-8000-000000000007","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}
 < {"method":"item/fileChange/requestApproval","id":0,"params":{"threadId":"00000000-0000-7000-8000-000000000007","turnId":"00000000-0000-7000-8000-000000000008","itemId":"call-5","startedAtMs":0,"reason":null,"grantRoot":null}}
+! answer 0 {"type":"refuse","data":{"goes_on":true}}
 > {"id":0,"result":{"decision":"decline"}}
 < {"method":"serverRequest/resolved","params":{"threadId":"00000000-0000-7000-8000-000000000007","requestId":0}}
 < {"method":"thread/status/changed","params":{"threadId":"00000000-0000-7000-8000-000000000007","status":{"type":"active","activeFlags":[]}}}
@@ -28,6 +29,7 @@
 < {"method":"item/started","params":{"item":{"type":"commandExecution","id":"call-6","pluginId":null,"scriptPath":null,"command":"/bin/zsh -lc 'touch other.txt'","cwd":"/work","processId":null,"source":"agent","status":"inProgress","commandActions":[{"type":"unknown","command":"touch other.txt"}],"aggregatedOutput":null,"exitCode":null,"durationMs":null,"startedAtMs":0,"completedAtMs":null},"threadId":"00000000-0000-7000-8000-000000000007","turnId":"00000000-0000-7000-8000-000000000008","startedAtMs":0}}
 < {"method":"thread/status/changed","params":{"threadId":"00000000-0000-7000-8000-000000000007","status":{"type":"active","activeFlags":["waitingOnApproval"]}}}
 < {"method":"item/commandExecution/requestApproval","id":1,"params":{"kind":"command","threadId":"00000000-0000-7000-8000-000000000007","turnId":"00000000-0000-7000-8000-000000000008","itemId":"call-6","startedAtMs":0,"environmentId":"local","reason":"Do you want to allow creating other.txt with this escalated shell command?","command":"/bin/zsh -lc 'touch other.txt'","cwd":"/work","commandActions":[{"type":"unknown","command":"touch other.txt"}],"proposedExecpolicyAmendment":["touch","other.txt"],"availableDecisions":["accept",{"acceptWithExecpolicyAmendment":{"execpolicy_amendment":["touch","other.txt"]}},"cancel"]}}
+! answer 1 {"type":"refuse","data":{"goes_on":true}}
 > {"id":1,"result":{"decision":"decline"}}
 < {"method":"serverRequest/resolved","params":{"threadId":"00000000-0000-7000-8000-000000000007","requestId":1}}
 < {"method":"thread/status/changed","params":{"threadId":"00000000-0000-7000-8000-000000000007","status":{"type":"active","activeFlags":[]}}}

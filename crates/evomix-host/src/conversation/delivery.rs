@@ -1,11 +1,16 @@
+mod answers;
+mod calls;
 #[cfg(test)]
 mod claude_code;
+#[cfg(test)]
+mod codex;
+mod held_back;
 #[cfg(test)]
 mod made_up;
 #[cfg(test)]
 mod tests;
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::mem::take;
 use std::ops::RangeInclusive;
 
@@ -33,8 +38,12 @@ pub struct Delivery<A> {
     /// Whether an error came after the last message, and nothing that the agent has written or done
     /// came after the error.
     error_is_last: bool,
+    /// Whether a refusal ends the turn, so that new messages wait until the agent waits.
+    refused: bool,
     /// Whether the agent can only go on after a new start.
     is_over: bool,
+    /// The calls of tools that the agent has reported since its start. A request may name only these.
+    calls: HashSet<String>,
 }
 
 /// What follows for the program, the database and the run.
@@ -62,11 +71,14 @@ impl<A: Agent> Delivery<A> {
             has_answered: false,
             has_failed: false,
             error_is_last: false,
+            refused: false,
             is_over: false,
+            calls: HashSet::new(),
         }
     }
 
     pub fn start(&mut self, setup: &Setup) -> Reaction {
+        self.calls.clear();
         let step = self.agent.start(setup);
         self.react(step)
     }
@@ -110,6 +122,8 @@ impl<A: Agent> Delivery<A> {
         self.is_over |= step.start_again;
         for event in step.events {
             let event = self.checked(event);
+            let event = self.named(event);
+            let (event, refusal) = self.held_back(event);
             match event {
                 Event::Waiting => {
                     self.end_turn(reaction);
@@ -130,6 +144,10 @@ impl<A: Agent> Delivery<A> {
             }
             reaction.events.push(event);
             self.give(reaction);
+            // The reply to a refusal comes after the failure that the host stores in its place.
+            if let Some(refusal) = refusal {
+                self.take_in(refusal, reaction);
+            }
         }
         // It ends its turn first, if it has one.
         if self.is_over && !self.is_working {
@@ -181,6 +199,7 @@ impl<A: Agent> Delivery<A> {
         }
         self.is_working = false;
         self.has_failed = false;
+        self.refused = false;
         if self.is_over && misses_messages && !self.error_is_last {
             // Otherwise the session would be finished, and nobody would look after the messages.
             reaction.events.push(misses(A::KIND));
@@ -225,7 +244,7 @@ impl<A: Agent> Delivery<A> {
     /// An agent whose turn fails is about to wait, or to go.
     fn takes_messages(&self) -> bool {
         let while_working = A::TAKES_MESSAGES_WHILE_WORKING && !self.has_failed;
-        self.is_ready && !self.is_over && (while_working || !self.is_working)
+        self.is_ready && !self.refused && !self.is_over && (while_working || !self.is_working)
     }
 
     /// How many of the messages that wait fit into one text, and the attachments of each different

@@ -1,8 +1,12 @@
 //! What a conversation shows, for TypeScript. Objects cannot be unions there, so a row has every field.
 
+#[cfg(test)]
+mod tests;
+
 use evomix_protocol::{self as protocol, Content};
 use nsh_core::prelude::*;
 
+use crate::attachment::Attachment;
 use crate::problem::Problem;
 use crate::request_line::RequestLine;
 
@@ -36,6 +40,8 @@ pub struct Row {
     pub exit: Option<String>,
     /// The requests of a tool, or the one that this row is.
     pub requests: Vec<RequestLine>,
+    /// The files and pictures of a message, in the order they were added. Other rows have none.
+    pub attachments: Vec<Attachment>,
 }
 
 /// What a row shows.
@@ -162,8 +168,12 @@ pub struct ToolText {
     pub problem: Option<Problem>,
 }
 
-impl From<protocol::Row> for Row {
-    fn from(protocol::Row { number, content }: protocol::Row) -> Self {
+impl Row {
+    /// The row of an event. `copy_of` tells where the copy of an attachment is, if the host keeps one.
+    pub fn from_protocol(
+        protocol::Row { number, content }: protocol::Row,
+        copy_of: &impl Fn(&protocol::Attachment) -> Option<String>,
+    ) -> Self {
         let row = |kind, text| Self {
             number: number as f64,
             kind,
@@ -175,12 +185,21 @@ impl From<protocol::Row> for Row {
             output: None,
             exit: None,
             requests: Vec::new(),
+            attachments: Vec::new(),
         };
         match content {
-            // The screens attach nothing yet.
-            Content::Message { id, text, mark, .. } => Self {
+            Content::Message {
+                id,
+                text,
+                attachments,
+                mark,
+            } => Self {
                 message: Some(id.0),
                 mark: mark.map(Mark::from),
+                attachments: attachments
+                    .iter()
+                    .map(|attachment| Attachment::new(attachment, copy_of(attachment)))
+                    .collect(),
                 ..row(RowKind::Message, text)
             },
             Content::Answer(text) => row(RowKind::Answer, text),
@@ -234,8 +253,12 @@ impl From<protocol::ToolStatus> for ToolStatus {
     }
 }
 
-impl From<protocol::News> for News {
-    fn from(news: protocol::News) -> Self {
+impl News {
+    /// What new events change. `copy_of` is as in [`Row::from_protocol`].
+    pub fn from_protocol(
+        news: protocol::News,
+        copy_of: &impl Fn(&protocol::Attachment) -> Option<String>,
+    ) -> Self {
         let tools = news.tools.into_iter();
         let tools = tools.map(|(row, status, output)| ToolNews {
             row: row as f64,
@@ -258,7 +281,11 @@ impl From<protocol::News> for News {
             blocked: blocked.collect(),
             tools: tools.collect(),
             requests: requests.collect(),
-            rows: news.rows.into_iter().map(Row::from).collect(),
+            rows: news
+                .rows
+                .into_iter()
+                .map(|row| Row::from_protocol(row, copy_of))
+                .collect(),
             problem: None,
         }
     }
@@ -267,8 +294,13 @@ impl From<protocol::News> for News {
 impl From<Problem> for News {
     fn from(problem: Problem) -> Self {
         Self {
+            text: String::new(),
+            taken: None,
+            blocked: Vec::new(),
+            tools: Vec::new(),
+            requests: Vec::new(),
+            rows: Vec::new(),
             problem: Some(problem),
-            ..protocol::News::default().into()
         }
     }
 }

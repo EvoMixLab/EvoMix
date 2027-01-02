@@ -9,7 +9,7 @@ use crate::thread::{accept, end_turn, first_message, hook, item, note, notify, r
 
 const APPROVAL: &str = r#"{"id":9,"method":"item/fileChange/requestApproval","params":{}}"#;
 
-fn say(talk: &mut Talk, message: &str, piece: &str) {
+pub fn say(talk: &mut Talk, message: &str, piece: &str) {
     let params = json!({"threadId": "mine", "itemId": message, "delta": piece});
     notify(talk, "item/agentMessage/delta", params);
 }

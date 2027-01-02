@@ -140,6 +140,60 @@ describe("exact texts", () => {
     expect(drawn(`${PHRASE}\n${FILE}`)).toEqual([PHRASE, "[\u200e]", `\n${FILE}`, "[\u200e]"]);
   });
 
+  test("each name from right to left is a phrase of its own in a command", () => {
+    expect(drawn(`cat ${SOURCE} > ${TARGET}`)).toEqual([
+      `cat ${SOURCE}`,
+      "[\u200e]",
+      ` > ${TARGET}`,
+      "[\u200e]",
+    ]);
+    expect(drawn(`rm -rf ~/${SOURCE}/${TARGET}`)).toEqual([
+      `rm -rf ~/${SOURCE}`,
+      "[\u200e]",
+      `/${TARGET}`,
+      "[\u200e]",
+    ]);
+    expect(drawn(`mv ${SOURCE}-1 ${TARGET}`)).toEqual([
+      `mv ${SOURCE}`,
+      "[\u200e]",
+      `-1 ${TARGET}`,
+      "[\u200e]",
+    ]);
+  });
+
+  test("a Persian word with a joiner inside it stays one piece", () => {
+    const word = "\u0645\u06cc\u200c\u062e\u0648\u0627";
+    expect(drawn(word)).toEqual([word, "[\u200e]"]);
+  });
+
+  test("a nonspacing mark from another block stays with the letter before it", () => {
+    expect(drawn("\u05d0\u0301 x")).toEqual(["\u05d0\u0301", "[\u200e]", " x"]);
+  });
+
+  test("a tab gets a blank behind it, which is neither spoken nor copied", () => {
+    const piece = { kind: "text" as const, text: "a\tb", count: 1 };
+    expect(drawn("a\tb")).toEqual(["a\t", "[ ]", "b"]);
+    const copied = runs([piece])
+      .filter(({ look }) => look !== "invisible")
+      .map(({ text }) => text)
+      .join("");
+    expect(copied).toBe("a\tb");
+    expect(spokenText([piece])).toBe("a\tb");
+  });
+
+  test("the mark that keeps words from right to left apart is neither spoken nor copied", () => {
+    const sentence = `cat ${SOURCE} > ${TARGET}`;
+    const piece = { kind: "text" as const, text: sentence, count: 1 };
+    const hidden = runs([piece]).filter(({ look }) => look === "invisible");
+    expect(hidden.map(({ text }) => text)).toEqual(["\u200e", "\u200e"]);
+    const copied = runs([piece])
+      .filter(({ look }) => look !== "invisible")
+      .map(({ text }) => text)
+      .join("");
+    expect(copied).toBe(sentence);
+    expect(spokenText([piece])).toBe(sentence);
+  });
+
   test.skip("a line that begins from right to left still goes from left to right (needs a real window: a headless run draws no picture)", async () => {
     const app = await openDirection();
     const afterPress = async () => {

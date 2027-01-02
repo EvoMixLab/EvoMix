@@ -1,7 +1,7 @@
 import type { ListRef } from "nsh";
 
 /** The share of the view that a page key moves by, as in other views. The rest stays in view. */
-const PAGE = 0.875;
+export const PAGE = 0.875;
 
 /** How many pages up were asked for and not turned yet. Pages down count below zero. */
 let waiting = 0;
