@@ -215,6 +215,10 @@ fn changes(folders: &[&str]) -> Grant {
     }
 }
 
+fn more_folders(folders: &[&str]) -> Grant {
+    Grant::MoreFolders(folders.iter().map(|folder| (*folder).to_owned()).collect())
+}
+
 #[test]
 fn all_changes_and_a_folder_are_offered_besides_the_rules() -> TestResult {
     let request = with_rules(
@@ -226,7 +230,7 @@ fn all_changes_and_a_folder_are_offered_besides_the_rules() -> TestResult {
     let expected = [
         Grant::Rules(vec!["Bash(npm test)".to_owned()]),
         changes(&["/work"]),
-        Grant::Folders(vec!["/home".to_owned(), "/home/a".to_owned()]),
+        more_folders(&["/home", "/home/a"]),
     ];
     assert_eq!(shown_approval(request)?.grants, expected);
 
@@ -240,18 +244,48 @@ fn all_changes_and_a_folder_are_offered_besides_the_rules() -> TestResult {
 #[test]
 fn all_changes_to_files_name_every_folder_that_was_added() -> TestResult {
     let mut talk = ready()?;
-    let write = || permission("Write", json!({"file_path": "/home/a", "content": "a"}));
-    let first = offering(write(), "allow-edits", edits());
-    talk.receive(offering(first, "allow-folder", folders(&["/home"])));
-    only_request(&mut talk)?;
-    talk.decide(ID, &Answer::Allow { grants: vec![1] });
+    let write = || {
+        let input = json!({"file_path": "/home/a", "content": "a"});
+        offering(permission("Write", input), "allow-edits", edits())
+    };
+    // Two that are open at once can offer the same folder.
+    for id in ["p2", "p3"] {
+        let mut request = offering(write(), "allow-folder", folders(&["/home"]));
+        request["id"] = json!(id);
+        talk.receive(request);
+        assert_eq!(talk.take_events().len(), 1);
+    }
+    for id in ["p2", "p3"] {
+        talk.decide(&json!(id).to_string(), &Answer::Allow { grants: vec![1] });
+    }
     talk.take_lines()?;
 
-    talk.receive(offering(write(), "allow-edits", edits()));
+    talk.receive(write());
     let About::Approval(approval) = only_request(&mut talk)?.about else {
         return Err("something to allow".into());
     };
     assert_eq!(approval.grants, [changes(&["/work", "/home"])]);
+    Ok(())
+}
+
+/// Claude Code suggests the folder of the session for commands such as `touch a`, where it changes nothing.
+#[test]
+fn only_a_folder_that_is_new_is_offered() -> TestResult {
+    let cases = [
+        (&["/work"][..], vec![]),
+        (&["/work/client", "/work/"], vec![]),
+        (&["/workshop"], vec![more_folders(&["/workshop"])]),
+        (&["/"], vec![more_folders(&["/"])]),
+        // A linked folder, and where it leads.
+        (
+            &["/work/notes", "/home/notes"],
+            vec![more_folders(&["/home/notes"])],
+        ),
+    ];
+    for (suggested, offered) in cases {
+        let request = offering(bash("touch a"), "allow-folder", folders(suggested));
+        assert_eq!(shown_approval(request)?.grants, offered, "{suggested:?}");
+    }
     Ok(())
 }
 

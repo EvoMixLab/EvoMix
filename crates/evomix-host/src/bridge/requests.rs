@@ -16,7 +16,7 @@ use self::grant::Offer;
 use self::marks::Marks;
 use super::{ClaudeCode, failures, message};
 use crate::acp::permissions::{
-    ALLOW_FOLDER, ALLOW_ONCE, ALSO_ALLOW_META_KEY, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
+    ALLOW_ONCE, ALSO_ALLOW_META_KEY, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
     REJECT_WITH_REASON,
 };
 use crate::agent::NOT_SHOWN;
@@ -196,9 +196,12 @@ impl Requests {
         let offers = places.iter().filter_map(|place| open.offers.get(*place));
         let mut options = Vec::new();
         for offer in offers {
-            // From now on, all changes to files would count there too.
-            if let (ALLOW_FOLDER, Grant::Folders(folders)) = (&*offer.option, &offer.grant) {
-                self.folders.extend_from_slice(folders);
+            if let Grant::MoreFolders(folders) = &offer.grant {
+                for folder in folders {
+                    if !self.folders.contains(folder) {
+                        self.folders.push(folder.clone());
+                    }
+                }
             }
             options.push(offer.option.as_str());
         }

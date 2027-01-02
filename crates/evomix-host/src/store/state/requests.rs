@@ -208,6 +208,11 @@ pub(super) mod tests {
                 vec![wants("a"), asked("b"), allows("a", &[0, 1]), Event::Stopped],
                 true,
             ),
+            // EvoMix was closed, and then a start has failed.
+            (
+                vec![wants("a"), allows("a", &[1]), Event::Interrupted, failed()],
+                true,
+            ),
             (vec![wants("a"), allows("a", &[0])], false),
             (vec![wants("a"), allows("a", &[])], false),
             (vec![wants("a"), refused("a", true)], false),
