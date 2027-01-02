@@ -13,6 +13,7 @@ use crate::acp::hook_ingress::{
     parse_non_permission_event,
 };
 use crate::acp::hook_types::{HookEventSender, PermissionRequestHook};
+use crate::acp::permission_flow::elicitation::run_elicitation;
 use crate::acp::permission_flow::{CLOSED_DENY_MESSAGE, FlowInner, run_permission};
 use crate::acp::permissions::{
     INVALID_REQUEST_MESSAGE, PERMISSION_UNREADABLE_MESSAGE, deny_decision, permission_hook_reply,
@@ -78,10 +79,10 @@ pub(crate) async fn hook_endpoint(
             return refused_body_reply(&state, &event).await;
         }
     };
-    if event == "PermissionRequest" {
-        permission_reply(&state, &body).await
-    } else {
-        non_permission_reply(&state, &event, &body)
+    match event.as_str() {
+        "PermissionRequest" => permission_reply(&state, &body).await,
+        "Elicitation" => elicitation_reply(&state, &body).await,
+        _ => non_permission_reply(&state, &event, &body),
     }
 }
 
@@ -106,15 +107,16 @@ fn refuse_hook_body(state: &RouteState, event: &str, reason: &str, status: Statu
 }
 
 async fn refused_body_reply(state: &RouteState, event: &str) -> Response {
-    if event == "PermissionRequest" {
-        return refuse_permission(state, PERMISSION_UNREADABLE_MESSAGE).await;
+    match event {
+        "PermissionRequest" => refuse_permission(state, PERMISSION_UNREADABLE_MESSAGE).await,
+        "Elicitation" => left_to_the_terminal(),
+        _ => refuse_hook_body(
+            state,
+            event,
+            "body could not be read in full",
+            StatusCode::PAYLOAD_TOO_LARGE,
+        ),
     }
-    refuse_hook_body(
-        state,
-        event,
-        "body could not be read in full",
-        StatusCode::PAYLOAD_TOO_LARGE,
-    )
 }
 
 async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
@@ -127,6 +129,22 @@ async fn permission_reply(state: &RouteState, body: &[u8]) -> Response {
     };
     let reply = run_permission(state.flow.clone(), hook).await;
     (StatusCode::OK, Json(reply)).into_response()
+}
+
+async fn elicitation_reply(state: &RouteState, body: &[u8]) -> Response {
+    match serde_json::from_slice(body) {
+        Ok(hook) => Json(run_elicitation(&state.flow, hook).await).into_response(),
+        Err(error) => {
+            // Only the error class is logged, because serde messages can quote the body.
+            tracing::warn!(category = ?error.classify(), "could not read a form of an MCP server");
+            left_to_the_terminal()
+        }
+    }
+}
+
+/// Somebody can still answer there, and the conversation has lost nothing. So this is no fault of the session.
+fn left_to_the_terminal() -> Response {
+    Json(json!({})).into_response()
 }
 
 fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Response {
@@ -145,11 +163,13 @@ fn non_permission_reply(state: &RouteState, event: &str, body: &[u8]) -> Respons
         );
     }
     track_subagent_calls(&state.tools, event, &value);
+    state.tools.follow_server_calls(event, &value);
     if is_subagent_content(event, &value) {
         // Subagent calls are never shown; only their ids are kept, so their permission requests can pair with them.
         tracing::debug!(hook = %event, "subagent hook kept out of the session stream");
         return (StatusCode::OK, Json(json!({}))).into_response();
     }
+    state.flow.work_folder.follow(event, &value);
     // Only the event name is logged: the body can hold conversation text.
     let Some(hook_event) = parse_non_permission_event(event, body) else {
         return refuse_hook_body(
@@ -184,7 +204,7 @@ fn track_subagent_calls(tools: &ToolHandle, event: &str, value: &Value) {
             tools.record_subagent_pre_tool(agent_id, tool_name, &input, tool_use_id);
         }
         "PostToolUse" | "PostToolUseFailure" | "PermissionDenied" => {
-            tools.end_subagent_call(agent_id, tool_use_id)
+            tools.end_subagent_call(agent_id, tool_use_id, value.get("tool_response"))
         }
         "SubagentStop" => tools.forget_subagent(agent_id),
         _ => {}

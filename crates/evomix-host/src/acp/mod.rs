@@ -27,6 +27,7 @@ pub mod outgoing;
 mod permission_channel;
 mod permission_decisions;
 mod permission_flow;
+mod permission_options;
 mod permission_race;
 mod prompt;
 pub(crate) mod prompt_rules;
@@ -38,9 +39,10 @@ mod session_entry;
 mod session_parts;
 mod session_setup;
 pub mod transport;
+mod work_folder;
 
 pub use agent_end::AgentEnd;
-pub use capabilities::initialize_response;
+pub use capabilities::{ClientForms, initialize_response};
 pub use driver::{
     BoxFuture, CreatedSession, Driver, DriverError, DriverErrorKind, DriverSession, LoadedSession,
     SessionSpec, TerminalAnswer, TerminalQuestion, TerminalQuestions,

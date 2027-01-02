@@ -9,7 +9,7 @@ use agent_client_protocol::v1::schema::{RequestPermissionRequest, ToolCallUpdate
 use serde_json::{Value, json};
 
 use super::{
-    CLOSED_DENY_MESSAGE, FORWARD_FAILURE_MESSAGE, FlowInner, SharedTicket, TicketGuard,
+    CLOSED_DENY_MESSAGE, FORWARD_FAILURE_MESSAGE, FlowInner, SharedTicket, TicketGuard, Wait,
     permission_context_of, permission_request, run_standard_permission,
 };
 use crate::acp::hook_types::PermissionRequestHook;
@@ -20,6 +20,8 @@ use crate::acp::permissions::{
 use crate::acp::token;
 use crate::acp::tool_format::tool_kind_and_title;
 
+/// In the request: which subagent asks.
+pub(super) const SUBAGENT_META_KEY: &str = "evomix/subagent";
 const UNNAMED_SUBAGENT_MESSAGE: &str =
     "The subagent that asked for this permission has no id or type";
 
@@ -56,11 +58,13 @@ pub(crate) async fn run_subagent_permission(
 ) -> Value {
     let shared = Arc::new(SharedTicket::new());
     let mut guard = TicketGuard::new(&flow, shared);
+    guard.stops_before = None;
     if flow.closed.load(Ordering::SeqCst) {
         guard.finished = true;
         return permission_hook_reply(deny_decision(CLOSED_DENY_MESSAGE, false));
     }
-    if is_unsupported_ask_user(&hook.tool_name, &hook.tool_input) {
+    let (tool, input) = (&hook.tool_name, &hook.tool_input);
+    if is_unsupported_ask_user(tool, input) && flow.questions_in(tool, input).is_none() {
         guard.finished = true;
         return multi_question_deny_reply();
     }
@@ -80,12 +84,18 @@ pub(crate) async fn run_subagent_permission(
         }
     };
     let context = subagent_context_of(&hook);
-    let ended = flow
-        .tools
-        .watch_subagent_call_end(&subagent.id, &tool_use_id);
-    let request = subagent_request(&flow, &context, &hook, &subagent, tool_use_id);
-    let outcome =
-        run_standard_permission(&flow, &context, request, &mut cancel_rx, &guard, ended).await;
+    let wait = Wait {
+        ended: flow
+            .tools
+            .watch_subagent_call_end(&subagent.id, &tool_use_id),
+        cancel_rx: &mut cancel_rx,
+        guard: &guard,
+    };
+    let request = subagent_request(&flow, &context, &hook, &subagent, tool_use_id.clone());
+    let outcome = run_standard_permission(&flow, &context, request, wait).await;
+    if !outcome.tool_allowed {
+        flow.tools.end_server_call(&tool_use_id);
+    }
     let shared = guard.shared.clone();
     let reply = apply_subagent_outcome(&flow, &shared, outcome).await;
     guard.finished = true;
@@ -132,7 +142,7 @@ fn subagent_request(
         .title(Some(format!("{}: {title}", subagent.kind)));
     let mut request = permission_request(flow, context, ToolCallUpdate::new(tool_use_id, fields));
     request.meta.get_or_insert_default().insert(
-        "evomix/subagent".to_owned(),
+        SUBAGENT_META_KEY.to_owned(),
         json!({"id": subagent.id, "type": subagent.kind}),
     );
     request
@@ -144,8 +154,8 @@ async fn apply_subagent_outcome(
     shared: &SharedTicket,
     outcome: TicketOutcome,
 ) -> Value {
-    if outcome.cancel_acp_request {
-        shared.cancel_outstanding(&*flow.channel);
+    if let Some(why) = outcome.withdraws {
+        shared.cancel_outstanding(&*flow.channel, why);
     }
     outcome
         .http_body

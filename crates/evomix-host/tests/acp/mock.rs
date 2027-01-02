@@ -10,6 +10,7 @@ use agent_client_protocol::v1::schema::{
 use evomix_host::acp::driver::{BoxFuture, DriverError};
 use evomix_host::acp::outgoing::{Notice, UpdateSender, UpdateSink};
 use evomix_host::acp::permissions::{PermissionChannel, PermissionRequestHandle};
+use evomix_protocol::Why;
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, watch};
 
@@ -102,7 +103,7 @@ pub struct MockPermissionChannel {
 }
 
 impl MockPermissionChannel {
-    pub fn new(_supports_form: bool) -> Arc<Self> {
+    pub fn new() -> Arc<Self> {
         let order_log = Arc::new(Mutex::new(Vec::new()));
         let updates = Arc::new(Mutex::new(Vec::new()));
         let updates_sender = UpdateSender::new(RecordingUpdateSink {
@@ -186,7 +187,16 @@ impl PermissionChannel for MockPermissionChannel {
         }
     }
 
-    fn cancel_request(&self, request_id: &Value) {
+    /// No test of this double shows a form.
+    fn send_form(&self, _params: Value) -> PermissionRequestHandle<Value> {
+        lock(&self.order_log).push("elicitation/create".to_owned());
+        PermissionRequestHandle {
+            request_id: json!(self.next_id.fetch_add(1, Ordering::SeqCst)),
+            response: Box::pin(async { Err(AcpError::method_not_found()) }),
+        }
+    }
+
+    fn cancel_request(&self, request_id: &Value, _why: Why) {
         lock(&self.cancelled).push(request_id.clone());
     }
 }

@@ -1,10 +1,11 @@
 //! What a person can allow for the session: the permission that Claude Code suggests.
 
-use evomix_protocol::Grant;
+use evomix_protocol::{About, Answer, Grant};
 use serde_json::{Value, json};
 
-use super::{permission, shown_approval};
+use super::{bash, edits, folders, offering, only_request, permission, shown_approval};
 use crate::TestResult;
+use crate::talk::ready;
 
 /// The same request with these rules for the session.
 fn with_rules(request: Value, rules: Value) -> Value {
@@ -14,13 +15,8 @@ fn with_rules(request: Value, rules: Value) -> Value {
     )
 }
 
-fn with_suggestion(mut request: Value, suggestion: Value) -> Value {
-    let option = json!({"optionId": "allow-session", "name": "Allow for this session",
-        "kind": "allow_always", "_meta": {"evomix/suggestion": suggestion}});
-    if let Some(options) = request["params"]["options"].as_array_mut() {
-        options.insert(1, option);
-    }
-    request
+fn with_suggestion(request: Value, suggestion: Value) -> Value {
+    offering(request, "allow-session", suggestion)
 }
 
 fn rule(tool: &str, content: &str) -> Value {
@@ -207,5 +203,160 @@ fn a_suggestion_that_cannot_be_read_is_not_offered() -> TestResult {
     let request = permission("Bash", json!({"command": "ls"}));
     let request = with_suggestion(request, Value::Null);
     assert_eq!(shown_approval(request)?.grants, []);
+    Ok(())
+}
+
+/// All changes to files in these folders.
+fn changes(folders: &[&str]) -> Grant {
+    let commands = ["mkdir", "touch", "rm", "rmdir", "mv", "cp", "sed"];
+    Grant::FileChanges {
+        folders: folders.iter().map(|folder| (*folder).to_owned()).collect(),
+        commands: commands.map(str::to_owned).to_vec(),
+    }
+}
+
+fn more_folders(folders: &[&str]) -> Grant {
+    Grant::MoreFolders(folders.iter().map(|folder| (*folder).to_owned()).collect())
+}
+
+#[test]
+fn all_changes_and_a_folder_are_offered_besides_the_rules() -> TestResult {
+    let request = with_rules(
+        bash("mkdir /home/a && npm test"),
+        json!([rule("Bash", "npm test")]),
+    );
+    let request = offering(request, "allow-edits", edits());
+    let request = offering(request, "allow-folder", folders(&["/home", "/home/a"]));
+    let expected = [
+        Grant::Rules(vec!["Bash(npm test)".to_owned()]),
+        changes(&["/work"]),
+        more_folders(&["/home", "/home/a"]),
+    ];
+    assert_eq!(shown_approval(request)?.grants, expected);
+
+    let plan = permission("ExitPlanMode", json!({"plan": "a"}));
+    let seen = shown_approval(offering(plan, "allow-edits", edits()))?.grants;
+    assert_eq!(seen, [changes(&["/work"])]);
+    Ok(())
+}
+
+/// In the mode that allows all changes, Claude Code also changes files in the folders that were added.
+#[test]
+fn all_changes_to_files_name_every_folder_that_was_added() -> TestResult {
+    let mut talk = ready()?;
+    let write = || {
+        let input = json!({"file_path": "/home/a", "content": "a"});
+        offering(permission("Write", input), "allow-edits", edits())
+    };
+    // Two that are open at once can offer the same folder.
+    for id in ["p2", "p3"] {
+        let mut request = offering(write(), "allow-folder", folders(&["/home"]));
+        request["id"] = json!(id);
+        talk.receive(request);
+        assert_eq!(talk.take_events().len(), 1);
+    }
+    for id in ["p2", "p3"] {
+        talk.decide(&json!(id).to_string(), &Answer::Allow { grants: vec![1] });
+    }
+    talk.take_lines()?;
+
+    talk.receive(write());
+    let About::Approval(approval) = only_request(&mut talk)?.about else {
+        return Err("something to allow".into());
+    };
+    assert_eq!(approval.grants, [changes(&["/work", "/home"])]);
+    Ok(())
+}
+
+/// The same request from Claude Code that works in the folder `work`, and has gone to `current` with `cd`.
+fn in_worktree(mut request: Value, work: &str, current: &str) -> Value {
+    request["params"]["_meta"]["evomix/workFolder"] = json!(work);
+    request["params"]["_meta"]["evomix/cwd"] = json!(current);
+    request
+}
+
+/// In a worktree, the permission counts there. Claude Code goes back to the folder of the session later.
+#[test]
+fn all_changes_to_files_name_the_worktree_in_which_claude_code_works() -> TestResult {
+    for (work, current, named) in [
+        ("/work", "/work/client", &["/work"][..]),
+        ("/worktree", "/worktree/client", &["/work", "/worktree"]),
+        ("/work/.claude/worktrees/a", "/work/client", &["/work"]),
+        // A subagent with a worktree of its own.
+        ("/work", "/own", &["/work", "/own"]),
+        ("/worktree", "/own", &["/work", "/worktree", "/own"]),
+    ] {
+        let write = permission("Write", json!({"file_path": "/a", "content": "a"}));
+        let request = offering(write, "allow-edits", edits());
+        let grants = shown_approval(in_worktree(request, work, current))?.grants;
+        assert_eq!(grants, [changes(named)], "{work} {current}");
+    }
+    Ok(())
+}
+
+/// A folder in the worktree changes nothing now, but it still counts after Claude Code has gone back. The folder of
+/// the session does not count until then.
+#[test]
+fn a_folder_in_the_worktree_is_only_offered_together_with_another() -> TestResult {
+    let mixed = ["/worktree/a", "/home", "/work/a"];
+    for (suggested, offered) in [
+        (&["/worktree"][..], vec![]),
+        (&["/work/a"], vec![more_folders(&["/work/a"])]),
+        (&mixed, vec![more_folders(&mixed)]),
+    ] {
+        let request = offering(bash("touch ../a"), "allow-folder", folders(suggested));
+        let request = in_worktree(request, "/worktree", "/worktree/client");
+        assert_eq!(shown_approval(request)?.grants, offered, "{suggested:?}");
+    }
+    Ok(())
+}
+
+/// Claude Code suggests the folder of the session for commands such as `touch a`, where it changes nothing.
+#[test]
+fn only_a_folder_that_is_new_is_offered() -> TestResult {
+    let cases = [
+        (&["/work"][..], vec![]),
+        (&["/work/client", "/work/"], vec![]),
+        (&["/workshop"], vec![more_folders(&["/workshop"])]),
+        (&["/"], vec![more_folders(&["/"])]),
+        // A linked folder, and where it leads.
+        (
+            &["/work/notes", "/home/notes"],
+            vec![more_folders(&["/home/notes"])],
+        ),
+    ];
+    for (suggested, offered) in cases {
+        let request = offering(bash("touch a"), "allow-folder", folders(suggested));
+        assert_eq!(shown_approval(request)?.grants, offered, "{suggested:?}");
+    }
+    Ok(())
+}
+
+/// EvoMix would say something else than what Claude Code gets.
+#[test]
+fn another_mode_or_place_is_not_offered() -> TestResult {
+    let all =
+        |mode: &str, place: &str| json!([{"type": "setMode", "mode": mode, "destination": place}]);
+    let add = |place: &str, paths: Value| json!([{"type": "addDirectories", "directories": paths, "destination": place}]);
+    let cases = [
+        ("allow-edits", all("bypassPermissions", "session")),
+        ("allow-edits", all("acceptEdits", "userSettings")),
+        ("allow-edits", json!([edits()[0], folders(&["/"])[0]])),
+        ("allow-edits", json!([])),
+        ("allow-folder", add("localSettings", json!(["/home"]))),
+        ("allow-folder", add("session", json!([]))),
+        ("allow-folder", add("session", json!(["/home", 7]))),
+        ("allow-folder", json!([folders(&["/home"])[0], edits()[0]])),
+        ("allow-folder", json!([])),
+        ("allow-all", edits()),
+    ];
+    for (option, suggestion) in cases {
+        let request = offering(bash("mkdir a"), option, suggestion.clone());
+        assert_eq!(
+            shown_approval(request)?.grants,
+            [],
+            "{option}: {suggestion}"
+        );
+    }
     Ok(())
 }

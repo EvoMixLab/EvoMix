@@ -78,6 +78,7 @@ async fn prepare_env(
             approval_expiry: state.config.approval_expiry,
             pairing_wait: state.config.pairing_wait,
             home: state.config.home.clone(),
+            forms: state.forms(),
         },
         state.permission_channel()?,
         tools.clone(),

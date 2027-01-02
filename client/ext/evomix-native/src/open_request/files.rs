@@ -72,6 +72,7 @@ impl From<protocol::NotCompared> for NotCompared {
             protocol::NotCompared::NotText => Self::NotText,
             protocol::NotCompared::NotFound => Self::NotFound,
             protocol::NotCompared::NotReadable => Self::NotReadable,
+            protocol::NotCompared::Unclear => Self::Unclear,
         }
     }
 }

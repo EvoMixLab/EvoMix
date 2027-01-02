@@ -249,6 +249,7 @@ fn offers_name_what_they_cover() {
                 commands: vec![text("mkdir"), text("rm")],
             },
             Grant::Folders(vec![text("/notes")]),
+            Grant::MoreFolders(vec![text("/shared")]),
         ];
     }
 
@@ -263,6 +264,7 @@ fn offers_name_what_they_cover() {
         (OfferKind::Rules, "Bash(npm *)|Bash(ls)", ""),
         (OfferKind::FileChanges, "/code", "mkdir|rm"),
         (OfferKind::Folders, "/notes", ""),
+        (OfferKind::MoreFolders, "/shared", ""),
     ];
     let expected = expected.map(|(kind, texts, commands)| (kind, text(texts), text(commands)));
     assert_eq!(offers, expected);

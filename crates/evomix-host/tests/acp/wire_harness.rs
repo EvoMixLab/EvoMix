@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::sync::{Mutex as AsyncMutex, mpsc, oneshot, watch};
 
 use crate::TestResult;
+use crate::mock::eventually;
 use crate::wire_pump::{Shared, lock, spawn_pump, write_line};
 
 pub const FRAME_TIMEOUT: Duration = Duration::from_secs(3);
@@ -219,6 +220,12 @@ impl WireClient {
             .collect()
     }
 
+    /// Waits for the request of this method that comes after the first `known` ones.
+    pub async fn agent_request(&self, method: &str, known: usize) -> TestResult<Value> {
+        eventually(|| self.agent_requests(method).len() > known).await?;
+        Ok(self.agent_requests(method).remove(known))
+    }
+
     pub fn cancel_request_notifications(&self) -> Vec<Value> {
         lock(&self.shared.notifications)
             .iter()
@@ -233,6 +240,14 @@ impl WireClient {
             .iter()
             .filter(|note| note.pointer("/params/requestId") == Some(request_id))
             .count()
+    }
+
+    /// What the first `$/cancel_request` for this request says about it.
+    pub fn why_cancelled(&self, request_id: &Value) -> Option<Value> {
+        let notes = self.cancel_request_notifications();
+        let mut params = notes.iter().map(|note| &note["params"]);
+        let params = params.find(|params| params["requestId"] == *request_id)?;
+        Some(params["_meta"]["evomix/why"].clone())
     }
 
     pub async fn close_write(&self) -> TestResult<()> {

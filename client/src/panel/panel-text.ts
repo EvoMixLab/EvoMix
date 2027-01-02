@@ -138,6 +138,7 @@ export function detailText({ name, value }: Detail): string {
     case "timeout":
       if (/^\d+$/.test(said)) return t("panel.timeout", { time: duration(Number(said)) });
   }
+  if (said === "") return t("panel.emptyDetail", { name: plain(name) });
   return t("panel.detail", { name: plain(name), value: said });
 }
 

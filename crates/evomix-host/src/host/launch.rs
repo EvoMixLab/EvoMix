@@ -4,6 +4,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use rustix::io::Errno;
 
@@ -24,6 +25,8 @@ pub(super) struct Launch {
     /// Where a person lets agents work, or why the run cannot begin.
     pub folder: Result<PathBuf, String>,
     pub model: Option<String>,
+    /// Whether a person has allowed all changes to files in an earlier run.
+    pub edits_were_allowed: bool,
     pub journal: Journal,
     /// The messages that the agent does not know, the oldest first.
     pub waiting: Vec<(u64, Message)>,
@@ -69,6 +72,8 @@ impl Host {
                 .map_err(|error| error.to_string())?;
             let config = AcpServerConfig {
                 home: environment.get("HOME").map(PathBuf::from),
+                // A question waits until somebody answers it.
+                approval_expiry: Duration::ZERO,
                 ..AcpServerConfig::default()
             };
             let driver = ClaudeCodeDriver::with_program(path, version, environment);
@@ -86,8 +91,12 @@ impl Host {
             messages: launch.waiting,
             files: self.attachments.files().clone(),
         };
+        let mut agent = ClaudeCode::new();
+        if launch.edits_were_allowed {
+            agent = agent.in_manual_mode();
+        }
         Session::run(
-            ClaudeCode::new(),
+            agent,
             &setup,
             start,
             launch.journal,

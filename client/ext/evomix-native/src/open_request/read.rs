@@ -240,6 +240,7 @@ impl Offer {
             Grant::Rules(rules) => (OfferKind::Rules, names(rules)),
             Grant::FileChanges { folders, .. } => (OfferKind::FileChanges, names(folders)),
             Grant::Folders(folders) => (OfferKind::Folders, names(folders)),
+            Grant::MoreFolders(folders) => (OfferKind::MoreFolders, names(folders)),
         };
         let commands = match grant {
             Grant::FileChanges { commands, .. } => names(commands),

@@ -8,6 +8,7 @@ use agent_client_protocol::Error as AcpError;
 use agent_client_protocol::v1::schema::{
     ContentBlock, RequestPermissionRequest, RequestPermissionResponse, SessionId,
 };
+use evomix_protocol::Why;
 use serde_json::Value;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};
@@ -42,7 +43,14 @@ impl PermissionChannel for SilentPermissions {
         }
     }
 
-    fn cancel_request(&self, _request_id: &Value) {}
+    fn send_form(&self, _params: Value) -> PermissionRequestHandle<Value> {
+        PermissionRequestHandle {
+            request_id: Value::Null,
+            response: Box::pin(std::future::pending()),
+        }
+    }
+
+    fn cancel_request(&self, _request_id: &Value, _why: Why) {}
 }
 
 struct IdleSession;
@@ -106,7 +114,7 @@ async fn build_entry_with(
         session_id: session_id.clone(),
         approval_expiry: Duration::from_secs(30),
         pairing_wait: Duration::ZERO,
-        home: None,
+        ..Default::default()
     };
     let hooks = HookReceiver::start(
         config,

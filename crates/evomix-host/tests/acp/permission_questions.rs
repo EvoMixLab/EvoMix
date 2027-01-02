@@ -2,7 +2,7 @@
 
 use evomix_host::acp::permissions::{
     ALLOW_ONCE, ALLOW_SESSION, MULTI_QUESTION_GUIDANCE, REJECT_AND_STOP, REJECT_WITH_REASON,
-    decision_for_option, is_unsupported_ask_user, multi_question_deny_reply, permission_options,
+    decision_for_option, is_unsupported_ask_user, multi_question_deny_reply,
 };
 use serde_json::{Value, json};
 
@@ -10,7 +10,7 @@ use crate::permission_context::{allow_rule, context_for, option_ids};
 use crate::permission_hook::denied;
 
 fn assert_choices_replace_allow_options(question: &Value) {
-    let options = permission_options("AskUserQuestion", question, &[allow_rule()]);
+    let options = context_for("AskUserQuestion", question.clone(), vec![allow_rule()]).options;
     let ids = option_ids(&options);
     assert_eq!(
         ids,
@@ -92,6 +92,11 @@ fn ask_user_question_and_exit_plan_mode_options_and_decisions() {
     });
     assert_choices_replace_allow_options(&question);
     assert_choice_answers_question(&question);
+    // Claude can fill in these two as well, and would read them as the words of the person.
+    let mut answered = question.clone();
+    answered["answers"] = json!({"Which framework?": "React", "To production?": "Yes"});
+    answered["annotations"] = json!({"Which framework?": {"notes": "And to production"}});
+    assert_choice_answers_question(&answered);
     assert_only_one_answer_is_supported(&question);
     assert_eq!(
         multi_question_deny_reply().pointer("/hookSpecificOutput/decision"),

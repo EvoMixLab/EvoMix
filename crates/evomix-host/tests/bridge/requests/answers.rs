@@ -4,7 +4,7 @@ use evomix_host::Event;
 use evomix_protocol::Answer;
 use serde_json::{Value, json};
 
-use super::{ID, answered, bash, from_subagent, permission};
+use super::{ID, answered, bash, edits, folders, from_subagent, offering, permission};
 use crate::TestResult;
 use crate::talk::{Talk, ready};
 
@@ -20,6 +20,19 @@ fn refuse(reason: Option<&str>, goes_on: bool) -> Answer {
 /// The result with this option.
 fn selected(option: &str) -> Value {
     json!({"outcome": {"outcome": "selected", "optionId": option}})
+}
+
+fn allow(places: &[usize]) -> Answer {
+    Answer::Allow {
+        grants: places.to_vec(),
+    }
+}
+
+/// The result with an option, and with others that count too.
+fn with_others(option: &str, others: &[&str]) -> Value {
+    let mut result = selected(option);
+    result["_meta"] = json!({"evomix/alsoAllow": others});
+    result
 }
 
 fn with_reason(mut result: Value, reason: &str) -> Value {
@@ -42,7 +55,17 @@ fn in_a_turn(request: Value) -> TestResult<Talk> {
 fn every_answer_has_its_option() -> TestResult {
     let cases = [
         (ONCE, selected("allow-once")),
-        (Answer::Allow { grants: vec![0] }, selected("allow-session")),
+        (allow(&[0]), selected("allow-session")),
+        (allow(&[1]), selected("allow-edits")),
+        (allow(&[2]), selected("allow-folder")),
+        (
+            allow(&[0, 2]),
+            with_others("allow-session", &["allow-folder"]),
+        ),
+        (
+            allow(&[2, 0, 1]),
+            with_others("allow-folder", &["allow-session", "allow-edits"]),
+        ),
         (refuse(None, false), selected("reject-and-stop")),
         (refuse(None, true), selected("reject-once")),
         (
@@ -54,8 +77,13 @@ fn every_answer_has_its_option() -> TestResult {
             with_reason(selected("reject-and-stop"), "Use pnpm"),
         ),
     ];
+    let rule = json!([{"type": "addRules", "rules": [{"toolName": "Bash", "ruleContent": "a"}],
+        "behavior": "allow", "destination": "session"}]);
+    let request = offering(bash("a"), "allow-session", rule);
+    let request = offering(request, "allow-edits", edits());
+    let request = offering(request, "allow-folder", folders(&["/home"]));
     for (answer, result) in cases {
-        let mut talk = in_a_turn(bash("npm test"))?;
+        let mut talk = in_a_turn(request.clone())?;
         talk.decide(ID, &answer);
         assert_eq!(talk.take_lines()?, [answered("p1", result)]);
         assert_eq!(

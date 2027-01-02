@@ -172,11 +172,6 @@ fn any_other_tool_has_its_folder_and_every_field() -> TestResult {
             ],
         ),
         (
-            "NotebookEdit",
-            json!({"notebook_path": "/work/a.ipynb", "new_source": "x"}),
-            vec![("notebook_path", "/work/a.ipynb"), ("new_source", "x")],
-        ),
-        (
             "Monitor",
             json!({"command": "rm -rf build"}),
             vec![("command", "rm -rf build")],

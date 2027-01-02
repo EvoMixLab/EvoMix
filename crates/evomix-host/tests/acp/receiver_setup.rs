@@ -34,14 +34,14 @@ pub(crate) fn receiver_config(session_id: &str, approval_expiry: Duration) -> Ho
         session_id: SessionId::new(session_id),
         approval_expiry,
         pairing_wait: Duration::from_millis(50),
-        home: None,
+        ..Default::default()
     }
 }
 
 impl ReceiverSetup {
     pub(crate) async fn start(session_id: &str, approval_expiry: Duration) -> TestResult<Self> {
         let config = receiver_config(session_id, approval_expiry);
-        Self::start_with(MockPermissionChannel::new(false), config, AMPLE_QUEUE).await
+        Self::start_with(MockPermissionChannel::new(), config, AMPLE_QUEUE).await
     }
 
     pub(crate) async fn start_with(

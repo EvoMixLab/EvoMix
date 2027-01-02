@@ -1,6 +1,6 @@
 //! What the person sees of a change to a file.
 
-use evomix_protocol::{Action, Detail, EditKind, FileEdit};
+use evomix_protocol::{Action, Detail, EditKind, FileEdit, NotCompared};
 use serde_json::{Value, json};
 
 use super::{detail, permission, shown_approval};
@@ -8,7 +8,11 @@ use crate::TestResult;
 
 /// The one file that this tool changes, and the details.
 fn change(tool: &str, input: Value) -> TestResult<(FileEdit, Vec<Detail>)> {
-    let approval = shown_approval(permission(tool, input))?;
+    change_of(permission(tool, input))
+}
+
+fn change_of(request: Value) -> TestResult<(FileEdit, Vec<Detail>)> {
+    let approval = shown_approval(request)?;
     match approval.action {
         Action::Files(mut files) if files.len() == 1 => Ok((files.remove(0), approval.details)),
         other => Err(format!("one file, not {other:?}").into()),
@@ -32,15 +36,30 @@ fn a_written_file_is_new_and_has_its_whole_text() -> TestResult {
     let cases = [
         ("one\ntwo\n", "@@ -0,0 +1,2 @@\n+one\n+two\n"),
         ("one", "@@ -0,0 +1 @@\n+one\n\\ No newline at end of file\n"),
-        ("", ""),
     ];
     for (text, difference) in cases {
         let input = json!({"file_path": "/work/a.txt", "content": text});
         let expected = (file(EditKind::Create, difference), Vec::new());
         assert_eq!(change("Write", input)?, expected);
     }
-    let input = json!({"file_path": "/work/a..b/..c", "content": ""});
+    let input = json!({"file_path": "/work/a..b/..c", "content": "a"});
     assert_eq!(change("Write", input)?.0.path, "/work/a..b/..c");
+    Ok(())
+}
+
+/// No line of a difference says that nothing is left of a file or a cell.
+#[test]
+fn an_empty_new_text_is_a_detail() -> TestResult {
+    let input = json!({"file_path": "/work/a.txt", "content": ""});
+    let expected = (file(EditKind::Create, ""), vec![detail("content", "")]);
+    assert_eq!(change("Write", input)?, expected);
+
+    let input = json!({"notebook_path": "/work/a.txt", "cell_id": "c1", "new_source": ""});
+    let (file, details) = change("NotebookEdit", input)?;
+    assert_eq!(file.difference, "");
+    let replaced = detail("edit_mode", "replace");
+    let expected = [detail("cell_id", "c1"), detail("new_source", ""), replaced];
+    assert_eq!(details, expected);
     Ok(())
 }
 
@@ -117,6 +136,100 @@ fn an_edit_in_every_place_says_so() -> TestResult {
             "replace_all": flag});
         let expected = (file(EditKind::Change, "-a\n+b\n"), details);
         assert_eq!(change("Edit", input)?, expected);
+    }
+    Ok(())
+}
+
+/// The host compares the new file with the one that is there. What Claude Code does with the texts of an edit
+/// is already in it.
+#[test]
+fn a_change_has_the_whole_new_file_if_the_server_knows_it() -> TestResult {
+    for (tool, input) in [
+        (
+            "Write",
+            json!({"file_path": "/work/a.txt", "content": "a\n"}),
+        ),
+        (
+            "Edit",
+            json!({"file_path": "/work/a.txt", "old_string": " b", "new_string": ""}),
+        ),
+    ] {
+        let request = becoming(permission(tool, input), "a b\n", "\u{feff}a\n");
+        let difference = "@@ -0,0 +1 @@\n+\u{feff}a\n";
+        let expected = (file(EditKind::Create, difference), Vec::new());
+        assert_eq!(change_of(request)?, expected, "{tool}");
+    }
+    Ok(())
+}
+
+/// The same request, and the server knows the file before and after the change.
+fn becoming(mut request: Value, before: &str, after: &str) -> Value {
+    let diff = json!({"type": "diff", "path": "/work/a.txt", "oldText": before, "newText": after});
+    request["params"]["toolCall"]["content"] = json!([diff]);
+    request
+}
+
+/// The difference of the whole file shows the change, but not where to look for it.
+#[test]
+fn an_edit_that_is_hard_to_find_keeps_its_two_texts() -> TestResult {
+    let texts = [detail("old_string", "b"), detail("new_string", "")];
+    let everywhere = [&texts[..], &[detail("replace_all", "true")]].concat();
+    for (is_everywhere, before, after, details) in [
+        (false, 2_000, 2_000, Vec::new()),
+        (false, 2_000, 2_001, texts.to_vec()),
+        (false, 2_001, 2_000, texts.to_vec()),
+        (true, 1, 1, everywhere),
+    ] {
+        let input = json!({"file_path": "/work/a.txt", "old_string": "b", "new_string": "",
+            "replace_all": is_everywhere});
+        let [before, after] = [before, after].map(|length| "a".repeat(length));
+        let (file, seen) = change_of(becoming(permission("Edit", input), &before, &after))?;
+        assert_eq!(file.kind, EditKind::Create);
+        let lengths = (before.len(), after.len());
+        assert_eq!(seen, details, "{is_everywhere} {lengths:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_change_that_the_server_cannot_work_out_has_its_texts_and_the_reason() -> TestResult {
+    for (reason, not_compared) in [
+        ("too_big", NotCompared::TooBig),
+        ("not_text", NotCompared::NotText),
+        ("not_found", NotCompared::NotFound),
+        ("not_readable", NotCompared::NotReadable),
+        ("unclear", NotCompared::Unclear),
+    ] {
+        let input = json!({"file_path": "/work/a.txt", "old_string": "a", "new_string": "b"});
+        let mut request = permission("Edit", input);
+        request["params"]["_meta"]["evomix/noDiff"] = json!(reason);
+        let expected = FileEdit {
+            not_compared: Some(not_compared),
+            ..file(EditKind::Change, "-a\n+b\n")
+        };
+        assert_eq!(change_of(request)?, (expected, Vec::new()), "{reason}");
+    }
+    Ok(())
+}
+
+/// Nobody works out its whole file. Of a cell that goes, Claude also sends a text, which means nothing. Without
+/// a mode, the new text takes the place of what the cell has now.
+#[test]
+fn a_notebook_has_the_new_text_of_its_cell() -> TestResult {
+    let [cell, text] = [detail("cell_id", "c1"), detail("new_source", "one\ntwo")];
+    for (mode, shown, difference, others) in [
+        (Some("insert"), "insert", "+one\n+two\n", vec![cell.clone()]),
+        (Some("delete"), "delete", "", vec![cell.clone(), text]),
+        (None, "replace", "+one\n+two\n", vec![cell]),
+    ] {
+        let input = json!({"notebook_path": "/work/a.txt", "cell_id": "c1", "new_source": "one\ntwo",
+            "edit_mode": mode});
+        let expected = FileEdit {
+            not_compared: Some(NotCompared::Unclear),
+            ..file(EditKind::Change, difference)
+        };
+        let details = [others, vec![detail("edit_mode", shown)]].concat();
+        assert_eq!(change("NotebookEdit", input)?, (expected, details));
     }
     Ok(())
 }

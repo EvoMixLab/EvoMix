@@ -3,36 +3,36 @@
 mod action;
 mod change;
 mod grant;
-
-use std::time::Duration;
+mod marks;
 
 use agent_client_protocol::v1::schema::{
     Meta, PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
     RequestPermissionRequest, RequestPermissionResponse, SelectedPermissionOutcome,
 };
-use evomix_protocol::{About, Answer, Approval, Refusals, Request, Why};
+use evomix_protocol::{About, Answer, Approval, Grant, Refusals, Request, Why};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::time::Instant;
 
+use self::grant::{Folders, Offer};
+use self::marks::Marks;
 use super::{ClaudeCode, failures, message};
 use crate::acp::permissions::{
-    ALLOW_ONCE, ALLOW_SESSION, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON,
+    ALLOW_ONCE, ALSO_ALLOW_META_KEY, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
+    REJECT_WITH_REASON, WHY_META_KEY,
 };
-use crate::acp::settings::DEFAULT_APPROVAL_EXPIRY_SECS;
 use crate::agent::NOT_SHOWN;
-use crate::fields::{Fields, Unclear};
+use crate::fields::Unclear;
 use crate::{AgentKind, Event, Step};
 
 const NOT_YET: &str = "EvoMix cannot ask the person yet, so it declined this.";
 
-/// When the server cancels a request after this time, its limit has passed. It counts a little longer
-/// than the bridge, which reads the request later.
-const LIMIT: Duration = Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS - 30);
-
-/// What Claude Code waits for, in the order in which it has asked.
 #[derive(Default)]
-pub struct Requests(Vec<Open>);
+pub struct Requests {
+    /// What Claude Code waits for, in the order in which it has asked.
+    open: Vec<Open>,
+    /// What people have added to the folder of the session since Claude Code has started.
+    folders: Vec<String>,
+}
 
 struct Open {
     /// What the server calls the request.
@@ -41,32 +41,8 @@ struct Open {
     name: String,
     /// A subagent goes on after the end of a turn.
     is_subagent: bool,
-    /// When the limit of the server has passed, if it has one for this request.
-    expires: Option<Instant>,
-}
-
-/// What the server says about a request besides ACP.
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct Marks {
-    #[serde(rename = "evomix/tool")]
-    tool: Option<String>,
-    #[serde(rename = "evomix/cwd")]
-    folder: Option<String>,
-    #[serde(rename = "evomix/reads")]
-    reads: Option<String>,
-    #[serde(rename = "evomix/mcpServer")]
-    server: Option<Fields>,
-    #[serde(rename = "evomix/subagent")]
-    subagent: Option<Subagent>,
-    #[serde(rename = "evomix/terminalQuestion")]
-    is_in_terminal: bool,
-}
-
-#[derive(Deserialize)]
-struct Subagent {
-    #[serde(rename = "type")]
-    name: String,
+    /// What the person can allow for the session.
+    offers: Vec<Offer>,
 }
 
 impl ClaudeCode {
@@ -92,13 +68,13 @@ impl ClaudeCode {
             return refused(decline(&id, &asked.options, NOT_YET), question(&asked));
         }
         match self.request_of(&asked) {
-            Ok(request) => {
+            Ok((request, offers)) => {
                 let name = id.to_string();
-                self.requests.0.push(Open {
+                self.requests.open.push(Open {
                     id,
                     name: name.clone(),
                     is_subagent: request.subagent.is_some(),
-                    expires: (request.about != About::Terminal).then(|| Instant::now() + LIMIT),
+                    offers,
                 });
                 let event = Event::Asked {
                     id: name,
@@ -116,79 +92,89 @@ impl ClaudeCode {
         }
     }
 
-    /// What the person sees.
-    fn request_of(&self, asked: &RequestPermissionRequest) -> Result<Request, Unclear> {
-        let marks = Value::Object(asked.meta.clone().unwrap_or_default());
-        let marks: Marks = serde_json::from_value(marks).map_err(|error| {
-            Unclear::Incomplete(format!("EvoMix cannot read its `_meta`: {error}"))
-        })?;
+    /// What the person sees, and the options behind what they can allow for the session.
+    fn request_of(
+        &self,
+        asked: &RequestPermissionRequest,
+    ) -> Result<(Request, Vec<Offer>), Unclear> {
+        let marks = Marks::of(asked)?;
         if marks.is_in_terminal {
-            return Ok(Request {
+            let request = Request {
                 subagent: None,
                 call: None,
                 reason: None,
                 refusals: Refusals::default(),
                 about: About::Terminal,
-            });
+            };
+            return Ok((request, Vec::new()));
         }
         let tool = marks.tool.ok_or_else(|| Unclear::missing("evomix/tool"))?;
         let call = &asked.tool_call;
         let input = call.fields.raw_input.clone().unwrap_or_default();
         let input = serde_json::from_value(input).map_err(|_| Unclear::unreadable("rawInput"))?;
-        let place = action::Place {
+        let found = action::Found {
             folder: marks.folder.as_deref(),
             reads: marks.reads,
+            files: marks::files(asked),
+            not_compared: marks.not_compared,
         };
-        let (action, details) = action::read(&tool, input, place, marks.server)?;
-        let session = asked
-            .options
-            .iter()
-            .find(|option| is(option, ALLOW_SESSION));
-        let grants = session.and_then(|option| grant::read(option, &tool, &action));
-        let offers = |id: &str| asked.options.iter().any(|option| is(option, id));
+        let (action, details) = action::read(&tool, input, found, marks.server)?;
+        let mut folders = vec![self.folder.display().to_string()];
+        folders.extend_from_slice(&self.requests.folders);
+        let places = [marks.work_folder, marks.folder].into_iter().flatten();
+        let folders = Folders::new(folders, places);
+        let offers = grant::read(&asked.options, &tool, &action, &folders);
+        let has = |id: &str| asked.options.iter().any(|option| is(option, id));
         let call = call.tool_call_id.0.to_string();
         let request = Request {
             subagent: marks.subagent.map(|subagent| subagent.name),
             call: self.calls.contains_key(&call).then_some(call),
             reason: None,
             refusals: Refusals {
-                ends_turn: offers(REJECT_AND_STOP),
-                goes_on: offers(REJECT_ONCE),
-                with_reason: offers(REJECT_WITH_REASON),
+                ends_turn: has(REJECT_AND_STOP),
+                goes_on: has(REJECT_ONCE),
+                with_reason: has(REJECT_WITH_REASON),
             },
             about: About::Approval(Approval {
                 action,
                 details,
-                grants: grants.into_iter().collect(),
+                grants: offers.iter().map(|offer| offer.grant.clone()).collect(),
                 only_subagent: false,
             }),
         };
         Unclear::check_size(&request)?;
-        Ok(request)
+        Ok((request, offers))
     }
 
     /// The person has answered. The host only passes on what fits the request.
     pub(super) fn decide(&mut self, request: &str, answer: &Answer) -> Step {
-        let open = &mut self.requests.0;
+        let open = &mut self.requests.open;
         let Some(place) = open.iter().position(|open| open.name == request) else {
             return Step::default();
         };
         let open = open.remove(place);
-        let (option, reason) = match answer {
-            Answer::Allow { grants } if grants.is_empty() => (ALLOW_ONCE, None),
-            Answer::Allow { .. } => (ALLOW_SESSION, None),
-            Answer::Refuse {
-                reason,
-                goes_on: false,
-            } => (REJECT_AND_STOP, reason.as_deref()),
-            Answer::Refuse {
-                reason: Some(reason),
-                ..
-            } => (REJECT_WITH_REASON, Some(reason.as_str())),
-            Answer::Refuse { .. } | Answer::Reply(_) => (REJECT_ONCE, None),
+        let (option, more) = match answer {
+            Answer::Allow { grants } => self.requests.allow(&open, grants),
+            Answer::Refuse { reason, goes_on } => {
+                let option = match (reason, goes_on) {
+                    (_, false) => REJECT_AND_STOP,
+                    (Some(_), true) => REJECT_WITH_REASON,
+                    (None, true) => REJECT_ONCE,
+                };
+                let reason = reason.as_ref();
+                (
+                    option,
+                    reason.map(|reason| (REASON_META_KEY, json!(reason))),
+                )
+            }
+            Answer::Reply(_) => (REJECT_ONCE, None),
         };
         let step = Step {
-            lines: vec![respond(&open.id, selected(option.into()), reason)],
+            lines: vec![respond(
+                &open.id,
+                selected(PermissionOptionId::new(option)),
+                more,
+            )],
             ..Step::default()
         };
         if option == REJECT_AND_STOP {
@@ -200,27 +186,50 @@ impl ClaudeCode {
 
     /// `$/cancel_request`: the server does not wait for the answer any more.
     pub(super) fn cancelled(&mut self, params: &Value) -> Step {
-        self.requests.end(|open| open.id == params["requestId"])
+        let why = Why::deserialize(&params["_meta"][WHY_META_KEY]).unwrap_or(Why::Over);
+        self.requests
+            .end(why, |open| open.id == params["requestId"])
     }
 }
 
+/// A key in the `_meta` of an answer, and its value.
+type More = (&'static str, Value);
+
 impl Requests {
+    /// The option that the person has chosen, and the others that count too.
+    fn allow<'open>(&mut self, open: &'open Open, places: &[usize]) -> (&'open str, Option<More>) {
+        let offers = places.iter().filter_map(|place| open.offers.get(*place));
+        let mut options = Vec::new();
+        for offer in offers {
+            if let Grant::MoreFolders(folders) = &offer.grant {
+                for folder in folders {
+                    if !self.folders.contains(folder) {
+                        self.folders.push(folder.clone());
+                    }
+                }
+            }
+            options.push(offer.option.as_str());
+        }
+        match options.as_slice() {
+            [] => (ALLOW_ONCE, None),
+            [option] => (*option, None),
+            [option, others @ ..] => (*option, Some((ALSO_ALLOW_META_KEY, json!(others)))),
+        }
+    }
+
     /// Withdraws what Claude Code itself has asked in a turn that is over.
     pub fn end_turn(&mut self) -> Step {
-        self.end(|open| !open.is_subagent)
+        self.end(Why::Over, |open| !open.is_subagent)
     }
 
     /// The server still gets an answer to each request, as the protocol wants it.
-    fn end(&mut self, is_over: impl Fn(&Open) -> bool) -> Step {
+    fn end(&mut self, why: Why, is_over: impl Fn(&Open) -> bool) -> Step {
         let mut step = Step::default();
-        for open in self.0.extract_if(.., |open| is_over(open)) {
+        for open in self.open.extract_if(.., |open| is_over(open)) {
             let cancelled = RequestPermissionOutcome::Cancelled;
             step.lines.push(respond(&open.id, cancelled, None));
-            let has_expired = open.expires.is_some_and(|end| Instant::now() >= end);
-            step.events.push(Event::Withdrawn {
-                id: open.name,
-                why: if has_expired { Why::Expired } else { Why::Over },
-            });
+            let id = open.name;
+            step.events.push(Event::Withdrawn { id, why });
         }
         step
     }
@@ -258,6 +267,7 @@ fn refused(line: String, reason: String) -> Step {
 /// The reason option, else the first option that rejects, else nothing: the question is cancelled.
 fn decline(id: &Value, options: &[PermissionOption], reason: &str) -> String {
     if options.iter().any(|option| is(option, REJECT_WITH_REASON)) {
+        let reason = (REASON_META_KEY, json!(reason));
         return respond(id, selected(REJECT_WITH_REASON.into()), Some(reason));
     }
     let reject = options
@@ -273,8 +283,8 @@ fn selected(option: PermissionOptionId) -> RequestPermissionOutcome {
     RequestPermissionOutcome::Selected(SelectedPermissionOutcome::new(option))
 }
 
-fn respond(id: &Value, outcome: RequestPermissionOutcome, reason: Option<&str>) -> String {
-    let meta = reason.map(|text| Meta::from_iter([(REASON_META_KEY.to_owned(), json!(text))]));
+fn respond(id: &Value, outcome: RequestPermissionOutcome, more: Option<More>) -> String {
+    let meta = more.map(|(key, value)| Meta::from_iter([(key.to_owned(), value)]));
     let response = RequestPermissionResponse::new(outcome).meta(meta);
     match message::encode(&response) {
         Ok(result) => message::answer(id, &result),

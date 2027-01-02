@@ -181,6 +181,8 @@ pub enum NotCompared {
     NotFound,
     /// The file could not be read.
     NotReadable,
+    /// Nobody knows exactly what the agent makes out of the file.
+    Unclear,
 }
 
 /// Something that the agent passes on with what it wants to do.
@@ -222,6 +224,8 @@ pub enum OfferKind {
     FileChanges,
     /// Reading in these folders.
     Folders,
+    /// These folders count like the one of the session.
+    MoreFolders,
 }
 
 /// One request, or why it cannot be read.

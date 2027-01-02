@@ -29,6 +29,25 @@ impl ClientNotices {
     }
 }
 
+/// What the client can show besides a permission request, as it says in `initialize`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ClientForms {
+    /// A form with fields.
+    pub fields: bool,
+    /// A page that the client opens in a browser.
+    pub pages: bool,
+}
+
+impl ClientForms {
+    pub(crate) fn from_initialize(params: &Value) -> Self {
+        let shows = |mode| params["clientCapabilities"]["elicitation"][mode].is_object();
+        Self {
+            fields: shows("form"),
+            pages: shows("url"),
+        }
+    }
+}
+
 fn asks(params: &Value, key: &str) -> bool {
     let pointer = format!("/clientCapabilities/_meta/{}", key.replace('/', "~1"));
     params.pointer(&pointer) == Some(&Value::Bool(true))

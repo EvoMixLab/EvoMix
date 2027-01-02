@@ -72,17 +72,22 @@ impl ClaudeCode {
     }
 
     fn open_session(&mut self) -> Step {
-        let meta = self.model.as_deref().map(model_meta);
+        let model = self.model.as_deref();
+        let model = model.map(|model| ("evomix/model".to_owned(), json!(model)));
+        let mut meta = Map::from_iter(model);
         let folder = self.folder.clone();
         let (method, params) = match self.resume.clone() {
-            Some(session) => (
-                "session/resume",
-                message::encode(&ResumeSessionRequest::new(session, folder).meta(meta)),
-            ),
-            None => (
-                "session/new",
-                message::encode(&NewSessionRequest::new(folder).meta(meta)),
-            ),
+            Some(session) => {
+                if self.is_manual {
+                    meta.insert("evomix/permissionMode".to_owned(), json!("manual"));
+                }
+                let request = ResumeSessionRequest::new(session, folder).meta(filled(meta));
+                ("session/resume", message::encode(&request))
+            }
+            None => {
+                let request = NewSessionRequest::new(folder).meta(filled(meta));
+                ("session/new", message::encode(&request))
+            }
         };
         match params {
             Ok(params) => {
@@ -135,6 +140,6 @@ fn extensions() -> Map<String, Value> {
         .collect()
 }
 
-fn model_meta(model: &str) -> Map<String, Value> {
-    Map::from_iter([("evomix/model".to_owned(), json!(model))])
+fn filled(meta: Map<String, Value>) -> Option<Map<String, Value>> {
+    (!meta.is_empty()).then_some(meta)
 }

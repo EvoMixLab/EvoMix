@@ -170,6 +170,8 @@ pub enum NotCompared {
     NotText,
     NotFound,
     NotReadable,
+    /// Nobody knows exactly what the agent makes out of this file.
+    Unclear,
 }
 
 /// Reading, writing or the network, beyond what the agent may do anyway.
@@ -223,6 +225,8 @@ pub enum Grant {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         commands: Vec<String>,
     },
-    /// Reading in these folders. With `FileChanges`, also changing.
+    /// Reading in these folders.
     Folders(Vec<String>),
+    /// From now on, these folders count like the one of the session, for reading and for changes.
+    MoreFolders(Vec<String>),
 }

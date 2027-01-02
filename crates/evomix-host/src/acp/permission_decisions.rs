@@ -1,124 +1,17 @@
+//! What Claude Code gets for each answer of the client.
+
 use agent_client_protocol::v1::schema::{
-    Meta, PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
-    RequestPermissionResponse,
+    Meta, RequestPermissionOutcome, RequestPermissionResponse,
 };
 use serde_json::{Map, Value, json};
 
+use crate::acp::permission_options::questions_of;
 use crate::acp::permissions::{
-    ALLOW_ONCE, ALLOW_SESSION, CANCELLED_MESSAGE, CHOICE_PREFIX, DEFAULT_DENY_MESSAGE,
-    INVALID_OPTION_MESSAGE, INVALID_OUTCOME_MESSAGE, MULTI_QUESTION_GUIDANCE, PermissionContext,
-    REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE, REJECT_WITH_REASON, SUGGESTION_META_KEY,
+    ALLOW_EDITS, ALLOW_FOLDER, ALLOW_ONCE, ALLOW_SESSION, ALSO_ALLOW_META_KEY, CANCELLED_MESSAGE,
+    CHOICE_PREFIX, DEFAULT_DENY_MESSAGE, INVALID_OPTION_MESSAGE, INVALID_OUTCOME_MESSAGE,
+    MULTI_QUESTION_GUIDANCE, PermissionContext, REASON_META_KEY, REJECT_AND_STOP, REJECT_ONCE,
+    REJECT_WITH_REASON,
 };
-
-pub fn permission_options(
-    tool_name: &str,
-    tool_input: &Value,
-    suggestions: &[Value],
-) -> Vec<PermissionOption> {
-    if tool_name == "AskUserQuestion" && !is_unsupported_ask_user(tool_name, tool_input) {
-        let mut options = question_choices(tool_input);
-        options.push(option(
-            REJECT_ONCE,
-            "Reject",
-            PermissionOptionKind::RejectOnce,
-        ));
-        options.push(option(
-            REJECT_WITH_REASON,
-            "Reject with a reason",
-            PermissionOptionKind::RejectOnce,
-        ));
-        return options;
-    }
-
-    let mut options = vec![option(
-        ALLOW_ONCE,
-        "Allow once",
-        PermissionOptionKind::AllowOnce,
-    )];
-    let updates = allow_session_updates(suggestions);
-    if let Some(updates) = updates.filter(|_| tool_name != "ExitPlanMode") {
-        let meta = Meta::from_iter([(SUGGESTION_META_KEY.to_owned(), json!(updates))]);
-        let allow = option(
-            ALLOW_SESSION,
-            "Allow for this session",
-            PermissionOptionKind::AllowAlways,
-        );
-        options.push(allow.meta(meta));
-    }
-    options.push(option(
-        REJECT_ONCE,
-        "Reject",
-        PermissionOptionKind::RejectOnce,
-    ));
-    options.push(option(
-        REJECT_WITH_REASON,
-        "Reject with a reason",
-        PermissionOptionKind::RejectOnce,
-    ));
-    options.push(option(
-        REJECT_AND_STOP,
-        "Reject and stop this turn",
-        PermissionOptionKind::RejectOnce,
-    ));
-    options
-}
-
-fn option(id: &str, name: &str, kind: PermissionOptionKind) -> PermissionOption {
-    PermissionOption::new(
-        PermissionOptionId::new(id.to_owned()),
-        name.to_owned(),
-        kind,
-    )
-}
-
-fn question_choices(tool_input: &Value) -> Vec<PermissionOption> {
-    let mut out = Vec::new();
-    if let Some(options) = questions_of(tool_input)
-        .and_then(|questions| questions.first())
-        .and_then(|question| question.get("options"))
-        .and_then(Value::as_array)
-    {
-        for (index, choice) in options.iter().enumerate() {
-            if let Some(label) = choice.get("label").and_then(Value::as_str) {
-                out.push(PermissionOption::new(
-                    PermissionOptionId::new(format!("{CHOICE_PREFIX}{index}")),
-                    label.to_owned(),
-                    PermissionOptionKind::AllowOnce,
-                ));
-            }
-        }
-    }
-    out
-}
-
-fn questions_of(tool_input: &Value) -> Option<&Vec<Value>> {
-    tool_input.get("questions").and_then(Value::as_array)
-}
-
-pub fn allow_session_updates(suggestions: &[Value]) -> Option<Vec<Value>> {
-    let mut updates = Vec::new();
-    for suggestion in suggestions {
-        let is_allow_rule = suggestion.get("type").and_then(Value::as_str) == Some("addRules")
-            && suggestion.get("behavior").and_then(Value::as_str) == Some("allow")
-            && suggestion
-                .get("rules")
-                .and_then(Value::as_array)
-                .is_some_and(|rules| !rules.is_empty());
-        if is_allow_rule && let Some(object) = suggestion.as_object() {
-            let mut rewritten = object.clone();
-            rewritten.insert(
-                "destination".to_owned(),
-                Value::String("session".to_owned()),
-            );
-            updates.push(Value::Object(rewritten));
-        }
-    }
-    if updates.is_empty() {
-        None
-    } else {
-        Some(updates)
-    }
-}
 
 /// With an input, even the same one, Claude Code goes through its rules again. If one says to ask, it asks
 /// once more, but only in its terminal, and waits there.
@@ -141,6 +34,24 @@ pub fn deny_decision(message: &str, interrupt: bool) -> Value {
     json!({"behavior": "deny", "message": message, "interrupt": interrupt})
 }
 
+/// The input of `AskUserQuestion` with the answers of the person. Claude can fill in both fields itself, and would
+/// read that as what the person has said.
+pub(crate) fn with_answers(
+    input: &Value,
+    answers: Map<String, Value>,
+    annotations: Map<String, Value>,
+) -> Value {
+    let mut input = input.clone();
+    if let Some(fields) = input.as_object_mut() {
+        fields.insert("answers".to_owned(), Value::Object(answers));
+        fields.remove("annotations");
+        if !annotations.is_empty() {
+            fields.insert("annotations".to_owned(), Value::Object(annotations));
+        }
+    }
+    input
+}
+
 /// Wraps a decision in Claude Code's official `PermissionRequest` `hookSpecificOutput` nesting.
 pub fn permission_hook_reply(decision: Value) -> Value {
     json!({"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": decision}})
@@ -158,46 +69,42 @@ pub fn decision_for_option(
     reason: Option<&str>,
     context: &PermissionContext,
 ) -> Value {
-    // Claude Code takes a yes to a plan only with its input.
-    let input = (context.tool_name == "ExitPlanMode").then_some(&context.tool_input);
+    if !context.has_option(option_id) {
+        return deny_decision(INVALID_OPTION_MESSAGE, false);
+    }
+    let reason = reason.filter(|text| !text.is_empty());
+    let reason = reason.unwrap_or(DEFAULT_DENY_MESSAGE);
     match option_id {
-        ALLOW_ONCE => allow_decision(input, None),
-        ALLOW_SESSION => allow_decision(input, allow_session_updates(&context.suggestions)),
         REJECT_ONCE => deny_decision(DEFAULT_DENY_MESSAGE, false),
-        REJECT_WITH_REASON => deny_decision(
-            reason
-                .filter(|text| !text.is_empty())
-                .unwrap_or(DEFAULT_DENY_MESSAGE),
-            false,
-        ),
-        REJECT_AND_STOP => deny_decision(
-            reason
-                .filter(|text| !text.is_empty())
-                .unwrap_or(DEFAULT_DENY_MESSAGE),
-            true,
-        ),
-        other if context.has_option(other) && other.starts_with(CHOICE_PREFIX) => {
-            choice_decision(other, &context.tool_input)
-        }
+        REJECT_WITH_REASON => deny_decision(reason, false),
+        REJECT_AND_STOP => deny_decision(reason, true),
+        ALLOW_ONCE | ALLOW_SESSION | ALLOW_EDITS | ALLOW_FOLDER => allowed(&[option_id], context),
+        choice if choice.starts_with(CHOICE_PREFIX) => choice_decision(choice, &context.tool_input),
         _ => deny_decision(INVALID_OPTION_MESSAGE, false),
     }
+}
+
+/// A yes to all of these options at once.
+fn allowed(option_ids: &[&str], context: &PermissionContext) -> Value {
+    // Claude Code takes a yes to a plan only with its input.
+    let input = (context.tool_name == "ExitPlanMode").then_some(&context.tool_input);
+    let options = context.options.iter().map(|option| &*option.option_id.0);
+    let chosen = options.filter(|id| option_ids.contains(id));
+    let updates: Vec<Value> = chosen
+        .filter_map(|id| context.lasting_updates(id))
+        .flatten()
+        .cloned()
+        .collect();
+    allow_decision(input, (!updates.is_empty()).then_some(updates))
 }
 
 fn choice_decision(option_id: &str, tool_input: &Value) -> Value {
     let Some((question_text, label)) = resolve_choice(option_id, tool_input) else {
         return deny_decision(INVALID_OPTION_MESSAGE, false);
     };
-    let mut updated_input = tool_input.clone();
-    if let Some(object) = updated_input.as_object_mut() {
-        let mut answers = object
-            .get("answers")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        answers.insert(question_text.to_owned(), Value::String(label.to_owned()));
-        object.insert("answers".to_owned(), Value::Object(answers));
-    }
-    allow_decision(Some(&updated_input), None)
+    let answers = Map::from_iter([(question_text.to_owned(), json!(label))]);
+    let answered = with_answers(tool_input, answers, Map::new());
+    allow_decision(Some(&answered), None)
 }
 
 fn resolve_choice<'a>(option_id: &'a str, tool_input: &'a Value) -> Option<(&'a str, &'a str)> {
@@ -224,16 +131,40 @@ pub fn decision_from_response(
     match &response.outcome {
         RequestPermissionOutcome::Selected(selected) => {
             let option_id = selected.option_id.0.as_ref();
-            if !context.has_option(option_id) {
+            let meta = response.meta.as_ref();
+            // A refusal stays as it is, whatever else the client names.
+            let is_refusal =
+                [REJECT_ONCE, REJECT_WITH_REASON, REJECT_AND_STOP].contains(&option_id);
+            let others = also_allowed(meta.filter(|_| !is_refusal), context);
+            let (true, Some(mut chosen)) = (context.has_option(option_id), others) else {
                 tracing::warn!("permission response named an option the request did not offer");
                 return deny_decision(INVALID_OPTION_MESSAGE, false);
+            };
+            let is_lasting = context.lasting_updates(option_id).is_some();
+            if option_id == ALLOW_ONCE || is_lasting {
+                chosen.push(option_id);
+                return allowed(&chosen, context);
             }
-            let reason = extract_refusal_reason(response.meta.as_ref());
+            let reason = extract_refusal_reason(meta);
             decision_for_option(option_id, reason.as_deref(), context)
         }
         RequestPermissionOutcome::Cancelled => deny_decision(CANCELLED_MESSAGE, false),
         _ => deny_decision(INVALID_OUTCOME_MESSAGE, false),
     }
+}
+
+/// The options that count besides the selected one. `None` if one of them allows nothing for the session.
+fn also_allowed<'meta>(
+    meta: Option<&'meta Meta>,
+    context: &PermissionContext,
+) -> Option<Vec<&'meta str>> {
+    let named = meta.and_then(|meta| meta.get(ALSO_ALLOW_META_KEY));
+    let Some(named) = named.filter(|named| !named.is_null()) else {
+        return Some(Vec::new());
+    };
+    let is_offered = |id: &&str| context.lasting_updates(id).is_some();
+    let ids = named.as_array()?.iter();
+    ids.map(|id| id.as_str().filter(is_offered)).collect()
 }
 
 /// True for `AskUserQuestion` shapes outside M1's single non-multi-select native dialog support.

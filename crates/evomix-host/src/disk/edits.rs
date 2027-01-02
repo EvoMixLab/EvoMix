@@ -43,7 +43,10 @@ impl Session {
                 // Codex calls a new file `add`, even if one is there already. Then the change is to
                 // that file, and the difference is to the text it would lose. If that cannot be
                 // compared, the new text still shows, but not as if it were all that changes.
-                let (difference, not_compared) = compare(&from.real, &added_text(&edit.difference));
+                let (difference, not_compared) = match edit.not_compared {
+                    None => compare(&from.real, &added_text(&edit.difference)),
+                    given => (String::new(), given),
+                };
                 entry.not_compared = not_compared;
                 if not_compared.is_none() {
                     entry.kind = EditKind::Change;

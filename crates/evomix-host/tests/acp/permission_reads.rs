@@ -33,7 +33,7 @@ async fn start(root: &Path) -> TestResult<ReceiverSetup> {
         home: Some(root.join("home")),
         ..receiver_config("acp-live", LONG_EXPIRY)
     };
-    ReceiverSetup::start_with(MockPermissionChannel::new(false), config, AMPLE_QUEUE).await
+    ReceiverSetup::start_with(MockPermissionChannel::new(), config, AMPLE_QUEUE).await
 }
 
 /// What the request says about the place. `who` has the fields of a subagent, or nothing.

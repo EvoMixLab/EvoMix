@@ -40,6 +40,11 @@ impl Fields {
         self.0.get(name).unwrap_or(&Value::Null)
     }
 
+    /// For what the agent means but does not say.
+    pub fn set(&mut self, name: &str, value: &str) {
+        self.0.insert(name.to_owned(), Value::from(value));
+    }
+
     /// For what changes nothing about what the person allows.
     pub fn leave_out(&mut self, names: &[&str]) {
         for name in names {

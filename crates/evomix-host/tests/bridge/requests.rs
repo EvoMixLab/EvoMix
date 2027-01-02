@@ -38,6 +38,26 @@ fn permission(tool: &str, input: Value) -> Value {
     json!({"jsonrpc": "2.0", "id": "p1", "method": "session/request_permission", "params": params})
 }
 
+/// The same request with one more option, which gives Claude Code this until the session ends.
+fn offering(mut request: Value, option: &str, suggestion: Value) -> Value {
+    let option = json!({"optionId": option, "name": "x", "kind": "allow_always",
+        "_meta": {"evomix/suggestion": suggestion}});
+    if let Some(options) = request["params"]["options"].as_array_mut() {
+        options.insert(options.len() - 3, option);
+    }
+    request
+}
+
+/// The suggestion for all changes to files.
+fn edits() -> Value {
+    json!([{"type": "setMode", "mode": "acceptEdits", "destination": "session"}])
+}
+
+/// The suggestion for these folders.
+fn folders(paths: &[&str]) -> Value {
+    json!([{"type": "addDirectories", "directories": paths, "destination": "session"}])
+}
+
 /// The same request from a subagent, which cannot end the turn.
 fn from_subagent(mut request: Value) -> Value {
     let params = &mut request["params"];
@@ -211,6 +231,12 @@ fn a_request_without_what_it_is_about_is_declined() -> TestResult {
             json!({"file_path": "/work/a", "old_string": "a"}),
             "new_string",
         ),
+        ("NotebookEdit", json!({"new_source": "a"}), "notebook_path"),
+        (
+            "NotebookEdit",
+            json!({"notebook_path": "/work/a"}),
+            "new_source",
+        ),
         ("Read", json!({}), "file_path"),
         ("WebFetch", json!({"prompt": "x"}), "url"),
         ("ExitPlanMode", json!({}), "plan"),
@@ -251,6 +277,11 @@ fn a_request_for_an_unknown_place_is_declined() -> TestResult {
             "Edit",
             json!({"file_path": "/work/b/../a", "old_string": "a", "new_string": "b"}),
             "/work/b/../a",
+        ),
+        (
+            "NotebookEdit",
+            json!({"notebook_path": "a.ipynb", "new_source": "a"}),
+            "a.ipynb",
         ),
         ("Read", json!({"file_path": "/work/lost"}), "/work/lost"),
         ("Grep", json!({"pattern": "a", "path": "lost"}), "lost"),

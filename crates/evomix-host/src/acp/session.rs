@@ -7,7 +7,7 @@ use agent_client_protocol::{Client, Error as AcpError};
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use crate::acp::capabilities::ClientNotices;
+use crate::acp::capabilities::{ClientForms, ClientNotices};
 use crate::acp::driver::{Driver, DriverError};
 use crate::acp::error::{session_already_open, session_still_closing, too_many_sessions};
 use crate::acp::outbound_budget::OutboundBudget;
@@ -143,6 +143,8 @@ pub(crate) struct ConnectionState {
     pub(crate) outbound: OutboundBudget,
     /// What the client asked for in `initialize`; a session reads it when it starts.
     notices: Mutex<ClientNotices>,
+    /// What the client can show; a session reads it when it starts.
+    forms: Mutex<ClientForms>,
 }
 
 impl ConnectionState {
@@ -159,6 +161,7 @@ impl ConnectionState {
             permission_channel: OnceLock::new(),
             outbound,
             notices: Mutex::new(ClientNotices::default()),
+            forms: Mutex::new(ClientForms::default()),
         }
     }
 
@@ -172,6 +175,14 @@ impl ConnectionState {
 
     pub fn notices(&self) -> ClientNotices {
         *lock(&self.notices)
+    }
+
+    pub fn set_forms(&self, forms: ClientForms) {
+        *lock(&self.forms) = forms;
+    }
+
+    pub fn forms(&self) -> ClientForms {
+        *lock(&self.forms)
     }
 
     pub fn permission_channel(&self) -> Result<Arc<dyn PermissionChannel>, AcpError> {

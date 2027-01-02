@@ -10,12 +10,13 @@ use axum::routing::post;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
+use crate::acp::capabilities::ClientForms;
 use crate::acp::driver::TerminalQuestions;
 use crate::acp::hook_ingress::{QueuedAction, ToolAction, spawn_tool_worker};
 use crate::acp::hook_replies::{RouteState, hook_endpoint, not_found};
 use crate::acp::hook_types::HookEventSender;
 use crate::acp::outgoing::UpdateSender;
-use crate::acp::permission_flow::{FlowInner, lock};
+use crate::acp::permission_flow::{FlowInner, Stopping, lock};
 use crate::acp::permissions::PermissionChannel;
 use crate::acp::settings::{DEFAULT_APPROVAL_EXPIRY_SECS, TempSettings};
 use crate::acp::token;
@@ -29,6 +30,8 @@ pub struct HookReceiverConfig {
     pub pairing_wait: Duration,
     /// The home folder of Claude Code, if it is known.
     pub home: Option<PathBuf>,
+    /// What the client can show.
+    pub forms: ClientForms,
 }
 
 impl Default for HookReceiverConfig {
@@ -38,6 +41,7 @@ impl Default for HookReceiverConfig {
             approval_expiry: Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS),
             pairing_wait: Duration::from_millis(50),
             home: None,
+            forms: ClientForms::default(),
         }
     }
 }
@@ -116,13 +120,7 @@ impl HookReceiver {
         .await
         .map_err(std::io::Error::other)??;
         let settings_path = temp_settings.settings_path().to_path_buf();
-        let flow = FlowInner::new(
-            config.session_id,
-            permission_channel,
-            tools.clone(),
-            config.approval_expiry,
-            config.home,
-        );
+        let flow = FlowInner::new(config, permission_channel, tools.clone());
         let closed = Arc::new(AtomicBool::new(false));
 
         let (tool_action_tx, tool_task) = spawn_tool_worker(tools.clone());
@@ -204,6 +202,10 @@ impl HookReceiver {
     /// Non-blocking: wakes all currently pending permission hooks to deny without interrupting the turn.
     pub fn cancel_pending_permissions(&self) {
         self.inner.flow.cancel_all_pending();
+    }
+
+    pub(crate) fn cancel_own_work(&self) -> Stopping {
+        self.inner.flow.cancel_own_work()
     }
 
     /// Clears the turn's cancel state, so the permission hooks of the next turn are asked again.

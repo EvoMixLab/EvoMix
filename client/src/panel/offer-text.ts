@@ -33,7 +33,8 @@ export function offerText(
       return t("offer.fileChanges", { folders: listAll(texts.map((text) => name(plain(text)))) });
     }
     case "folders":
-      return t("offer.folders", {
+    case "moreFolders":
+      return t(`offer.${kind}`, {
         agent,
         folders: listAll(texts.map((text) => named(shortPath(plain(text))))),
       });
@@ -51,14 +52,18 @@ function placesOf({ files }: OpenRequest): number {
 /** How far it goes, and how long it lasts. */
 export function offerLimits(offer: Offer, request: OpenRequest, agent: string): string {
   const limits = [
-    reach(offer, request),
+    reach(offer, request, agent),
     request.onlySubagent ? t("offer.onlySubagent") : "",
     t("offer.until", { agent }),
   ];
   return limits.filter(Boolean).join(" ");
 }
 
-function reach({ kind, texts, commands }: Offer, { protocol, offers }: OpenRequest): string {
+function reach(
+  { kind, texts, commands }: Offer,
+  { protocol }: OpenRequest,
+  agent: string,
+): string {
   switch (kind) {
     case "sameCommand":
       return texts.length > 0 ? t("offer.onlyFolder") : t("offer.anyFolder");
@@ -73,10 +78,10 @@ function reach({ kind, texts, commands }: Offer, { protocol, offers }: OpenReque
       return texts.some(({ original }) => original?.includes("*") ?? true) ? t("offer.star") : "";
     case "fileChanges": {
       const names = listAll(commands.map((command) => named(plain(command))));
-      return names ? t("offer.commands", { commands: names }) : t("offer.protected");
+      return names ? t("offer.commands", { commands: names, agent }) : t("offer.protected");
     }
-    case "folders":
-      return offers.some((other) => other.kind === "fileChanges") ? t("offer.withChanges") : "";
+    case "moreFolders":
+      return t("offer.access");
     default:
       return "";
   }

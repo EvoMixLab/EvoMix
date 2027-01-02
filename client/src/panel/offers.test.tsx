@@ -91,33 +91,38 @@ describe("what can count for the session", () => {
     for (const rule of ["Bash(npm test *)", "Bash(ls)"]) expect(shows(two.app, rule)).toBe(true);
   });
 
-  test("covers all changes to files, and reading in a folder", async () => {
+  test("covers all changes to files, and access to a folder", async () => {
     const changes = {
       ...offer("fileChanges", "/code/web-shop", "/old/web-shop"),
       commands: ["mkdir", "rm", "sed"].map((name) => exact(name)),
     };
-    const folder = offer("folders", "/notes");
+    const folder = offer("moreFolders", "/notes");
     const allFiles =
       "Allow all changes to files in web-shop and /old/web-shop for this session";
-    const reading = "Let Codex read everything in /notes for this session";
+    const access = "Give Codex access to /notes for this session";
     const both = await offersOf(asks("change"), changes, folder);
 
     expect(both.shown).toEqual([
       [
         allFiles,
-        `Also the commands mkdir, rm, and sed there. Not in protected places such as .git and .claude. ${UNTIL}`,
+        `Also the commands mkdir, rm, and sed there, and the same in folders that Codex's settings add and in its own worktrees, wherever they are. Not in protected places such as .git and the rest of .claude. ${UNTIL}`,
       ],
       [
-        reading,
-        `Together with all changes to files, it can also change files there. ${UNTIL}`,
+        access,
+        `It can read everything there. Whenever it can change or delete files in this session's folder without asking, it can do so there too. ${UNTIL}`,
       ],
     ]);
-    expect((await offersOf(asks("read"), folder)).shown).toEqual([[reading, UNTIL]]);
 
     await calm(both.app);
-    await both.app.press(`role:checkbox[${reading}]`);
+    await both.app.press(`role:checkbox[${access}]`);
     await both.app.press("role:button[Allow for This Session]");
     expect(both.given).toEqual([[2, allowed(1)]]);
+  });
+
+  test("covers only reading in a folder", async () => {
+    const { shown } = await offersOf(asks("read"), offer("folders", "/notes"));
+
+    expect(shown).toEqual([["Let Codex read everything in /notes for this session", UNTIL]]);
   });
 
   test("covers all changes to files in the folders of the session if it names none", async () => {

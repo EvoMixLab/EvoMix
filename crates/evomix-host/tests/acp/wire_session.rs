@@ -31,6 +31,22 @@ impl WireSession {
         Self::open_first(client, &driver).await
     }
 
+    /// Opens a session for a client that can show forms and pages.
+    pub(crate) async fn with_forms(config: AcpServerConfig) -> TestResult<Self> {
+        let capabilities = json!({"elicitation": {"form": {}, "url": {}}});
+        Self::with_capabilities(MockDriver::new(), config, capabilities).await
+    }
+
+    pub(crate) async fn with_capabilities(
+        driver: Arc<MockDriver>,
+        config: AcpServerConfig,
+        capabilities: Value,
+    ) -> TestResult<Self> {
+        let client = WireClient::start_with(driver.clone(), config);
+        client.initialize_with(json!(1), capabilities).await?;
+        Self::open_first(client, &driver).await
+    }
+
     /// Opens the first session of a client that has already sent `initialize`.
     pub(crate) async fn open_first(client: WireClient, driver: &MockDriver) -> TestResult<Self> {
         let id = open_session(&client).await?;
@@ -118,10 +134,8 @@ pub(crate) async fn asking_session(
     driver: Arc<MockDriver>,
     config: AcpServerConfig,
 ) -> TestResult<WireSession> {
-    let client = WireClient::start_with(driver.clone(), config);
     let capabilities = json!({"_meta": {"evomix/problem": true, "evomix/messageTaken": true}});
-    client.initialize_with(json!(1), capabilities).await?;
-    WireSession::open_first(client, &driver).await
+    WireSession::with_capabilities(driver, config, capabilities).await
 }
 
 pub(crate) fn text_prompt(session_id: &str, text: &str) -> Value {

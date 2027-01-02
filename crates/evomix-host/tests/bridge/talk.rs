@@ -26,12 +26,19 @@ pub struct Talk {
 
 impl Talk {
     pub fn start(resume: Option<&str>, model: Option<&str>) -> Self {
+        Self::start_with(ClaudeCode::new(), resume, model)
+    }
+
+    pub fn start_with(bridge: ClaudeCode, resume: Option<&str>, model: Option<&str>) -> Self {
         let setup = Setup {
             folder: FOLDER.into(),
             resume: resume.map(str::to_owned),
             model: model.map(str::to_owned),
         };
-        let mut talk = Self::default();
+        let mut talk = Self {
+            bridge,
+            ..Self::default()
+        };
         let first = talk.bridge.start(&setup);
         talk.apply(first);
         talk

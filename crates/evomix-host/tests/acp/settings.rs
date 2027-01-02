@@ -74,14 +74,17 @@ fn assert_plain_http_hook(settings: &Value, event: &str, url: &str) -> TestResul
     Ok(())
 }
 
-fn assert_permission_hook_blocks_on_failure(settings: &Value) -> TestResult {
-    let handler = handler_for(settings, "PermissionRequest")?;
-    assert_eq!(handler.get("type").and_then(Value::as_str), Some("http"));
-    assert_eq!(
-        handler.get("onFailure").and_then(Value::as_str),
-        Some("block")
-    );
-    assert_eq!(handler.get("timeout").and_then(Value::as_u64), Some(1860));
+/// Without an answer, a tool must not run. A question of a server can go to the terminal instead.
+fn assert_what_waits_for_a_person(settings: &Value) -> TestResult {
+    for (event, on_failure) in [
+        ("PermissionRequest", json!("block")),
+        ("Elicitation", Value::Null),
+    ] {
+        let handler = handler_for(settings, event)?;
+        assert_eq!(handler["type"], json!("http"), "{event}");
+        assert_eq!(handler["onFailure"], on_failure, "{event}");
+        assert_eq!(handler["timeout"], json!(1860), "{event}");
+    }
     assert_eq!(PERMISSION_TIMEOUT_MARGIN_SECS, 60);
     Ok(())
 }
@@ -105,7 +108,7 @@ fn session_start_command(settings: &Value) -> TestResult<&str> {
 }
 
 #[test]
-fn settings_json_uses_twelve_http_hooks_and_one_session_start_curl_bridge() -> TestResult {
+fn settings_json_uses_thirteen_http_hooks_and_one_session_start_curl_bridge() -> TestResult {
     let base = "http://127.0.0.1:51234/hook/0123456789abcdef0123456789abcdef";
     let options = Path::new("/tmp/evomix hooks/session-start.curl");
     let expiry = Duration::from_secs(DEFAULT_APPROVAL_EXPIRY_SECS);
@@ -116,8 +119,8 @@ fn settings_json_uses_twelve_http_hooks_and_one_session_start_curl_bridge() -> T
         .ok_or("no hooks object")?;
     assert_eq!(
         hooks.len(),
-        13,
-        "12 http hooks + 1 SessionStart bridge, Notification omitted"
+        14,
+        "13 http hooks + 1 SessionStart bridge, Notification omitted"
     );
     assert!(
         hooks.get("Notification").is_none(),
@@ -128,7 +131,7 @@ fn settings_json_uses_twelve_http_hooks_and_one_session_start_curl_bridge() -> T
     for event in PLAIN_HTTP_EVENTS {
         assert_plain_http_hook(&settings, event, &format!("{base}/{event}"))?;
     }
-    assert_permission_hook_blocks_on_failure(&settings)?;
+    assert_what_waits_for_a_person(&settings)?;
 
     let curl = resolve_curl_path()?;
     assert_eq!(
@@ -159,14 +162,10 @@ fn settings_list_only_the_hook_address_for_the_sandbox_and_do_not_switch_it_on()
 
 #[test]
 fn permission_timeout_tracks_configured_expiry_and_zero_means_no_expiry() -> TestResult {
-    assert_eq!(
-        hook_timeout_secs("PermissionRequest", Duration::from_secs(5)),
-        65
-    );
-    assert_eq!(
-        hook_timeout_secs("PermissionRequest", Duration::ZERO),
-        2_000_000
-    );
+    for event in ["PermissionRequest", "Elicitation"] {
+        assert_eq!(hook_timeout_secs(event, Duration::from_secs(5)), 65);
+        assert_eq!(hook_timeout_secs(event, Duration::ZERO), 2_000_000);
+    }
     assert_eq!(hook_timeout_secs("Interrupt", Duration::from_secs(5)), 30);
     assert_eq!(hook_timeout_secs("PreToolUse", Duration::from_secs(5)), 10);
     assert_eq!(

@@ -7,7 +7,8 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
-use serde_json::Value;
+use agent_client_protocol::v1::schema::RequestPermissionRequest;
+use serde_json::{Value, json};
 use tokio::time::Instant;
 use unicode_normalization::UnicodeNormalization;
 
@@ -15,14 +16,14 @@ use crate::acp::permissions::PermissionContext;
 use crate::attachments::disks::Disks;
 
 /// One for all sessions, because all of them share the threads.
-static DISKS: LazyLock<Disks> = LazyLock::new(Disks::new);
+pub(super) static DISKS: LazyLock<Disks> = LazyLock::new(Disks::new);
 
-const LIMIT: Duration = Duration::from_secs(2);
+pub(super) const LIMIT: Duration = Duration::from_secs(2);
 
 /// Nobody can tell from a path in these what it is. The first two, which are the same on macOS, name another
 /// computer, and only looking such a path up can already contact it. The next three are other names of macOS
 /// for any file. And in the last one, each program finds something else.
-const UNCLEAR: [&str; 6] = [
+pub(super) const UNCLEAR: [&str; 6] = [
     "/net",
     "/System/Volumes/Data/net",
     "/.vol",
@@ -38,8 +39,19 @@ const MOST_LINKS: usize = 40;
 /// before the first one, also if a backslash is in front of it.
 const SIGNS: [char; 4] = ['*', '?', '[', '{'];
 
-/// `None` for a tool that reads nothing, and if nobody can tell.
-pub(super) async fn real_place(context: &PermissionContext, home: Option<&Path>) -> Option<String> {
+/// Adds nothing for a tool that reads nothing, and if nobody can tell.
+pub(super) async fn add_place(
+    request: &mut RequestPermissionRequest,
+    context: &PermissionContext,
+    home: Option<&Path>,
+) {
+    if let Some(place) = real_place(context, home).await {
+        let meta = request.meta.get_or_insert_default();
+        meta.insert("evomix/reads".to_owned(), json!(place));
+    }
+}
+
+async fn real_place(context: &PermissionContext, home: Option<&Path>) -> Option<String> {
     let named = |field| context.tool_input.get(field).and_then(Value::as_str);
     let path = match context.tool_name.as_str() {
         "Read" => named("file_path")?,
@@ -105,7 +117,7 @@ fn without_dots(path: &Path) -> PathBuf {
 }
 
 /// Not `canonicalize`, which looks up everything in `unclear` too, and fails if nothing is there.
-fn real(path: &Path, unclear: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
+pub(super) fn real(path: &Path, unclear: &[impl AsRef<Path>]) -> io::Result<PathBuf> {
     let mut place = PathBuf::new();
     let mut parts: Vec<OsString> = backwards(path).collect();
     let mut links = 0;

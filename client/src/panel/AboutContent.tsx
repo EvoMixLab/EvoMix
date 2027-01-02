@@ -72,7 +72,8 @@ function Tool(props: { request: OpenRequest; onShowAll: () => void }) {
   };
   const fields = () =>
     props.request.input.map(({ name, value }) => ({
-      name: plain(name),
+      // Otherwise it would look as if the value were missing.
+      name: plain(value) === "" ? t("panel.emptyDetail", { name: plain(name) }) : plain(name),
       pieces: value.pieces,
       gap: gapOf(value, () => props.onShowAll()),
     }));

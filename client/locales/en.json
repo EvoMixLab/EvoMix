@@ -115,7 +115,8 @@
   "permission": {
     "fileChanges": "all changes to files in %{folders}",
     "allFileChanges": "all changes to files",
-    "folders": "reading in %{folders}"
+    "folders": "reading in %{folders}",
+    "moreFolders": "access to %{folders}"
   },
   "reply": {
     "yes": "Yes",
@@ -165,12 +166,14 @@
     "notText": "This file is not text.",
     "notFound": "The old text is not in this file.",
     "notReadable": "This file could not be read.",
+    "unclear": "EvoMix cannot tell exactly what this does to the file.",
     "grantRoot": "Wants to write everywhere in %{value}",
     "environmentId": "Runs in another environment: %{value}",
     "run_in_background": "Runs in the background",
     "dangerouslyDisableSandbox": "Without the sandbox",
     "timeout": "Time limit: %{time}",
     "detail": "%{name}: %{value}",
+    "emptyDetail": "%{name} is empty",
     "allowOnce": "Allow Once",
     "allowSession": "Allow for This Session",
     "approve": "Approve Plan",
@@ -212,10 +215,11 @@
     "star": "The * stands for any text.",
     "fileChanges": "Allow all changes to files in %{folders} for this session",
     "allFileChanges": "For this session, allow all changes to files in its folders",
-    "commands": "Also the commands %{commands} there. Not in protected places such as .git and .claude.",
+    "commands": "Also the commands %{commands} there, and the same in folders that %{agent}'s settings add and in its own worktrees, wherever they are. Not in protected places such as .git and the rest of .claude.",
     "protected": "Not in protected places such as .git and .claude.",
     "folders": "Let %{agent} read everything in %{folders} for this session",
-    "withChanges": "Together with all changes to files, it can also change files there.",
+    "moreFolders": "Give %{agent} access to %{folders} for this session",
+    "access": "It can read everything there. Whenever it can change or delete files in this session's folder without asking, it can do so there too.",
     "onlySubagent": "Only when this subagent asks.",
     "until": "Until you stop %{agent} or quit EvoMix."
   },

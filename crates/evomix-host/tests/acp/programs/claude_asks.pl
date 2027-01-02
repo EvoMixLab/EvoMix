@@ -6,9 +6,10 @@ use FakeClaude qw(turn_duration_row assistant_row user_result_row);
 use JSON::PP qw(decode_json encode_json);
 
 # Waits in its hook until somebody has decided, as Claude Code does, and runs a command after a yes. With an
-# input in the answer, Claude Code could ask once more in its terminal.
+# input in the answer, Claude Code could ask once more in its terminal. For `mkdir` it suggests what Claude Code
+# suggests for a folder outside of the project.
 sub ask_for {
-    my ($tool, $input, $url, $turn) = @_;
+    my ($tool, $input, $hook, $turn) = @_;
     my $number = $FakeClaude::PROMPTS;
     my $id = "toolu_ask_$number";
     my %asked = (%$turn, permission_mode => "default", tool_name => $tool, tool_input => $input);
@@ -16,9 +17,14 @@ sub ask_for {
     transcript(assistant_row("row-ask-$number", "msg_ask_$number",
         [{ type => "tool_use", id => $id, name => $tool, input => $input }]));
     hook("PreToolUse", { %call, hook_event_name => "PreToolUse" });
-    my $decision = decision_on($url, {
-        %asked, hook_event_name => "PermissionRequest", permission_suggestions => [],
+    my @suggested = ($input->{command} // "") =~ /^mkdir / ? (
+        { type => "addDirectories", directories => ["/added"], destination => "session" },
+        { type => "setMode", mode => "acceptEdits", destination => "session" },
+    ) : ();
+    my $decision = decision_on($hook->{url}, {
+        %asked, hook_event_name => "PermissionRequest", permission_suggestions => \@suggested,
     });
+    record({ event => "decided", limit => $hook->{timeout}, decision => $decision });
     my $is_allowed = $decision->{behavior} eq "allow";
     my $output = $decision->{message};
     if ($is_allowed) {

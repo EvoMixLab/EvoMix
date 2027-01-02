@@ -1,7 +1,5 @@
 //! What ends a request that nobody has answered.
 
-use std::time::Duration;
-
 use evomix_host::Event;
 use evomix_protocol::{Answer, Why};
 use serde_json::{Value, json};
@@ -9,8 +7,6 @@ use serde_json::{Value, json};
 use super::{ID, bash, cancelled, from_subagent, numbered, terminal_question};
 use crate::TestResult;
 use crate::talk::{Talk, failed, ready};
-
-const HALF_AN_HOUR: Duration = Duration::from_secs(30 * 60);
 
 /// The server does not wait any more for the answer to this request.
 fn cancel(talk: &mut Talk, id: &str) {
@@ -61,6 +57,24 @@ fn a_cancelled_request_is_withdrawn_once() -> TestResult {
 }
 
 #[test]
+fn a_withdrawn_request_says_why() -> TestResult {
+    for (said, why) in [
+        (json!("elsewhere"), Why::Elsewhere),
+        (json!("over"), Why::Over),
+        (json!("expired"), Why::Expired),
+        // From another version of the server.
+        (json!("later"), Why::Over),
+        (Value::Null, Why::Over),
+    ] {
+        let mut talk = waiting_for([bash("ls")])?;
+        let params = json!({"requestId": "p1", "_meta": {"evomix/why": said}});
+        talk.notify("$/cancel_request", params);
+        assert_eq!(talk.take_events(), [withdrawn("p1", why)], "{said}");
+    }
+    Ok(())
+}
+
+#[test]
 fn only_the_cancelled_request_ends() -> TestResult {
     let mut talk = waiting_for([bash("a"), numbered(bash("b"), "p2")])?;
     cancel(&mut talk, "p2");
@@ -82,26 +96,6 @@ fn an_answered_request_is_not_withdrawn() -> TestResult {
     talk.stop(3, "end_turn");
     assert_eq!(talk.take_events(), [Event::Waiting]);
     assert!(talk.take_lines()?.is_empty());
-    Ok(())
-}
-
-/// Until nobody has to keep the limit any more, it ends a request after half an hour.
-#[tokio::test(start_paused = true)]
-async fn a_request_that_meets_the_limit_of_the_server_has_expired() -> TestResult {
-    let mut talk = waiting_for([bash("ls"), numbered(terminal_question(), "q1")])?;
-    tokio::time::advance(HALF_AN_HOUR - Duration::from_secs(60)).await;
-    talk.receive(numbered(bash("b"), "p2"));
-    talk.take_events();
-    tokio::time::advance(Duration::from_secs(59)).await;
-    for id in ["p1", "p2", "q1"] {
-        cancel(&mut talk, id);
-    }
-    let expected = [
-        withdrawn("p1", Why::Expired),
-        withdrawn("p2", Why::Over),
-        withdrawn("q1", Why::Over),
-    ];
-    assert_eq!(talk.take_events(), expected);
     Ok(())
 }
 

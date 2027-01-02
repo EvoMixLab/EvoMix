@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use sqlx::{query, query_as, query_scalar};
 
 use super::list::{stored_agent, stored_state};
-use super::state::Standing;
+use super::state::{Standing, has_allowed_edits};
 use super::{Store, StoreError, integer};
 use crate::{AgentKind, SessionEvent, SessionId};
 
@@ -57,6 +57,15 @@ impl Store {
             .bind(session.0.clone())
             .bind(integer(number));
         self.events(session, query).await
+    }
+
+    /// Whether a person has ever allowed all changes to files in this session.
+    pub(crate) async fn has_allowed_edits(&self, session: &SessionId) -> Result<bool, StoreError> {
+        let query = r#"SELECT number, body FROM event WHERE session = ?
+            AND (body LIKE '{"type":"asked",%' OR body LIKE '{"type":"answered",%')
+            ORDER BY number"#;
+        let query = query_as(query).bind(session.0.clone());
+        Ok(has_allowed_edits(self.events(session, query).await?))
     }
 
     /// Whether a person has said yes to this folder. The path has no symbolic links.
